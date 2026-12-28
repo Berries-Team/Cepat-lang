@@ -1,0 +1,565 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// VDK 2.0 Fase 6: Native UI dan Android Surface Integration
+// Lapisan Surface, Rendering Pipeline Adapter, Input Adapter, Frame Scheduler,
+// dan Window/Display di atas Runtime, Layout, Event, Input, dan Native Renderer.
+// Seluruh pola aman untuk single-pass, no-short-circuit, dan elf-arm64.vu.
+// Tidak ada tanda sama dengan di baris komentar agar parser ARM64 tetap aman.
+
+f _vdk_sfc_valid(sfc: angka) hasil angka {
+    kalau (sfc == 0) {
+        balik 0
+    }
+    magic := mem::baca_u64(sfc, 0)
+    kalau (magic != 1447316308) {
+        balik 0
+    }
+    balik 1
+}
+
+f _vdk_sfc_set_err(sfc: angka, kode: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    _e := mem::tulis_u64(sfc, 184, kode)
+    balik kode
+}
+
+f vdk_sfc_last_error(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 1
+    }
+    balik mem::baca_u64(sfc, 184)
+}
+
+f vdk_sfc_backend(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 16)
+}
+
+f vdk_sfc_state(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 24)
+}
+
+f vdk_sfc_ready(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    st := mem::baca_u64(sfc, 24)
+    bp := mem::baca_u64(sfc, 64)
+    kalau (st == 2 dan bp != 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f vdk_sfc_gpu_available(sfc: angka, kind: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    // GPU backend Vulkan (1) dan GLES (2) berstatus BLOCKED tanpa NDK dan ICD
+    kalau (kind == 1 atau kind == 2) {
+        balik 0
+    }
+    balik 0
+}
+
+f vdk_sfc_init(app: angka, w: angka, h: angka, dpi: angka) hasil angka {
+    kalau (_vdk_app_valid(app) == 0) {
+        balik 0
+    }
+    kalau (w <= 0 atau h <= 0) {
+        balik 0
+    }
+    kalau (w > 4096 atau h > 4096) {
+        balik 0
+    }
+    eff_dpi := dpi
+    kalau (eff_dpi <= 0) {
+        eff_dpi = 160
+    }
+    sfc := mem::alok(256)
+    kalau (sfc == 0) {
+        balik 0
+    }
+    zi := 0
+    selama (zi < 256) {
+        _z := mem::tulis_u64(sfc, zi, 0)
+        zi = zi + 8
+    }
+    buf_bytes := w * h * 8
+    buf := mem::alok(buf_bytes)
+    kalau (buf == 0) {
+        _fb0 := mem::bebas(sfc, 256)
+        balik 0
+    }
+    _m := mem::tulis_u64(sfc, 0, 1447316308)
+    _a := mem::tulis_u64(sfc, 8, app)
+    // Backend 1 menandakan HOST_TEST_SURFACE, Android native bridge masih BLOCKED
+    _bk := mem::tulis_u64(sfc, 16, 1)
+    // State 2 menandakan READY
+    _st := mem::tulis_u64(sfc, 24, 2)
+    _ww := mem::tulis_u64(sfc, 32, w)
+    _hh := mem::tulis_u64(sfc, 40, h)
+    _dp := mem::tulis_u64(sfc, 48, eff_dpi)
+    // Format piksel 1 menandakan RGBA_8888
+    _pf := mem::tulis_u64(sfc, 56, 1)
+    _bp := mem::tulis_u64(sfc, 64, buf)
+    _bb := mem::tulis_u64(sfc, 72, buf_bytes)
+    _dt := mem::tulis_u64(sfc, 96, 1)
+    ori := 0
+    kalau (w > h) {
+        ori = 1
+    }
+    _or := mem::tulis_u64(sfc, 160, ori)
+    _dx := mem::tulis_u64(sfc, 200, 0)
+    _dy := mem::tulis_u64(sfc, 208, 0)
+    _dw := mem::tulis_u64(sfc, 216, w)
+    _dh := mem::tulis_u64(sfc, 224, h)
+    kalau (mem::baca_u64(app, 88) == 0) {
+        _ni := vdk_native_init(app)
+    }
+    _vp := vdk_layout_viewport(app, w, h)
+    balik sfc
+}
+
+f vdk_sfc_destroy(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    bp := mem::baca_u64(sfc, 64)
+    bb := mem::baca_u64(sfc, 72)
+    kalau (bp != 0) {
+        _fb := mem::bebas(bp, bb)
+    }
+    _zbp := mem::tulis_u64(sfc, 64, 0)
+    _zbb := mem::tulis_u64(sfc, 72, 0)
+    _zst := mem::tulis_u64(sfc, 24, 0)
+    _zdt := mem::tulis_u64(sfc, 96, 0)
+    _zm := mem::tulis_u64(sfc, 0, 0)
+    _fs := mem::bebas(sfc, 256)
+    balik 1
+}
+
+f vdk_sfc_width(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 32)
+}
+
+f vdk_sfc_height(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 40)
+}
+
+f vdk_sfc_density(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 48)
+}
+
+f vdk_sfc_orientation(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 160)
+}
+
+f vdk_sfc_format(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 56)
+}
+
+f vdk_sfc_set_format(sfc: angka, fmt: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    kalau (fmt < 1 atau fmt > 3) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
+    _f := mem::tulis_u64(sfc, 56, fmt)
+    _d := mem::tulis_u64(sfc, 96, 1)
+    balik 1
+}
+
+f vdk_sfc_set_insets(sfc: angka, l: angka, t: angka, r: angka, b: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    kalau (l < 0 atau t < 0 atau r < 0 atau b < 0) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
+    _il := mem::tulis_u64(sfc, 128, l)
+    _it := mem::tulis_u64(sfc, 136, t)
+    _ir := mem::tulis_u64(sfc, 144, r)
+    _ib := mem::tulis_u64(sfc, 152, b)
+    _d := mem::tulis_u64(sfc, 96, 1)
+    balik 1
+}
+
+f vdk_sfc_pause(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    dirty := mem::baca_u64(sfc, 96)
+    kalau (dirty != 0) {
+        cc := mem::baca_u64(sfc, 112)
+        cc_n := cc + 1
+        _cc := mem::tulis_u64(sfc, 112, cc_n)
+        _cd := mem::tulis_u64(sfc, 96, 0)
+    }
+    _st := mem::tulis_u64(sfc, 24, 3)
+    balik 1
+}
+
+f vdk_sfc_resume(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    bp := mem::baca_u64(sfc, 64)
+    kalau (bp == 0) {
+        _e := _vdk_sfc_set_err(sfc, 3)
+        balik 0
+    }
+    _st := mem::tulis_u64(sfc, 24, 2)
+    _dt := mem::tulis_u64(sfc, 96, 1)
+    balik 1
+}
+
+f vdk_sfc_resize(sfc: angka, new_w: angka, new_h: angka, new_dpi: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    kalau (new_w <= 0 atau new_h <= 0) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
+    kalau (new_w > 4096 atau new_h > 4096) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
+    eff_dpi := new_dpi
+    kalau (eff_dpi <= 0) {
+        eff_dpi = mem::baca_u64(sfc, 48)
+    }
+    need_bytes := new_w * new_h * 8
+    cur_buf := mem::baca_u64(sfc, 64)
+    cur_bytes := mem::baca_u64(sfc, 72)
+    kalau (cur_buf != 0 dan need_bytes <= cur_bytes) {
+        rc := mem::baca_u64(sfc, 80)
+        rc_n := rc + 1
+        _rc := mem::tulis_u64(sfc, 80, rc_n)
+    } kalau tidak {
+        new_buf := mem::alok(need_bytes)
+        kalau (new_buf == 0) {
+            _e := _vdk_sfc_set_err(sfc, 4)
+            balik 0
+        }
+        kalau (cur_buf != 0) {
+            _fb := mem::bebas(cur_buf, cur_bytes)
+        }
+        _nb := mem::tulis_u64(sfc, 64, new_buf)
+        _ns := mem::tulis_u64(sfc, 72, need_bytes)
+    }
+    _ww := mem::tulis_u64(sfc, 32, new_w)
+    _hh := mem::tulis_u64(sfc, 40, new_h)
+    _dp := mem::tulis_u64(sfc, 48, eff_dpi)
+    ori := 0
+    kalau (new_w > new_h) {
+        ori = 1
+    }
+    _or := mem::tulis_u64(sfc, 160, ori)
+    _dx := mem::tulis_u64(sfc, 200, 0)
+    _dy := mem::tulis_u64(sfc, 208, 0)
+    _dw := mem::tulis_u64(sfc, 216, new_w)
+    _dh := mem::tulis_u64(sfc, 224, new_h)
+    _dt := mem::tulis_u64(sfc, 96, 1)
+    app := mem::baca_u64(sfc, 8)
+    _vp := vdk_layout_viewport(app, new_w, new_h)
+    balik 1
+}
+
+f vdk_sfc_invalidate(sfc: angka, dx: angka, dy: angka, dw: angka, dh: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    dirty := mem::baca_u64(sfc, 96)
+    kalau (dirty != 0) {
+        co := mem::baca_u64(sfc, 104)
+        co_n := co + 1
+        _co := mem::tulis_u64(sfc, 104, co_n)
+        ox := mem::baca_u64(sfc, 200)
+        oy := mem::baca_u64(sfc, 208)
+        ow := mem::baca_u64(sfc, 216)
+        oh := mem::baca_u64(sfc, 224)
+        ox1 := ox + ow
+        oy1 := oy + oh
+        nx1 := dx + dw
+        ny1 := dy + dh
+        mx0 := ox
+        kalau (dx < mx0) {
+            mx0 = dx
+        }
+        my0 := oy
+        kalau (dy < my0) {
+            my0 = dy
+        }
+        mx1 := ox1
+        kalau (nx1 > mx1) {
+            mx1 = nx1
+        }
+        my1 := oy1
+        kalau (ny1 > my1) {
+            my1 = ny1
+        }
+        _x := mem::tulis_u64(sfc, 200, mx0)
+        _y := mem::tulis_u64(sfc, 208, my0)
+        dw_n := mx1 - mx0
+        _w := mem::tulis_u64(sfc, 216, dw_n)
+        dh_n := my1 - my0
+        _h := mem::tulis_u64(sfc, 224, dh_n)
+    } kalau tidak {
+        _x := mem::tulis_u64(sfc, 200, dx)
+        _y := mem::tulis_u64(sfc, 208, dy)
+        _w := mem::tulis_u64(sfc, 216, dw)
+        _h := mem::tulis_u64(sfc, 224, dh)
+        _d := mem::tulis_u64(sfc, 96, 1)
+    }
+    balik 1
+}
+
+f vdk_sfc_is_dirty(sfc: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 96)
+}
+
+f _vdk_sfc_convert_px(fmt: angka, rgba: angka) hasil angka {
+    kalau (fmt == 1) {
+        balik rgba
+    }
+    r := (rgba / 65536) % 256
+    g := (rgba / 256) % 256
+    b := rgba % 256
+    kalau (fmt == 2) {
+        // BGRA swap kanal R dan B
+        balik b * 65536 + g * 256 + r
+    }
+    kalau (fmt == 3) {
+        // RGB_565 dikemas 16-bit
+        r5 := r / 8
+        g6 := g / 4
+        b5 := b / 8
+        balik r5 * 2048 + g6 * 32 + b5
+    }
+    balik rgba
+}
+
+f vdk_sfc_render_frame(sfc: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    dirty := mem::baca_u64(sfc, 96)
+    kalau (dirty == 0) {
+        balik 0
+    }
+    app := mem::baca_u64(sfc, 8)
+    _lr := vdk_layout_run(app)
+    _nr := vdk_app_render(app)
+    src := vdk_app_pixel_buffer(app)
+    dst := mem::baca_u64(sfc, 64)
+    sw := mem::baca_u64(sfc, 32)
+    sh := mem::baca_u64(sfc, 40)
+    fmt := mem::baca_u64(sfc, 56)
+    aw := mem::baca_u64(app, 128)
+    ah := mem::baca_u64(app, 136)
+    copy_w := sw
+    kalau (aw > 0 dan aw < copy_w) {
+        copy_w = aw
+    }
+    copy_h := sh
+    kalau (ah > 0 dan ah < copy_h) {
+        copy_h = ah
+    }
+    kalau (src != 0 dan dst != 0) {
+        y := 0
+        selama (y < copy_h) {
+            x := 0
+            selama (x < copy_w) {
+                soff := (y * aw + x) * 8
+                doff := (y * sw + x) * 8
+                px := mem::baca_u64(src, soff)
+                cpx := _vdk_sfc_convert_px(fmt, px)
+                _w := mem::tulis_u64(dst, doff, cpx)
+                x = x + 1
+            }
+            y = y + 1
+        }
+    }
+    fc := mem::baca_u64(sfc, 88)
+    fc_n := fc + 1
+    _fc := mem::tulis_u64(sfc, 88, fc_n)
+    _cd := mem::tulis_u64(sfc, 96, 0)
+    balik 1
+}
+
+f vdk_sfc_pixel_at(sfc: angka, x: angka, y: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    bp := mem::baca_u64(sfc, 64)
+    sw := mem::baca_u64(sfc, 32)
+    sh := mem::baca_u64(sfc, 40)
+    kalau (bp == 0 atau x < 0 atau y < 0 atau x >= sw atau y >= sh) {
+        balik 0
+    }
+    off := (y * sw + x) * 8
+    balik mem::baca_u64(bp, off)
+}
+
+f vdk_sfc_dp_to_px(sfc: angka, dp: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik dp
+    }
+    dpi := mem::baca_u64(sfc, 48)
+    balik (dp * dpi) / 160
+}
+
+f vdk_sfc_px_to_dp(sfc: angka, px: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik px
+    }
+    dpi := mem::baca_u64(sfc, 48)
+    kalau (dpi <= 0) {
+        balik px
+    }
+    balik (px * 160) / dpi
+}
+
+f vdk_sfc_touch(sfc: angka, phase: angka, pointer_id: angka, raw_x: angka, raw_y: angka, pressure: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    il := mem::baca_u64(sfc, 128)
+    it := mem::baca_u64(sfc, 136)
+    ax := raw_x - il
+    ay := raw_y - it
+    kalau (ax < 0) {
+        ax = 0
+    }
+    kalau (ay < 0) {
+        ay = 0
+    }
+    tc := mem::baca_u64(sfc, 168)
+    kalau (phase == 1) {
+        tc_n := tc + 1
+        _tc := mem::tulis_u64(sfc, 168, tc_n)
+    }
+    kalau (phase == 3 atau phase == 4) {
+        ntc := tc - 1
+        kalau (ntc < 0) {
+            ntc = 0
+        }
+        _tc2 := mem::tulis_u64(sfc, 168, ntc)
+    }
+    ic := mem::baca_u64(sfc, 176)
+    ic_n := ic + 1
+    _ic := mem::tulis_u64(sfc, 176, ic_n)
+    app := mem::baca_u64(sfc, 8)
+    res := vdk_input_touch(app, phase, pointer_id, ax, ay, pressure)
+    sw := mem::baca_u64(sfc, 32)
+    sh := mem::baca_u64(sfc, 40)
+    kalau (vdk_update_dirty_count(app) > 0) {
+        _iv := vdk_sfc_invalidate(sfc, 0, 0, sw, sh)
+    }
+    balik res
+}
+
+f vdk_sfc_key(sfc: angka, phase: angka, keycode: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    ic := mem::baca_u64(sfc, 176)
+    ic_n := ic + 1
+    _ic := mem::tulis_u64(sfc, 176, ic_n)
+    app := mem::baca_u64(sfc, 8)
+    res := vdk_input_keyboard(app, phase, keycode)
+    sw := mem::baca_u64(sfc, 32)
+    sh := mem::baca_u64(sfc, 40)
+    kalau (vdk_update_dirty_count(app) > 0) {
+        _iv := vdk_sfc_invalidate(sfc, 0, 0, sw, sh)
+    }
+    balik res
+}
+
+f vdk_sfc_text(sfc: angka, codepoint: angka) hasil angka {
+    kalau (vdk_sfc_ready(sfc) == 0) {
+        balik 0
+    }
+    ic := mem::baca_u64(sfc, 176)
+    ic_n := ic + 1
+    _ic := mem::tulis_u64(sfc, 176, ic_n)
+    app := mem::baca_u64(sfc, 8)
+    res := vdk_input_teks(app, codepoint)
+    sw := mem::baca_u64(sfc, 32)
+    sh := mem::baca_u64(sfc, 40)
+    kalau (vdk_update_dirty_count(app) > 0) {
+        _iv := vdk_sfc_invalidate(sfc, 0, 0, sw, sh)
+    }
+    balik res
+}
+
+f vdk_sfc_frame_count(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 88)
+}
+
+f vdk_sfc_coalesced_count(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 104)
+}
+
+f vdk_sfc_canceled_count(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 112)
+}
+
+f vdk_sfc_reuse_count(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 80)
+}
+
+f vdk_sfc_input_count(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 176)
+}
+
+f vdk_sfc_active_touches(sfc: angka) hasil angka {
+    kalau (_vdk_sfc_valid(sfc) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(sfc, 168)
+}

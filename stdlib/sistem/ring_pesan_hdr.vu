@@ -1,0 +1,107 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+f rph_csum(payload: angka, len: angka) hasil angka {
+    acc := 131
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(payload, i)
+        t := acc * 33
+        t2 := t + b
+        acc = bit::and(t2, 65535)
+        i = i + 1
+    }
+    balik bit::and(acc, 65535)
+}
+
+f rph_tulis(dst: angka, dst_kap: angka, payload: angka, plen: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (payload == 0) {
+        balik neg
+    }
+    kalau (plen < 0) {
+        balik neg
+    }
+    kalau (plen > 65535) {
+        balik neg
+    }
+    total := 6 + plen
+    kalau (total > dst_kap) {
+        balik neg
+    }
+    cs := rph_csum(payload, plen)
+    l_s8 := bit::geser_kanan(plen, 8)
+    c_s8 := bit::geser_kanan(cs, 8)
+    lhi := bit::and(l_s8, 255)
+    llo := bit::and(plen, 255)
+    chi := bit::and(c_s8, 255)
+    clo := bit::and(cs, 255)
+    w0 := mem::tulis_u8(dst, 0, 86)
+    w1 := mem::tulis_u8(dst, 1, 76)
+    w2 := mem::tulis_u8(dst, 2, lhi)
+    w3 := mem::tulis_u8(dst, 3, llo)
+    w4 := mem::tulis_u8(dst, 4, chi)
+    w5 := mem::tulis_u8(dst, 5, clo)
+    i := 0
+    selama (i < plen) {
+        b := mem::baca_u8(payload, i)
+        off := 6 + i
+        wb := mem::tulis_u8(dst, off, b)
+        i = i + 1
+    }
+    balik total
+}
+
+f rph_baca_len(frame: angka, flen: angka) hasil angka {
+    neg := 0 - 1
+    kalau (frame == 0) {
+        balik neg
+    }
+    kalau (flen < 6) {
+        balik neg
+    }
+    m0 := mem::baca_u8(frame, 0)
+    m1 := mem::baca_u8(frame, 1)
+    kalau (m0 != 86) {
+        balik neg
+    }
+    kalau (m1 != 76) {
+        balik neg
+    }
+    hi := mem::baca_u8(frame, 2)
+    lo := mem::baca_u8(frame, 3)
+    hs := bit::geser_kiri(hi, 8)
+    plen := bit::or(hs, lo)
+    perlu := 6 + plen
+    kalau (perlu > flen) {
+        balik neg
+    }
+    balik plen
+}
+
+f rph_validasi(frame: angka, flen: angka) hasil angka {
+    plen := rph_baca_len(frame, flen)
+    kalau (plen < 0) {
+        balik 0
+    }
+    chi := mem::baca_u8(frame, 4)
+    clo := mem::baca_u8(frame, 5)
+    chs := bit::geser_kiri(chi, 8)
+    cs_harap := bit::or(chs, clo)
+    acc := 131
+    i := 0
+    selama (i < plen) {
+        off := 6 + i
+        b := mem::baca_u8(frame, off)
+        t := acc * 33
+        t2 := t + b
+        acc = bit::and(t2, 65535)
+        i = i + 1
+    }
+    cs_hitung := bit::and(acc, 65535)
+    kalau (cs_hitung == cs_harap) {
+        balik 1
+    }
+    balik 0
+}

@@ -1,0 +1,152 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Rekaman TLS 1.3 (RFC 8446 §5.2) dengan validasi batas dan zeroing buffer sementara.
+
+f tls_nolkan(ptr: angka, panjang: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau panjang < 0) {
+        balik neg
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(ptr, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f tls_buat_nonce(iv: angka, urutan: angka, nonce_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (iv == 0 atau nonce_out == 0) {
+        balik neg
+    }
+    i := 0
+    selama (i < 12) {
+        bv := mem::baca_u8(iv, i)
+        rw := mem::tulis_u8(nonce_out, i, bv)
+        i = i + 1
+    }
+    s := 0
+    selama (s < 8) {
+        geser := s * 8
+        sv := bit::geser_kanan(urutan, geser)
+        sb := bit::and(sv, 255)
+        pos := 11 - s
+        ib := mem::baca_u8(iv, pos)
+        xr := bit::xor(ib, sb)
+        rwn := mem::tulis_u8(nonce_out, pos, xr)
+        s = s + 1
+    }
+    balik 0
+}
+
+f tls_bungkus_rekaman(kunci: angka, iv: angka, urutan: angka, isi: angka, isi_len: angka, out_rekaman: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci == 0 atau iv == 0 atau isi == 0 atau out_rekaman == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (isi_len < 0 atau isi_len > 16384) {
+        balik neg
+    }
+    nonce := arena + 1536
+    rn := tls_buat_nonce(iv, urutan, nonce)
+    kalau (rn < 0) {
+        zn0 := tls_nolkan(nonce, 12)
+        balik neg
+    }
+    len_dalam := isi_len + 17
+    len_hi := bit::geser_kanan(len_dalam, 8)
+    len_hi = bit::and(len_hi, 255)
+    len_lo := bit::and(len_dalam, 255)
+
+    w0 := mem::tulis_u8(out_rekaman, 0, 23)
+    w1 := mem::tulis_u8(out_rekaman, 1, 3)
+    w2 := mem::tulis_u8(out_rekaman, 2, 3)
+    w3 := mem::tulis_u8(out_rekaman, 3, len_hi)
+    w4 := mem::tulis_u8(out_rekaman, 4, len_lo)
+
+    pt_tmp := arena + 1600
+    i := 0
+    selama (i < isi_len) {
+        bv := mem::baca_u8(isi, i)
+        rw := mem::tulis_u8(pt_tmp, i, bv)
+        i = i + 1
+    }
+    wt := mem::tulis_u8(pt_tmp, isi_len, 23)
+
+    ct_len := isi_len + 1
+    ct_ptr := out_rekaman + 5
+    tag_ptr := ct_ptr + ct_len
+    rx := aead_xor_stream(kunci, nonce, pt_tmp, ct_ptr, ct_len, arena)
+    rt := aead_hitung_tag(kunci, nonce, out_rekaman, 5, ct_ptr, ct_len, tag_ptr, arena)
+
+    z_pt := tls_nolkan(pt_tmp, ct_len)
+    z_nn := tls_nolkan(nonce, 12)
+    kalau (rx < 0 atau rt < 0) {
+        balik neg
+    }
+    total := 5 + len_dalam
+    balik total
+}
+
+f tls_buka_rekaman(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci == 0 atau iv == 0 atau rekaman == 0 atau isi_out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (total_len < 22) {
+        balik neg
+    }
+    t0 := mem::baca_u8(rekaman, 0)
+    kalau (t0 != 23) {
+        balik neg
+    }
+    v_maj := mem::baca_u8(rekaman, 1)
+    v_min := mem::baca_u8(rekaman, 2)
+    kalau (v_maj != 3 atau v_min != 3) {
+        balik neg
+    }
+    l_hi := mem::baca_u8(rekaman, 3)
+    l_lo := mem::baca_u8(rekaman, 4)
+    l_hi_s := bit::geser_kiri(l_hi, 8)
+    len_dalam := bit::or(l_hi_s, l_lo)
+    kalau (len_dalam < 17 atau len_dalam > 16640) {
+        balik neg
+    }
+    harapan_total := 5 + len_dalam
+    kalau (harapan_total != total_len) {
+        balik neg
+    }
+    ct_len := len_dalam - 16
+    ct_ptr := rekaman + 5
+    tag_in := ct_ptr + ct_len
+    nonce := arena + 1536
+    tag_cek := arena + 1568
+    rn := tls_buat_nonce(iv, urutan, nonce)
+    rt := aead_hitung_tag(kunci, nonce, rekaman, 5, ct_ptr, ct_len, tag_cek, arena)
+    ok := aead_tag_cocok(tag_in, tag_cek)
+    kalau (rn < 0 atau rt < 0 atau ok == 0) {
+        zn1 := tls_nolkan(nonce, 12)
+        zt1 := tls_nolkan(tag_cek, 16)
+        balik neg
+    }
+    rx := aead_xor_stream(kunci, nonce, ct_ptr, isi_out, ct_len, arena)
+    zn2 := tls_nolkan(nonce, 12)
+    zt2 := tls_nolkan(tag_cek, 16)
+    kalau (rx < 0) {
+        balik neg
+    }
+    akhir := ct_len - 1
+    selama (akhir >= 0) {
+        tb := mem::baca_u8(isi_out, akhir)
+        kalau (tb != 0) {
+            kalau (tb != 23) {
+                zr := tls_nolkan(isi_out, ct_len)
+                balik neg
+            }
+            balik akhir
+        }
+        akhir = akhir - 1
+    }
+    zr2 := tls_nolkan(isi_out, ct_len)
+    balik neg
+}

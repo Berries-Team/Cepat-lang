@@ -1,0 +1,111 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+f der_baca_panjang(buf: angka, batas: angka, off: angka, out_nilai: angka, out_header: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (off < 0) {
+        balik neg
+    }
+    kalau (off >= batas) {
+        balik neg
+    }
+    b0 := mem::baca_u8(buf, off)
+    kalau (b0 < 128) {
+        w0 := mem::tulis_u64(out_nilai, 0, b0)
+        w1 := mem::tulis_u64(out_header, 0, 1)
+        balik 0
+    }
+    n_len := bit::and(b0, 127)
+    kalau (n_len == 0) {
+        balik neg
+    }
+    kalau (n_len > 4) {
+        balik neg
+    }
+    sisa := batas - off
+    butuh := 1 + n_len
+    kalau (sisa < butuh) {
+        balik neg
+    }
+    val := 0
+    i := 0
+    selama (i < n_len) {
+        p := off + 1
+        p = p + i
+        bi := mem::baca_u8(buf, p)
+        ges := bit::geser_kiri(val, 8)
+        val = bit::or(ges, bi)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(out_nilai, 0, val)
+    w1 := mem::tulis_u64(out_header, 0, butuh)
+    balik 0
+}
+
+f der_baca_tlv(buf: angka, batas: angka, off: angka, out_meta: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (out_meta == 0) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 2) {
+        balik neg
+    }
+    tag := mem::baca_u8(buf, off)
+    p_len := off + 1
+    p_nilai := out_meta + 8
+    p_hdr := out_meta + 16
+    rc := der_baca_panjang(buf, batas, p_len, p_nilai, p_hdr)
+    kalau (rc != 0) {
+        balik neg
+    }
+    isi_len := mem::baca_u64(out_meta, 8)
+    hdr_len := mem::baca_u64(out_meta, 16)
+    isi_off := p_len + hdr_len
+    akhir := isi_off + isi_len
+    kalau (akhir > batas) {
+        balik neg
+    }
+    wt := mem::tulis_u64(out_meta, 0, tag)
+    wi := mem::tulis_u64(out_meta, 24, isi_off)
+    wa := mem::tulis_u64(out_meta, 32, akhir)
+    balik 0
+}
+
+f der_cek_tag(buf: angka, batas: angka, off: angka, tag_target: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (off < 0) {
+        balik 0
+    }
+    kalau (off >= batas) {
+        balik 0
+    }
+    tag := mem::baca_u8(buf, off)
+    kalau (tag == tag_target) {
+        balik 1
+    }
+    balik 0
+}
+
+f der_cari_anak_tag(buf: angka, awal: angka, akhir: angka, tag_target: angka, out_meta: angka) hasil angka {
+    neg := 0 - 1
+    pos := awal
+    selama (pos < akhir) {
+        rc := der_baca_tlv(buf, akhir, pos, out_meta)
+        kalau (rc != 0) {
+            balik neg
+        }
+        tag := mem::baca_u64(out_meta, 0)
+        kalau (tag == tag_target) {
+            balik 0
+        }
+        pos = mem::baca_u64(out_meta, 32)
+    }
+    balik neg
+}

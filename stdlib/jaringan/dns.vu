@@ -1,0 +1,226 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+f dns_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    rev := ""
+    x := v
+    selama (x > 0) {
+        d := x % 10
+        rev = rev + teks::dari_byte(48 + d)
+        x = x / 10
+    }
+    out := ""
+    nr := teks::panjang(gadai baca rev)
+    i := nr - 1
+    selama (i >= 0) {
+        b := teks::byte_di(gadai baca rev, i)
+        out = out + teks::dari_byte(b + 0)
+        i = i - 1
+    }
+    balik out
+}
+
+f dns_encode_nama(gadai baca domain: teks) hasil teks {
+    n := teks::panjang(gadai baca domain)
+    kalau (n <= 0 atau n > 253) {
+        balik teks::dari_byte(0 + 0)
+    }
+    out := ""
+    i := 0
+    selama (i < n) {
+        j := i
+        selama (j < n) {
+            bj := teks::byte_di(gadai baca domain, j)
+            kalau (bj == 46) {
+                titik := j
+                j = n
+                lbl_len := titik - i
+                kalau (lbl_len <= 0 atau lbl_len > 63) {
+                    balik teks::dari_byte(0 + 0)
+                }
+                out = out + teks::dari_byte(lbl_len + 0)
+                lbl := teks::potong(gadai baca domain, i, titik)
+                out = out + lbl
+                i = titik + 1
+            } kalau tidak {
+                j = j + 1
+                kalau (j == n) {
+                    lbl_len2 := n - i
+                    kalau (lbl_len2 <= 0 atau lbl_len2 > 63) {
+                        balik teks::dari_byte(0 + 0)
+                    }
+                    out = out + teks::dari_byte(lbl_len2 + 0)
+                    lbl2 := teks::potong(gadai baca domain, i, n)
+                    out = out + lbl2
+                    i = n
+                }
+            }
+        }
+    }
+    out = out + teks::dari_byte(0 + 0)
+    balik out
+}
+
+f dns_buat_query_a(id: angka, gadai baca domain: teks) hasil teks {
+    kalau (id < 0 atau id > 65535) {
+        balik ""
+    }
+    id_hi := id / 256
+    id_lo := id % 256
+    hdr := teks::dari_byte(id_hi + 0)
+    hdr = hdr + teks::dari_byte(id_lo + 0)
+    hdr = hdr + teks::dari_byte(1 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(1 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    hdr = hdr + teks::dari_byte(0 + 0)
+    qname := dns_encode_nama(gadai baca domain)
+    tail := teks::dari_byte(0 + 0)
+    tail = tail + teks::dari_byte(1 + 0)
+    tail = tail + teks::dari_byte(0 + 0)
+    tail = tail + teks::dari_byte(1 + 0)
+    out := hdr + qname
+    out = out + tail
+    balik out
+}
+
+f dns_baca_u16(gadai baca pkt: teks, off: angka) hasil angka {
+    neg := 0 - 1
+    n := teks::panjang(gadai baca pkt)
+    kalau (off < 0 atau n < 2) {
+        balik neg
+    }
+    sisa := n - off
+    kalau (sisa < 2) {
+        balik neg
+    }
+    o1 := off + 1
+    b0 := teks::byte_di(gadai baca pkt, off)
+    b1 := teks::byte_di(gadai baca pkt, o1)
+    balik b0 * 256 + b1
+}
+
+f dns_baca_header_id(gadai baca pkt: teks) hasil angka {
+    neg := 0 - 1
+    n := teks::panjang(gadai baca pkt)
+    kalau (n < 12) {
+        balik neg
+    }
+    balik dns_baca_u16(gadai baca pkt, 0)
+}
+
+f dns_baca_jumlah_jawaban(gadai baca pkt: teks) hasil angka {
+    n := teks::panjang(gadai baca pkt)
+    kalau (n < 12) {
+        balik 0
+    }
+    an := dns_baca_u16(gadai baca pkt, 6)
+    kalau (an < 0) {
+        balik 0
+    }
+    balik an
+}
+
+f dns_lewati_nama(gadai baca pkt: teks, pos: angka) hasil angka {
+    n := teks::panjang(gadai baca pkt)
+    kalau (pos < 0 atau pos >= n) {
+        balik n
+    }
+    p := pos
+    selama (p < n) {
+        b := teks::byte_di(gadai baca pkt, p)
+        kalau (b == 0) {
+            balik p + 1
+        }
+        kalau (b >= 192) {
+            sisa_ptr := n - p
+            kalau (sisa_ptr < 2) {
+                balik n
+            }
+            balik p + 2
+        }
+        kalau (b > 63) {
+            balik n
+        }
+        sisa_lbl := n - p
+        butuh := b + 1
+        kalau (butuh > sisa_lbl) {
+            balik n
+        }
+        p = p + b
+        p = p + 1
+    }
+    balik n
+}
+
+f dns_baca_ip_a(gadai baca pkt: teks) hasil teks {
+    n := teks::panjang(gadai baca pkt)
+    kalau (n < 12) {
+        balik ""
+    }
+    qd := dns_baca_u16(gadai baca pkt, 4)
+    an := dns_baca_u16(gadai baca pkt, 6)
+    kalau (qd < 0 atau an <= 0) {
+        balik ""
+    }
+    p := 12
+    qi := 0
+    selama (qi < qd) {
+        p = dns_lewati_nama(gadai baca pkt, p)
+        sisa_q := n - p
+        kalau (sisa_q < 4) {
+            balik ""
+        }
+        p = p + 4
+        qi = qi + 1
+    }
+    ai := 0
+    selama (ai < an dan p < n) {
+        p = dns_lewati_nama(gadai baca pkt, p)
+        sisa_rr := n - p
+        kalau (sisa_rr < 10) {
+            balik ""
+        }
+        rtype := dns_baca_u16(gadai baca pkt, p)
+        p8 := p + 8
+        rdlen := dns_baca_u16(gadai baca pkt, p8)
+        kalau (rtype < 0 atau rdlen < 0) {
+            balik ""
+        }
+        rdata := p + 10
+        sisa_rd := n - rdata
+        kalau (rdlen > sisa_rd) {
+            balik ""
+        }
+        rend := rdata + rdlen
+        kalau (rtype == 1 dan rdlen == 4) {
+            r1 := rdata + 1
+            r2 := rdata + 2
+            r3 := rdata + 3
+            a0 := teks::byte_di(gadai baca pkt, rdata)
+            a1 := teks::byte_di(gadai baca pkt, r1)
+            a2 := teks::byte_di(gadai baca pkt, r2)
+            a3 := teks::byte_di(gadai baca pkt, r3)
+            s0 := dns_angka_teks(a0)
+            s1 := dns_angka_teks(a1)
+            s2 := dns_angka_teks(a2)
+            s3 := dns_angka_teks(a3)
+            ip := s0 + "."
+            ip = ip + s1
+            ip = ip + "."
+            ip = ip + s2
+            ip = ip + "."
+            ip = ip + s3
+            balik ip
+        }
+        p = rend
+        ai = ai + 1
+    }
+    balik ""
+}

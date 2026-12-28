@@ -1,0 +1,584 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+masukan <mem>
+masukan <teks>
+masukan <berkas>
+
+f kg_klem(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) {
+        balik lo
+    }
+    kalau (v > hi) {
+        balik hi
+    }
+    balik v
+}
+
+f kg_rgb(r: angka, g: angka, b: angka) hasil angka {
+    rc := kg_klem(r, 0, 255)
+    gc := kg_klem(g, 0, 255)
+    bc := kg_klem(b, 0, 255)
+    val := rc * 65536 + gc * 256 + bc
+    balik val
+}
+
+f kg_buat(w: angka, h: angka) hasil angka {
+    hdr := mem::alok(32)
+    kalau (hdr == 0) {
+        balik 0
+    }
+    px_len := w * h * 8
+    px := mem::alok(px_len)
+    kalau (px == 0) {
+        _m1 := mem::bebas(hdr, 32)
+        balik 0
+    }
+    _m2 := mem::tulis_u64(hdr, 0, w)
+    _m3 := mem::tulis_u64(hdr, 8, h)
+    _m4 := mem::tulis_u64(hdr, 16, px)
+    _m5 := mem::tulis_u64(hdr, 24, px_len)
+    balik hdr
+}
+
+f kg_tutup(kg: angka) hasil angka {
+    kalau (kg == 0) {
+        balik 0
+    }
+    px := mem::baca_u64(kg, 16)
+    px_len := mem::baca_u64(kg, 24)
+    kalau (px != 0) {
+        _m6 := mem::bebas(px, px_len)
+    }
+    _m7 := mem::bebas(kg, 32)
+    balik 1
+}
+
+f kg_titik_rgb(kg: angka, x: angka, y: angka, rgb: angka) hasil angka {
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    kalau (x < 0) {
+        balik 0
+    }
+    kalau (y < 0) {
+        balik 0
+    }
+    kalau (x >= w) {
+        balik 0
+    }
+    kalau (y >= h) {
+        balik 0
+    }
+    px := mem::baca_u64(kg, 16)
+    off := (y * w + x) * 8
+    _m8 := mem::tulis_u64(px, off, rgb)
+    balik 1
+}
+
+f kg_titik_blend(kg: angka, x: angka, y: angka, rgb: angka, a: angka) hasil angka {
+    kalau (a <= 0) {
+        balik 0
+    }
+    kalau (a >= 255) {
+        balik kg_titik_rgb(kg, x, y, rgb)
+    }
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    kalau (x < 0) {
+        balik 0
+    }
+    kalau (y < 0) {
+        balik 0
+    }
+    kalau (x >= w) {
+        balik 0
+    }
+    kalau (y >= h) {
+        balik 0
+    }
+    sr := (rgb / 65536) % 256
+    sg := (rgb / 256) % 256
+    sb := rgb % 256
+    px := mem::baca_u64(kg, 16)
+    off := (y * w + x) * 8
+    cur := mem::baca_u64(px, off)
+    dr := (cur / 65536) % 256
+    dg := (cur / 256) % 256
+    db := cur % 256
+    ia := 255 - a
+    nr := (sr * a + dr * ia) / 255
+    ng := (sg * a + dg * ia) / 255
+    nb := (sb * a + db * ia) / 255
+    val := kg_rgb(nr, ng, nb)
+    _m9 := mem::tulis_u64(px, off, val)
+    balik 1
+}
+
+f kg_gradien_v(kg: angka, r0: angka, g0: angka, b0: angka, r1: angka, g1: angka, b1: angka) hasil angka {
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    px := mem::baca_u64(kg, 16)
+    den := h - 1
+    kalau (den < 1) {
+        den = 1
+    }
+    y := 0
+    selama (y < h) {
+        rv := r0 + ((r1 - r0) * y) / den
+        gv := g0 + ((g1 - g0) * y) / den
+        bv := b0 + ((b1 - b0) * y) / den
+        val := kg_rgb(rv, gv, bv)
+        base := y * w * 8
+        x := 0
+        selama (x < w) {
+            off := base + x * 8
+            _m10 := mem::tulis_u64(px, off, val)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+f kg_kotak_bulat(kg: angka, x0: angka, y0: angka, lw: angka, lh: angka, rad: angka, rgb: angka, a: angka) hasil angka {
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    kalau (lw <= 0) {
+        balik 0
+    }
+    kalau (lh <= 0) {
+        balik 0
+    }
+    x1 := x0 + lw
+    y1 := y0 + lh
+    cx0 := kg_klem(x0, 0, w)
+    cy0 := kg_klem(y0, 0, h)
+    cx1 := kg_klem(x1, 0, w)
+    cy1 := kg_klem(y1, 0, h)
+    max_r := lw / 2
+    mr2 := lh / 2
+    kalau (mr2 < max_r) {
+        max_r = mr2
+    }
+    rr := kg_klem(rad, 0, max_r)
+    r2 := rr * rr
+    y := cy0
+    selama (y < cy1) {
+        dy := 0
+        kalau (rr > 0) {
+            ytop := y0 + rr
+            ybot := y1 - rr
+            kalau (y < ytop) {
+                dy = ytop - y
+            } kalau tidak {
+                kalau (y >= ybot) {
+                    dy = y - ybot + 1
+                }
+            }
+        }
+        dy2 := dy * dy
+        x := cx0
+        selama (x < cx1) {
+            gambar := 1
+            kalau (rr > 0) {
+                kalau (dy2 > 0) {
+                    dx := 0
+                    xl := x0 + rr
+                    xr := x1 - rr
+                    kalau (x < xl) {
+                        dx = xl - x
+                    } kalau tidak {
+                        kalau (x >= xr) {
+                            dx = x - xr + 1
+                        }
+                    }
+                    jarak := dx * dx + dy2
+                    kalau (jarak > r2) {
+                        gambar = 0
+                    }
+                }
+            }
+            kalau (gambar == 1) {
+                kg_titik_blend(kg, x, y, rgb, a)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+f kg_bingkai_bulat(kg: angka, x0: angka, y0: angka, lw: angka, lh: angka, rad: angka, rgb: angka, a: angka) hasil angka {
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    kalau (lw <= 2) {
+        balik 0
+    }
+    kalau (lh <= 2) {
+        balik 0
+    }
+    x1 := x0 + lw
+    y1 := y0 + lh
+    cx0 := kg_klem(x0, 0, w)
+    cy0 := kg_klem(y0, 0, h)
+    cx1 := kg_klem(x1, 0, w)
+    cy1 := kg_klem(y1, 0, h)
+    max_r := lw / 2
+    mr2 := lh / 2
+    kalau (mr2 < max_r) {
+        max_r = mr2
+    }
+    rr := kg_klem(rad, 0, max_r)
+    r2_out := rr * rr
+    ri := rr - 1
+    kalau (ri < 0) {
+        ri = 0
+    }
+    r2_in := ri * ri
+    y := cy0
+    selama (y < cy1) {
+        dy := 0
+        kalau (rr > 0) {
+            ytop := y0 + rr
+            ybot := y1 - rr
+            kalau (y < ytop) {
+                dy = ytop - y
+            } kalau tidak {
+                kalau (y >= ybot) {
+                    dy = y - ybot + 1
+                }
+            }
+        }
+        dy2 := dy * dy
+        x := cx0
+        selama (x < cx1) {
+            dx := 0
+            kalau (rr > 0) {
+                xl := x0 + rr
+                xr := x1 - rr
+                kalau (x < xl) {
+                    dx = xl - x
+                } kalau tidak {
+                    kalau (x >= xr) {
+                        dx = x - xr + 1
+                    }
+                }
+            }
+            jarak := dx * dx + dy2
+            tepi := 0
+            kalau (x == x0) {
+                tepi = 1
+            }
+            kalau (x == x1 - 1) {
+                tepi = 1
+            }
+            kalau (y == y0) {
+                tepi = 1
+            }
+            kalau (y == y1 - 1) {
+                tepi = 1
+            }
+            gambar := 0
+            kalau (tepi == 1) {
+                kalau (jarak <= r2_out) {
+                    gambar = 1
+                }
+            } kalau tidak {
+                kalau (dx > 0) {
+                    kalau (dy > 0) {
+                        kalau (jarak <= r2_out) {
+                            kalau (jarak >= r2_in) {
+                                gambar = 1
+                            }
+                        }
+                    }
+                }
+            }
+            kalau (gambar == 1) {
+                kg_titik_blend(kg, x, y, rgb, a)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+f kg_gambar_panel(kg: angka, x: angka, y: angka, st: angka) hasil angka {
+    kalau (st == 0) {
+        balik 0
+    }
+    z := mem::baca_u64(st, 0)
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    pr := mem::baca_u64(st, 24)
+    bv := mem::baca_u64(st, 32)
+    tint := mem::baca_u64(st, 48)
+    gl := mem::baca_u64(st, 56)
+    lg := mem::baca_u64(st, 64)
+    tema := mem::baca_u64(st, 80)
+
+    kalau (z > 0) {
+        bay_y := y + 4
+        bay_a := 42
+        kalau (z >= 2) {
+            bay_y = y + 7
+            bay_a = 68
+        }
+        kg_kotak_bulat(kg, x, bay_y, pw, ph, pr, 0, bay_a)
+    }
+
+    srgb := kg_rgb(30, 41, 59)
+    kalau (tema == 0) {
+        srgb = kg_rgb(248, 250, 252)
+    }
+    opas := tint * 220 / 1000
+    opas = kg_klem(opas, 120, 232)
+    kg_kotak_bulat(kg, x, y, pw, ph, pr, srgb, opas)
+
+    kalau (lg == 1) {
+        hrgb := kg_rgb(180, 200, 225)
+        ha := 68
+        kalau (tema == 0) {
+            hrgb = kg_rgb(255, 255, 255)
+            ha = 135
+        }
+        kalau (bv > 0) {
+            hl_h := ph / 3
+            kalau (hl_h > 14) {
+                hl_h = 14
+            }
+            kg_kotak_bulat(kg, x + 2, y + 1, pw - 4, hl_h, pr - 1, hrgb, 24)
+        }
+        kg_bingkai_bulat(kg, x, y, pw, ph, pr, hrgb, ha)
+    }
+    kalau (gl > 0) {
+        wrgb := kg_rgb(255, 255, 255)
+        kg_bingkai_bulat(kg, x, y, pw, ph, pr, wrgb, 42)
+    }
+    balik 1
+}
+
+f kg_gambar_sakelar(kg: angka, x: angka, y: angka, st: angka, aktif: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    pr := ph / 2
+    kalau (aktif == 1) {
+        kg_kotak_bulat(kg, x, y, pw, ph, pr, rgb, 255)
+    } kalau tidak {
+        kg_gambar_panel(kg, x, y, st)
+    }
+    kd := ph - 6
+    kx := x + 3
+    kalau (aktif == 1) {
+        kx = x + pw - kd - 3
+    }
+    krgb := kg_rgb(245, 247, 250)
+    kg_kotak_bulat(kg, kx, y + 3, kd, kd, kd / 2, krgb, 255)
+    balik 1
+}
+
+f kg_gambar_slider(kg: angka, x: angka, y: angka, st: angka, nilai: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    nv := kg_klem(nilai, 0, 100)
+    track_h := 8
+    ty := y + (ph - track_h) / 2
+    trgb := kg_rgb(71, 85, 105)
+    kg_kotak_bulat(kg, x, ty, pw, track_h, 4, trgb, 190)
+    fill_w := (pw * nv) / 100
+    kalau (fill_w > 0) {
+        kg_kotak_bulat(kg, x, ty, fill_w, track_h, 4, rgb, 255)
+    }
+    kd := ph
+    kx := x + fill_w - kd / 2
+    kx_max := x + pw - kd
+    kalau (kx < x) {
+        kx = x
+    }
+    kalau (kx > kx_max) {
+        kx = kx_max
+    }
+    kg_kotak_bulat(kg, kx, y + 2, kd, kd, kd / 2, 0, 60)
+    krgb := kg_rgb(248, 250, 252)
+    kg_kotak_bulat(kg, kx, y, kd, kd, kd / 2, krgb, 255)
+    balik 1
+}
+
+f kg_gambar_progres(kg: angka, x: angka, y: angka, st: angka, nilai: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    nv := kg_klem(nilai, 0, 100)
+    kg_gambar_panel(kg, x, y, st)
+    fill_w := ((pw - 2) * nv) / 100
+    kalau (fill_w > 2) {
+        kg_kotak_bulat(kg, x + 1, y + 1, fill_w, ph - 2, (ph - 2) / 2, rgb, 255)
+    }
+    balik 1
+}
+
+f kg_gambar_segment(kg: angka, x: angka, y: angka, st: angka, jml: angka, aktif: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    jt := jml
+    kalau (jt < 2) {
+        jt = 2
+    }
+    ak := kg_klem(aktif, 0, jt - 1)
+    kg_gambar_panel(kg, x, y, st)
+    sw := (pw - 8) / jt
+    sx := x + 4 + ak * sw
+    kg_kotak_bulat(kg, sx, y + 4, sw, ph - 8, (ph - 8) / 2, rgb, 255)
+    balik 1
+}
+
+f kg_gambar_tabbawah(kg: angka, x: angka, y: angka, st: angka, jml: angka, aktif: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    jt := jml
+    kalau (jt < 1) {
+        jt = 1
+    }
+    ak := kg_klem(aktif, 0, jt - 1)
+    kg_gambar_panel(kg, x, y, st)
+    sw := (pw - 12) / jt
+    c_aktif := kg_rgb(248, 250, 252)
+    c_non := kg_rgb(148, 163, 184)
+    i := 0
+    selama (i < jt) {
+        tx := x + 6 + i * sw
+        kalau (i == ak) {
+            kg_kotak_bulat(kg, tx + 2, y + 6, sw - 4, ph - 12, (ph - 12) / 2, rgb, 235)
+            kg_kotak_bulat(kg, tx + sw / 2 - 10, y + ph / 2 - 6, 20, 12, 6, c_aktif, 255)
+        } kalau tidak {
+            kg_kotak_bulat(kg, tx + sw / 2 - 9, y + ph / 2 - 5, 18, 10, 5, c_non, 175)
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f kg_gambar_chip(kg: angka, x: angka, y: angka, st: angka, aktif: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    pr := mem::baca_u64(st, 24)
+    kalau (aktif == 1) {
+        kg_kotak_bulat(kg, x, y, pw, ph, pr, rgb, 235)
+        wrgb := kg_rgb(255, 255, 255)
+        kg_bingkai_bulat(kg, x, y, pw, ph, pr, wrgb, 90)
+    } kalau tidak {
+        kg_gambar_panel(kg, x, y, st)
+    }
+    trgb := kg_rgb(226, 232, 240)
+    kg_kotak_bulat(kg, x + 14, y + ph / 2 - 4, pw - 28, 8, 4, trgb, 215)
+    balik 1
+}
+
+f kg_gambar_badge(kg: angka, x: angka, y: angka, st: angka, rgb: angka) hasil angka {
+    pw := mem::baca_u64(st, 8)
+    ph := mem::baca_u64(st, 16)
+    pr := ph / 2
+    kg_kotak_bulat(kg, x, y, pw, ph, pr, rgb, 255)
+    wrgb := kg_rgb(255, 255, 255)
+    kg_bingkai_bulat(kg, x, y, pw, ph, pr, wrgb, 130)
+    balik 1
+}
+
+f kg_u32le(v: angka) hasil teks {
+    b0 := v % 256
+    v1 := v / 256
+    b1 := v1 % 256
+    v2 := v1 / 256
+    b2 := v2 % 256
+    v3 := v2 / 256
+    b3 := v3 % 256
+    c0 := teks::dari_byte(b0 + 0)
+    c1 := teks::dari_byte(b1 + 0)
+    c2 := teks::dari_byte(b2 + 0)
+    c3 := teks::dari_byte(b3 + 0)
+    out := ""
+    out = out + c0
+    out = out + c1
+    out = out + c2
+    out = out + c3
+    balik out
+}
+
+f kg_u16le(v: angka) hasil teks {
+    b0 := v % 256
+    v1 := v / 256
+    b1 := v1 % 256
+    c0 := teks::dari_byte(b0 + 0)
+    c1 := teks::dari_byte(b1 + 0)
+    out := ""
+    out = out + c0
+    out = out + c1
+    balik out
+}
+
+f kg_simpan_bmp(kg: angka, jalur: teks) hasil angka {
+    w := mem::baca_u64(kg, 0)
+    h := mem::baca_u64(kg, 8)
+    px := mem::baca_u64(kg, 16)
+    row_raw := w * 3
+    pad := (4 - (row_raw % 4)) % 4
+    row_sz := row_raw + pad
+    img_sz := row_sz * h
+    file_sz := 54 + img_sz
+
+    out := ""
+    bm_b := teks::dari_byte(66 + 0)
+    bm_m := teks::dari_byte(77 + 0)
+    out = out + bm_b
+    out = out + bm_m
+    h_fs := kg_u32le(file_sz)
+    out = out + h_fs
+    h_z4 := kg_u32le(0)
+    out = out + h_z4
+    h_off := kg_u32le(54)
+    out = out + h_off
+    h_dib := kg_u32le(40)
+    out = out + h_dib
+    h_w := kg_u32le(w)
+    out = out + h_w
+    h_h := kg_u32le(h)
+    out = out + h_h
+    h_pl := kg_u16le(1)
+    out = out + h_pl
+    h_bpp := kg_u16le(24)
+    out = out + h_bpp
+    out = out + h_z4
+    h_is := kg_u32le(img_sz)
+    out = out + h_is
+    out = out + h_z4
+    out = out + h_z4
+    out = out + h_z4
+    out = out + h_z4
+
+    c_pad := teks::dari_byte(0 + 0)
+    y := h - 1
+    selama (y >= 0) {
+        row_base := y * w * 8
+        x := 0
+        selama (x < w) {
+            off := row_base + x * 8
+            cur := mem::baca_u64(px, off)
+            rv := (cur / 65536) % 256
+            gv := (cur / 256) % 256
+            bv := cur % 256
+            cb := teks::dari_byte(bv + 0)
+            cg := teks::dari_byte(gv + 0)
+            cr := teks::dari_byte(rv + 0)
+            out = out + cb
+            out = out + cg
+            out = out + cr
+            x = x + 1
+        }
+        p := 0
+        selama (p < pad) {
+            out = out + c_pad
+            p = p + 1
+        }
+        y = y - 1
+    }
+    berkas::tulis("hasil/preview_berry_shop.bmp", gadai baca out)
+    balik 1
+}

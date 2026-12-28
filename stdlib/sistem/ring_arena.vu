@@ -1,0 +1,121 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// perify:sistem
+// Ring buffer sederhana berbasis arena tanpa alokasi dinamis berulang.
+// Tata letak ctrl (minimal 40 byte):
+//   offset 0  : dasar (u64)
+//   offset 8  : kapasitas (u64)
+//   offset 16 : baca_pos (u64)
+//   offset 24 : tulis_pos (u64)
+//   offset 32 : isi (u64)
+
+f ring_init(ctrl: angka, dasar: angka, kapasitas: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0 atau dasar == 0 atau kapasitas <= 0) {
+        balik neg
+    }
+    w0 := mem::tulis_u64(ctrl, 0, dasar)
+    w1 := mem::tulis_u64(ctrl, 8, kapasitas)
+    w2 := mem::tulis_u64(ctrl, 16, 0)
+    w3 := mem::tulis_u64(ctrl, 24, 0)
+    w4 := mem::tulis_u64(ctrl, 32, 0)
+    balik 0
+}
+
+f ring_init_arena(ctrl: angka, arena_ctrl: angka, kapasitas: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0 atau arena_ctrl == 0 atau kapasitas <= 0) {
+        balik neg
+    }
+    dasar := arena_ambil_selaras8(arena_ctrl, kapasitas)
+    kalau (dasar == 0) {
+        balik neg
+    }
+    r := ring_init(ctrl, dasar, kapasitas)
+    balik r
+}
+
+f ring_reset(ctrl: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    w2 := mem::tulis_u64(ctrl, 16, 0)
+    w3 := mem::tulis_u64(ctrl, 24, 0)
+    w4 := mem::tulis_u64(ctrl, 32, 0)
+    balik 0
+}
+
+f ring_kapasitas(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    v := mem::baca_u64(ctrl, 8)
+    balik v
+}
+
+f ring_terisi(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    v := mem::baca_u64(ctrl, 32)
+    balik v
+}
+
+f ring_sisa(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(ctrl, 8)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (isi >= kap) {
+        balik 0
+    }
+    balik kap - isi
+}
+
+f ring_tulis_byte(ctrl: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    tpos := mem::baca_u64(ctrl, 24)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (dasar == 0 atau kap <= 0 atau isi >= kap) {
+        balik neg
+    }
+    b := bit::and(nilai, 255)
+    wt := mem::tulis_u8(dasar, tpos, b)
+    next := tpos + 1
+    kalau (next >= kap) {
+        next = 0
+    }
+    w3 := mem::tulis_u64(ctrl, 24, next)
+    isi_baru := isi + 1
+    w4 := mem::tulis_u64(ctrl, 32, isi_baru)
+    balik 0
+}
+
+f ring_baca_byte(ctrl: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    bpos := mem::baca_u64(ctrl, 16)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (dasar == 0 atau kap <= 0 atau isi <= 0) {
+        balik neg
+    }
+    val := mem::baca_u8(dasar, bpos)
+    next := bpos + 1
+    kalau (next >= kap) {
+        next = 0
+    }
+    w2 := mem::tulis_u64(ctrl, 16, next)
+    isi_baru := isi - 1
+    w4 := mem::tulis_u64(ctrl, 32, isi_baru)
+    balik val
+}

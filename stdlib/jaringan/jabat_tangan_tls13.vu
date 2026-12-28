@@ -1,0 +1,316 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Pembangun ClientHello dan pengurai ServerHello TLS 1.3 (RFC 8446 Bagian 4.1.2 & 4.1.3).
+// Seluruh operasi memakai pengecekan batas ketat dan argumen rata agar aman di x86_64 dan ARM64.
+
+f tls13_tulis_be16(buf: angka, off: angka, val: angka) hasil angka {
+    hi := bit::geser_kanan(val, 8)
+    hi = bit::and(hi, 255)
+    lo := bit::and(val, 255)
+    p1 := off + 1
+    w0 := mem::tulis_u8(buf, off, hi)
+    w1 := mem::tulis_u8(buf, p1, lo)
+    balik 0
+}
+
+f tls13_baca_be16(buf: angka, off: angka) hasil angka {
+    p1 := off + 1
+    b0 := mem::baca_u8(buf, off)
+    b1 := mem::baca_u8(buf, p1)
+    s0 := bit::geser_kiri(b0, 8)
+    balik bit::or(s0, b1)
+}
+
+f tls13_tulis_be24(buf: angka, off: angka, val: angka) hasil angka {
+    b0 := bit::geser_kanan(val, 16)
+    b0 = bit::and(b0, 255)
+    b1 := bit::geser_kanan(val, 8)
+    b1 = bit::and(b1, 255)
+    b2 := bit::and(val, 255)
+    p1 := off + 1
+    p2 := off + 2
+    w0 := mem::tulis_u8(buf, off, b0)
+    w1 := mem::tulis_u8(buf, p1, b1)
+    w2 := mem::tulis_u8(buf, p2, b2)
+    balik 0
+}
+
+f tls13_baca_be24(buf: angka, off: angka) hasil angka {
+    p1 := off + 1
+    p2 := off + 2
+    b0 := mem::baca_u8(buf, off)
+    b1 := mem::baca_u8(buf, p1)
+    b2 := mem::baca_u8(buf, p2)
+    s0 := bit::geser_kiri(b0, 16)
+    s1 := bit::geser_kiri(b1, 8)
+    g := bit::or(s0, s1)
+    balik bit::or(g, b2)
+}
+
+f tls13_bangun_client_hello(acak32: angka, nama_host: angka, host_len: angka, kunci_pub: angka, out_rekaman: angka) hasil angka {
+    neg := 0 - 1
+    kalau (acak32 == 0) {
+        balik neg
+    }
+    kalau (nama_host == 0) {
+        balik neg
+    }
+    kalau (kunci_pub == 0) {
+        balik neg
+    }
+    kalau (out_rekaman == 0) {
+        balik neg
+    }
+    kalau (host_len < 1) {
+        balik neg
+    }
+    kalau (host_len > 253) {
+        balik neg
+    }
+
+    wt := mem::tulis_u8(out_rekaman, 0, 22)
+    wt = mem::tulis_u8(out_rekaman, 1, 3)
+    wt = mem::tulis_u8(out_rekaman, 2, 1)
+
+    wt = mem::tulis_u8(out_rekaman, 5, 1)
+    wt = tls13_tulis_be16(out_rekaman, 9, 771)
+
+    pos := 11
+    i := 0
+    selama (i < 32) {
+        rb := mem::baca_u8(acak32, i)
+        wt = mem::tulis_u8(out_rekaman, pos, rb)
+        pos = pos + 1
+        i = i + 1
+    }
+
+    wt = mem::tulis_u8(out_rekaman, pos, 0)
+    pos = pos + 1
+
+    wt = tls13_tulis_be16(out_rekaman, pos, 2)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 4867)
+    pos = pos + 2
+
+    wt = mem::tulis_u8(out_rekaman, pos, 1)
+    pos = pos + 1
+    wt = mem::tulis_u8(out_rekaman, pos, 0)
+    pos = pos + 1
+
+    pos_ext_len := pos
+    pos = pos + 2
+    awal_ext := pos
+
+    sni_nama_len := host_len
+    sni_list_len := sni_nama_len + 3
+    sni_body_len := sni_list_len + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 0)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, sni_body_len)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, sni_list_len)
+    pos = pos + 2
+    wt = mem::tulis_u8(out_rekaman, pos, 0)
+    pos = pos + 1
+    wt = tls13_tulis_be16(out_rekaman, pos, sni_nama_len)
+    pos = pos + 2
+    h := 0
+    selama (h < host_len) {
+        hb := mem::baca_u8(nama_host, h)
+        wt = mem::tulis_u8(out_rekaman, pos, hb)
+        pos = pos + 1
+        h = h + 1
+    }
+
+    wt = tls13_tulis_be16(out_rekaman, pos, 10)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 4)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 2)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 29)
+    pos = pos + 2
+
+    wt = tls13_tulis_be16(out_rekaman, pos, 13)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 8)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 6)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 2055)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 1027)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 2052)
+    pos = pos + 2
+
+    wt = tls13_tulis_be16(out_rekaman, pos, 43)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 3)
+    pos = pos + 2
+    wt = mem::tulis_u8(out_rekaman, pos, 2)
+    pos = pos + 1
+    wt = tls13_tulis_be16(out_rekaman, pos, 772)
+    pos = pos + 2
+
+    wt = tls13_tulis_be16(out_rekaman, pos, 51)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 38)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 36)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 29)
+    pos = pos + 2
+    wt = tls13_tulis_be16(out_rekaman, pos, 32)
+    pos = pos + 2
+    k := 0
+    selama (k < 32) {
+        kb := mem::baca_u8(kunci_pub, k)
+        wt = mem::tulis_u8(out_rekaman, pos, kb)
+        pos = pos + 1
+        k = k + 1
+    }
+
+    ext_total := pos - awal_ext
+    wt = tls13_tulis_be16(out_rekaman, pos_ext_len, ext_total)
+    hs_body := pos - 9
+    wt = tls13_tulis_be24(out_rekaman, 6, hs_body)
+    rec_body := pos - 5
+    wt = tls13_tulis_be16(out_rekaman, 3, rec_body)
+    balik pos
+}
+
+f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angka, cipher_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rekaman == 0) {
+        balik neg
+    }
+    kalau (pub_server_out == 0) {
+        balik neg
+    }
+    kalau (cipher_out == 0) {
+        balik neg
+    }
+    kalau (total_len < 47) {
+        balik neg
+    }
+    rt := mem::baca_u8(rekaman, 0)
+    kalau (rt != 22) {
+        balik neg
+    }
+    vmaj := mem::baca_u8(rekaman, 1)
+    vmin := mem::baca_u8(rekaman, 2)
+    kalau (vmaj != 3) {
+        balik neg
+    }
+    kalau (vmin != 3) {
+        kalau (vmin != 1) {
+            balik neg
+        }
+    }
+    rec_len := tls13_baca_be16(rekaman, 3)
+    harapan := 5 + rec_len
+    kalau (harapan != total_len) {
+        balik neg
+    }
+    hs_tipe := mem::baca_u8(rekaman, 5)
+    kalau (hs_tipe != 2) {
+        balik neg
+    }
+    hs_len := tls13_baca_be24(rekaman, 6)
+    batas_hs := 9 + hs_len
+    kalau (batas_hs > total_len) {
+        balik neg
+    }
+
+    leg_v := tls13_baca_be16(rekaman, 9)
+    kalau (leg_v != 771) {
+        balik neg
+    }
+
+    pos := 43
+    kalau (pos >= batas_hs) {
+        balik neg
+    }
+    sid_len := mem::baca_u8(rekaman, pos)
+    pos = pos + 1
+    sid_end := pos + sid_len
+    sid_cek := sid_end + 5
+    kalau (sid_cek > batas_hs) {
+        balik neg
+    }
+    pos = sid_end
+
+    cs := tls13_baca_be16(rekaman, pos)
+    pos = pos + 2
+    comp := mem::baca_u8(rekaman, pos)
+    pos = pos + 1
+    kalau (comp != 0) {
+        balik neg
+    }
+
+    ext_len := tls13_baca_be16(rekaman, pos)
+    pos = pos + 2
+    ext_end := pos + ext_len
+    kalau (ext_end != batas_hs) {
+        balik neg
+    }
+
+    versi_ok := 0
+    kunci_ok := 0
+    pos4 := pos + 4
+    selama (pos4 <= ext_end) {
+        etipe := tls13_baca_be16(rekaman, pos)
+        pos = pos + 2
+        elen := tls13_baca_be16(rekaman, pos)
+        pos = pos + 2
+        next_pos := pos + elen
+        kalau (next_pos > ext_end) {
+            balik neg
+        }
+
+        kalau (etipe == 43) {
+            kalau (elen != 2) {
+                balik neg
+            }
+            vpilih := tls13_baca_be16(rekaman, pos)
+            kalau (vpilih == 772) {
+                versi_ok = 1
+            }
+        }
+
+        kalau (etipe == 51) {
+            kalau (elen < 4) {
+                balik neg
+            }
+            grup := tls13_baca_be16(rekaman, pos)
+            p_klen := pos + 2
+            klen := tls13_baca_be16(rekaman, p_klen)
+            cek_ks := 4 + klen
+            kalau (grup == 29) {
+                kalau (klen == 32) {
+                    kalau (cek_ks == elen) {
+                        p_kunci := pos + 4
+                        i := 0
+                        selama (i < 32) {
+                            pk_i := p_kunci + i
+                            kb := mem::baca_u8(rekaman, pk_i)
+                            wkb := mem::tulis_u8(pub_server_out, i, kb)
+                            i = i + 1
+                        }
+                        kunci_ok = 1
+                    }
+                }
+            }
+        }
+        pos = next_pos
+        pos4 = pos + 4
+    }
+
+    kalau (versi_ok == 1) {
+        kalau (kunci_ok == 1) {
+            wc := mem::tulis_u32(cipher_out, 0, cs)
+            balik 0
+        }
+    }
+    balik neg
+}

@@ -1,0 +1,483 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+masukan <arus>
+f slip_sandi_buf(src: angka, len: angka, dst: angka, dst_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (src == 0) {
+        balik neg
+    }
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (len < 0) {
+        balik neg
+    }
+    kalau (dst_kap < 2) {
+        balik neg
+    }
+    end_b := 192
+    esc_b := 219
+    esc_end := 220
+    esc_esc := 221
+    ti := 0
+    w_awal := mem::tulis_u8(dst, ti, end_b)
+    ti = ti + 1
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(src, i)
+        kalau (b == end_b) {
+            perlu := ti + 2
+            kalau (perlu >= dst_kap) {
+                balik neg
+            }
+            we0 := mem::tulis_u8(dst, ti, esc_b)
+            ti = ti + 1
+            we1 := mem::tulis_u8(dst, ti, esc_end)
+            ti = ti + 1
+        }
+        kalau (b == esc_b) {
+            perlu := ti + 2
+            kalau (perlu >= dst_kap) {
+                balik neg
+            }
+            wc0 := mem::tulis_u8(dst, ti, esc_b)
+            ti = ti + 1
+            wc1 := mem::tulis_u8(dst, ti, esc_esc)
+            ti = ti + 1
+        }
+        kalau (b != end_b) {
+            kalau (b != esc_b) {
+                perlu := ti + 1
+                kalau (perlu >= dst_kap) {
+                    balik neg
+                }
+                wb := mem::tulis_u8(dst, ti, b)
+                ti = ti + 1
+            }
+        }
+        i = i + 1
+    }
+    kalau (ti >= dst_kap) {
+        balik neg
+    }
+    w_akhir := mem::tulis_u8(dst, ti, end_b)
+    ti = ti + 1
+    balik ti
+}
+
+f slip_buka_buf(src: angka, len: angka, dst: angka, dst_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (src == 0) {
+        balik neg
+    }
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (len <= 0) {
+        balik neg
+    }
+    end_b := 192
+    esc_b := 219
+    esc_end := 220
+    esc_esc := 221
+    i := 0
+    ti := 0
+    mode_esc := 0
+    selama (i < len) {
+        b := mem::baca_u8(src, i)
+        sudah := 0
+        kalau (mode_esc == 1) {
+            mode_esc = 0
+            sudah = 1
+            kalau (ti >= dst_kap) {
+                balik neg
+            }
+            kalau (b == esc_end) {
+                w0 := mem::tulis_u8(dst, ti, end_b)
+                ti = ti + 1
+            }
+            kalau (b == esc_esc) {
+                w1 := mem::tulis_u8(dst, ti, esc_b)
+                ti = ti + 1
+            }
+            kalau (b != esc_end) {
+                kalau (b != esc_esc) {
+                    balik neg
+                }
+            }
+        }
+        kalau (sudah == 0) {
+            kalau (b == esc_b) {
+                mode_esc = 1
+            }
+            kalau (b != esc_b) {
+                kalau (b != end_b) {
+                    kalau (ti >= dst_kap) {
+                        balik neg
+                    }
+                    wb := mem::tulis_u8(dst, ti, b)
+                    ti = ti + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    kalau (mode_esc == 1) {
+        balik neg
+    }
+    balik ti
+}
+
+f rleb_sandi(src: angka, len: angka, dst: angka, dst_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (src == 0) {
+        balik neg
+    }
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (len < 0) {
+        balik neg
+    }
+    i := 0
+    ti := 0
+    selama (i < len) {
+        b := mem::baca_u8(src, i)
+        run := 1
+        lanjut := 1
+        selama (lanjut == 1) {
+            idx := i + run
+            kalau (idx >= len) {
+                lanjut = 0
+            }
+            kalau (run >= 128) {
+                lanjut = 0
+            }
+            kalau (lanjut == 1) {
+                b2 := mem::baca_u8(src, idx)
+                kalau (b2 == b) {
+                    run = run + 1
+                }
+                kalau (b2 != b) {
+                    lanjut = 0
+                }
+            }
+        }
+        perlu := ti + 2
+        kalau (perlu > dst_kap) {
+            balik neg
+        }
+        wc := mem::tulis_u8(dst, ti, run)
+        ti = ti + 1
+        wb := mem::tulis_u8(dst, ti, b)
+        ti = ti + 1
+        i = i + run
+    }
+    balik ti
+}
+
+f rleb_buka(src: angka, len: angka, dst: angka, dst_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (src == 0) {
+        balik neg
+    }
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (len < 0) {
+        balik neg
+    }
+    sisa := len % 2
+    kalau (sisa != 0) {
+        balik neg
+    }
+    i := 0
+    ti := 0
+    selama (i < len) {
+        run := mem::baca_u8(src, i)
+        i1 := i + 1
+        b := mem::baca_u8(src, i1)
+        kalau (run <= 0) {
+            balik neg
+        }
+        akhir := ti + run
+        kalau (akhir > dst_kap) {
+            balik neg
+        }
+        j := 0
+        selama (j < run) {
+            w := mem::tulis_u8(dst, ti, b)
+            ti = ti + 1
+            j = j + 1
+        }
+        i = i + 2
+    }
+    balik ti
+}
+
+f spsc_buka(st: angka, kap_p2: angka) hasil angka {
+    neg := 0 - 1
+    kalau (st == 0) {
+        balik neg
+    }
+    kalau (kap_p2 < 2) {
+        balik neg
+    }
+    kurang := kap_p2 - 1
+    cek := bit::and(kap_p2, kurang)
+    kalau (cek != 0) {
+        balik neg
+    }
+    w0 := mem::tulis_u64(st, 0, 0)
+    w1 := mem::tulis_u64(st, 8, 0)
+    w2 := mem::tulis_u64(st, 16, kurang)
+    w3 := mem::tulis_u64(st, 24, kap_p2)
+    balik 0
+}
+
+f spsc_isi(st: angka) hasil angka {
+    kalau (st == 0) {
+        balik 0
+    }
+    head := mem::baca_u64(st, 0)
+    tail := mem::baca_u64(st, 8)
+    balik head - tail
+}
+
+f spsc_sisa(st: angka) hasil angka {
+    kalau (st == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(st, 24)
+    isi := spsc_isi(st)
+    kalau (isi >= kap) {
+        balik 0
+    }
+    balik kap - isi
+}
+
+f spsc_dorong(st: angka) hasil angka {
+    neg := 0 - 1
+    kalau (st == 0) {
+        balik neg
+    }
+    head := mem::baca_u64(st, 0)
+    tail := mem::baca_u64(st, 8)
+    mask := mem::baca_u64(st, 16)
+    kap := mem::baca_u64(st, 24)
+    isi := head - tail
+    kalau (isi >= kap) {
+        balik neg
+    }
+    slot := bit::and(head, mask)
+    nh := head + 1
+    wh := mem::tulis_u64(st, 0, nh)
+    balik slot
+}
+
+f spsc_tarik(st: angka) hasil angka {
+    neg := 0 - 1
+    kalau (st == 0) {
+        balik neg
+    }
+    head := mem::baca_u64(st, 0)
+    tail := mem::baca_u64(st, 8)
+    mask := mem::baca_u64(st, 16)
+    kalau (head <= tail) {
+        balik neg
+    }
+    slot := bit::and(tail, mask)
+    nt := tail + 1
+    wt := mem::tulis_u64(st, 8, nt)
+    balik slot
+}
+
+f fl16_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    s1 := 0
+    s2 := 0
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        t1 := s1 + b
+        s1 = t1 % 255
+        t2 := s2 + s1
+        s2 = t2 % 255
+        i = i + 1
+    }
+    hi := bit::geser_kiri(s2, 8)
+    balik bit::or(hi, s1)
+}
+
+f fl16_cocok(buf: angka, len: angka, harap: angka) hasil angka {
+    h := fl16_hitung_buf(buf, len)
+    eh := bit::and(harap, 65535)
+    kalau (h == eh) {
+        balik 1
+    }
+    balik 0
+}
+
+f fl32_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    s1 := 0
+    s2 := 0
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        t1 := s1 + b
+        s1 = t1 % 65535
+        t2 := s2 + s1
+        s2 = t2 % 65535
+        i = i + 1
+    }
+    hi := bit::geser_kiri(s2, 16)
+    res := bit::or(hi, s1)
+    balik bit::and(res, 4294967295)
+}
+
+fu() {
+    arus::baris("UJI_VUE27_0_0_0_39_SISTEM_MULAI")
+    lulus := 0
+    neg := 0 - 1
+
+    src := mem::alok(16)
+    enc := mem::alok(32)
+    dec := mem::alok(16)
+    st_spsc := mem::alok(32)
+    kalau (src == 0) {
+        balik 1
+    }
+    kalau (enc == 0) {
+        z0 := mem::bebas(src, 16)
+        balik 1
+    }
+    kalau (dec == 0) {
+        z0 := mem::bebas(src, 16)
+        z1 := mem::bebas(enc, 32)
+        balik 1
+    }
+    kalau (st_spsc == 0) {
+        z0 := mem::bebas(src, 16)
+        z1 := mem::bebas(enc, 32)
+        z2 := mem::bebas(dec, 16)
+        balik 1
+    }
+
+    w0 := mem::tulis_u8(src, 0, 65)
+    w1 := mem::tulis_u8(src, 1, 192)
+    w2 := mem::tulis_u8(src, 2, 219)
+    w3 := mem::tulis_u8(src, 3, 66)
+    sl_n := slip_sandi_buf(src, 4, enc, 32)
+    sl_d := slip_buka_buf(enc, sl_n, dec, 16)
+    d0 := mem::baca_u8(dec, 0)
+    d1 := mem::baca_u8(dec, 1)
+    d2 := mem::baca_u8(dec, 2)
+    d3 := mem::baca_u8(dec, 3)
+    kalau (sl_n == 8) {
+        kalau (sl_d == 4) {
+            kalau (d0 == 65) {
+                kalau (d1 == 192) {
+                    kalau (d2 == 219) {
+                        kalau (d3 == 66) {
+                            lulus = lulus + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    r0 := mem::tulis_u8(src, 0, 7)
+    r1 := mem::tulis_u8(src, 1, 7)
+    r2 := mem::tulis_u8(src, 2, 7)
+    r3 := mem::tulis_u8(src, 3, 9)
+    r4 := mem::tulis_u8(src, 4, 9)
+    r5 := mem::tulis_u8(src, 5, 1)
+    rn := rleb_sandi(src, 6, enc, 32)
+    rd := rleb_buka(enc, rn, dec, 16)
+    x0 := mem::baca_u8(dec, 0)
+    x2 := mem::baca_u8(dec, 2)
+    x3 := mem::baca_u8(dec, 3)
+    x5 := mem::baca_u8(dec, 5)
+    kalau (rn == 6) {
+        kalau (rd == 6) {
+            kalau (x0 == 7) {
+                kalau (x2 == 7) {
+                    kalau (x3 == 9) {
+                        kalau (x5 == 1) {
+                            lulus = lulus + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    sb_err := spsc_buka(st_spsc, 5)
+    sb_ok := spsc_buka(st_spsc, 4)
+    p0 := spsc_dorong(st_spsc)
+    p1 := spsc_dorong(st_spsc)
+    p2 := spsc_dorong(st_spsc)
+    p3 := spsc_dorong(st_spsc)
+    p4 := spsc_dorong(st_spsc)
+    t0 := spsc_tarik(st_spsc)
+    p5 := spsc_dorong(st_spsc)
+    isi := spsc_isi(st_spsc)
+    kalau (sb_err == neg) {
+        kalau (sb_ok == 0) {
+            kalau (p0 == 0) {
+                kalau (p3 == 3) {
+                    kalau (p4 == neg) {
+                        kalau (t0 == 0) {
+                            kalau (p5 == 0) {
+                                kalau (isi == 4) {
+                                    lulus = lulus + 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    f0 := mem::tulis_u8(src, 0, 97)
+    f1 := mem::tulis_u8(src, 1, 98)
+    f2 := mem::tulis_u8(src, 2, 99)
+    f3 := mem::tulis_u8(src, 3, 100)
+    f4 := mem::tulis_u8(src, 4, 101)
+    fl16 := fl16_hitung_buf(src, 5)
+    fl16_ok := fl16_cocok(src, 5, 51440)
+    fl32 := fl32_hitung_buf(src, 5)
+    kalau (fl16 == 51440) {
+        kalau (fl16_ok == 1) {
+            kalau (fl32 > 0) {
+                lulus = lulus + 1
+            }
+        }
+    }
+
+    zb1 := mem::bebas(src, 16)
+    zb2 := mem::bebas(enc, 32)
+    zb3 := mem::bebas(dec, 16)
+    zb4 := mem::bebas(st_spsc, 32)
+
+    arus::baris(lulus)
+    kalau (lulus == 4) {
+        arus::baris("VUE27_0_0_0_39_SISTEM_OK")
+        arus::baris("UJI_VUE27_0_0_0_39_SISTEM_SELESAI")
+        balik 0
+    }
+    arus::baris("VUE27_0_0_0_39_SISTEM_GAGAL")
+    balik 1
+}

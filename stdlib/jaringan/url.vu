@@ -1,0 +1,311 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+f url_hex_digit(v: angka) hasil teks {
+    kalau (v < 10) {
+        b := 48 + v
+        balik teks::dari_byte(b + 0)
+    }
+    b2 := 55 + v
+    balik teks::dari_byte(b2 + 0)
+}
+
+f url_adalah_aman(b: angka) hasil angka {
+    kalau (b >= 65 dan b <= 90) {
+        balik 1
+    }
+    kalau (b >= 97 dan b <= 122) {
+        balik 1
+    }
+    kalau (b >= 48 dan b <= 57) {
+        balik 1
+    }
+    kalau (b == 45 atau b == 95 atau b == 46 atau b == 126) {
+        balik 1
+    }
+    balik 0
+}
+
+f url_encode(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    out := ""
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        aman := url_adalah_aman(b)
+        kalau (aman == 1) {
+            out = out + teks::dari_byte(b + 0)
+        } kalau tidak {
+            hi := b / 16
+            lo := b % 16
+            hch := url_hex_digit(hi)
+            lch := url_hex_digit(lo)
+            out = out + "%"
+            out = out + hch
+            out = out + lch
+        }
+        i = i + 1
+    }
+    balik out
+}
+
+f url_cari_skema_akhir(gadai baca u: teks) hasil angka {
+    n := teks::panjang(gadai baca u)
+    i := 0
+    batas := n - 2
+    selama (i < batas) {
+        i1 := i + 1
+        i2 := i + 2
+        b0 := teks::byte_di(gadai baca u, i)
+        b1 := teks::byte_di(gadai baca u, i1)
+        b2 := teks::byte_di(gadai baca u, i2)
+        kalau (b0 == 58 dan b1 == 47 dan b2 == 47) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f url_skema(gadai baca u: teks) hasil teks {
+    pos := url_cari_skema_akhir(gadai baca u)
+    kalau (pos <= 0) {
+        balik ""
+    }
+    out := teks::potong(gadai baca u, 0, pos)
+    balik out
+}
+
+f url_auth_mulai(gadai baca u: teks) hasil angka {
+    pos := url_cari_skema_akhir(gadai baca u)
+    kalau (pos < 0) {
+        balik 0
+    }
+    balik pos + 3
+}
+
+f url_auth_akhir(gadai baca u: teks, st: angka) hasil angka {
+    n := teks::panjang(gadai baca u)
+    i := st
+    selama (i < n) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 47 atau b == 63 atau b == 35) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik n
+}
+
+f url_auth_bahaya(gadai baca u: teks) hasil angka {
+    st := url_auth_mulai(gadai baca u)
+    en := url_auth_akhir(gadai baca u, st)
+    i := st
+    selama (i < en) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 92) {
+            balik 1
+        }
+        kalau (b < 32) {
+            balik 1
+        }
+        kalau (b == 127) {
+            balik 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f url_host_mulai(gadai baca u: teks) hasil angka {
+    st := url_auth_mulai(gadai baca u)
+    en := url_auth_akhir(gadai baca u, st)
+    i := st
+    at := 0 - 1
+    selama (i < en) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 64) {
+            at = i
+        }
+        i = i + 1
+    }
+    kalau (at >= 0) {
+        balik at + 1
+    }
+    balik st
+}
+
+f url_host(gadai baca u: teks) hasil teks {
+    bh := url_auth_bahaya(gadai baca u)
+    kalau (bh == 1) {
+        balik ""
+    }
+    st := url_host_mulai(gadai baca u)
+    en := url_auth_akhir(gadai baca u, st)
+    kalau (st >= en) {
+        balik ""
+    }
+    b0 := teks::byte_di(gadai baca u, st)
+    kalau (b0 == 91) {
+        j := st + 1
+        selama (j < en) {
+            bj := teks::byte_di(gadai baca u, j)
+            kalau (bj == 93) {
+                jp1 := j + 1
+                balik teks::potong(gadai baca u, st, jp1)
+            }
+            j = j + 1
+        }
+        balik ""
+    }
+    i := st
+    selama (i < en) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 58) {
+            balik teks::potong(gadai baca u, st, i)
+        }
+        i = i + 1
+    }
+    balik teks::potong(gadai baca u, st, en)
+}
+
+f url_port(gadai baca u: teks) hasil angka {
+    bh := url_auth_bahaya(gadai baca u)
+    kalau (bh == 1) {
+        balik 0 - 1
+    }
+    st := url_host_mulai(gadai baca u)
+    en := url_auth_akhir(gadai baca u, st)
+    kalau (st >= en) {
+        balik 0 - 1
+    }
+    i := st
+    b0 := teks::byte_di(gadai baca u, st)
+    kalau (b0 == 91) {
+        j := st + 1
+        rb := 0 - 1
+        selama (j < en) {
+            bj := teks::byte_di(gadai baca u, j)
+            kalau (bj == 93) {
+                rb = j
+                j = en
+            } kalau tidak {
+                j = j + 1
+            }
+        }
+        kalau (rb < 0) {
+            balik 0 - 1
+        }
+        i = rb + 1
+    }
+    colon := 0 - 1
+    selama (i < en) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 58) {
+            colon = i
+            i = en
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (colon >= 0) {
+        p := colon + 1
+        kalau (p >= en) {
+            balik 0 - 1
+        }
+        val := 0
+        selama (p < en) {
+            bd := teks::byte_di(gadai baca u, p)
+            kalau (bd < 48 atau bd > 57) {
+                balik 0 - 1
+            }
+            d := bd - 48
+            val = val * 10 + d
+            kalau (val > 65535) {
+                balik 0 - 1
+            }
+            p = p + 1
+        }
+        kalau (val <= 0) {
+            balik 0 - 1
+        }
+        balik val
+    }
+    sk := url_skema(gadai baca u)
+    kalau (sk == "https") {
+        balik 443
+    }
+    kalau (sk == "wss") {
+        balik 443
+    }
+    kalau (sk == "http") {
+        balik 80
+    }
+    kalau (sk == "ws") {
+        balik 80
+    }
+    balik 0
+}
+
+f url_path(gadai baca u: teks) hasil teks {
+    n := teks::panjang(gadai baca u)
+    st := url_auth_mulai(gadai baca u)
+    i := st
+    ps := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 47) {
+            ps = i
+            i = n
+        } kalau tidak {
+            kalau (b == 63 atau b == 35) {
+                balik "/"
+            }
+            i = i + 1
+        }
+    }
+    kalau (ps < 0) {
+        balik "/"
+    }
+    j := ps
+    selama (j < n) {
+        bj := teks::byte_di(gadai baca u, j)
+        kalau (bj == 63 atau bj == 35) {
+            out := teks::potong(gadai baca u, ps, j)
+            balik out
+        }
+        j = j + 1
+    }
+    out2 := teks::potong(gadai baca u, ps, n)
+    balik out2
+}
+
+f url_query(gadai baca u: teks) hasil teks {
+    n := teks::panjang(gadai baca u)
+    i := 0
+    qs := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca u, i)
+        kalau (b == 35) {
+            balik ""
+        }
+        kalau (b == 63) {
+            qs = i + 1
+            i = n
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (qs < 0) {
+        balik ""
+    }
+    j := qs
+    selama (j < n) {
+        bj := teks::byte_di(gadai baca u, j)
+        kalau (bj == 35) {
+            out := teks::potong(gadai baca u, qs, j)
+            balik out
+        }
+        j = j + 1
+    }
+    out2 := teks::potong(gadai baca u, qs, n)
+    balik out2
+}

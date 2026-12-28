@@ -1,0 +1,126 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+masukan <arus>
+f adler32_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 1
+    }
+    kalau (len < 0) {
+        balik 1
+    }
+    a := 1
+    b := 0
+    modv := 65521
+    i := 0
+    selama (i < len) {
+        bi := mem::baca_u8(buf, i)
+        at := a + bi
+        a = at % modv
+        bt := b + a
+        b = bt % modv
+        i = i + 1
+    }
+    sh := bit::geser_kiri(b, 16)
+    balik bit::or(sh, a)
+}
+
+f crc16_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    crc := 65535
+    poli := 4129
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        bs := bit::geser_kiri(b, 8)
+        crc = bit::xor(crc, bs)
+        j := 0
+        selama (j < 8) {
+            msb := bit::and(crc, 32768)
+            crc = bit::geser_kiri(crc, 1)
+            kalau (msb != 0) {
+                crc = bit::xor(crc, poli)
+            }
+            crc = bit::and(crc, 65535)
+            j = j + 1
+        }
+        i = i + 1
+    }
+    balik bit::and(crc, 65535)
+}
+
+f crc32_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    crc := 4294967295
+    poli := 3988292384
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        crc = bit::xor(crc, b)
+        j := 0
+        selama (j < 8) {
+            lsb := bit::and(crc, 1)
+            crc = bit::geser_kanan(crc, 1)
+            kalau (lsb == 1) {
+                crc = bit::xor(crc, poli)
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    hasil_crc := bit::xor(crc, 4294967295)
+    balik bit::and(hasil_crc, 4294967295)
+}
+
+// Catatan: implementasi ini memakai konstanta FNV-1a 32-bit (offset 2166136261, prima 16777619).
+f fnv1a_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    h := 2166136261
+    prima := 16777619
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        h = bit::xor(h, b)
+        h = h * prima
+        h = bit::and(h, 4294967295)
+        i = i + 1
+    }
+    balik bit::and(h, 4294967295)
+}
+
+fu() hasil angka {
+    neg := 0 - 1
+    buf := mem::alok(16)
+    kalau (buf == 0) {
+        balik 1
+    }
+    w := mem::tulis_u8(buf, 0, 65)
+    a0 := adler32_hitung_buf(buf, neg)
+    a1 := adler32_hitung_buf(buf, 1)
+    c16_0 := crc16_hitung_buf(buf, neg)
+    c16_1 := crc16_hitung_buf(buf, 1)
+    c32_0 := crc32_hitung_buf(buf, neg)
+    c32_1 := crc32_hitung_buf(buf, 1)
+    f0 := fnv1a_hitung_buf(buf, neg)
+    f1 := fnv1a_hitung_buf(buf, 1)
+    b := mem::bebas(buf, 16)
+    kalau (a0 == 1 dan a1 != 1 dan c16_0 == 0 dan c16_1 != 0 dan c32_0 == 0 dan c32_1 != 0 dan f0 == 0 dan f1 != 0) {
+        arus::baris("V31_CHECKSUM:ok")
+        balik 0
+    }
+    arus::baris("V31_CHECKSUM:gagal")
+    balik 1
+}
