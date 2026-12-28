@@ -1,5 +1,4 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// VDK 2.0 Fase 7.1 Hardened Widget System
 
 f _vdk_wgt_valid(mgr: angka) hasil angka {
     kalau (mgr == 0) {
@@ -21,13 +20,13 @@ f _vdk_wgt_set_err(mgr: angka, kode: angka) hasil angka {
 }
 
 f _vdk_wgt_total_size(kapasitas: angka) hasil angka {
-    slot_sz := kapasitas * 352
+    slot_sz := kapasitas * 416
     r := 256 + slot_sz
     balik r
 }
 
 f _vdk_wgt_slot_off(idx: angka) hasil angka {
-    t := idx * 352
+    t := idx * 416
     r := 256 + t
     balik r
 }
@@ -348,7 +347,7 @@ f vdk_widget_create(mgr: angka, parent_wid: angka, kind: angka, w: angka, h: ang
     next_cnt := cnt + 1
     _wc := mem::tulis_u64(mgr, 32, next_cnt)
     z := 0
-    selama (z < 352) {
+    selama (z < 416) {
         zo := slot_off + z
         _wz := mem::tulis_u64(mgr, zo, 0)
         z = z + 8
@@ -375,6 +374,17 @@ f vdk_widget_create(mgr: angka, parent_wid: angka, kind: angka, w: angka, h: ang
     br := vdk_theme_token(mgr, 10)
     _w8 := mem::tulis_u64(mgr, o_fs, fs)
     _w9 := mem::tulis_u64(mgr, o_br, br)
+    o_op := slot_off + 352
+    _wop := mem::tulis_u64(mgr, o_op, 255)
+    o_bw := slot_off + 360
+    bw_def := vdk_theme_token(mgr, 9)
+    _wbw := mem::tulis_u64(mgr, o_bw, bw_def)
+    o_bc := slot_off + 368
+    bc_def := vdk_theme_token(mgr, 4)
+    _wbc := mem::tulis_u64(mgr, o_bc, bc_def)
+    o_fw := slot_off + 384
+    fw_def := vdk_theme_token(mgr, 6)
+    _wfw := mem::tulis_u64(mgr, o_fw, fw_def)
     kalau (parent_off != 0) {
         o_fc := parent_off + 32
         cur_ch := mem::baca_u64(mgr, o_fc)
@@ -1546,5 +1556,373 @@ f vdk_widget_mgr_destroy(mgr: angka) hasil angka {
     total := _vdk_wgt_total_size(kap)
     _cm := mem::tulis_u64(mgr, 0, 0)
     _fb := mem::bebas(mgr, total)
+    balik 1
+}
+
+
+f vdk_widget_focused_id(mgr: angka) hasil angka {
+    kalau (_vdk_wgt_valid(mgr) == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(mgr, 24)
+    i := 0
+    selama (i < kap) {
+        off := _vdk_wgt_slot_off(i)
+        wid := mem::baca_u64(mgr, off)
+        kalau (wid != 0) {
+            o_fl := off + 136
+            fl := mem::baca_u64(mgr, o_fl)
+            kalau (_vdk_wgt_has_flag(fl, 8) != 0) {
+                balik wid
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f _vdk_wgt_clear_all_focus(mgr: angka) hasil angka {
+    kap := mem::baca_u64(mgr, 24)
+    i := 0
+    selama (i < kap) {
+        off := _vdk_wgt_slot_off(i)
+        wid := mem::baca_u64(mgr, off)
+        kalau (wid != 0) {
+            o_fl := off + 136
+            fl := mem::baca_u64(mgr, o_fl)
+            kalau (_vdk_wgt_has_flag(fl, 8) != 0) {
+                nfl := _vdk_wgt_clr_flag(fl, 8)
+                _wf := mem::tulis_u64(mgr, o_fl, nfl)
+            }
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f vdk_widget_focus_next(mgr: angka) hasil angka {
+    kalau (_vdk_wgt_valid(mgr) == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(mgr, 24)
+    cur_f := vdk_widget_focused_id(mgr)
+    found_cur := 0
+    kalau (cur_f == 0) {
+        found_cur = 1
+    }
+    first_ok := 0
+    next_ok := 0
+    i := 0
+    selama (i < kap) {
+        off := _vdk_wgt_slot_off(i)
+        wid := mem::baca_u64(mgr, off)
+        kalau (wid != 0) {
+            o_fl := off + 136
+            fl := mem::baca_u64(mgr, o_fl)
+            is_v := _vdk_wgt_has_flag(fl, 1)
+            is_e := _vdk_wgt_has_flag(fl, 2)
+            kalau (is_v != 0 dan is_e != 0) {
+                kalau (first_ok == 0) {
+                    first_ok = wid
+                }
+                kalau (found_cur == 1 dan next_ok == 0) {
+                    next_ok = wid
+                }
+                kalau (wid == cur_f) {
+                    found_cur = 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    target := next_ok
+    kalau (target == 0) {
+        target = first_ok
+    }
+    kalau (target == 0) {
+        balik 0
+    }
+    _cl := _vdk_wgt_clear_all_focus(mgr)
+    _fk := vdk_widget_focus(mgr, target)
+    balik target
+}
+
+f vdk_widget_focus_prev(mgr: angka) hasil angka {
+    kalau (_vdk_wgt_valid(mgr) == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(mgr, 24)
+    cur_f := vdk_widget_focused_id(mgr)
+    prev_ok := 0
+    last_ok := 0
+    picked := 0
+    i := 0
+    selama (i < kap) {
+        off := _vdk_wgt_slot_off(i)
+        wid := mem::baca_u64(mgr, off)
+        kalau (wid != 0) {
+            o_fl := off + 136
+            fl := mem::baca_u64(mgr, o_fl)
+            is_v := _vdk_wgt_has_flag(fl, 1)
+            is_e := _vdk_wgt_has_flag(fl, 2)
+            kalau (is_v != 0 dan is_e != 0) {
+                kalau (wid == cur_f dan prev_ok != 0) {
+                    picked = prev_ok
+                }
+                prev_ok = wid
+                last_ok = wid
+            }
+        }
+        i = i + 1
+    }
+    target := picked
+    kalau (target == 0) {
+        target = last_ok
+    }
+    kalau (target == 0) {
+        balik 0
+    }
+    _cl := _vdk_wgt_clear_all_focus(mgr)
+    _fk := vdk_widget_focus(mgr, target)
+    balik target
+}
+
+f vdk_widget_anim_set(mgr: angka, wid: angka, target: angka, steps: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    kalau (steps <= 0) {
+        _wv := vdk_widget_set_value(mgr, wid, target)
+        o_s0 := off + 408
+        _ws0 := mem::tulis_u64(mgr, o_s0, 0)
+        balik 1
+    }
+    o_at := off + 400
+    o_as := off + 408
+    _wt := mem::tulis_u64(mgr, o_at, target)
+    _ws := mem::tulis_u64(mgr, o_as, steps)
+    balik 1
+}
+
+f vdk_widget_anim_active(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_as := off + 408
+    st := mem::baca_u64(mgr, o_as)
+    kalau (st > 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f vdk_widget_anim_step(mgr: angka) hasil angka {
+    kalau (_vdk_wgt_valid(mgr) == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(mgr, 24)
+    active_cnt := 0
+    i := 0
+    selama (i < kap) {
+        off := _vdk_wgt_slot_off(i)
+        wid := mem::baca_u64(mgr, off)
+        kalau (wid != 0) {
+            o_as := off + 408
+            rem := mem::baca_u64(mgr, o_as)
+            kalau (rem > 0) {
+                o_v := off + 64
+                o_at := off + 400
+                cur := mem::baca_u64(mgr, o_v)
+                tgt := mem::baca_u64(mgr, o_at)
+                diff := tgt - cur
+                nxt := tgt
+                kalau (rem > 1) {
+                    step := diff / rem
+                    nxt = cur + step
+                }
+                _wv := mem::tulis_u64(mgr, o_v, nxt)
+                nrem := rem - 1
+                _ws := mem::tulis_u64(mgr, o_as, nrem)
+                _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+                active_cnt = active_cnt + 1
+            }
+        }
+        i = i + 1
+    }
+    balik active_cnt
+}
+
+f vdk_widget_set_opacity(mgr: angka, wid: angka, opacity: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    op := opacity
+    kalau (op < 0) {
+        op = 0
+    }
+    kalau (op > 255) {
+        op = 255
+    }
+    o_op := off + 352
+    _wop := mem::tulis_u64(mgr, o_op, op)
+    _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+    balik op
+}
+
+f vdk_widget_get_opacity(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_op := off + 352
+    balik mem::baca_u64(mgr, o_op)
+}
+
+f vdk_widget_set_border(mgr: angka, wid: angka, width: angka, color: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    bw := width
+    kalau (bw < 0) {
+        bw = 0
+    }
+    o_bw := off + 360
+    o_bc := off + 368
+    _w0 := mem::tulis_u64(mgr, o_bw, bw)
+    _w1 := mem::tulis_u64(mgr, o_bc, color)
+    _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+    balik 1
+}
+
+f vdk_widget_get_border_width(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_bw := off + 360
+    balik mem::baca_u64(mgr, o_bw)
+}
+
+f vdk_widget_get_border_color(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_bc := off + 368
+    balik mem::baca_u64(mgr, o_bc)
+}
+
+f vdk_widget_set_alignment(mgr: angka, wid: angka, align: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    kalau (align < 0 atau align > 2) {
+        _se := _vdk_wgt_set_err(mgr, 3)
+        balik 0
+    }
+    o_al := off + 376
+    _wa := mem::tulis_u64(mgr, o_al, align)
+    _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+    balik 1
+}
+
+f vdk_widget_get_alignment(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_al := off + 376
+    balik mem::baca_u64(mgr, o_al)
+}
+
+f vdk_widget_set_font_weight(mgr: angka, wid: angka, weight: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    fw := weight
+    kalau (fw < 100) {
+        fw = 100
+    }
+    kalau (fw > 900) {
+        fw = 900
+    }
+    o_fw := off + 384
+    _wf := mem::tulis_u64(mgr, o_fw, fw)
+    _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+    balik fw
+}
+
+f vdk_widget_get_font_weight(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_fw := off + 384
+    balik mem::baca_u64(mgr, o_fw)
+}
+
+f vdk_widget_set_label_id(mgr: angka, wid: angka, label_id: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_lb := off + 392
+    _wl := mem::tulis_u64(mgr, o_lb, label_id)
+    _md := _vdk_wgt_mark_dirty_slot(mgr, off)
+    balik 1
+}
+
+f vdk_widget_get_label_id(mgr: angka, wid: angka) hasil angka {
+    off := _vdk_wgt_find_off(mgr, wid)
+    kalau (off == 0) {
+        balik 0
+    }
+    o_lb := off + 392
+    balik mem::baca_u64(mgr, o_lb)
+}
+
+f vdk_widget_is_effectively_visible(mgr: angka, wid: angka) hasil angka {
+    cur := wid
+    langkah := 0
+    selama (cur != 0 dan langkah < 64) {
+        off := _vdk_wgt_find_off(mgr, cur)
+        kalau (off == 0) {
+            balik 0
+        }
+        o_fl := off + 136
+        fl := mem::baca_u64(mgr, o_fl)
+        kalau (_vdk_wgt_has_flag(fl, 1) == 0) {
+            balik 0
+        }
+        o_par := off + 24
+        cur = mem::baca_u64(mgr, o_par)
+        langkah = langkah + 1
+    }
+    balik 1
+}
+
+f vdk_widget_is_effectively_enabled(mgr: angka, wid: angka) hasil angka {
+    cur := wid
+    langkah := 0
+    selama (cur != 0 dan langkah < 64) {
+        off := _vdk_wgt_find_off(mgr, cur)
+        kalau (off == 0) {
+            balik 0
+        }
+        o_fl := off + 136
+        fl := mem::baca_u64(mgr, o_fl)
+        kalau (_vdk_wgt_has_flag(fl, 2) == 0) {
+            balik 0
+        }
+        o_par := off + 24
+        cur = mem::baca_u64(mgr, o_par)
+        langkah = langkah + 1
+    }
     balik 1
 }
