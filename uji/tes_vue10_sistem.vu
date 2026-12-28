@@ -1,0 +1,672 @@
+masukan <arus>
+masukan <mem>
+masukan <bit>
+
+// Helper aritmetika dan pemeriksaan batas aman (anti-overflow).
+
+f u8_cek_rentang(v: angka) hasil angka {
+    kalau (v >= 0 dan v <= 255) {
+        balik 1
+    }
+    balik 0
+}
+
+f batas_cek(off: angka, len: angka, kap: angka) hasil angka {
+    kalau (off < 0 atau len < 0 atau kap < 0) {
+        balik 0
+    }
+    kalau (off > kap) {
+        balik 0
+    }
+    sisa := kap - off
+    kalau (len > sisa) {
+        balik 0
+    }
+    balik 1
+}
+
+f selaras_ke(val: angka, align: angka) hasil angka {
+    neg := 0 - 1
+    kalau (val < 0 atau align <= 0) {
+        balik neg
+    }
+    sisa := val % align
+    kalau (sisa == 0) {
+        balik val
+    }
+    pad := align - sisa
+    hasil := val + pad
+    kalau (hasil < val) {
+        balik neg
+    }
+    balik hasil
+}
+
+f potong_batas(v: angka, min_v: angka, max_v: angka) hasil angka {
+    kalau (v < min_v) {
+        balik min_v
+    }
+    kalau (v > max_v) {
+        balik max_v
+    }
+    balik v
+}
+
+f tambah_aman_batas(a: angka, b: angka, maks: angka) hasil angka {
+    neg := 0 - 1
+    kalau (a < 0 atau b < 0 atau maks < 0) {
+        balik neg
+    }
+    kalau (a > maks) {
+        balik neg
+    }
+    sisa := maks - a
+    kalau (b > sisa) {
+        balik neg
+    }
+    balik a + b
+}
+
+// Pengelola memori arena (bump allocator) dengan penjaga batas kapasitas.
+// Tata letak ctrl (minimal 24 byte):
+//   offset 0  : dasar (u64)
+//   offset 8  : kapasitas (u64)
+//   offset 16 : posisi (u64)
+
+f arena_init(ctrl: angka, dasar: angka, kapasitas: angka) hasil angka {
+    kalau (ctrl == 0 atau dasar == 0 atau kapasitas < 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(ctrl, 0, dasar)
+    w1 := mem::tulis_u64(ctrl, 8, kapasitas)
+    w2 := mem::tulis_u64(ctrl, 16, 0)
+    balik 0
+}
+
+f arena_reset(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(ctrl, 16, 0)
+    balik 0
+}
+
+f arena_terpakai(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    pos := mem::baca_u64(ctrl, 16)
+    balik pos
+}
+
+f arena_sisa(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(ctrl, 8)
+    pos := mem::baca_u64(ctrl, 16)
+    kalau (pos >= kap) {
+        balik 0
+    }
+    sisa := kap - pos
+    balik sisa
+}
+
+f arena_ambil(ctrl: angka, ukuran: angka) hasil angka {
+    kalau (ctrl == 0 atau ukuran < 0) {
+        balik 0
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    pos := mem::baca_u64(ctrl, 16)
+    kalau (pos < 0 atau pos > kap) {
+        balik 0
+    }
+    sisa := kap - pos
+    kalau (ukuran > sisa) {
+        balik 0
+    }
+    ptr := dasar + pos
+    pos_baru := pos + ukuran
+    w := mem::tulis_u64(ctrl, 16, pos_baru)
+    balik ptr
+}
+
+f arena_ambil_selaras8(ctrl: angka, ukuran: angka) hasil angka {
+    kalau (ctrl == 0 atau ukuran < 0) {
+        balik 0
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    pos := mem::baca_u64(ctrl, 16)
+    kalau (pos < 0 atau pos > kap) {
+        balik 0
+    }
+    sisa_mod := pos % 8
+    pad := 0
+    kalau (sisa_mod != 0) {
+        pad = 8 - sisa_mod
+    }
+    sisa := kap - pos
+    kalau (pad > sisa) {
+        balik 0
+    }
+    pos_selaras := pos + pad
+    sisa_akhir := kap - pos_selaras
+    kalau (ukuran > sisa_akhir) {
+        balik 0
+    }
+    ptr := dasar + pos_selaras
+    pos_baru := pos_selaras + ukuran
+    w := mem::tulis_u64(ctrl, 16, pos_baru)
+    balik ptr
+}
+
+f arena_bersih_nol(dasar: angka, panjang: angka) hasil angka {
+    kalau (dasar == 0 atau panjang < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(dasar, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+// Helper operasi penyangga memori (buffer) dengan pemeriksaan batas.
+
+f buf_baca_u8_aman(ptr: angka, batas: angka, off: angka) hasil angka {
+    kalau (ptr == 0 atau batas <= 0) {
+        balik 0 - 1
+    }
+    kalau (off < 0 atau off >= batas) {
+        balik 0 - 1
+    }
+    nilai := mem::baca_u8(ptr, off)
+    balik nilai
+}
+
+f buf_tulis_u8_aman(ptr: angka, batas: angka, off: angka, nilai: angka) hasil angka {
+    kalau (ptr == 0 atau batas <= 0) {
+        balik 0 - 1
+    }
+    kalau (off < 0 atau off >= batas) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u8(ptr, off, nilai)
+    balik 0
+}
+
+f buf_isi_byte(ptr: angka, panjang: angka, nilai: angka) hasil angka {
+    kalau (ptr == 0 atau panjang < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(ptr, i, nilai)
+        i = i + 1
+    }
+    balik 0
+}
+
+f buf_salin_aman(dst: angka, dst_cap: angka, src: angka, src_len: angka) hasil angka {
+    kalau (dst == 0 atau src == 0) {
+        balik 0 - 1
+    }
+    kalau (dst_cap < 0 atau src_len < 0) {
+        balik 0 - 1
+    }
+    kalau (src_len > dst_cap) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < src_len) {
+        b := mem::baca_u8(src, i)
+        w := mem::tulis_u8(dst, i, b)
+        i = i + 1
+    }
+    balik 0
+}
+
+f buf_banding_aman(a: angka, b: angka, panjang: angka) hasil angka {
+    kalau (a == 0 atau b == 0 atau panjang < 0) {
+        balik 0
+    }
+    diff := 0
+    i := 0
+    selama (i < panjang) {
+        ba := mem::baca_u8(a, i)
+        bb := mem::baca_u8(b, i)
+        xr := bit::xor(ba, bb)
+        diff = bit::or(diff, xr)
+        i = i + 1
+    }
+    kalau (diff == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f buf_baca_u32_le_aman(ptr: angka, batas: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 4) {
+        balik neg
+    }
+    p1 := off + 1
+    p2 := off + 2
+    p3 := off + 3
+    b0 := mem::baca_u8(ptr, off)
+    b1 := mem::baca_u8(ptr, p1)
+    b2 := mem::baca_u8(ptr, p2)
+    b3 := mem::baca_u8(ptr, p3)
+    s1 := bit::geser_kiri(b1, 8)
+    s2 := bit::geser_kiri(b2, 16)
+    s3 := bit::geser_kiri(b3, 24)
+    g1 := bit::or(b0, s1)
+    g2 := bit::or(g1, s2)
+    balik bit::or(g2, s3)
+}
+
+f buf_tulis_u32_le_aman(ptr: angka, batas: angka, off: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 4) {
+        balik neg
+    }
+    b0 := bit::and(nilai, 255)
+    v1 := bit::geser_kanan(nilai, 8)
+    b1 := bit::and(v1, 255)
+    v2 := bit::geser_kanan(nilai, 16)
+    b2 := bit::and(v2, 255)
+    v3 := bit::geser_kanan(nilai, 24)
+    b3 := bit::and(v3, 255)
+    p1 := off + 1
+    p2 := off + 2
+    p3 := off + 3
+    w0 := mem::tulis_u8(ptr, off, b0)
+    w1 := mem::tulis_u8(ptr, p1, b1)
+    w2 := mem::tulis_u8(ptr, p2, b2)
+    w3 := mem::tulis_u8(ptr, p3, b3)
+    balik 0
+}
+
+f buf_baca_u32_be_aman(ptr: angka, batas: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 4) {
+        balik neg
+    }
+    p1 := off + 1
+    p2 := off + 2
+    p3 := off + 3
+    b0 := mem::baca_u8(ptr, off)
+    b1 := mem::baca_u8(ptr, p1)
+    b2 := mem::baca_u8(ptr, p2)
+    b3 := mem::baca_u8(ptr, p3)
+    s0 := bit::geser_kiri(b0, 24)
+    s1 := bit::geser_kiri(b1, 16)
+    s2 := bit::geser_kiri(b2, 8)
+    g1 := bit::or(s0, s1)
+    g2 := bit::or(g1, s2)
+    balik bit::or(g2, b3)
+}
+
+f buf_tulis_u32_be_aman(ptr: angka, batas: angka, off: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 4) {
+        balik neg
+    }
+    v0 := bit::geser_kanan(nilai, 24)
+    b0 := bit::and(v0, 255)
+    v1 := bit::geser_kanan(nilai, 16)
+    b1 := bit::and(v1, 255)
+    v2 := bit::geser_kanan(nilai, 8)
+    b2 := bit::and(v2, 255)
+    b3 := bit::and(nilai, 255)
+    p1 := off + 1
+    p2 := off + 2
+    p3 := off + 3
+    w0 := mem::tulis_u8(ptr, off, b0)
+    w1 := mem::tulis_u8(ptr, p1, b1)
+    w2 := mem::tulis_u8(ptr, p2, b2)
+    w3 := mem::tulis_u8(ptr, p3, b3)
+    balik 0
+}
+
+f buf_baca_u64_le_aman(ptr: angka, batas: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 8) {
+        balik neg
+    }
+    lo := buf_baca_u32_le_aman(ptr, batas, off)
+    off4 := off + 4
+    hi := buf_baca_u32_le_aman(ptr, batas, off4)
+    kalau (lo < 0 atau hi < 0) {
+        balik neg
+    }
+    hi_s := bit::geser_kiri(hi, 32)
+    balik bit::or(lo, hi_s)
+}
+
+f buf_tulis_u64_le_aman(ptr: angka, batas: angka, off: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 8) {
+        balik neg
+    }
+    lo := bit::and(nilai, 4294967295)
+    hi_raw := bit::geser_kanan(nilai, 32)
+    hi := bit::and(hi_raw, 4294967295)
+    w_lo := buf_tulis_u32_le_aman(ptr, batas, off, lo)
+    off4 := off + 4
+    w_hi := buf_tulis_u32_le_aman(ptr, batas, off4, hi)
+    kalau (w_lo < 0 atau w_hi < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+f buf_baca_u64_be_aman(ptr: angka, batas: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 8) {
+        balik neg
+    }
+    hi := buf_baca_u32_be_aman(ptr, batas, off)
+    off4 := off + 4
+    lo := buf_baca_u32_be_aman(ptr, batas, off4)
+    kalau (hi < 0 atau lo < 0) {
+        balik neg
+    }
+    hi_s := bit::geser_kiri(hi, 32)
+    balik bit::or(hi_s, lo)
+}
+
+f buf_tulis_u64_be_aman(ptr: angka, batas: angka, off: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau batas <= 0 atau off < 0 atau off >= batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (sisa < 8) {
+        balik neg
+    }
+    hi_raw := bit::geser_kanan(nilai, 32)
+    hi := bit::and(hi_raw, 4294967295)
+    lo := bit::and(nilai, 4294967295)
+    w_hi := buf_tulis_u32_be_aman(ptr, batas, off, hi)
+    off4 := off + 4
+    w_lo := buf_tulis_u32_be_aman(ptr, batas, off4, lo)
+    kalau (w_hi < 0 atau w_lo < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+// Zero-copy slice view: menulis (ptr_mulai, len) ke out_view (minimal 16 byte).
+f buf_potong_aman(ptr: angka, batas: angka, off: angka, len: angka, out_view: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau out_view == 0) {
+        balik neg
+    }
+    kalau (batas < 0 atau off < 0 atau len < 0) {
+        balik neg
+    }
+    kalau (off > batas) {
+        balik neg
+    }
+    sisa := batas - off
+    kalau (len > sisa) {
+        balik neg
+    }
+    ptr_mulai := ptr + off
+    w0 := mem::tulis_u64(out_view, 0, ptr_mulai)
+    w1 := mem::tulis_u64(out_view, 8, len)
+    balik 0
+}
+
+// perify:sistem
+// Ring buffer sederhana berbasis arena tanpa alokasi dinamis berulang.
+// Tata letak ctrl (minimal 40 byte):
+//   offset 0  : dasar (u64)
+//   offset 8  : kapasitas (u64)
+//   offset 16 : baca_pos (u64)
+//   offset 24 : tulis_pos (u64)
+//   offset 32 : isi (u64)
+
+f ring_init(ctrl: angka, dasar: angka, kapasitas: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0 atau dasar == 0 atau kapasitas <= 0) {
+        balik neg
+    }
+    w0 := mem::tulis_u64(ctrl, 0, dasar)
+    w1 := mem::tulis_u64(ctrl, 8, kapasitas)
+    w2 := mem::tulis_u64(ctrl, 16, 0)
+    w3 := mem::tulis_u64(ctrl, 24, 0)
+    w4 := mem::tulis_u64(ctrl, 32, 0)
+    balik 0
+}
+
+f ring_init_arena(ctrl: angka, arena_ctrl: angka, kapasitas: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0 atau arena_ctrl == 0 atau kapasitas <= 0) {
+        balik neg
+    }
+    dasar := arena_ambil_selaras8(arena_ctrl, kapasitas)
+    kalau (dasar == 0) {
+        balik neg
+    }
+    r := ring_init(ctrl, dasar, kapasitas)
+    balik r
+}
+
+f ring_reset(ctrl: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    w2 := mem::tulis_u64(ctrl, 16, 0)
+    w3 := mem::tulis_u64(ctrl, 24, 0)
+    w4 := mem::tulis_u64(ctrl, 32, 0)
+    balik 0
+}
+
+f ring_kapasitas(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    v := mem::baca_u64(ctrl, 8)
+    balik v
+}
+
+f ring_terisi(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    v := mem::baca_u64(ctrl, 32)
+    balik v
+}
+
+f ring_sisa(ctrl: angka) hasil angka {
+    kalau (ctrl == 0) {
+        balik 0
+    }
+    kap := mem::baca_u64(ctrl, 8)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (isi >= kap) {
+        balik 0
+    }
+    balik kap - isi
+}
+
+f ring_tulis_byte(ctrl: angka, nilai: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    tpos := mem::baca_u64(ctrl, 24)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (dasar == 0 atau kap <= 0 atau isi >= kap) {
+        balik neg
+    }
+    b := bit::and(nilai, 255)
+    wt := mem::tulis_u8(dasar, tpos, b)
+    next := tpos + 1
+    kalau (next >= kap) {
+        next = 0
+    }
+    w3 := mem::tulis_u64(ctrl, 24, next)
+    isi_baru := isi + 1
+    w4 := mem::tulis_u64(ctrl, 32, isi_baru)
+    balik 0
+}
+
+f ring_baca_byte(ctrl: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ctrl == 0) {
+        balik neg
+    }
+    dasar := mem::baca_u64(ctrl, 0)
+    kap := mem::baca_u64(ctrl, 8)
+    bpos := mem::baca_u64(ctrl, 16)
+    isi := mem::baca_u64(ctrl, 32)
+    kalau (dasar == 0 atau kap <= 0 atau isi <= 0) {
+        balik neg
+    }
+    val := mem::baca_u8(dasar, bpos)
+    next := bpos + 1
+    kalau (next >= kap) {
+        next = 0
+    }
+    w2 := mem::tulis_u64(ctrl, 16, next)
+    isi_baru := isi - 1
+    w4 := mem::tulis_u64(ctrl, 32, isi_baru)
+    balik val
+}
+
+
+fu() hasil angka {
+    lulus := 0
+    gagal := 0
+    neg := 0 - 1
+
+    arena_ctrl := mem::alok(64)
+    ruang := mem::alok(1024)
+    ri := arena_init(arena_ctrl, ruang, 1024)
+
+    // 1. u64 LE & BE roundtrip + batas overflow
+    buf := arena_ambil_selaras8(arena_ctrl, 32)
+    nilai := 305419896
+    wt_le := buf_tulis_u64_le_aman(buf, 32, 0, nilai)
+    rd_le := buf_baca_u64_le_aman(buf, 32, 0)
+    wt_be := buf_tulis_u64_be_aman(buf, 32, 8, nilai)
+    rd_be := buf_baca_u64_be_aman(buf, 32, 8)
+    oob_le := buf_baca_u64_le_aman(buf, 32, 28)
+    oob_be := buf_tulis_u64_be_aman(buf, 32, 28, nilai)
+    null_le := buf_baca_u64_le_aman(0, 32, 0)
+    kalau (wt_le == 0 dan rd_le == nilai dan wt_be == 0 dan rd_be == nilai dan oob_le == neg dan oob_be == neg dan null_le == neg) {
+        lulus = lulus + 1
+    } kalau tidak {
+        gagal = gagal + 1
+    }
+
+    // 2. Zero-copy slice buf_potong_aman
+    view := arena_ambil_selaras8(arena_ctrl, 32)
+    wp0 := buf_tulis_u8_aman(buf, 32, 4, 77)
+    sl_ok := buf_potong_aman(buf, 32, 4, 6, view)
+    sl_ptr := mem::baca_u64(view, 0)
+    sl_len := mem::baca_u64(view, 8)
+    sl_b0 := buf_baca_u8_aman(sl_ptr, sl_len, 0)
+    sl_oob := buf_potong_aman(buf, 32, 28, 8, view)
+    sl_neg := buf_potong_aman(buf, 32, neg, 4, view)
+    kalau (sl_ok == 0 dan sl_len == 6 dan sl_b0 == 77 dan sl_oob == neg dan sl_neg == neg) {
+        lulus = lulus + 1
+    } kalau tidak {
+        gagal = gagal + 1
+    }
+
+    // 3. Ring buffer berbasis arena: tulis, penuh, baca, wrap-around, kosong
+    rctrl := arena_ambil_selaras8(arena_ctrl, 64)
+    rr := ring_init_arena(rctrl, arena_ctrl, 4)
+    w1 := ring_tulis_byte(rctrl, 11)
+    w2 := ring_tulis_byte(rctrl, 22)
+    w3 := ring_tulis_byte(rctrl, 33)
+    w4 := ring_tulis_byte(rctrl, 44)
+    w_full := ring_tulis_byte(rctrl, 55)
+    t_isi := ring_terisi(rctrl)
+    t_sisa := ring_sisa(rctrl)
+    b1 := ring_baca_byte(rctrl)
+    b2 := ring_baca_byte(rctrl)
+    w5 := ring_tulis_byte(rctrl, 66)
+    w6 := ring_tulis_byte(rctrl, 77)
+    b3 := ring_baca_byte(rctrl)
+    b4 := ring_baca_byte(rctrl)
+    b5 := ring_baca_byte(rctrl)
+    b6 := ring_baca_byte(rctrl)
+    b_empty := ring_baca_byte(rctrl)
+    kalau (rr == 0 dan w1 == 0 dan w4 == 0 dan w_full == neg dan t_isi == 4 dan t_sisa == 0) {
+        kalau (b1 == 11 dan b2 == 22 dan w5 == 0 dan w6 == 0 dan b3 == 33 dan b4 == 44 dan b5 == 66 dan b6 == 77 dan b_empty == neg) {
+            lulus = lulus + 1
+        } kalau tidak {
+            gagal = gagal + 1
+        }
+    } kalau tidak {
+        gagal = gagal + 1
+    }
+
+    // 4. Uji stres ring buffer 20000x wrap-around
+    stres_ok := 1
+    iter := 0
+    selama (iter < 20000) {
+        val := iter % 251
+        wt := ring_tulis_byte(rctrl, val)
+        rd := ring_baca_byte(rctrl)
+        kalau (wt != 0 atau rd != val) {
+            stres_ok = 0
+        }
+        iter = iter + 1
+    }
+    rt_end := ring_terisi(rctrl)
+    kalau (stres_ok == 1 dan rt_end == 0) {
+        lulus = lulus + 1
+    } kalau tidak {
+        gagal = gagal + 1
+    }
+
+    fb1 := mem::bebas(arena_ctrl, 64)
+    fb2 := mem::bebas(ruang, 1024)
+
+    kalau (gagal == 0 dan lulus == 4) {
+        arus::baris("TES_VUE10_SISTEM:ok")
+        balik 0
+    }
+    arus::baris("TES_VUE10_SISTEM:gagal")
+    balik 1
+}

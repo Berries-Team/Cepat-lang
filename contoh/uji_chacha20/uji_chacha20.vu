@@ -1,0 +1,135 @@
+masukan <arus>
+masukan <bit>
+masukan <mem>
+
+f cc_u32(x: angka) hasil angka {
+    balik bit::and(x, 4294967295)
+}
+
+f cc_rotl32(x: angka, n: angka) hasil angka {
+    u := bit::and(x, 4294967295)
+    l := bit::geser_kiri(u, n)
+    sisa := 32 - n
+    r := bit::geser_kanan(u, sisa)
+    g := bit::or(l, r)
+    balik bit::and(g, 4294967295)
+}
+
+f cc_qr(st: angka, a: angka, b: angka, c: angka, d: angka) hasil angka {
+    oa := a * 4
+    ob := b * 4
+    oc := c * 4
+    od := d * 4
+    va := mem::baca_u32(st, oa)
+    vb := mem::baca_u32(st, ob)
+    vc := mem::baca_u32(st, oc)
+    vd := mem::baca_u32(st, od)
+
+    va = cc_u32(va + vb)
+    tx := bit::xor(vd, va)
+    vd = cc_rotl32(tx, 16)
+
+    vc = cc_u32(vc + vd)
+    tx = bit::xor(vb, vc)
+    vb = cc_rotl32(tx, 12)
+
+    va = cc_u32(va + vb)
+    tx = bit::xor(vd, va)
+    vd = cc_rotl32(tx, 8)
+
+    vc = cc_u32(vc + vd)
+    tx = bit::xor(vb, vc)
+    vb = cc_rotl32(tx, 7)
+
+    r1 := mem::tulis_u32(st, oa, va)
+    r2 := mem::tulis_u32(st, ob, vb)
+    r3 := mem::tulis_u32(st, oc, vc)
+    r4 := mem::tulis_u32(st, od, vd)
+    balik 0
+}
+
+f cc_blok(st_in: angka, st_out: angka) hasil angka {
+    i := 0
+    selama (i < 16) {
+        off := i * 4
+        v := mem::baca_u32(st_in, off)
+        rw := mem::tulis_u32(st_out, off, v)
+        i = i + 1
+    }
+    ronde := 0
+    selama (ronde < 10) {
+        q1 := cc_qr(st_out, 0, 4, 8, 12)
+        q2 := cc_qr(st_out, 1, 5, 9, 13)
+        q3 := cc_qr(st_out, 2, 6, 10, 14)
+        q4 := cc_qr(st_out, 3, 7, 11, 15)
+        q5 := cc_qr(st_out, 0, 5, 10, 15)
+        q6 := cc_qr(st_out, 1, 6, 11, 12)
+        q7 := cc_qr(st_out, 2, 7, 8, 13)
+        q8 := cc_qr(st_out, 3, 4, 9, 14)
+        ronde = ronde + 1
+    }
+    j := 0
+    selama (j < 16) {
+        off2 := j * 4
+        vi := mem::baca_u32(st_in, off2)
+        vo := mem::baca_u32(st_out, off2)
+        vs := cc_u32(vi + vo)
+        rw2 := mem::tulis_u32(st_out, off2, vs)
+        j = j + 1
+    }
+    balik 0
+}
+
+f cc_init_state(st: angka, counter: angka, n0: angka, n1: angka, n2: angka) hasil angka {
+    r0 := mem::tulis_u32(st, 0, 1634760805)
+    r1 := mem::tulis_u32(st, 4, 857760878)
+    r2 := mem::tulis_u32(st, 8, 2036477234)
+    r3 := mem::tulis_u32(st, 12, 1797285236)
+    rc := mem::tulis_u32(st, 48, counter)
+    rn0 := mem::tulis_u32(st, 52, n0)
+    rn1 := mem::tulis_u32(st, 56, n1)
+    rn2 := mem::tulis_u32(st, 60, n2)
+    balik 0
+}
+
+fu() hasil angka {
+    arus::baris("UJI_CHACHA20_MULAI")
+    st_in := mem::alok(4096)
+    st_out := mem::alok(4096)
+
+    i0 := cc_init_state(st_in, 1, 150994944, 1241513984, 0)
+    k0 := mem::tulis_u32(st_in, 16, 50462976)
+    k1 := mem::tulis_u32(st_in, 20, 117835012)
+    k2 := mem::tulis_u32(st_in, 24, 185207048)
+    k3 := mem::tulis_u32(st_in, 28, 252579084)
+    k4 := mem::tulis_u32(st_in, 32, 319951120)
+    k5 := mem::tulis_u32(st_in, 36, 387323156)
+    k6 := mem::tulis_u32(st_in, 40, 454695192)
+    k7 := mem::tulis_u32(st_in, 44, 522067228)
+
+    rb := cc_blok(st_in, st_out)
+
+    w0 := mem::baca_u32(st_out, 0)
+    w1 := mem::baca_u32(st_out, 4)
+    w15 := mem::baca_u32(st_out, 60)
+
+    arus::baris(w0)
+    arus::baris(w1)
+    arus::baris(w15)
+
+    kalau (w0 == 3840405776 dan w1 == 358169553 dan w15 == 1312575650) {
+        arus::baris("RFC8439_CHACHA20_COCOK")
+    } kalau tidak {
+        arus::baris("RFC8439_CHACHA20_BEDA")
+    }
+
+    plain := 1196314761
+    cipher := bit::xor(plain, w0)
+    balik_plain := bit::xor(cipher, w0)
+    arus::baris(balik_plain)
+
+    f1 := mem::bebas(st_in, 4096)
+    f2 := mem::bebas(st_out, 4096)
+    arus::baris("UJI_CHACHA20_SELESAI")
+    balik 0
+}

@@ -1,0 +1,246 @@
+masukan <arus>
+masukan <teks>
+masukan <jaringan>
+
+f klien_parse_ipv4(gadai baca ip: teks) hasil angka {
+    n := teks::panjang(gadai baca ip)
+    i := 0
+    oktet := 0
+    bagian := 0
+    hasil_ip := 0
+    selama (i <= n) {
+        selesai := 0
+        b := 46
+        kalau (i < n) {
+            b_tmp := teks::byte_di(gadai baca ip, i)
+            b = b_tmp
+        } kalau tidak {
+            selesai = 1
+        }
+        kalau (b == 46 atau selesai == 1) {
+            kalau (oktet < 0 atau oktet > 255) {
+                balik 0 - 1
+            }
+            kalau (bagian == 0) {
+                hasil_ip = oktet * 16777216
+            }
+            kalau (bagian == 1) {
+                hasil_ip = hasil_ip + oktet * 65536
+            }
+            kalau (bagian == 2) {
+                hasil_ip = hasil_ip + oktet * 256
+            }
+            kalau (bagian == 3) {
+                hasil_ip = hasil_ip + oktet
+            }
+            bagian = bagian + 1
+            oktet = 0
+        } kalau tidak {
+            kalau (b < 48 atau b > 57) {
+                balik 0 - 1
+            }
+            d := b - 48
+            oktet = oktet * 10 + d
+        }
+        i = i + 1
+    }
+    kalau (bagian != 4) {
+        balik 0 - 1
+    }
+    balik hasil_ip
+}
+
+f klien_sambung(gadai baca ip: teks, port: angka) hasil angka {
+    ip_u32 := klien_parse_ipv4(gadai baca ip)
+    kalau (ip_u32 < 0) {
+        balik 0 - 1
+    }
+    fd := jaringan::sambung(ip_u32, port)
+    balik fd
+}
+
+f klien_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    neg := 0
+    x := v
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    rev := ""
+    selama (x > 0) {
+        d := x % 10
+        ch := teks::dari_byte(48 + d)
+        rev = rev + ch
+        x = x / 10
+    }
+    out := ""
+    kalau (neg == 1) {
+        out = "-"
+    }
+    nrev := teks::panjang(gadai baca rev)
+    i := nrev - 1
+    selama (i >= 0) {
+        b := teks::byte_di(gadai baca rev, i)
+        ch2 := teks::dari_byte(b + 0)
+        out = out + ch2
+        i = i - 1
+    }
+    balik out
+}
+
+f klien_crlf() hasil teks {
+    cr := teks::dari_byte(13 + 0)
+    lf := teks::dari_byte(10 + 0)
+    out := ""
+    out = out + cr
+    out = out + lf
+    balik out
+}
+
+f klien_buat_get(gadai baca host: teks, gadai baca path: teks) hasil teks {
+    nl := klien_crlf()
+    req := "GET "
+    req = req + path
+    req = req + " HTTP/1.1"
+    req = req + nl
+    req = req + "Host: "
+    req = req + host
+    req = req + nl
+    req = req + "Connection: close"
+    req = req + nl
+    req = req + nl
+    balik req
+}
+
+f klien_buat_post(gadai baca host: teks, gadai baca path: teks, gadai baca tipe: teks, gadai baca isi: teks) hasil teks {
+    nl := klien_crlf()
+    pj := teks::panjang(gadai baca isi)
+    pjs := klien_angka_teks(pj)
+    req := "POST "
+    req = req + path
+    req = req + " HTTP/1.1"
+    req = req + nl
+    req = req + "Host: "
+    req = req + host
+    req = req + nl
+    req = req + "Content-Type: "
+    req = req + tipe
+    req = req + nl
+    req = req + "Content-Length: "
+    req = req + pjs
+    req = req + nl
+    req = req + "Connection: close"
+    req = req + nl
+    req = req + nl
+    req = req + isi
+    balik req
+}
+
+f klien_ambil_status(gadai baca resp: teks) hasil angka {
+    n := teks::panjang(gadai baca resp)
+    i := 0
+    sp := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca resp, i)
+        kalau (b == 32) {
+            sp = i
+            i = n
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (sp < 0) {
+        balik 0
+    }
+    j := sp + 1
+    kode := 0
+    ada := 0
+    selama (j < n) {
+        b := teks::byte_di(gadai baca resp, j)
+        kalau (b >= 48 dan b <= 57) {
+            d := b - 48
+            kode = kode * 10 + d
+            ada = 1
+            j = j + 1
+        } kalau tidak {
+            j = n
+        }
+    }
+    kalau (ada == 0) {
+        balik 0
+    }
+    balik kode
+}
+
+f klien_ambil_body(gadai baca resp: teks) hasil teks {
+    n := teks::panjang(gadai baca resp)
+    i := 0
+    batas := n - 3
+    selama (i < batas) {
+        i1 := i + 1
+        i2 := i + 2
+        i3 := i + 3
+        i4 := i + 4
+        b0 := teks::byte_di(gadai baca resp, i)
+        b1 := teks::byte_di(gadai baca resp, i1)
+        b2 := teks::byte_di(gadai baca resp, i2)
+        b3 := teks::byte_di(gadai baca resp, i3)
+        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
+            out := teks::potong(gadai baca resp, i4, n)
+            balik out
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f uji_get(gadai baca path: teks) hasil angka {
+    fd := klien_sambung("127.0.0.1", 18080)
+    kalau (fd < 0) {
+        arus::baris("eror: gagal tersambung ke 127.0.0.1:18080")
+        balik 1
+    }
+    req := klien_buat_get("127.0.0.1:18080", gadai baca path)
+    jaringan::kirim(fd, req)
+    resp := jaringan::baca(fd)
+    jaringan::tutup(fd)
+    kode := klien_ambil_status(gadai baca resp)
+    body := klien_ambil_body(gadai baca resp)
+    arus::baris(kode + 0)
+    arus::baris(path)
+    arus::baris(body)
+    balik 0
+}
+
+f uji_post(gadai baca path: teks, gadai baca isi: teks) hasil angka {
+    fd := klien_sambung("127.0.0.1", 18080)
+    kalau (fd < 0) {
+        arus::baris("eror: gagal tersambung ke 127.0.0.1:18080")
+        balik 1
+    }
+    req := klien_buat_post("127.0.0.1:18080", gadai baca path, "text/plain", gadai baca isi)
+    jaringan::kirim(fd, req)
+    resp := jaringan::baca(fd)
+    jaringan::tutup(fd)
+    kode := klien_ambil_status(gadai baca resp)
+    body := klien_ambil_body(gadai baca resp)
+    arus::baris(kode + 0)
+    arus::baris(path)
+    arus::baris(body)
+    balik 0
+}
+
+fu() hasil angka {
+    arus::baris("KLIEN_VUE_MULAI")
+    uji_get("/sehat")
+    uji_get("/info")
+    uji_get("/")
+    uji_get("/sapa?nama=Rasya")
+    uji_post("/gema", "halo-vue-native")
+    uji_get("/tidak_ada")
+    arus::baris("KLIEN_VUE_SELESAI")
+    balik 0
+}

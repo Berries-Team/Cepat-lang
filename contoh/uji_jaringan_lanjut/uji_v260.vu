@@ -1,0 +1,1083 @@
+masukan <arus>
+masukan <teks>
+masukan <jaringan>
+
+f http_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    neg := 0
+    x := v
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    rev := ""
+    selama (x > 0) {
+        d := x % 10
+        ch := teks::dari_byte(48 + d)
+        rev = rev + ch
+        x = x / 10
+    }
+    out := ""
+    kalau (neg == 1) {
+        out = "-"
+    }
+    nrev := teks::panjang(gadai baca rev)
+    i := nrev - 1
+    selama (i >= 0) {
+        b := teks::byte_di(gadai baca rev, i)
+        ch2 := teks::dari_byte(b + 0)
+        out = out + ch2
+        i = i - 1
+    }
+    balik out
+}
+
+f http_crlf() hasil teks {
+    cr := teks::dari_byte(13 + 0)
+    lf := teks::dari_byte(10 + 0)
+    out := ""
+    out = out + cr
+    out = out + lf
+    balik out
+}
+
+f http_status_teks(kode: angka) hasil teks {
+    kalau (kode == 101) {
+        balik "101 Switching Protocols"
+    }
+    kalau (kode == 200) {
+        balik "200 OK"
+    }
+    kalau (kode == 201) {
+        balik "201 Created"
+    }
+    kalau (kode == 204) {
+        balik "204 No Content"
+    }
+    kalau (kode == 400) {
+        balik "400 Bad Request"
+    }
+    kalau (kode == 403) {
+        balik "403 Forbidden"
+    }
+    kalau (kode == 404) {
+        balik "404 Not Found"
+    }
+    balik "500 Internal Server Error"
+}
+
+f http_bersih_header(gadai baca v: teks) hasil teks {
+    out := ""
+    n := teks::panjang(gadai baca v)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca v, i)
+        kalau (b != 13 dan b != 10 dan b != 0) {
+            ch := teks::dari_byte(b + 0)
+            out = out + ch
+        }
+        i = i + 1
+    }
+    balik out
+}
+
+f http_respons(kode: angka, gadai baca tipe: teks, gadai baca isi: teks) hasil teks {
+    nl := http_crlf()
+    st := http_status_teks(kode)
+    tipe_aman := http_bersih_header(gadai baca tipe)
+    pj := teks::panjang(gadai baca isi)
+    pjs := http_angka_teks(pj)
+    r := ""
+    r = r + "HTTP/1.1 "
+    r = r + st
+    r = r + nl
+    r = r + "Content-Type: "
+    r = r + tipe_aman
+    r = r + nl
+    r = r + "Content-Length: "
+    r = r + pjs
+    r = r + nl
+    r = r + "Connection: close"
+    r = r + nl
+    r = r + nl
+    r = r + isi
+    balik r
+}
+
+f http_respons_json(kode: angka, gadai baca json_isi: teks) hasil teks {
+    out := http_respons(kode, "application/json; charset=utf-8", gadai baca json_isi)
+    balik out
+}
+
+f http_respons_html(kode: angka, gadai baca html_isi: teks) hasil teks {
+    out := http_respons(kode, "text/html; charset=utf-8", gadai baca html_isi)
+    balik out
+}
+
+f http_kecil_byte(b: angka) hasil angka {
+    kalau (b >= 65 dan b <= 90) {
+        balik b + 32
+    }
+    balik b
+}
+
+f http_hex_nilai(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        t := b - 97
+        balik t + 10
+    }
+    kalau (b >= 65 dan b <= 70) {
+        t2 := b - 65
+        balik t2 + 10
+    }
+    balik 0 - 1
+}
+
+f http_urldecode(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    out := ""
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b == 43) {
+            sp := teks::dari_byte(32 + 0)
+            out = out + sp
+            i = i + 1
+        } kalau tidak {
+            i2 := i + 2
+            kalau (b == 37 dan i2 < n) {
+                i1 := i + 1
+                c1 := teks::byte_di(gadai baca s, i1)
+                c2 := teks::byte_di(gadai baca s, i2)
+                hi := http_hex_nilai(c1)
+                lo := http_hex_nilai(c2)
+                kalau (hi >= 0 dan lo >= 0) {
+                    bv := hi * 16 + lo
+                    ch := teks::dari_byte(bv + 0)
+                    out = out + ch
+                    i = i + 3
+                } kalau tidak {
+                    ch0 := teks::dari_byte(b + 0)
+                    out = out + ch0
+                    i = i + 1
+                }
+            } kalau tidak {
+                ch3 := teks::dari_byte(b + 0)
+                out = out + ch3
+                i = i + 1
+            }
+        }
+    }
+    balik out
+}
+
+f http_ambil_metode(gadai baca req: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca req, i)
+        kalau (b == 32 atau b == 13 atau b == 10) {
+            out := teks::potong(gadai baca req, 0, i)
+            balik out
+        }
+        i = i + 1
+    }
+    balik req
+}
+
+f http_ambil_path(gadai baca req: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    i := 0
+    sp1 := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca req, i)
+        kalau (b == 32) {
+            sp1 = i
+            i = n
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (sp1 < 0) {
+        balik "/"
+    }
+    p_start := sp1 + 1
+    j := p_start
+    selama (j < n) {
+        b := teks::byte_di(gadai baca req, j)
+        kalau (b == 32 atau b == 63 atau b == 13 atau b == 10) {
+            kalau (j == p_start) {
+                balik "/"
+            }
+            out := teks::potong(gadai baca req, p_start, j)
+            balik out
+        }
+        j = j + 1
+    }
+    out2 := teks::potong(gadai baca req, p_start, n)
+    balik out2
+}
+
+f http_ambil_query(gadai baca req: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    i := 0
+    q_pos := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca req, i)
+        kalau (b == 13 atau b == 10) {
+            i = n
+        } kalau tidak {
+            kalau (b == 63) {
+                q_pos = i
+                i = n
+            } kalau tidak {
+                i = i + 1
+            }
+        }
+    }
+    kalau (q_pos < 0) {
+        balik ""
+    }
+    q_start := q_pos + 1
+    j := q_start
+    selama (j < n) {
+        b := teks::byte_di(gadai baca req, j)
+        kalau (b == 32 atau b == 13 atau b == 10) {
+            out := teks::potong(gadai baca req, q_start, j)
+            balik out
+        }
+        j = j + 1
+    }
+    out2 := teks::potong(gadai baca req, q_start, n)
+    balik out2
+}
+
+f http_ambil_param(gadai baca qs: teks, gadai baca kunci: teks) hasil teks {
+    n := teks::panjang(gadai baca qs)
+    nk := teks::panjang(gadai baca kunci)
+    i := 0
+    selama (i < n) {
+        j := i
+        eq := 0 - 1
+        amp := n
+        selama (j < n) {
+            bj := teks::byte_di(gadai baca qs, j)
+            kalau (bj == 38) {
+                amp = j
+                j = n
+            } kalau tidak {
+                kalau (bj == 61 dan eq < 0) {
+                    eq = j
+                }
+                j = j + 1
+            }
+        }
+        kalau (eq >= 0) {
+            klen := eq - i
+            kalau (klen == nk) {
+                sama := 1
+                k := 0
+                selama (k < nk) {
+                    ik := i + k
+                    b1 := teks::byte_di(gadai baca qs, ik)
+                    b2 := teks::byte_di(gadai baca kunci, k)
+                    kalau (b1 != b2) {
+                        sama = 0
+                        k = nk
+                    } kalau tidak {
+                        k = k + 1
+                    }
+                }
+                kalau (sama == 1) {
+                    vs := eq + 1
+                    raw := teks::potong(gadai baca qs, vs, amp)
+                    dec := http_urldecode(gadai baca raw)
+                    balik dec
+                }
+            }
+        }
+        i = amp + 1
+    }
+    balik ""
+}
+
+f http_ambil_body(gadai baca req: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    i := 0
+    batas := n - 3
+    selama (i < batas) {
+        i1 := i + 1
+        i2 := i + 2
+        i3 := i + 3
+        i4 := i + 4
+        b0 := teks::byte_di(gadai baca req, i)
+        b1 := teks::byte_di(gadai baca req, i1)
+        b2 := teks::byte_di(gadai baca req, i2)
+        b3 := teks::byte_di(gadai baca req, i3)
+        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
+            out := teks::potong(gadai baca req, i4, n)
+            balik out
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f http_ambil_header(gadai baca req: teks, gadai baca nama: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    nn := teks::panjang(gadai baca nama)
+    i := 0
+    selama (i < n) {
+        ls := i
+        le := n
+        selama (i < n) {
+            bi := teks::byte_di(gadai baca req, i)
+            kalau (bi == 13 atau bi == 10) {
+                le = i
+                i = n
+            } kalau tidak {
+                i = i + 1
+            }
+        }
+        kalau (le == ls) {
+            balik ""
+        }
+        llen := le - ls
+        kalau (llen > nn) {
+            cpos := ls + nn
+            bc := teks::byte_di(gadai baca req, cpos)
+            kalau (bc == 58) {
+                cocok := 1
+                k := 0
+                selama (k < nn) {
+                    lk := ls + k
+                    b1 := teks::byte_di(gadai baca req, lk)
+                    b1l := http_kecil_byte(b1)
+                    b2 := teks::byte_di(gadai baca nama, k)
+                    b2l := http_kecil_byte(b2)
+                    kalau (b1l != b2l) {
+                        cocok = 0
+                        k = nn
+                    } kalau tidak {
+                        k = k + 1
+                    }
+                }
+                kalau (cocok == 1) {
+                    vs := cpos + 1
+                    vs_ok := vs
+                    selama (vs < le) {
+                        bv := teks::byte_di(gadai baca req, vs)
+                        kalau (bv == 32 atau bv == 9) {
+                            vs = vs + 1
+                            vs_ok = vs
+                        } kalau tidak {
+                            vs = le
+                        }
+                    }
+                    ve := le
+                    ve_ok := ve
+                    selama (ve > vs_ok) {
+                        vm := ve - 1
+                        bv2 := teks::byte_di(gadai baca req, vm)
+                        kalau (bv2 == 32 atau bv2 == 9) {
+                            ve = vm
+                            ve_ok = ve
+                        } kalau tidak {
+                            ve = vs_ok
+                        }
+                    }
+                    val := teks::potong(gadai baca req, vs_ok, ve_ok)
+                    balik val
+                }
+            }
+        }
+        nx := le
+        selama (nx < n) {
+            bn := teks::byte_di(gadai baca req, nx)
+            kalau (bn == 13 atau bn == 10) {
+                nx = nx + 1
+            } kalau tidak {
+                i = nx
+                nx = n
+            }
+        }
+        kalau (i == n) {
+            kalau (le + 1 < n) {
+                balik ""
+            }
+        }
+    }
+    balik ""
+}
+
+f http_ambil_content_length(gadai baca req: teks) hasil angka {
+    raw := http_ambil_header(gadai baca req, "content-length")
+    n := teks::panjang(gadai baca raw)
+    val := 0
+    ada := 0
+    p := 0
+    selama (p < n) {
+        bd := teks::byte_di(gadai baca raw, p)
+        kalau (bd >= 48 dan bd <= 57) {
+            d := bd - 48
+            val = val * 10 + d
+            ada = 1
+            p = p + 1
+        } kalau tidak {
+            p = n
+        }
+    }
+    kalau (ada == 1) {
+        balik val
+    }
+    balik 0
+}
+
+f json_ambil_teks(gadai baca js: teks, gadai baca kunci: teks) hasil teks {
+    q := teks::dari_byte(34 + 0)
+    pola := q + kunci
+    pola = pola + q
+    np := teks::panjang(gadai baca pola)
+    n := teks::panjang(gadai baca js)
+    i := 0
+    batas := n - np
+    selama (i <= batas) {
+        sama := 1
+        k := 0
+        selama (k < np) {
+            ik := i + k
+            b1 := teks::byte_di(gadai baca js, ik)
+            b2 := teks::byte_di(gadai baca pola, k)
+            kalau (b1 != b2) {
+                sama = 0
+                k = np
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (sama == 1) {
+            p := i + np
+            p_ok := p
+            selama (p < n) {
+                bp := teks::byte_di(gadai baca js, p)
+                kalau (bp == 32 atau bp == 9 atau bp == 13 atau bp == 10) {
+                    p = p + 1
+                    p_ok = p
+                } kalau tidak {
+                    p = n
+                }
+            }
+            kalau (p_ok < n) {
+                bc := teks::byte_di(gadai baca js, p_ok)
+                kalau (bc == 58) {
+                    q1 := p_ok + 1
+                    q1_ok := q1
+                    selama (q1 < n) {
+                        bq := teks::byte_di(gadai baca js, q1)
+                        kalau (bq == 32 atau bq == 9 atau bq == 13 atau bq == 10) {
+                            q1 = q1 + 1
+                            q1_ok = q1
+                        } kalau tidak {
+                            q1 = n
+                        }
+                    }
+                    kalau (q1_ok < n) {
+                        bq1 := teks::byte_di(gadai baca js, q1_ok)
+                        kalau (bq1 == 34) {
+                            vs := q1_ok + 1
+                            j := vs
+                            selama (j < n) {
+                                bj := teks::byte_di(gadai baca js, j)
+                                kalau (bj == 34) {
+                                    out := teks::potong(gadai baca js, vs, j)
+                                    balik out
+                                }
+                                j = j + 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f json_ambil_angka(gadai baca js: teks, gadai baca kunci: teks) hasil angka {
+    q := teks::dari_byte(34 + 0)
+    pola := q + kunci
+    pola = pola + q
+    np := teks::panjang(gadai baca pola)
+    n := teks::panjang(gadai baca js)
+    i := 0
+    batas := n - np
+    selama (i <= batas) {
+        sama := 1
+        k := 0
+        selama (k < np) {
+            ik := i + k
+            b1 := teks::byte_di(gadai baca js, ik)
+            b2 := teks::byte_di(gadai baca pola, k)
+            kalau (b1 != b2) {
+                sama = 0
+                k = np
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (sama == 1) {
+            p := i + np
+            p_ok := p
+            selama (p < n) {
+                bp := teks::byte_di(gadai baca js, p)
+                kalau (bp == 32 atau bp == 9 atau bp == 13 atau bp == 10) {
+                    p = p + 1
+                    p_ok = p
+                } kalau tidak {
+                    p = n
+                }
+            }
+            kalau (p_ok < n) {
+                bc := teks::byte_di(gadai baca js, p_ok)
+                kalau (bc == 58) {
+                    vp := p_ok + 1
+                    vp_ok := vp
+                    selama (vp < n) {
+                        bv := teks::byte_di(gadai baca js, vp)
+                        kalau (bv == 32 atau bv == 9 atau bv == 13 atau bv == 10) {
+                            vp = vp + 1
+                            vp_ok = vp
+                        } kalau tidak {
+                            vp = n
+                        }
+                    }
+                    neg := 0
+                    cur := vp_ok
+                    kalau (cur < n) {
+                        bm := teks::byte_di(gadai baca js, cur)
+                        kalau (bm == 45) {
+                            neg = 1
+                            cur = cur + 1
+                        }
+                    }
+                    val := 0
+                    ada := 0
+                    selama (cur < n) {
+                        bd := teks::byte_di(gadai baca js, cur)
+                        kalau (bd >= 48 dan bd <= 57) {
+                            d := bd - 48
+                            val = val * 10 + d
+                            ada = 1
+                            cur = cur + 1
+                        } kalau tidak {
+                            cur = n
+                        }
+                    }
+                    kalau (ada == 1) {
+                        kalau (neg == 1) {
+                            balik 0 - val
+                        }
+                        balik val
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f http_cocok_rute(gadai baca metode: teks, gadai baca path: teks, gadai baca t_metode: teks, gadai baca t_path: teks) hasil angka {
+    kalau (metode == t_metode) {
+        kalau (path == t_path) {
+            balik 1
+        }
+    }
+    balik 0
+}
+
+f statis_akhir_cocok(gadai baca path: teks, gadai baca ekst: teks) hasil angka {
+    np := teks::panjang(gadai baca path)
+    ne := teks::panjang(gadai baca ekst)
+    kalau (np < ne) {
+        balik 0
+    }
+    start := np - ne
+    i := 0
+    selama (i < ne) {
+        si := start + i
+        b1 := teks::byte_di(gadai baca path, si)
+        kalau (b1 >= 65 dan b1 <= 90) {
+            b1 = b1 + 32
+        }
+        b2 := teks::byte_di(gadai baca ekst, i)
+        kalau (b1 != b2) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f mime_dari_path(gadai baca path: teks) hasil teks {
+    c1 := statis_akhir_cocok(gadai baca path, ".html")
+    kalau (c1 == 1) {
+        balik "text/html; charset=utf-8"
+    }
+    c2 := statis_akhir_cocok(gadai baca path, ".css")
+    kalau (c2 == 1) {
+        balik "text/css; charset=utf-8"
+    }
+    c3 := statis_akhir_cocok(gadai baca path, ".js")
+    kalau (c3 == 1) {
+        balik "application/javascript; charset=utf-8"
+    }
+    c4 := statis_akhir_cocok(gadai baca path, ".json")
+    kalau (c4 == 1) {
+        balik "application/json; charset=utf-8"
+    }
+    c5 := statis_akhir_cocok(gadai baca path, ".svg")
+    kalau (c5 == 1) {
+        balik "image/svg+xml"
+    }
+    c6 := statis_akhir_cocok(gadai baca path, ".png")
+    kalau (c6 == 1) {
+        balik "image/png"
+    }
+    c7 := statis_akhir_cocok(gadai baca path, ".txt")
+    kalau (c7 == 1) {
+        balik "text/plain; charset=utf-8"
+    }
+    c8 := statis_akhir_cocok(gadai baca path, ".ico")
+    kalau (c8 == 1) {
+        balik "image/x-icon"
+    }
+    balik "application/octet-stream"
+}
+
+f statis_path_aman(gadai baca path: teks) hasil angka {
+    n := teks::panjang(gadai baca path)
+    kalau (n == 0) {
+        balik 0
+    }
+    b0 := teks::byte_di(gadai baca path, 0)
+    kalau (b0 != 47) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        bi := teks::byte_di(gadai baca path, i)
+        kalau (bi == 0 atau bi == 92) {
+            balik 0
+        }
+        i1 := i + 1
+        kalau (i1 < n) {
+            b1 := teks::byte_di(gadai baca path, i1)
+            kalau (bi == 46 dan b1 == 46) {
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f http_hex_byte_kecil(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        t := b - 97
+        balik t + 10
+    }
+    kalau (b >= 65 dan b <= 70) {
+        t2 := b - 65
+        balik t2 + 10
+    }
+    balik 0 - 1
+}
+
+f http_decode_chunked(gadai baca raw: teks) hasil teks {
+    n := teks::panjang(gadai baca raw)
+    out := ""
+    i := 0
+    selama (i < n) {
+        sz := 0
+        ada := 0
+        baca_hex := 1
+        selama (i < n dan baca_hex == 1) {
+            bi := teks::byte_di(gadai baca raw, i)
+            kalau (bi == 13 atau bi == 10 atau bi == 59) {
+                baca_hex = 0
+            } kalau tidak {
+                d := http_hex_byte_kecil(bi)
+                kalau (d < 0) {
+                    balik out
+                }
+                sz = sz * 16 + d
+                ada = 1
+                i = i + 1
+            }
+        }
+        cari_eol := 1
+        selama (i < n dan cari_eol == 1) {
+            be := teks::byte_di(gadai baca raw, i)
+            kalau (be == 10) {
+                i = i + 1
+                cari_eol = 0
+            } kalau tidak {
+                i = i + 1
+            }
+        }
+        kalau (ada == 0) {
+            balik out
+        }
+        kalau (sz == 0) {
+            balik out
+        }
+        end_c := i + sz
+        kalau (end_c > n) {
+            end_c = n
+        }
+        pot := teks::potong(gadai baca raw, i, end_c)
+        out = out + pot
+        i = end_c
+        kalau (i < n) {
+            bcr := teks::byte_di(gadai baca raw, i)
+            kalau (bcr == 13) {
+                i = i + 1
+            }
+        }
+        kalau (i < n) {
+            blf := teks::byte_di(gadai baca raw, i)
+            kalau (blf == 10) {
+                i = i + 1
+            }
+        }
+    }
+    balik out
+}
+
+f http_baca_timeout(fd: angka, timeout_ms: angka) hasil teks {
+    siap := jaringan::tunggu_siap(fd, timeout_ms)
+    kalau (siap <= 0) {
+        balik ""
+    }
+    data := jaringan::baca(fd)
+    balik data
+}
+
+f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
+    buf := http_baca_timeout(fd, timeout_ms)
+    nb := teks::panjang(gadai baca buf)
+    kalau (nb == 0) {
+        balik ""
+    }
+    cl := http_ambil_content_length(gadai baca buf)
+    kalau (cl <= 0) {
+        balik buf
+    }
+    hdr_end := 0 - 1
+    i := 0
+    batas := nb - 3
+    selama (i < batas) {
+        i1 := i + 1
+        i2 := i + 2
+        i3 := i + 3
+        b0 := teks::byte_di(gadai baca buf, i)
+        b1 := teks::byte_di(gadai baca buf, i1)
+        b2 := teks::byte_di(gadai baca buf, i2)
+        b3 := teks::byte_di(gadai baca buf, i3)
+        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
+            hdr_end = i + 4
+            i = batas
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (hdr_end < 0) {
+        balik buf
+    }
+    target := hdr_end + cl
+    ulang := 0
+    selama (nb < target dan ulang < 16) {
+        ekstra := http_baca_timeout(fd, timeout_ms)
+        ne := teks::panjang(gadai baca ekstra)
+        kalau (ne == 0) {
+            ulang = 16
+        } kalau tidak {
+            buf = buf + ekstra
+            nb = teks::panjang(gadai baca buf)
+            ulang = ulang + 1
+        }
+    }
+    balik buf
+}
+
+f http_ambil_auth_skema(gadai baca req: teks, gadai baca skema: teks) hasil teks {
+    hdr := http_ambil_header(gadai baca req, "authorization")
+    nh := teks::panjang(gadai baca hdr)
+    ns := teks::panjang(gadai baca skema)
+    min_len := ns + 1
+    kalau (nh <= min_len) {
+        balik ""
+    }
+    i := 0
+    selama (i < ns) {
+        b1 := teks::byte_di(gadai baca hdr, i)
+        b1l := http_kecil_byte(b1)
+        b2 := teks::byte_di(gadai baca skema, i)
+        b2l := http_kecil_byte(b2)
+        kalau (b1l != b2l) {
+            balik ""
+        }
+        i = i + 1
+    }
+    bsp := teks::byte_di(gadai baca hdr, ns)
+    kalau (bsp != 32) {
+        balik ""
+    }
+    st := ns + 1
+    out := teks::potong(gadai baca hdr, st, nh)
+    balik out
+}
+
+f http_ambil_bearer(gadai baca req: teks) hasil teks {
+    out := http_ambil_auth_skema(gadai baca req, "bearer")
+    balik out
+}
+
+f http_ambil_basic(gadai baca req: teks) hasil teks {
+    out := http_ambil_auth_skema(gadai baca req, "basic")
+    balik out
+}
+
+f http_respons_redirect(kode: angka, gadai baca lokasi: teks) hasil teks {
+    nl := http_crlf()
+    lok_aman := http_bersih_header(gadai baca lokasi)
+    st := "302 Found"
+    kalau (kode == 301) {
+        st = "301 Moved Permanently"
+    }
+    r := "HTTP/1.1 " + st
+    r = r + nl
+    r = r + "Location: "
+    r = r + lok_aman
+    r = r + nl
+    r = r + "Content-Length: 0"
+    r = r + nl
+    r = r + "Connection: close"
+    r = r + nl
+    r = r + nl
+    balik r
+}
+
+f rate_hitung_boleh(terakhir_ms: angka, skrg_ms: angka, jendela_ms: angka, hitung: angka, batas: angka) hasil angka {
+    selisih := skrg_ms - terakhir_ms
+    kalau (selisih >= jendela_ms) {
+        balik 1
+    }
+    kalau (hitung < batas) {
+        balik 1
+    }
+    balik 0
+}
+
+f mp_ambil_boundary(gadai baca content_type: teks) hasil teks {
+    target := "boundary="
+    nt := teks::panjang(gadai baca target)
+    n := teks::panjang(gadai baca content_type)
+    i := 0
+    batas := n - nt
+    selama (i <= batas) {
+        cocok := 1
+        k := 0
+        selama (k < nt) {
+            ik := i + k
+            b1 := teks::byte_di(gadai baca content_type, ik)
+            b1l := http_kecil_byte(b1)
+            b2 := teks::byte_di(gadai baca target, k)
+            kalau (b1l != b2) {
+                cocok = 0
+                k = nt
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (cocok == 1) {
+            st := i + nt
+            kalau (st < n) {
+                bq := teks::byte_di(gadai baca content_type, st)
+                kalau (bq == 34) {
+                    st = st + 1
+                }
+            }
+            j := st
+            selama (j < n) {
+                bj := teks::byte_di(gadai baca content_type, j)
+                kalau (bj == 59 atau bj == 34 atau bj == 32 atau bj == 13 atau bj == 10) {
+                    out := teks::potong(gadai baca content_type, st, j)
+                    balik out
+                }
+                j = j + 1
+            }
+            out2 := teks::potong(gadai baca content_type, st, n)
+            balik out2
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f mp_cari_sub(gadai baca hay: teks, gadai baca needle: teks, mulai: angka) hasil angka {
+    nh := teks::panjang(gadai baca hay)
+    nn := teks::panjang(gadai baca needle)
+    kalau (nn == 0) {
+        balik mulai
+    }
+    batas := nh - nn
+    i := mulai
+    selama (i <= batas) {
+        sama := 1
+        k := 0
+        selama (k < nn) {
+            ik := i + k
+            b1 := teks::byte_di(gadai baca hay, ik)
+            b2 := teks::byte_di(gadai baca needle, k)
+            kalau (b1 != b2) {
+                sama = 0
+                k = nn
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (sama == 1) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f mp_ambil_bagian(gadai baca body: teks, gadai baca boundary: teks, gadai baca field: teks) hasil teks {
+    q := teks::dari_byte(34 + 0)
+    sep := "--" + boundary
+    pola := "name=" + q
+    pola = pola + field
+    pola = pola + q
+    nb := teks::panjang(gadai baca body)
+    p_name := mp_cari_sub(gadai baca body, gadai baca pola, 0)
+    kalau (p_name < 0) {
+        balik ""
+    }
+    cr := teks::dari_byte(13 + 0)
+    lf := teks::dari_byte(10 + 0)
+    crlf2 := cr + lf
+    crlf2 = crlf2 + cr
+    crlf2 = crlf2 + lf
+    h_end := mp_cari_sub(gadai baca body, gadai baca crlf2, p_name)
+    kalau (h_end < 0) {
+        balik ""
+    }
+    vs := h_end + 4
+    p_next := mp_cari_sub(gadai baca body, gadai baca sep, vs)
+    kalau (p_next < 0) {
+        p_next = nb
+    }
+    ve := p_next
+    kalau (ve >= 2) {
+        m1 := ve - 1
+        m2 := ve - 2
+        b1 := teks::byte_di(gadai baca body, m1)
+        b2 := teks::byte_di(gadai baca body, m2)
+        kalau (b2 == 13 dan b1 == 10) {
+            ve = m2
+        }
+    }
+    kalau (ve < vs) {
+        balik ""
+    }
+    out := teks::potong(gadai baca body, vs, ve)
+    balik out
+}
+
+f statis_respons_file(gadai baca path: teks, gadai baca isi: teks) hasil teks {
+    aman := statis_path_aman(gadai baca path)
+    kalau (aman == 0) {
+        r403 := http_respons(403, "text/plain; charset=utf-8", "akses ditolak")
+        balik r403
+    }
+    mt := mime_dari_path(gadai baca path)
+    r200 := http_respons(200, gadai baca mt, gadai baca isi)
+    balik r200
+}
+
+
+fu() hasil angka {
+    arus::baris("UJI_V260_MULAI")
+    nl := http_crlf()
+    chunked := "4" + nl
+    chunked = chunked + "Halo"
+    chunked = chunked + nl
+    chunked = chunked + "9"
+    chunked = chunked + nl
+    chunked = chunked + " Vue-Lang"
+    chunked = chunked + nl
+    chunked = chunked + "0"
+    chunked = chunked + nl
+    chunked = chunked + nl
+    dec := http_decode_chunked(gadai baca chunked)
+    arus::baris("CHUNKED:" + dec)
+
+    req_a := "GET /api HTTP/1.1" + nl
+    req_a = req_a + "Authorization: Bearer rahasia-vue-260" + nl
+    req_a = req_a + nl
+    tok := http_ambil_bearer(gadai baca req_a)
+    arus::baris("BEARER:" + tok)
+
+    req_b := "GET /api HTTP/1.1" + nl
+    req_b = req_b + "Authorization: Basic YWRtaW46MTIz" + nl
+    req_b = req_b + nl
+    bas := http_ambil_basic(gadai baca req_b)
+    arus::baris("BASIC:" + bas)
+
+    rd := http_respons_redirect(301, "/baru")
+    arus::baris("REDIR_LEN:" + http_angka_teks(teks::panjang(gadai baca rd)))
+
+    rl1 := rate_hitung_boleh(1000, 1500, 1000, 4, 5)
+    rl2 := rate_hitung_boleh(1000, 1500, 1000, 5, 5)
+    rl3 := rate_hitung_boleh(1000, 2100, 1000, 5, 5)
+    arus::baris("RATE_1:" + http_angka_teks(rl1))
+    arus::baris("RATE_2:" + http_angka_teks(rl2))
+    arus::baris("RATE_3:" + http_angka_teks(rl3))
+
+    ct := "multipart/form-data; boundary=BATAS123"
+    bnd := mp_ambil_boundary(gadai baca ct)
+    arus::baris("BOUNDARY:" + bnd)
+
+    q := teks::dari_byte(34 + 0)
+    mp := "--BATAS123" + nl
+    mp = mp + "Content-Disposition: form-data; name=" + q
+    mp = mp + "nama" + q
+    mp = mp + nl
+    mp = mp + nl
+    mp = mp + "Rasya"
+    mp = mp + nl
+    mp = mp + "--BATAS123--"
+    mp = mp + nl
+    val := mp_ambil_bagian(gadai baca mp, gadai baca bnd, "nama")
+    arus::baris("MP_NAMA:" + val)
+
+    sf_ok := statis_respons_file("/app.js", "console.log(1)")
+    sf_no := statis_respons_file("/../secret", "no")
+    arus::baris("STATIS_OK_LEN:" + http_angka_teks(teks::panjang(gadai baca sf_ok)))
+    arus::baris("STATIS_NO_HEAD:" + teks::potong(gadai baca sf_no, 0, 12))
+    arus::baris("UJI_V260_SELESAI")
+    balik 0
+}

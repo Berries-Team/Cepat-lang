@@ -1,0 +1,159 @@
+// Penjadwalan kunci TLS 1.3 (RFC 8446 Bagian 7.1) menggunakan HKDF-SHA256.
+// Seluruh fungsi meratakan argumen dan membersihkan penyangga sementara.
+
+f tls13_nolkan_buf(ptr: angka, panjang: angka) hasil angka {
+    kalau (ptr == 0 atau panjang < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(ptr, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f tls13_kembang_label(rahasia: angka, label: angka, label_len: angka, konteks: angka, konteks_len: angka, out: angka, out_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia == 0 atau label == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (konteks_len < 0 atau konteks_len > 64) {
+        balik neg
+    }
+    kalau (konteks_len > 0 dan konteks == 0) {
+        balik neg
+    }
+    kalau (label_len < 1 atau label_len > 128) {
+        balik neg
+    }
+    kalau (out_len < 1 atau out_len > 255) {
+        balik neg
+    }
+
+    info_buf := arena + 5120
+    len_hi := bit::geser_kanan(out_len, 8)
+    len_hi = bit::and(len_hi, 255)
+    len_lo := bit::and(out_len, 255)
+    lbl_total := 6 + label_len
+
+    w0 := mem::tulis_u8(info_buf, 0, len_hi)
+    w1 := mem::tulis_u8(info_buf, 1, len_lo)
+    w2 := mem::tulis_u8(info_buf, 2, lbl_total)
+    w3 := mem::tulis_u8(info_buf, 3, 116)
+    w4 := mem::tulis_u8(info_buf, 4, 108)
+    w5 := mem::tulis_u8(info_buf, 5, 115)
+    w6 := mem::tulis_u8(info_buf, 6, 49)
+    w7 := mem::tulis_u8(info_buf, 7, 51)
+    w8 := mem::tulis_u8(info_buf, 8, 32)
+
+    pos := 9
+    i := 0
+    selama (i < label_len) {
+        lb := mem::baca_u8(label, i)
+        wl := mem::tulis_u8(info_buf, pos, lb)
+        pos = pos + 1
+        i = i + 1
+    }
+
+    wk := mem::tulis_u8(info_buf, pos, konteks_len)
+    pos = pos + 1
+    j := 0
+    selama (j < konteks_len) {
+        kb := mem::baca_u8(konteks, j)
+        wkb := mem::tulis_u8(info_buf, pos, kb)
+        pos = pos + 1
+        j = j + 1
+    }
+
+    rh := hkdf_kembang(rahasia, info_buf, pos, out, out_len, arena)
+    rz := tls13_nolkan_buf(info_buf, pos)
+    kalau (rh < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+f tls13_turun_rahasia(rahasia: angka, label: angka, label_len: angka, transkrip_hash: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_kembang_label(rahasia, label, label_len, transkrip_hash, 32, out, 32, arena)
+}
+
+f tls13_rahasia_awal(psk: angka, psk_len: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (out == 0 atau arena == 0) {
+        balik neg
+    }
+    nol_buf := arena + 5440
+    zn := tls13_nolkan_buf(nol_buf, 32)
+    kalau (psk_len == 0) {
+        re0 := hkdf_ekstrak(nol_buf, 32, nol_buf, 32, out, arena)
+        balik re0
+    }
+    kalau (psk == 0 atau psk_len < 0) {
+        balik neg
+    }
+    re1 := hkdf_ekstrak(nol_buf, 32, psk, psk_len, out, arena)
+    balik re1
+}
+
+f tls13_rahasia_jabat_tangan(rahasia_awal: angka, dh_bersama: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_awal == 0 atau dh_bersama == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    kosong_hash := arena + 5504
+    derived := arena + 5568
+    lbl_buf := arena + 5632
+    kosong_in := arena + 5664
+    l0 := mem::tulis_u8(lbl_buf, 0, 100)
+    l1 := mem::tulis_u8(lbl_buf, 1, 101)
+    l2 := mem::tulis_u8(lbl_buf, 2, 114)
+    l3 := mem::tulis_u8(lbl_buf, 3, 105)
+    l4 := mem::tulis_u8(lbl_buf, 4, 118)
+    l5 := mem::tulis_u8(lbl_buf, 5, 101)
+    l6 := mem::tulis_u8(lbl_buf, 6, 100)
+
+    r_sh := sha256_hitung(kosong_in, 0, kosong_hash, arena)
+    kalau (r_sh < 0) {
+        balik neg
+    }
+    r_dr := tls13_turun_rahasia(rahasia_awal, lbl_buf, 7, kosong_hash, derived, arena)
+    kalau (r_dr < 0) {
+        zd0 := tls13_nolkan_buf(derived, 32)
+        balik neg
+    }
+    r_ex := hkdf_ekstrak(derived, 32, dh_bersama, 32, out, arena)
+    zd1 := tls13_nolkan_buf(derived, 32)
+    zl1 := tls13_nolkan_buf(lbl_buf, 7)
+    kalau (r_ex < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+f tls13_kunci_lalu_lintas(rahasia: angka, kunci_out: angka, iv_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia == 0 atau kunci_out == 0 atau iv_out == 0 atau arena == 0) {
+        balik neg
+    }
+    lbl_buf := arena + 5632
+    kosong := arena + 5664
+    k0 := mem::tulis_u8(lbl_buf, 0, 107)
+    k1 := mem::tulis_u8(lbl_buf, 1, 101)
+    k2 := mem::tulis_u8(lbl_buf, 2, 121)
+    rk := tls13_kembang_label(rahasia, lbl_buf, 3, kosong, 0, kunci_out, 32, arena)
+    kalau (rk < 0) {
+        zk := tls13_nolkan_buf(kunci_out, 32)
+        balik neg
+    }
+    v0 := mem::tulis_u8(lbl_buf, 0, 105)
+    v1 := mem::tulis_u8(lbl_buf, 1, 118)
+    ri := tls13_kembang_label(rahasia, lbl_buf, 2, kosong, 0, iv_out, 12, arena)
+    zl := tls13_nolkan_buf(lbl_buf, 3)
+    kalau (ri < 0) {
+        zk2 := tls13_nolkan_buf(kunci_out, 32)
+        zi2 := tls13_nolkan_buf(iv_out, 12)
+        balik neg
+    }
+    balik 0
+}

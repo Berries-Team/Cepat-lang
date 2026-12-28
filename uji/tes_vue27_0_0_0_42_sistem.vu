@@ -1,0 +1,425 @@
+masukan <arus>
+f ip4_pack(a: angka, b: angka, c: angka, d: angka) hasil angka {
+    a0 := bit::and(a, 255)
+    b0 := bit::and(b, 255)
+    c0 := bit::and(c, 255)
+    d0 := bit::and(d, 255)
+    sa := bit::geser_kiri(a0, 24)
+    sb := bit::geser_kiri(b0, 16)
+    sc := bit::geser_kiri(c0, 8)
+    t0 := bit::or(sa, sb)
+    t1 := bit::or(t0, sc)
+    t2 := bit::or(t1, d0)
+    balik bit::and(t2, 4294967295)
+}
+
+f ip4_oktet(ip: angka, idx: angka) hasil angka {
+    kalau (idx < 0) {
+        balik 0
+    }
+    kalau (idx > 3) {
+        balik 0
+    }
+    t := 3 - idx
+    shift := t * 8
+    sh := bit::geser_kanan(ip, shift)
+    balik bit::and(sh, 255)
+}
+
+f ip4_mask_cidr(prefix: angka) hasil angka {
+    mask32 := 4294967295
+    kalau (prefix <= 0) {
+        balik 0
+    }
+    kalau (prefix >= 32) {
+        balik mask32
+    }
+    sisa := 32 - prefix
+    m := bit::geser_kiri(mask32, sisa)
+    balik bit::and(m, mask32)
+}
+
+f ip4_jaringan(ip: angka, prefix: angka) hasil angka {
+    m := ip4_mask_cidr(prefix)
+    balik bit::and(ip, m)
+}
+
+f ip4_satu_subnet(ip1: angka, ip2: angka, prefix: angka) hasil angka {
+    n1 := ip4_jaringan(ip1, prefix)
+    n2 := ip4_jaringan(ip2, prefix)
+    kalau (n1 == n2) {
+        balik 1
+    }
+    balik 0
+}
+
+f ip4_cek_privat(ip: angka) hasil angka {
+    o0 := ip4_oktet(ip, 0)
+    o1 := ip4_oktet(ip, 1)
+    kalau (o0 == 10) {
+        balik 1
+    }
+    kalau (o0 == 127) {
+        balik 1
+    }
+    kalau (o0 == 192) {
+        kalau (o1 == 168) {
+            balik 1
+        }
+    }
+    kalau (o0 == 172) {
+        kalau (o1 >= 16) {
+            kalau (o1 <= 31) {
+                balik 1
+            }
+        }
+    }
+    balik 0
+}
+
+f rph_csum(payload: angka, len: angka) hasil angka {
+    acc := 131
+    i := 0
+    selama (i < len) {
+        b := mem::baca_u8(payload, i)
+        t := acc * 33
+        t2 := t + b
+        acc = bit::and(t2, 65535)
+        i = i + 1
+    }
+    balik bit::and(acc, 65535)
+}
+
+f rph_tulis(dst: angka, dst_kap: angka, payload: angka, plen: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (payload == 0) {
+        balik neg
+    }
+    kalau (plen < 0) {
+        balik neg
+    }
+    kalau (plen > 65535) {
+        balik neg
+    }
+    total := 6 + plen
+    kalau (total > dst_kap) {
+        balik neg
+    }
+    cs := rph_csum(payload, plen)
+    l_s8 := bit::geser_kanan(plen, 8)
+    c_s8 := bit::geser_kanan(cs, 8)
+    lhi := bit::and(l_s8, 255)
+    llo := bit::and(plen, 255)
+    chi := bit::and(c_s8, 255)
+    clo := bit::and(cs, 255)
+    w0 := mem::tulis_u8(dst, 0, 86)
+    w1 := mem::tulis_u8(dst, 1, 76)
+    w2 := mem::tulis_u8(dst, 2, lhi)
+    w3 := mem::tulis_u8(dst, 3, llo)
+    w4 := mem::tulis_u8(dst, 4, chi)
+    w5 := mem::tulis_u8(dst, 5, clo)
+    i := 0
+    selama (i < plen) {
+        b := mem::baca_u8(payload, i)
+        off := 6 + i
+        wb := mem::tulis_u8(dst, off, b)
+        i = i + 1
+    }
+    balik total
+}
+
+f rph_baca_len(frame: angka, flen: angka) hasil angka {
+    neg := 0 - 1
+    kalau (frame == 0) {
+        balik neg
+    }
+    kalau (flen < 6) {
+        balik neg
+    }
+    m0 := mem::baca_u8(frame, 0)
+    m1 := mem::baca_u8(frame, 1)
+    kalau (m0 != 86) {
+        balik neg
+    }
+    kalau (m1 != 76) {
+        balik neg
+    }
+    hi := mem::baca_u8(frame, 2)
+    lo := mem::baca_u8(frame, 3)
+    hs := bit::geser_kiri(hi, 8)
+    plen := bit::or(hs, lo)
+    perlu := 6 + plen
+    kalau (perlu > flen) {
+        balik neg
+    }
+    balik plen
+}
+
+f rph_validasi(frame: angka, flen: angka) hasil angka {
+    plen := rph_baca_len(frame, flen)
+    kalau (plen < 0) {
+        balik 0
+    }
+    chi := mem::baca_u8(frame, 4)
+    clo := mem::baca_u8(frame, 5)
+    chs := bit::geser_kiri(chi, 8)
+    cs_harap := bit::or(chs, clo)
+    acc := 131
+    i := 0
+    selama (i < plen) {
+        off := 6 + i
+        b := mem::baca_u8(frame, off)
+        t := acc * 33
+        t2 := t + b
+        acc = bit::and(t2, 65535)
+        i = i + 1
+    }
+    cs_hitung := bit::and(acc, 65535)
+    kalau (cs_hitung == cs_harap) {
+        balik 1
+    }
+    balik 0
+}
+
+f hm_berat_u32(val: angka) hasil angka {
+    mask32 := 4294967295
+    v := bit::and(val, mask32)
+    cnt := 0
+    i := 0
+    selama (i < 32) {
+        lsb := bit::and(v, 1)
+        cnt = cnt + lsb
+        v = bit::geser_kanan(v, 1)
+        i = i + 1
+    }
+    balik cnt
+}
+
+f hm_jarak_u32(a: angka, b: angka) hasil angka {
+    d := bit::xor(a, b)
+    balik hm_berat_u32(d)
+}
+
+f hm_jarak_buf(a: angka, b: angka, len: angka) hasil angka {
+    kalau (a == 0) {
+        balik 0
+    }
+    kalau (b == 0) {
+        balik 0
+    }
+    kalau (len <= 0) {
+        balik 0
+    }
+    total := 0
+    i := 0
+    selama (i < len) {
+        ba := mem::baca_u8(a, i)
+        bb := mem::baca_u8(b, i)
+        d := bit::xor(ba, bb)
+        w := hm_berat_u32(d)
+        total = total + w
+        i = i + 1
+    }
+    balik total
+}
+
+f us_urut(arr: angka, n: angka) hasil angka {
+    kalau (arr == 0) {
+        balik 0
+    }
+    kalau (n <= 1) {
+        balik 1
+    }
+    i := 1
+    selama (i < n) {
+        oi := i * 8
+        kunci := mem::baca_u64(arr, oi)
+        j := i - 1
+        lanjut := 1
+        selama (lanjut == 1) {
+            kalau (j < 0) {
+                lanjut = 0
+            }
+            kalau (lanjut == 1) {
+                oj := j * 8
+                vj := mem::baca_u64(arr, oj)
+                kalau (vj > kunci) {
+                    oj1 := oj + 8
+                    w := mem::tulis_u64(arr, oj1, vj)
+                    j = j - 1
+                }
+                kalau (vj <= kunci) {
+                    lanjut = 0
+                }
+            }
+        }
+        pos := j + 1
+        op := pos * 8
+        wk := mem::tulis_u64(arr, op, kunci)
+        i = i + 1
+    }
+    balik 1
+}
+
+f us_terurut(arr: angka, n: angka) hasil angka {
+    kalau (arr == 0) {
+        balik 0
+    }
+    kalau (n <= 1) {
+        balik 1
+    }
+    i := 1
+    selama (i < n) {
+        o_prev := i - 1
+        op := o_prev * 8
+        oi := i * 8
+        vp := mem::baca_u64(arr, op)
+        vi := mem::baca_u64(arr, oi)
+        kalau (vp > vi) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f us_cari_biner(arr: angka, n: angka, target: angka) hasil angka {
+    neg := 0 - 1
+    kalau (arr == 0) {
+        balik neg
+    }
+    kalau (n <= 0) {
+        balik neg
+    }
+    kiri := 0
+    kanan := n - 1
+    selama (kiri <= kanan) {
+        sel := kanan - kiri
+        st := bit::geser_kanan(sel, 1)
+        tengah := kiri + st
+        om := tengah * 8
+        vm := mem::baca_u64(arr, om)
+        kalau (vm == target) {
+            balik tengah
+        }
+        kalau (vm < target) {
+            kiri = tengah + 1
+        }
+        kalau (vm > target) {
+            kanan = tengah - 1
+        }
+    }
+    balik neg
+}
+
+fu() {
+    arus::baris("UJI_VUE27_0_0_0_42_SISTEM_MULAI")
+    lulus := 0
+    neg := 0 - 1
+
+    ip1 := ip4_pack(192, 168, 1, 10)
+    ip2 := ip4_pack(192, 168, 1, 200)
+    ip3 := ip4_pack(8, 8, 8, 8)
+    s1 := ip4_satu_subnet(ip1, ip2, 24)
+    s0 := ip4_satu_subnet(ip1, ip3, 24)
+    pr1 := ip4_cek_privat(ip1)
+    pr0 := ip4_cek_privat(ip3)
+    o2 := ip4_oktet(ip1, 2)
+    kalau (s1 == 1) {
+        kalau (s0 == 0) {
+            kalau (pr1 == 1) {
+                kalau (pr0 == 0) {
+                    kalau (o2 == 1) {
+                        lulus = lulus + 1
+                    }
+                }
+            }
+        }
+    }
+
+    pay := mem::alok(16)
+    frm := mem::alok(32)
+    arr := mem::alok(64)
+    kalau (pay == 0) {
+        balik 1
+    }
+    kalau (frm == 0) {
+        z0 := mem::bebas(pay, 16)
+        balik 1
+    }
+    kalau (arr == 0) {
+        z0 := mem::bebas(pay, 16)
+        z1 := mem::bebas(frm, 32)
+        balik 1
+    }
+
+    w0 := mem::tulis_u8(pay, 0, 86)
+    w1 := mem::tulis_u8(pay, 1, 85)
+    w2 := mem::tulis_u8(pay, 2, 69)
+    w3 := mem::tulis_u8(pay, 3, 33)
+    fl := rph_tulis(frm, 32, pay, 4)
+    rl := rph_baca_len(frm, fl)
+    ok_f := rph_validasi(frm, fl)
+    old_b := mem::baca_u8(frm, 6)
+    rusak := mem::tulis_u8(frm, 6, 99)
+    ok_bad := rph_validasi(frm, fl)
+    pulih := mem::tulis_u8(frm, 6, old_b)
+    kalau (fl == 10) {
+        kalau (rl == 4) {
+            kalau (ok_f == 1) {
+                kalau (ok_bad == 0) {
+                    lulus = lulus + 1
+                }
+            }
+        }
+    }
+
+    d0 := hm_jarak_u32(15, 240)
+    db := hm_jarak_buf(pay, frm, 4)
+    kalau (d0 == 8) {
+        kalau (db > 0) {
+            lulus = lulus + 1
+        }
+    }
+
+    u0 := mem::tulis_u64(arr, 0, 42)
+    u1 := mem::tulis_u64(arr, 8, 7)
+    u2 := mem::tulis_u64(arr, 16, 19)
+    u3 := mem::tulis_u64(arr, 24, 3)
+    u4 := mem::tulis_u64(arr, 32, 88)
+    ok_s := us_urut(arr, 5)
+    cek_s := us_terurut(arr, 5)
+    idx19 := us_cari_biner(arr, 5, 19)
+    idx99 := us_cari_biner(arr, 5, 99)
+    v0 := mem::baca_u64(arr, 0)
+    v4 := mem::baca_u64(arr, 32)
+    kalau (ok_s == 1) {
+        kalau (cek_s == 1) {
+            kalau (idx19 == 2) {
+                kalau (idx99 == neg) {
+                    kalau (v0 == 3) {
+                        kalau (v4 == 88) {
+                            lulus = lulus + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    zb1 := mem::bebas(pay, 16)
+    zb2 := mem::bebas(frm, 32)
+    zb3 := mem::bebas(arr, 64)
+
+    arus::baris(lulus)
+    kalau (lulus == 4) {
+        arus::baris("VUE27_0_0_0_42_SISTEM_OK")
+        arus::baris("UJI_VUE27_0_0_0_42_SISTEM_SELESAI")
+        balik 0
+    }
+    arus::baris("VUE27_0_0_0_42_SISTEM_GAGAL")
+    balik 1
+}

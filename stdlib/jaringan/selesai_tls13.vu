@@ -1,0 +1,129 @@
+// Verifikasi Finished (RFC 8446 Bagian 4.4.4) dan pengurai EncryptedExtensions TLS 1.3.
+
+f tls13_kunci_finished(rahasia_dasar: angka, kunci_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_dasar == 0) {
+        balik neg
+    }
+    kalau (kunci_out == 0) {
+        balik neg
+    }
+    kalau (arena == 0) {
+        balik neg
+    }
+    lbl := arena + 5632
+    kosong := arena + 5664
+    w0 := mem::tulis_u8(lbl, 0, 102)
+    w1 := mem::tulis_u8(lbl, 1, 105)
+    w2 := mem::tulis_u8(lbl, 2, 110)
+    w3 := mem::tulis_u8(lbl, 3, 105)
+    w4 := mem::tulis_u8(lbl, 4, 115)
+    w5 := mem::tulis_u8(lbl, 5, 104)
+    w6 := mem::tulis_u8(lbl, 6, 101)
+    w7 := mem::tulis_u8(lbl, 7, 100)
+    r := tls13_kembang_label(rahasia_dasar, lbl, 8, kosong, 0, kunci_out, 32, arena)
+    rz := tls13_nolkan_buf(lbl, 8)
+    kalau (r < 0) {
+        zk := tls13_nolkan_buf(kunci_out, 32)
+        balik neg
+    }
+    balik 0
+}
+
+f tls13_hitung_finished(kunci_fin: angka, hash_transkrip: angka, mac_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci_fin == 0) {
+        balik neg
+    }
+    kalau (hash_transkrip == 0) {
+        balik neg
+    }
+    kalau (mac_out == 0) {
+        balik neg
+    }
+    kalau (arena == 0) {
+        balik neg
+    }
+    balik hmac_sha256_hitung(kunci_fin, 32, hash_transkrip, 32, mac_out, arena)
+}
+
+f tls13_cocok_finished(mac_a: angka, mac_b: angka) hasil angka {
+    kalau (mac_a == 0) {
+        balik 0
+    }
+    kalau (mac_b == 0) {
+        balik 0
+    }
+    beda := 0
+    i := 0
+    selama (i < 32) {
+        ba := mem::baca_u8(mac_a, i)
+        bb := mem::baca_u8(mac_b, i)
+        xr := bit::xor(ba, bb)
+        beda = bit::or(beda, xr)
+        i = i + 1
+    }
+    kalau (beda == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f tls13_bangun_pesan_finished(mac_in: angka, out_pesan: angka) hasil angka {
+    neg := 0 - 1
+    kalau (mac_in == 0) {
+        balik neg
+    }
+    kalau (out_pesan == 0) {
+        balik neg
+    }
+    w0 := mem::tulis_u8(out_pesan, 0, 20)
+    w1 := mem::tulis_u8(out_pesan, 1, 0)
+    w2 := mem::tulis_u8(out_pesan, 2, 0)
+    w3 := mem::tulis_u8(out_pesan, 3, 32)
+    i := 0
+    selama (i < 32) {
+        mb := mem::baca_u8(mac_in, i)
+        dst := 4 + i
+        wm := mem::tulis_u8(out_pesan, dst, mb)
+        i = i + 1
+    }
+    balik 36
+}
+
+f tls13_urai_encrypted_extensions(pesan: angka, panjang: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0) {
+        balik neg
+    }
+    kalau (panjang < 6) {
+        balik neg
+    }
+    tipe := mem::baca_u8(pesan, 0)
+    kalau (tipe != 8) {
+        balik neg
+    }
+    b1 := mem::baca_u8(pesan, 1)
+    b2 := mem::baca_u8(pesan, 2)
+    b3 := mem::baca_u8(pesan, 3)
+    s1 := bit::geser_kiri(b1, 16)
+    s2 := bit::geser_kiri(b2, 8)
+    g := bit::or(s1, s2)
+    hs_len := bit::or(g, b3)
+    harapan_tot := 4 + hs_len
+    kalau (harapan_tot != panjang) {
+        balik neg
+    }
+    kalau (hs_len < 2) {
+        balik neg
+    }
+    e0 := mem::baca_u8(pesan, 4)
+    e1 := mem::baca_u8(pesan, 5)
+    es := bit::geser_kiri(e0, 8)
+    ext_len := bit::or(es, e1)
+    harapan_ext := 2 + ext_len
+    kalau (harapan_ext != hs_len) {
+        balik neg
+    }
+    balik ext_len
+}
