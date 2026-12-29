@@ -1,0 +1,361 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Verifikasi tanda tangan RSA untuk TLS 1.3 / X.509.
+// Dukungan nyata (di luar ini ditolak fail-closed):
+// - modulus 2048..4096 bit, ganjil; eksponen publik ganjil 3..2^32-1
+// - RSASSA-PKCS1-v1_5 dengan SHA-256 (tanda tangan rantai X.509)
+// - RSASSA-PSS dengan SHA-256, MGF1-SHA-256, salt tepat 32 byte,
+//   trailer 0xbc (CertificateVerify rsa_pss_rsae_sha256, RFC 8446)
+// Tidak mendukung SHA-1/MD5/SHA-384/SHA-512 RSA, modulus <2048 bit,
+// atau kunci RSASSA-PSS (OID 1.2.840.113549.1.1.10).
+// Urutan masukan: kripto/hkdf_sha256.vu, kripto/bignum.vu sebelum ini.
+// Arena minimum 32768 byte:
+// +0 arena hash (8192), +8192 bn n, +10240 bn sig, +12288 bn hasil,
+// +14336 bn tmp, +16384 prod (4096), +20480 EM (1024), +21504 hash,
+// +22528 DB (1024), +23552 mask MGF1 (1024), +24576 buffer MGF1/M',
+// +25600 salinan eksponen (8).
+
+// Muat dan validasi kunci publik RSA dari byte big-endian n dan e
+// (tanpa byte nol awalan DER; pemanggil parser DER yang menegakkan).
+// Balik panjang modulus byte (k) atau -1. bn n terisi di arena+8192.
+f rsa_muat_kunci(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (n_bytes == 0 atau e_bytes == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (n_len < 256 atau n_len > 512 atau e_len < 1 atau e_len > 4) {
+        balik neg
+    }
+    n0 := mem::baca_u8(n_bytes, 0)
+    kalau (n0 == 0) {
+        balik neg
+    }
+    n_akhir := mem::baca_u8(n_bytes, n_len - 1)
+    kalau (bit::and(n_akhir, 1) == 0) {
+        balik neg
+    }
+    e0 := mem::baca_u8(e_bytes, 0)
+    kalau (e0 == 0) {
+        balik neg
+    }
+    e_akhir := mem::baca_u8(e_bytes, e_len - 1)
+    kalau (bit::and(e_akhir, 1) == 0) {
+        balik neg
+    }
+    // e >= 3
+    e_val := 0
+    i := 0
+    selama (i < e_len) {
+        eb := mem::baca_u8(e_bytes, i)
+        e_val = e_val * 256 + eb
+        i = i + 1
+    }
+    kalau (e_val < 3) {
+        balik neg
+    }
+    bn_n := arena + 8192
+    r := bn_dari_byte(bn_n, 176, n_bytes, n_len)
+    kalau (r < 0) {
+        balik neg
+    }
+    bit_n := bn_panjang_bit(bn_n, 176)
+    kalau (bit_n < 2048 atau bit_n > 4096) {
+        balik neg
+    }
+    nlimb := (bit_n + 25) / 26
+    wn := mem::tulis_u64(arena, 25616, nlimb)
+    // salin eksponen untuk bn_powmod
+    e_sal := arena + 25600
+    j := 0
+    selama (j < e_len) {
+        eb2 := mem::baca_u8(e_bytes, j)
+        w := mem::tulis_u8(e_sal, j, eb2)
+        j = j + 1
+    }
+    balik n_len
+}
+
+// Hitung EM = sig^e mod n ke arena+20480, tepat k byte.
+// Tanda tangan wajib tepat k byte dan nilainya < n.
+f rsa_hitung_em(sig: angka, sig_len: angka, k: angka, e_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (sig == 0 atau arena == 0 atau sig_len != k) {
+        balik neg
+    }
+    bn_n := arena + 8192
+    bn_sig := arena + 10240
+    bn_hasil := arena + 12288
+    bn_tmp := arena + 14336
+    prod := arena + 16384
+    r1 := bn_dari_byte(bn_sig, 176, sig, sig_len)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    nlimb := mem::baca_u64(arena, 25616)
+    cmp := bn_banding(bn_sig, bn_n, nlimb)
+    kalau (cmp >= 0) {
+        balik neg
+    }
+    e_sal := arena + 25600
+    r2 := bn_powmod(bn_hasil, bn_sig, e_sal, e_len, bn_n, nlimb, bn_tmp, prod)
+    kalau (r2 < 0) {
+        balik neg
+    }
+    em := arena + 20480
+    // Hanya nlimb limb hasil yang sah; limb di atasnya di arena
+    // bersama dapat berisi sisa pemakaian kripto lain.
+    r3 := bn_ke_byte(em, k, bn_hasil, nlimb)
+    balik r3
+}
+
+// RSASSA-PKCS1-v1_5 SHA-256 atas pesan (tbs sertifikat).
+f rsa_verifikasi_pkcs1_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, sig: angka, sig_len: angka, pesan: angka, pesan_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0 atau pesan_len < 0 atau pesan_len > 1048576) {
+        balik neg
+    }
+    k := rsa_muat_kunci(n_bytes, n_len, e_bytes, e_len, arena)
+    kalau (k < 0) {
+        balik neg
+    }
+    r := rsa_hitung_em(sig, sig_len, k, e_len, arena)
+    kalau (r < 0) {
+        balik neg
+    }
+    em := arena + 20480
+    // EM wajib 0x00 0x01 PS(0xff...) 0x00 DigestInfo-SHA256(19) H(32)
+    b0 := mem::baca_u8(em, 0)
+    b1 := mem::baca_u8(em, 1)
+    kalau (b0 != 0 atau b1 != 1) {
+        balik neg
+    }
+    ps_akhir := k - 51 - 1
+    kalau (ps_akhir < 10) {
+        balik neg
+    }
+    i := 2
+    selama (i < ps_akhir) {
+        pb := mem::baca_u8(em, i)
+        kalau (pb != 255) {
+            balik neg
+        }
+        i = i + 1
+    }
+    sep := mem::baca_u8(em, ps_akhir)
+    kalau (sep != 0) {
+        balik neg
+    }
+    // DigestInfo prefix SHA-256: 30 31 30 0d 06 09 60 86 48 01 65 03
+    // 04 02 01 05 00 04 20
+    di := arena + 24576
+    w := mem::tulis_u8(di, 0, 48)
+    w = mem::tulis_u8(di, 1, 49)
+    w = mem::tulis_u8(di, 2, 48)
+    w = mem::tulis_u8(di, 3, 13)
+    w = mem::tulis_u8(di, 4, 6)
+    w = mem::tulis_u8(di, 5, 9)
+    w = mem::tulis_u8(di, 6, 96)
+    w = mem::tulis_u8(di, 7, 134)
+    w = mem::tulis_u8(di, 8, 72)
+    w = mem::tulis_u8(di, 9, 1)
+    w = mem::tulis_u8(di, 10, 101)
+    w = mem::tulis_u8(di, 11, 3)
+    w = mem::tulis_u8(di, 12, 4)
+    w = mem::tulis_u8(di, 13, 2)
+    w = mem::tulis_u8(di, 14, 1)
+    w = mem::tulis_u8(di, 15, 5)
+    w = mem::tulis_u8(di, 16, 0)
+    w = mem::tulis_u8(di, 17, 4)
+    w = mem::tulis_u8(di, 18, 32)
+    beda := 0
+    j := 0
+    selama (j < 19) {
+        eb := mem::baca_u8(em, ps_akhir + 1 + j)
+        db := mem::baca_u8(di, j)
+        beda = bit::or(beda, bit::xor(eb, db))
+        j = j + 1
+    }
+    hash_buf := arena + 21504
+    rh := sha256_hitung(pesan, pesan_len, hash_buf, arena)
+    kalau (rh < 0) {
+        balik neg
+    }
+    j = 0
+    selama (j < 32) {
+        eb2 := mem::baca_u8(em, k - 32 + j)
+        hb := mem::baca_u8(hash_buf, j)
+        beda = bit::or(beda, bit::xor(eb2, hb))
+        j = j + 1
+    }
+    kalau (beda != 0) {
+        balik neg
+    }
+    balik 0
+}
+
+// MGF1-SHA-256: mask sepanjang mask_len dari seed 32 byte.
+f rsa_mgf1_sha256(seed: angka, mask_out: angka, mask_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (seed == 0 atau mask_out == 0 atau arena == 0 atau mask_len < 1 atau mask_len > 1024) {
+        balik neg
+    }
+    in_buf := arena + 24576
+    i := 0
+    selama (i < 32) {
+        sb := mem::baca_u8(seed, i)
+        w := mem::tulis_u8(in_buf, i, sb)
+        i = i + 1
+    }
+    ctr := 0
+    pos := 0
+    hash_buf := arena + 21504
+    selama (pos < mask_len) {
+        w0 := sha_tulis_be32(in_buf, 32, ctr)
+        rh := sha256_hitung(in_buf, 36, hash_buf, arena)
+        kalau (rh < 0) {
+            balik neg
+        }
+        j := 0
+        selama (j < 32 dan pos + j < mask_len) {
+            hb := mem::baca_u8(hash_buf, j)
+            w2 := mem::tulis_u8(mask_out, pos + j, hb)
+            j = j + 1
+        }
+        pos = pos + 32
+        ctr = ctr + 1
+    }
+    balik 0
+}
+
+// RSASSA-PSS SHA-256 / MGF1-SHA-256 / salt 32 byte atas pesan.
+// Untuk CertificateVerify, pesan adalah isi 130 byte RFC 8446 4.4.3.
+f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, sig: angka, sig_len: angka, pesan: angka, pesan_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0 atau pesan_len < 0 atau pesan_len > 1048576) {
+        balik neg
+    }
+    k := rsa_muat_kunci(n_bytes, n_len, e_bytes, e_len, arena)
+    kalau (k < 0) {
+        balik neg
+    }
+    r := rsa_hitung_em(sig, sig_len, k, e_len, arena)
+    kalau (r < 0) {
+        balik neg
+    }
+    em := arena + 20480
+    // emBits = modBits - 1; emLen = ceil(emBits/8). Karena k byte dan
+    // bit teratas modulus menentukan: bila bit teratas byte pertama n
+    // adalah 1, modBits = 8k dan emLen = k; selain itu emLen = k atau
+    // k-? Secara umum hitung dari panjang bit modulus.
+    bn_n := arena + 8192
+    bit_n := bn_panjang_bit(bn_n, 176)
+    em_bit := bit_n - 1
+    em_len := (em_bit + 7) / 8
+    kalau (em_len < 66) {
+        balik neg
+    }
+    // EM berada di k-em_len .. k-1; byte di depannya wajib nol.
+    awal := k - em_len
+    i := 0
+    selama (i < awal) {
+        pb := mem::baca_u8(em, i)
+        kalau (pb != 0) {
+            balik neg
+        }
+        i = i + 1
+    }
+    trailer := mem::baca_u8(em, k - 1)
+    kalau (trailer != 188) {
+        balik neg
+    }
+    db_len := em_len - 33
+    // bit teratas maskedDB di luar em_bit wajib nol
+    bit_lebih := 8 * em_len - em_bit
+    db0 := mem::baca_u8(em, awal)
+    kalau (bit_lebih > 0) {
+        mask_atas := bit::geser_kiri(255, 8 - bit_lebih)
+        mask_atas = bit::and(mask_atas, 255)
+        kalau (bit::and(db0, mask_atas) != 0) {
+            balik neg
+        }
+    }
+    // H = EM[db_len .. db_len+32), DB = maskedDB xor MGF1(H)
+    h_ptr := em + awal + db_len
+    mask_buf := arena + 23552
+    rm := rsa_mgf1_sha256(h_ptr, mask_buf, db_len, arena)
+    kalau (rm < 0) {
+        balik neg
+    }
+    db := arena + 22528
+    j := 0
+    selama (j < db_len) {
+        mb := mem::baca_u8(em, awal + j)
+        kb := mem::baca_u8(mask_buf, j)
+        w := mem::tulis_u8(db, j, bit::xor(mb, kb))
+        j = j + 1
+    }
+    // nolkan bit teratas DB
+    kalau (bit_lebih > 0) {
+        db0b := mem::baca_u8(db, 0)
+        mask_bawah := bit::geser_kanan(255, bit_lebih)
+        w0 := mem::tulis_u8(db, 0, bit::and(db0b, mask_bawah))
+    }
+    // DB wajib PS(0x00...) || 0x01 || salt(32)
+    ps_len := db_len - 33
+    kalau (ps_len < 0) {
+        balik neg
+    }
+    p := 0
+    selama (p < ps_len) {
+        pb2 := mem::baca_u8(db, p)
+        kalau (pb2 != 0) {
+            balik neg
+        }
+        p = p + 1
+    }
+    sep := mem::baca_u8(db, ps_len)
+    kalau (sep != 1) {
+        balik neg
+    }
+    salt := db + ps_len + 1
+    // M' = 8 byte nol || SHA256(pesan) || salt; H' = SHA256(M')
+    mhash := arena + 21504
+    rh1 := sha256_hitung(pesan, pesan_len, mhash, arena)
+    kalau (rh1 < 0) {
+        balik neg
+    }
+    mp := arena + 24576
+    q := 0
+    selama (q < 8) {
+        wq := mem::tulis_u8(mp, q, 0)
+        q = q + 1
+    }
+    q = 0
+    selama (q < 32) {
+        hb := mem::baca_u8(mhash, q)
+        wq2 := mem::tulis_u8(mp, 8 + q, hb)
+        q = q + 1
+    }
+    q = 0
+    selama (q < 32) {
+        sb := mem::baca_u8(salt, q)
+        wq3 := mem::tulis_u8(mp, 40 + q, sb)
+        q = q + 1
+    }
+    h2 := arena + 21568
+    rh2 := sha256_hitung(mp, 72, h2, arena)
+    kalau (rh2 < 0) {
+        balik neg
+    }
+    beda := 0
+    j = 0
+    selama (j < 32) {
+        hb2 := mem::baca_u8(h_ptr, j)
+        hb3 := mem::baca_u8(h2, j)
+        beda = bit::or(beda, bit::xor(hb2, hb3))
+        j = j + 1
+    }
+    kalau (beda != 0) {
+        balik neg
+    }
+    balik 0
+}

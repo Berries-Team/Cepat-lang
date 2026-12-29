@@ -112,7 +112,10 @@ f tls_bungkus_rekaman(kunci: angka, iv: angka, urutan: angka, isi: angka, isi_le
 
 // Tipe dalam harus persis tipe_harapan. Pada kegagalan isi_out dinolkan
 // sepanjang ciphertext agar plaintext lama tidak terbaca.
-f tls_buka_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka) hasil angka {
+// Inti pembuka rekaman. tipe_harapan 0 berarti tipe dalam sah apa
+// pun (21/22/23) diterima dan ditulis ke tipe_out bila bukan nol;
+// selain itu tipe dalam wajib sama persis dengan tipe_harapan.
+f tls_buka_rekaman_tipe_inti(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka, tipe_out: angka) hasil angka {
     neg := 0 - 1
     kalau (kunci == 0 atau iv == 0 atau rekaman == 0 atau isi_out == 0 atau arena == 0) {
         balik neg
@@ -120,8 +123,10 @@ f tls_buka_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, rekaman: angka, 
     kalau (total_len < 22 atau urutan < 0) {
         balik neg
     }
-    kalau (tls_tipe_dalam_sah(tipe_harapan) == 0) {
-        balik neg
+    kalau (tipe_harapan != 0) {
+        kalau (tls_tipe_dalam_sah(tipe_harapan) == 0) {
+            balik neg
+        }
     }
     t0 := mem::baca_u8(rekaman, 0)
     kalau (t0 != 23) {
@@ -168,16 +173,36 @@ f tls_buka_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, rekaman: angka, 
     selama (akhir >= 0) {
         tb := mem::baca_u8(isi_out, akhir)
         kalau (tb != 0) {
-            kalau (tb != tipe_harapan) {
+            kalau (tls_tipe_dalam_sah(tb) == 0) {
                 zr := tls_nolkan(isi_out, ct_len)
                 balik neg
+            }
+            kalau (tipe_harapan != 0 dan tb != tipe_harapan) {
+                zr2 := tls_nolkan(isi_out, ct_len)
+                balik neg
+            }
+            kalau (tipe_out != 0) {
+                wt := mem::tulis_u64(tipe_out, 0, tb)
             }
             balik akhir
         }
         akhir = akhir - 1
     }
-    zr2 := tls_nolkan(isi_out, ct_len)
+    zr3 := tls_nolkan(isi_out, ct_len)
     balik neg
+}
+
+f tls_buka_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka) hasil angka {
+    balik tls_buka_rekaman_tipe_inti(kunci, iv, urutan, rekaman, total_len, tipe_harapan, isi_out, arena, 0)
+}
+
+// Buka rekaman dan laporkan tipe dalam (21 alert, 22 handshake
+// pasca-jabat-tangan seperti NewSessionTicket, 23 data aplikasi).
+f tls_buka_rekaman_tipe_apa(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka, tipe_out: angka) hasil angka {
+    kalau (tipe_out == 0) {
+        balik 0 - 1
+    }
+    balik tls_buka_rekaman_tipe_inti(kunci, iv, urutan, rekaman, total_len, 0, isi_out, arena, tipe_out)
 }
 
 f tls_buka_rekaman(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka) hasil angka {
@@ -255,6 +280,34 @@ f tls_rekaman_state_buka(state: angka, rekaman: angka, total_len: angka, tipe_ha
     }
     iv := state + 32
     hasil := tls_buka_rekaman_tipe(state, iv, urutan, rekaman, total_len, tipe_harapan, isi_out, arena)
+    kalau (hasil < 0) {
+        zt2 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    baru := urutan + 1
+    kalau (baru < 0) {
+        zt3 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    wu := mem::tulis_u64(state, 48, baru)
+    balik hasil
+}
+
+// Seperti tls_rekaman_state_buka tetapi tipe dalam dilaporkan,
+// bukan diwajibkan. Kegagalan tetap mematikan state.
+f tls_rekaman_state_buka_tipe_apa(state: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka, arena_kap: angka, tipe_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0 atau arena == 0 atau arena_kap < 2048 atau tipe_out == 0) {
+        balik neg
+    }
+    aktif := mem::baca_u64(state, 56)
+    urutan := mem::baca_u64(state, 48)
+    kalau (aktif != 1 atau urutan < 0) {
+        zt := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    iv := state + 32
+    hasil := tls_buka_rekaman_tipe_apa(state, iv, urutan, rekaman, total_len, isi_out, arena, tipe_out)
     kalau (hasil < 0) {
         zt2 := tls_rekaman_state_tutup(state)
         balik neg

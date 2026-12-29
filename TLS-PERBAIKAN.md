@@ -101,3 +101,17 @@ RFC 7748), contoh X25519 dan sesi eksperimental lulus.
   dan arsitektur tak dikenal jatuh ke x86_64 (di luar area ini; jalur
   TLS kini memakai `kripto/csprng.vu`).
 - Contoh TLS inline lama lain perlu regenerasi impor-modul.
+
+## Addendum 2.2.0 (belum rilis)
+
+Autentikasi server X.509/CertificateVerify yang di dokumen ini
+dinyatakan belum tersedia kini terimplementasi di
+`stdlib/jaringan/x509_verifikasi.vu` beserta verifier kripto baru
+(`sha512.vu`, `bignum.vu`, `rsa_verifikasi.vu`, `p256_ecdsa.vu`,
+`ed25519_verifikasi.vu`), dengan cakupan algoritma terbatas yang
+dinyatakan jujur dan penolakan fail-closed di luarnya. Gerbang data
+aplikasi hanya terbuka lewat `tls13_sesi_autentikasi_server_x509`
+setelah Finished terverifikasi. Cakupan persis, keterbatasan
+(trust store pemanggil, tanpa CRL/OCSP, tanpa SHA-384/P-384/PSS
+rantai), dan pengujian vektor + interoperabilitas server TLS asli
+ada di `TLS-X509-2.2.0.md`. Belum terverifikasi Termux ARM64 asli.

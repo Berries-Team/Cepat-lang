@@ -25,6 +25,11 @@ FILES = [
     "stdlib/kripto/poly1305.vu",
     "stdlib/kripto/aead_chacha_poly.vu",
     "stdlib/kripto/hkdf_sha256.vu",
+    "stdlib/kripto/sha512.vu",
+    "stdlib/kripto/bignum.vu",
+    "stdlib/kripto/rsa_verifikasi.vu",
+    "stdlib/kripto/p256_ecdsa.vu",
+    "stdlib/kripto/ed25519_verifikasi.vu",
     "stdlib/kripto/x25519.vu",
     "stdlib/kripto/csprng.vu",
     "stdlib/kripto/tls13_kunci.vu",
@@ -32,6 +37,7 @@ FILES = [
     "stdlib/jaringan/rekaman_tls.vu",
     "stdlib/jaringan/selesai_tls13.vu",
     "stdlib/jaringan/der_x509.vu",
+    "stdlib/jaringan/x509_verifikasi.vu",
     "stdlib/jaringan/sesi_tls13.vu",
     "uji/tls/tes_tls13_keamanan.vu",
     "contoh/uji_x25519/uji_x25519.vu",
@@ -43,7 +49,7 @@ CONTOH = [
      ["RFC7748_X25519_COCOK", "X25519_SMALL_ORDER_DITOLAK"]),
     ("contoh/uji_sesi_tls13/uji_sesi_tls13.vu",
      ["TLS13_SESI_EKSPERIMENTAL_OK",
-      "DATA_APLIKASI_DITOLAK_SAMPAI_AUTENTIKASI_X509_SELESAI"]),
+      "DATA_APLIKASI_DITOLAK_TANPA_KEPERCAYAAN_X509"]),
 ]
 
 

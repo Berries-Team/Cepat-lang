@@ -388,10 +388,18 @@ f u64le(v: angka) hasil teks {
 
 f nol_banyak(n: angka) hasil teks {
   out := ""
-  i := 0
-  selama (i < n) {
+  blok := teks::dari_byte(0)
+  selama (teks::panjang(gadai baca blok) < 1024) {
+    blok = blok + blok
+  }
+  sisa := n
+  selama (sisa >= 1024) {
+    out = out + blok
+    sisa = sisa - 1024
+  }
+  selama (sisa > 0) {
     out = out + teks::dari_byte(0)
-    i = i + 1
+    sisa = sisa - 1
   }
   balik out
 }
@@ -3009,8 +3017,9 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
     k.data_str = k.data_str + lit_ad
     fpos_ad := teks::panjang(gadai baca k.kode)
     emit_op(gadai ubah k, 0)
+    emit_op(gadai ubah k, 0)
     k.relok_fpos = k.relok_fpos + u32le(fpos_ad + 0)
-    k.relok_soff = k.relok_soff + u32le(lsoff_ad + 0)
+    k.relok_soff = k.relok_soff + u32le(lsoff_ad + 268435456)
     k.nfx = k.nfx + 1
     emit_mov_imm64(gadai ubah k, 2, llen_ad + 0)
     emit_buat_teks_header(gadai ubah k)
@@ -5393,16 +5402,89 @@ f enc_cset_x0(inv_cc: angka) hasil angka {
   balik 2594113504 + (inv_cc * 4096)
 }
 
+// Hardening ELF 2.2.0: alamat data/canary dimuat PC-relatif penuh
+// ADRP+ADD (jangkauan +-4 GiB, menggantikan ADR +-1 MiB) agar biner
+// static PIE bebas alamat muat. Kode relok pada nibble atas relok_soff:
+// 1 = rodata ke x1, 0 = slot canary BSS ke x16, 2 = slot canary ke x17.
 f catat_relok(gadai ubah k: KeadaanELF, fpos: angka, soff: angka) hasil nol {
   k.relok_fpos = k.relok_fpos + u32le(fpos + 0)
-  k.relok_soff = k.relok_soff + u32le(soff + 0)
+  k.relok_soff = k.relok_soff + u32le(soff + 268435456)
   k.nfx = k.nfx + 1
 }
 
 f emit_adr_x1(gadai ubah k: KeadaanELF, soff: angka) hasil nol {
   fpos := teks::panjang(gadai baca k.kode)
   emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 0)
   catat_relok(gadai ubah k, fpos + 0, soff + 0)
+}
+
+f emit_adr_canary(gadai ubah k: KeadaanELF, kode_reg: angka) hasil nol {
+  fpos := teks::panjang(gadai baca k.kode)
+  emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 0)
+  k.relok_fpos = k.relok_fpos + u32le(fpos + 0)
+  k.relok_soff = k.relok_soff + u32le(kode_reg * 268435456)
+  k.nfx = k.nfx + 1
+}
+
+// Simpan canary proses ke frame [x29,#40] (slot stack mulai #48).
+f emit_canary_simpan(gadai ubah k: KeadaanELF) hasil nol {
+  emit_adr_canary(gadai ubah k, 0)
+  emit_op(gadai ubah k, 4181721616)
+  emit_op(gadai ubah k, 4177532848)
+}
+
+// Periksa canary frame; gagal -> exit_group(134) fail-closed.
+// Hasil di x0 dan x1 tidak disentuh, hanya x16 dan x17 scratch.
+f emit_canary_periksa(gadai ubah k: KeadaanELF) hasil nol {
+  emit_op(gadai ubah k, 4181727152)
+  emit_adr_canary(gadai ubah k, 2)
+  emit_op(gadai ubah k, 4181721649)
+  emit_op(gadai ubah k, 3943760415)
+  emit_op(gadai ubah k, enc_bcond(4, 0))
+  emit_mov_imm64(gadai ubah k, 0, 134)
+  emit_mov_imm64(gadai ubah k, 8, 93)
+  emit_op(gadai ubah k, 3556769793)
+}
+
+// Inisialisasi canary di pintu masuk: getrandom ke slot BSS,
+// dinolkan, lalu halaman BSS di-mprotect PROT_READ (RELRO nyata untuk
+// canary). Gagal di langkah mana pun -> exit_group(70), tanpa fallback.
+f emit_canary_init(gadai ubah k: KeadaanELF) hasil nol {
+  emit_adr_canary(gadai ubah k, 0)
+  emit_op(gadai ubah k, 2853176288)
+  emit_mov_imm64(gadai ubah k, 1, 8)
+  emit_mov_imm64(gadai ubah k, 2, 0)
+  emit_mov_imm64(gadai ubah k, 8, 278)
+  emit_op(gadai ubah k, 3556769793)
+  emit_op(gadai ubah k, 4043317279)
+  jgagal1 := teks::panjang(gadai baca k.kode)
+  emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 956301855)
+  emit_op(gadai ubah k, 4181721617)
+  emit_op(gadai ubah k, 4043309631)
+  jgagal2 := teks::panjang(gadai baca k.kode)
+  emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 2853176288)
+  emit_mov_imm64(gadai ubah k, 1, 4096)
+  emit_mov_imm64(gadai ubah k, 2, 1)
+  emit_mov_imm64(gadai ubah k, 8, 226)
+  emit_op(gadai ubah k, 3556769793)
+  emit_op(gadai ubah k, 4043309087)
+  jgagal3 := teks::panjang(gadai baca k.kode)
+  emit_op(gadai ubah k, 0)
+  emit_canary_simpan(gadai ubah k)
+  jok := teks::panjang(gadai baca k.kode)
+  emit_op(gadai ubah k, 0)
+  jgagal := teks::panjang(gadai baca k.kode)
+  emit_mov_imm64(gadai ubah k, 0, 70)
+  emit_mov_imm64(gadai ubah k, 8, 93)
+  emit_op(gadai ubah k, 3556769793)
+  patch_u32(gadai ubah k, jgagal1 + 0, enc_bcond((jgagal - jgagal1) / 4, 1))
+  patch_u32(gadai ubah k, jgagal2 + 0, enc_bcond((jgagal - jgagal2) / 4, 0))
+  patch_u32(gadai ubah k, jgagal3 + 0, enc_bcond((jgagal - jgagal3) / 4, 1))
+  patch_u32(gadai ubah k, jok + 0, enc_b((teks::panjang(gadai baca k.kode) - jok) / 4))
 }
 
 f apakah_teks(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
@@ -6150,7 +6232,20 @@ f baca_u32le(gadai baca buf: teks, off: angka) hasil angka {
 }
 
 f terapkan_relok(gadai ubah k: KeadaanELF) hasil nol {
+  // Tata letak static PIE: header 432 byte, kode, padding ke kelipatan
+  // 65536, rodata, padding 65536, BSS canary. Target dihitung sebagai
+  // offset berkas (= vaddr basis 0); ADRP+ADD membuatnya bebas basis.
   code_len := teks::panjang(gadai baca k.kode)
+  ro_off := 432 + code_len
+  ro_sisa := ro_off % 65536
+  kalau (ro_sisa != 0) {
+    ro_off = ro_off + (65536 - ro_sisa)
+  }
+  bss_off := ro_off + teks::panjang(gadai baca k.data_str)
+  bss_sisa := bss_off % 65536
+  kalau (bss_sisa != 0) {
+    bss_off = bss_off + (65536 - bss_sisa)
+  }
   baru := ""
   prev := 0
   i := 0
@@ -6158,16 +6253,29 @@ f terapkan_relok(gadai ubah k: KeadaanELF) hasil nol {
     fpos := baca_u32le(gadai baca k.relok_fpos, i * 4)
     soff := baca_u32le(gadai baca k.relok_soff, i * 4)
     kalau (fpos >= prev) {
-      delta := (code_len + soff) - fpos
-      kalau (delta > 1048575 atau delta < 0 - 1048576) {
+      kode_reg := soff / 268435456
+      reg := 1
+      target := ro_off + (soff % 268435456)
+      kalau (kode_reg == 0) {
+        reg = 16
+        target = bss_off
+      }
+      kalau (kode_reg == 2) {
+        reg = 17
+        target = bss_off
+      }
+      pc := 432 + fpos
+      delta_halaman := (target / 4096) - (pc / 4096)
+      kalau (delta_halaman > 1048575 atau delta_halaman < 0) {
         k.galat = k.galat + 1
       }
       seg := teks::potong(gadai baca k.kode, prev, fpos)
-      op_v := enc_adr(1, delta + 0)
-      op_b := u32le(op_v + 0)
+      op_adrp := 2415919104 + ((delta_halaman % 4) * 536870912) + ((delta_halaman / 4) * 32) + reg
+      op_add := 2432696320 + ((target % 4096) * 1024) + (reg * 33)
       baru = baru + seg
-      baru = baru + op_b
-      prev = fpos + 4
+      baru = baru + u32le(op_adrp + 0)
+      baru = baru + u32le(op_add + 0)
+      prev = fpos + 8
     }
     i = i + 1
   }
@@ -6736,6 +6844,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     fn_nama := teks::potong(gadai baca s, j, ea)
     pos := teks::panjang(gadai baca k.kode)
     daftar_fn(gadai ubah k, gadai baca fn_nama, pos + 0)
+    emit_op(gadai ubah k, 3573752927)
     k.vars = ""
     k.nvars = 0
     k.st_vars = ""
@@ -6898,12 +7007,13 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                                     emit_op(gadai ubah k, 4043310111)
                                     emit_op(gadai ubah k, 1409286220)
                                     emit_op(gadai ubah k, 3596551104)
+                                    emit_op(gadai ubah k, 3573752639)
                                     emit_op(gadai ubah k, 2847898621)
                                     emit_op(gadai ubah k, 2847890421)
                                     emit_op(gadai ubah k, 2852127733)
                                     emit_op(gadai ubah k, 3506439840)
-                                    ob1_r := 0 - 7
-                                    ob2_r := 0 - 10
+                                    ob1_r := 0 - 8
+                                    ob2_r := 0 - 11
                                     emit_op(gadai ubah k, enc_bl(ob1_r + 0))
                                     emit_op(gadai ubah k, 2852127734)
                                     emit_op(gadai ubah k, 3506440864)
@@ -6911,6 +7021,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                                     emit_op(gadai ubah k, 2333474816)
                                     emit_op(gadai ubah k, 2831244277)
                                     emit_op(gadai ubah k, 2831252477)
+                                    emit_op(gadai ubah k, 3573752767)
                                     emit_op(gadai ubah k, 3596551104)
                                     k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, j_end_r + 1)
                                     leaf_ok = benar
@@ -6934,12 +7045,14 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     }
     kalau (leaf_ok == salah) {
     k.dalam_f = benar
+    emit_op(gadai ubah k, 3573752639)
     emit_op(gadai ubah k, 2847898621)
     emit_op(gadai ubah k, 2847890421)
     emit_op(gadai ubah k, 2847892471)
     emit_op(gadai ubah k, 2847894521)
     emit_op(gadai ubah k, 3508536319)
     emit_op(gadai ubah k, 2432697341)
+    emit_canary_simpan(gadai ubah k)
     j = lewati_h(gadai baca s, n + 0, ea + 0)
     kalau (teks::byte_di(gadai baca s, j) == 40) {
       j = j + 1
@@ -7019,8 +7132,10 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     k.dalam_f = salah
     k.f_ret_saat_ini = ""
     k.indeks = lewati_sampai_buka(gadai baca s, n + 0, akhir + 0)
+    emit_op(gadai ubah k, 3573752927)
     emit_op(gadai ubah k, 3508536319)
     emit_op(gadai ubah k, 2432697341)
+    emit_canary_init(gadai ubah k)
     kalau (k.pakai_heap) {
       emit_init_heap(gadai ubah k)
     }
@@ -7347,11 +7462,13 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     }
     k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end + 0)
     kalau (k.dalam_f) {
+      emit_canary_periksa(gadai ubah k)
       emit_op(gadai ubah k, 2434794495)
       emit_op(gadai ubah k, 2831248377)
       emit_op(gadai ubah k, 2831246327)
       emit_op(gadai ubah k, 2831244277)
       emit_op(gadai ubah k, 2831252477)
+      emit_op(gadai ubah k, 3573752767)
       emit_op(gadai ubah k, 3596551104)
     } kalau tidak {
       emit_op(gadai ubah k, 3531606952)
@@ -8558,11 +8675,13 @@ fu() hasil angka {
       } kalau tidak {
         kalau (k.dalam_f) {
           emit_mov_imm64(gadai ubah k, 0, 0)
+          emit_canary_periksa(gadai ubah k)
           emit_op(gadai ubah k, 2434794495)
           emit_op(gadai ubah k, 2831248377)
           emit_op(gadai ubah k, 2831246327)
           emit_op(gadai ubah k, 2831244277)
           emit_op(gadai ubah k, 2831252477)
+          emit_op(gadai ubah k, 3573752767)
           emit_op(gadai ubah k, 3596551104)
           k.dalam_f = salah
           k.f_ret_saat_ini = ""
@@ -8590,39 +8709,117 @@ fu() hasil angka {
   }
   terapkan_fixup_bl(gadai ubah k)
   terapkan_relok(gadai ubah k)
-  total_size := 176 + teks::panjang(gadai baca k.kode) + teks::panjang(gadai baca k.data_str)
-  vaddr := 4194304
-  entry := vaddr + 176
+  // Hardening ELF 2.2.0: static PIE (ET_DYN tanpa PT_INTERP/PT_DYNAMIC).
+  // Header 432 byte = ehdr 64 + 6 phdr*56 + note GNU_PROPERTY 32.
+  // Segment: LOAD R+X (header+note+kode), LOAD R (rodata), LOAD RW
+  // BSS 4 KiB (slot canary, di-mprotect R sesudah init), GNU_RELRO
+  // atas rodata, GNU_STACK RW (NX), GNU_PROPERTY BTI|PAC. Penjajaran
+  // 65536 dipertahankan agar aman di halaman 4K/16K/64K (Termux).
+  code_len := teks::panjang(gadai baca k.kode)
+  data_len := teks::panjang(gadai baca k.data_str)
+  ro_off := 432 + code_len
+  ro_sisa := ro_off % 65536
+  kalau (ro_sisa != 0) {
+    ro_off = ro_off + (65536 - ro_sisa)
+  }
+  pad_len := ro_off - (432 + code_len)
+  bss_off := ro_off + data_len
+  bss_sisa := bss_off % 65536
+  kalau (bss_sisa != 0) {
+    bss_off = bss_off + (65536 - bss_sisa)
+  }
 
   ehdr := ""
   ehdr = ehdr + teks::dari_byte(127) + "ELF"
   ehdr = ehdr + teks::dari_byte(2) + teks::dari_byte(1) + teks::dari_byte(1) + teks::dari_byte(0)
   ehdr = ehdr + nol_banyak(8)
-  ehdr = ehdr + u16le(2)
+  ehdr = ehdr + u16le(3)
   ehdr = ehdr + u16le(183)
   ehdr = ehdr + u32le(1)
-  ehdr = ehdr + u64le(entry + 0)
+  ehdr = ehdr + u64le(432)
   ehdr = ehdr + u64le(64)
   ehdr = ehdr + u64le(0)
   ehdr = ehdr + u32le(0)
   ehdr = ehdr + u16le(64)
   ehdr = ehdr + u16le(56)
-  ehdr = ehdr + u16le(2)
+  ehdr = ehdr + u16le(6)
   ehdr = ehdr + u16le(0)
   ehdr = ehdr + u16le(0)
   ehdr = ehdr + u16le(0)
 
-  phdr := ""
-  phdr = phdr + u32le(1)
-  phdr = phdr + u32le(5)
-  phdr = phdr + u64le(0)
-  phdr = phdr + u64le(vaddr + 0)
-  phdr = phdr + u64le(vaddr + 0)
-  phdr = phdr + u64le(total_size + 0)
-  phdr = phdr + u64le(total_size + 0)
-  phdr = phdr + u64le(65536)
+  phdr_rx := ""
+  phdr_rx = phdr_rx + u32le(1)
+  phdr_rx = phdr_rx + u32le(5)
+  phdr_rx = phdr_rx + u64le(0)
+  phdr_rx = phdr_rx + u64le(0)
+  phdr_rx = phdr_rx + u64le(0)
+  phdr_rx = phdr_rx + u64le(432 + code_len)
+  phdr_rx = phdr_rx + u64le(432 + code_len)
+  phdr_rx = phdr_rx + u64le(65536)
 
-  kalau (teks::panjang(gadai baca k.kode) <= 4) {
+  phdr_ro := ""
+  phdr_ro = phdr_ro + u32le(1)
+  phdr_ro = phdr_ro + u32le(4)
+  phdr_ro = phdr_ro + u64le(ro_off + 0)
+  phdr_ro = phdr_ro + u64le(ro_off + 0)
+  phdr_ro = phdr_ro + u64le(ro_off + 0)
+  phdr_ro = phdr_ro + u64le(data_len + 0)
+  phdr_ro = phdr_ro + u64le(data_len + 0)
+  phdr_ro = phdr_ro + u64le(65536)
+
+  phdr_rw := ""
+  phdr_rw = phdr_rw + u32le(1)
+  phdr_rw = phdr_rw + u32le(6)
+  phdr_rw = phdr_rw + u64le(bss_off + 0)
+  phdr_rw = phdr_rw + u64le(bss_off + 0)
+  phdr_rw = phdr_rw + u64le(bss_off + 0)
+  phdr_rw = phdr_rw + u64le(0)
+  phdr_rw = phdr_rw + u64le(4096)
+  phdr_rw = phdr_rw + u64le(65536)
+
+  phdr_relro := ""
+  phdr_relro = phdr_relro + u32le(1685382482)
+  phdr_relro = phdr_relro + u32le(4)
+  phdr_relro = phdr_relro + u64le(ro_off + 0)
+  phdr_relro = phdr_relro + u64le(ro_off + 0)
+  phdr_relro = phdr_relro + u64le(ro_off + 0)
+  phdr_relro = phdr_relro + u64le(data_len + 0)
+  phdr_relro = phdr_relro + u64le(data_len + 0)
+  phdr_relro = phdr_relro + u64le(65536)
+
+  phdr_stk := ""
+  phdr_stk = phdr_stk + u32le(1685382481)
+  phdr_stk = phdr_stk + u32le(6)
+  phdr_stk = phdr_stk + u64le(0)
+  phdr_stk = phdr_stk + u64le(0)
+  phdr_stk = phdr_stk + u64le(0)
+  phdr_stk = phdr_stk + u64le(0)
+  phdr_stk = phdr_stk + u64le(0)
+  phdr_stk = phdr_stk + u64le(16)
+
+  phdr_prop := ""
+  phdr_prop = phdr_prop + u32le(1685382483)
+  phdr_prop = phdr_prop + u32le(4)
+  phdr_prop = phdr_prop + u64le(400)
+  phdr_prop = phdr_prop + u64le(400)
+  phdr_prop = phdr_prop + u64le(400)
+  phdr_prop = phdr_prop + u64le(32)
+  phdr_prop = phdr_prop + u64le(32)
+  phdr_prop = phdr_prop + u64le(8)
+
+  // NT_GNU_PROPERTY_TYPE_0: AARCH64 FEATURE_1_AND (0xc0000000) = BTI|PAC.
+  note_prop := ""
+  note_prop = note_prop + u32le(4)
+  note_prop = note_prop + u32le(16)
+  note_prop = note_prop + u32le(5)
+  note_prop = note_prop + "GNU"
+  note_prop = note_prop + teks::dari_byte(0)
+  note_prop = note_prop + u32le(3221225472)
+  note_prop = note_prop + u32le(4)
+  note_prop = note_prop + u32le(3)
+  note_prop = note_prop + u32le(0)
+
+  kalau (code_len <= 4) {
     k.galat = k.galat + 1
   }
   kalau (k.galat > 0) {
@@ -8634,16 +8831,7 @@ fu() hasil angka {
     arus::baris(k.dalam + 0)
     balik 1
   }
-  phdr_stk := ""
-  phdr_stk = phdr_stk + u32le(1685382481)
-  phdr_stk = phdr_stk + u32le(6)
-  phdr_stk = phdr_stk + u64le(0)
-  phdr_stk = phdr_stk + u64le(0)
-  phdr_stk = phdr_stk + u64le(0)
-  phdr_stk = phdr_stk + u64le(0)
-  phdr_stk = phdr_stk + u64le(0)
-  phdr_stk = phdr_stk + u64le(16)
-  elf := ehdr + phdr + phdr_stk + k.kode + k.data_str
+  elf := ehdr + phdr_rx + phdr_ro + phdr_rw + phdr_relro + phdr_stk + phdr_prop + note_prop + k.kode + nol_banyak(pad_len + 0) + k.data_str
   berkas::tulis("sementara/v5_keluaran.elf", gadai baca elf)
   arus::baris("ELF_ARM64_M19:ok")
   balik 0

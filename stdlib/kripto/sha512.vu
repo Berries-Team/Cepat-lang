@@ -1,0 +1,456 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// SHA-512 (FIPS 180-4) untuk verifikasi Ed25519 (RFC 8032).
+// Kata 64-bit diwakili pasangan hi/lo u32 agar tidak bergantung pada
+// literal >2^63 atau geser bertanda. Arena minimum 4096 byte:
+// +0 state (8 pasang), +128 blok, +256 K (80 pasang), +1536 W (80 pasang),
+// +2816 variabel kerja a..h/T (16 pasang).
+// Batas panjang data 268435456 byte (sama seperti sha256_hitung).
+
+f sha512_u32(x: angka) hasil angka {
+    balik bit::and(x, 4294967295)
+}
+
+// rotr64 pada pasangan (hi,lo) di ptr+off, hasil ke dst+doff. n 1..63.
+f sha512_rotr(dst: angka, doff: angka, src: angka, soff: angka, n: angka) hasil angka {
+    hi := mem::baca_u32(src, soff)
+    lo_off := soff + 4
+    lo := mem::baca_u32(src, lo_off)
+    rhi := 0
+    rlo := 0
+    kalau (n < 32) {
+        a1 := bit::geser_kanan(hi, n)
+        s1 := 32 - n
+        a2 := bit::geser_kiri(lo, s1)
+        rhi = bit::and(bit::or(a1, a2), 4294967295)
+        b1 := bit::geser_kanan(lo, n)
+        b2 := bit::geser_kiri(hi, s1)
+        rlo = bit::and(bit::or(b1, b2), 4294967295)
+    } kalau tidak {
+        m := n - 32
+        kalau (m == 0) {
+            rhi = lo
+            rlo = hi
+        } kalau tidak {
+            a1 := bit::geser_kanan(lo, m)
+            s1 := 32 - m
+            a2 := bit::geser_kiri(hi, s1)
+            rhi = bit::and(bit::or(a1, a2), 4294967295)
+            b1 := bit::geser_kanan(hi, m)
+            b2 := bit::geser_kiri(lo, s1)
+            rlo = bit::and(bit::or(b1, b2), 4294967295)
+        }
+    }
+    w0 := mem::tulis_u32(dst, doff, rhi)
+    dlo := doff + 4
+    w1 := mem::tulis_u32(dst, dlo, rlo)
+    balik 0
+}
+
+// shr64 logis, n 1..63.
+f sha512_shr(dst: angka, doff: angka, src: angka, soff: angka, n: angka) hasil angka {
+    hi := mem::baca_u32(src, soff)
+    lo_off := soff + 4
+    lo := mem::baca_u32(src, lo_off)
+    rhi := 0
+    rlo := 0
+    kalau (n < 32) {
+        rhi = bit::geser_kanan(hi, n)
+        b1 := bit::geser_kanan(lo, n)
+        s1 := 32 - n
+        b2 := bit::geser_kiri(hi, s1)
+        rlo = bit::and(bit::or(b1, b2), 4294967295)
+    } kalau tidak {
+        m := n - 32
+        rhi = 0
+        rlo = bit::geser_kanan(hi, m)
+    }
+    w0 := mem::tulis_u32(dst, doff, rhi)
+    dlo := doff + 4
+    w1 := mem::tulis_u32(dst, dlo, rlo)
+    balik 0
+}
+
+// dst += src (mod 2^64), pasangan hi/lo.
+f sha512_tambah(dst: angka, doff: angka, src: angka, soff: angka) hasil angka {
+    dhi := mem::baca_u32(dst, doff)
+    dlo_off := doff + 4
+    dlo := mem::baca_u32(dst, dlo_off)
+    shi := mem::baca_u32(src, soff)
+    slo_off := soff + 4
+    slo := mem::baca_u32(src, slo_off)
+    sum_lo := dlo + slo
+    carry := bit::geser_kanan(sum_lo, 32)
+    nlo := bit::and(sum_lo, 4294967295)
+    sum_hi := dhi + shi + carry
+    nhi := bit::and(sum_hi, 4294967295)
+    w0 := mem::tulis_u32(dst, doff, nhi)
+    w1 := mem::tulis_u32(dst, dlo_off, nlo)
+    balik 0
+}
+
+f sha512_xor3(dst: angka, doff: angka, a: angka, aoff: angka, b: angka, boff: angka, c: angka, coff: angka) hasil angka {
+    ahi := mem::baca_u32(a, aoff)
+    bhi := mem::baca_u32(b, boff)
+    chi := mem::baca_u32(c, coff)
+    alo := mem::baca_u32(a, aoff + 4)
+    blo := mem::baca_u32(b, boff + 4)
+    clo := mem::baca_u32(c, coff + 4)
+    rhi := bit::xor(bit::xor(ahi, bhi), chi)
+    rlo := bit::xor(bit::xor(alo, blo), clo)
+    w0 := mem::tulis_u32(dst, doff, bit::and(rhi, 4294967295))
+    w1 := mem::tulis_u32(dst, doff + 4, bit::and(rlo, 4294967295))
+    balik 0
+}
+
+f sha512_salin(dst: angka, doff: angka, src: angka, soff: angka) hasil angka {
+    hi := mem::baca_u32(src, soff)
+    lo := mem::baca_u32(src, soff + 4)
+    w0 := mem::tulis_u32(dst, doff, hi)
+    w1 := mem::tulis_u32(dst, doff + 4, lo)
+    balik 0
+}
+
+f sha512_isi_k(k_buf: angka) hasil angka {
+    r0a := mem::tulis_u32(k_buf, 0, 1116352408)
+    r0b := mem::tulis_u32(k_buf, 4, 3609767458)
+    r1a := mem::tulis_u32(k_buf, 8, 1899447441)
+    r1b := mem::tulis_u32(k_buf, 12, 602891725)
+    r2a := mem::tulis_u32(k_buf, 16, 3049323471)
+    r2b := mem::tulis_u32(k_buf, 20, 3964484399)
+    r3a := mem::tulis_u32(k_buf, 24, 3921009573)
+    r3b := mem::tulis_u32(k_buf, 28, 2173295548)
+    r4a := mem::tulis_u32(k_buf, 32, 961987163)
+    r4b := mem::tulis_u32(k_buf, 36, 4081628472)
+    r5a := mem::tulis_u32(k_buf, 40, 1508970993)
+    r5b := mem::tulis_u32(k_buf, 44, 3053834265)
+    r6a := mem::tulis_u32(k_buf, 48, 2453635748)
+    r6b := mem::tulis_u32(k_buf, 52, 2937671579)
+    r7a := mem::tulis_u32(k_buf, 56, 2870763221)
+    r7b := mem::tulis_u32(k_buf, 60, 3664609560)
+    r8a := mem::tulis_u32(k_buf, 64, 3624381080)
+    r8b := mem::tulis_u32(k_buf, 68, 2734883394)
+    r9a := mem::tulis_u32(k_buf, 72, 310598401)
+    r9b := mem::tulis_u32(k_buf, 76, 1164996542)
+    r10a := mem::tulis_u32(k_buf, 80, 607225278)
+    r10b := mem::tulis_u32(k_buf, 84, 1323610764)
+    r11a := mem::tulis_u32(k_buf, 88, 1426881987)
+    r11b := mem::tulis_u32(k_buf, 92, 3590304994)
+    r12a := mem::tulis_u32(k_buf, 96, 1925078388)
+    r12b := mem::tulis_u32(k_buf, 100, 4068182383)
+    r13a := mem::tulis_u32(k_buf, 104, 2162078206)
+    r13b := mem::tulis_u32(k_buf, 108, 991336113)
+    r14a := mem::tulis_u32(k_buf, 112, 2614888103)
+    r14b := mem::tulis_u32(k_buf, 116, 633803317)
+    r15a := mem::tulis_u32(k_buf, 120, 3248222580)
+    r15b := mem::tulis_u32(k_buf, 124, 3479774868)
+    r16a := mem::tulis_u32(k_buf, 128, 3835390401)
+    r16b := mem::tulis_u32(k_buf, 132, 2666613458)
+    r17a := mem::tulis_u32(k_buf, 136, 4022224774)
+    r17b := mem::tulis_u32(k_buf, 140, 944711139)
+    r18a := mem::tulis_u32(k_buf, 144, 264347078)
+    r18b := mem::tulis_u32(k_buf, 148, 2341262773)
+    r19a := mem::tulis_u32(k_buf, 152, 604807628)
+    r19b := mem::tulis_u32(k_buf, 156, 2007800933)
+    r20a := mem::tulis_u32(k_buf, 160, 770255983)
+    r20b := mem::tulis_u32(k_buf, 164, 1495990901)
+    r21a := mem::tulis_u32(k_buf, 168, 1249150122)
+    r21b := mem::tulis_u32(k_buf, 172, 1856431235)
+    r22a := mem::tulis_u32(k_buf, 176, 1555081692)
+    r22b := mem::tulis_u32(k_buf, 180, 3175218132)
+    r23a := mem::tulis_u32(k_buf, 184, 1996064986)
+    r23b := mem::tulis_u32(k_buf, 188, 2198950837)
+    r24a := mem::tulis_u32(k_buf, 192, 2554220882)
+    r24b := mem::tulis_u32(k_buf, 196, 3999719339)
+    r25a := mem::tulis_u32(k_buf, 200, 2821834349)
+    r25b := mem::tulis_u32(k_buf, 204, 766784016)
+    r26a := mem::tulis_u32(k_buf, 208, 2952996808)
+    r26b := mem::tulis_u32(k_buf, 212, 2566594879)
+    r27a := mem::tulis_u32(k_buf, 216, 3210313671)
+    r27b := mem::tulis_u32(k_buf, 220, 3203337956)
+    r28a := mem::tulis_u32(k_buf, 224, 3336571891)
+    r28b := mem::tulis_u32(k_buf, 228, 1034457026)
+    r29a := mem::tulis_u32(k_buf, 232, 3584528711)
+    r29b := mem::tulis_u32(k_buf, 236, 2466948901)
+    r30a := mem::tulis_u32(k_buf, 240, 113926993)
+    r30b := mem::tulis_u32(k_buf, 244, 3758326383)
+    r31a := mem::tulis_u32(k_buf, 248, 338241895)
+    r31b := mem::tulis_u32(k_buf, 252, 168717936)
+    r32a := mem::tulis_u32(k_buf, 256, 666307205)
+    r32b := mem::tulis_u32(k_buf, 260, 1188179964)
+    r33a := mem::tulis_u32(k_buf, 264, 773529912)
+    r33b := mem::tulis_u32(k_buf, 268, 1546045734)
+    r34a := mem::tulis_u32(k_buf, 272, 1294757372)
+    r34b := mem::tulis_u32(k_buf, 276, 1522805485)
+    r35a := mem::tulis_u32(k_buf, 280, 1396182291)
+    r35b := mem::tulis_u32(k_buf, 284, 2643833823)
+    r36a := mem::tulis_u32(k_buf, 288, 1695183700)
+    r36b := mem::tulis_u32(k_buf, 292, 2343527390)
+    r37a := mem::tulis_u32(k_buf, 296, 1986661051)
+    r37b := mem::tulis_u32(k_buf, 300, 1014477480)
+    r38a := mem::tulis_u32(k_buf, 304, 2177026350)
+    r38b := mem::tulis_u32(k_buf, 308, 1206759142)
+    r39a := mem::tulis_u32(k_buf, 312, 2456956037)
+    r39b := mem::tulis_u32(k_buf, 316, 344077627)
+    r40a := mem::tulis_u32(k_buf, 320, 2730485921)
+    r40b := mem::tulis_u32(k_buf, 324, 1290863460)
+    r41a := mem::tulis_u32(k_buf, 328, 2820302411)
+    r41b := mem::tulis_u32(k_buf, 332, 3158454273)
+    r42a := mem::tulis_u32(k_buf, 336, 3259730800)
+    r42b := mem::tulis_u32(k_buf, 340, 3505952657)
+    r43a := mem::tulis_u32(k_buf, 344, 3345764771)
+    r43b := mem::tulis_u32(k_buf, 348, 106217008)
+    r44a := mem::tulis_u32(k_buf, 352, 3516065817)
+    r44b := mem::tulis_u32(k_buf, 356, 3606008344)
+    r45a := mem::tulis_u32(k_buf, 360, 3600352804)
+    r45b := mem::tulis_u32(k_buf, 364, 1432725776)
+    r46a := mem::tulis_u32(k_buf, 368, 4094571909)
+    r46b := mem::tulis_u32(k_buf, 372, 1467031594)
+    r47a := mem::tulis_u32(k_buf, 376, 275423344)
+    r47b := mem::tulis_u32(k_buf, 380, 851169720)
+    r48a := mem::tulis_u32(k_buf, 384, 430227734)
+    r48b := mem::tulis_u32(k_buf, 388, 3100823752)
+    r49a := mem::tulis_u32(k_buf, 392, 506948616)
+    r49b := mem::tulis_u32(k_buf, 396, 1363258195)
+    r50a := mem::tulis_u32(k_buf, 400, 659060556)
+    r50b := mem::tulis_u32(k_buf, 404, 3750685593)
+    r51a := mem::tulis_u32(k_buf, 408, 883997877)
+    r51b := mem::tulis_u32(k_buf, 412, 3785050280)
+    r52a := mem::tulis_u32(k_buf, 416, 958139571)
+    r52b := mem::tulis_u32(k_buf, 420, 3318307427)
+    r53a := mem::tulis_u32(k_buf, 424, 1322822218)
+    r53b := mem::tulis_u32(k_buf, 428, 3812723403)
+    r54a := mem::tulis_u32(k_buf, 432, 1537002063)
+    r54b := mem::tulis_u32(k_buf, 436, 2003034995)
+    r55a := mem::tulis_u32(k_buf, 440, 1747873779)
+    r55b := mem::tulis_u32(k_buf, 444, 3602036899)
+    r56a := mem::tulis_u32(k_buf, 448, 1955562222)
+    r56b := mem::tulis_u32(k_buf, 452, 1575990012)
+    r57a := mem::tulis_u32(k_buf, 456, 2024104815)
+    r57b := mem::tulis_u32(k_buf, 460, 1125592928)
+    r58a := mem::tulis_u32(k_buf, 464, 2227730452)
+    r58b := mem::tulis_u32(k_buf, 468, 2716904306)
+    r59a := mem::tulis_u32(k_buf, 472, 2361852424)
+    r59b := mem::tulis_u32(k_buf, 476, 442776044)
+    r60a := mem::tulis_u32(k_buf, 480, 2428436474)
+    r60b := mem::tulis_u32(k_buf, 484, 593698344)
+    r61a := mem::tulis_u32(k_buf, 488, 2756734187)
+    r61b := mem::tulis_u32(k_buf, 492, 3733110249)
+    r62a := mem::tulis_u32(k_buf, 496, 3204031479)
+    r62b := mem::tulis_u32(k_buf, 500, 2999351573)
+    r63a := mem::tulis_u32(k_buf, 504, 3329325298)
+    r63b := mem::tulis_u32(k_buf, 508, 3815920427)
+    r64a := mem::tulis_u32(k_buf, 512, 3391569614)
+    r64b := mem::tulis_u32(k_buf, 516, 3928383900)
+    r65a := mem::tulis_u32(k_buf, 520, 3515267271)
+    r65b := mem::tulis_u32(k_buf, 524, 566280711)
+    r66a := mem::tulis_u32(k_buf, 528, 3940187606)
+    r66b := mem::tulis_u32(k_buf, 532, 3454069534)
+    r67a := mem::tulis_u32(k_buf, 536, 4118630271)
+    r67b := mem::tulis_u32(k_buf, 540, 4000239992)
+    r68a := mem::tulis_u32(k_buf, 544, 116418474)
+    r68b := mem::tulis_u32(k_buf, 548, 1914138554)
+    r69a := mem::tulis_u32(k_buf, 552, 174292421)
+    r69b := mem::tulis_u32(k_buf, 556, 2731055270)
+    r70a := mem::tulis_u32(k_buf, 560, 289380356)
+    r70b := mem::tulis_u32(k_buf, 564, 3203993006)
+    r71a := mem::tulis_u32(k_buf, 568, 460393269)
+    r71b := mem::tulis_u32(k_buf, 572, 320620315)
+    r72a := mem::tulis_u32(k_buf, 576, 685471733)
+    r72b := mem::tulis_u32(k_buf, 580, 587496836)
+    r73a := mem::tulis_u32(k_buf, 584, 852142971)
+    r73b := mem::tulis_u32(k_buf, 588, 1086792851)
+    r74a := mem::tulis_u32(k_buf, 592, 1017036298)
+    r74b := mem::tulis_u32(k_buf, 596, 365543100)
+    r75a := mem::tulis_u32(k_buf, 600, 1126000580)
+    r75b := mem::tulis_u32(k_buf, 604, 2618297676)
+    r76a := mem::tulis_u32(k_buf, 608, 1288033470)
+    r76b := mem::tulis_u32(k_buf, 612, 3409855158)
+    r77a := mem::tulis_u32(k_buf, 616, 1501505948)
+    r77b := mem::tulis_u32(k_buf, 620, 4234509866)
+    r78a := mem::tulis_u32(k_buf, 624, 1607167915)
+    r78b := mem::tulis_u32(k_buf, 628, 987167468)
+    r79a := mem::tulis_u32(k_buf, 632, 1816402316)
+    r79b := mem::tulis_u32(k_buf, 636, 1246189591)
+    balik 0
+}
+
+f sha512_kompres(st: angka, blk: angka, k_buf: angka, w_buf: angka, kerja: angka) hasil angka {
+    i := 0
+    selama (i < 16) {
+        boff := i * 8
+        hi := sha_baca_be32(blk, boff)
+        lo := sha_baca_be32(blk, boff + 4)
+        w0 := mem::tulis_u32(w_buf, boff, hi)
+        w1 := mem::tulis_u32(w_buf, boff + 4, lo)
+        i = i + 1
+    }
+    // kerja: +0 s0, +8 s1, +16 tmpA, +24 tmpB
+    i = 16
+    selama (i < 80) {
+        woff := i * 8
+        o15 := (i - 15) * 8
+        o2 := (i - 2) * 8
+        o16 := (i - 16) * 8
+        o7 := (i - 7) * 8
+        r1 := sha512_rotr(kerja, 16, w_buf, o15, 1)
+        r2 := sha512_rotr(kerja, 24, w_buf, o15, 8)
+        r3 := sha512_shr(kerja, 0, w_buf, o15, 7)
+        // s0 = rotr1 ^ rotr8 ^ shr7 ; tmpA=rotr1 tmpB=rotr8 kerja+0=shr7 -> hasil ke kerja+0 perlu urutan aman:
+        x1 := sha512_xor3(kerja, 0, kerja, 16, kerja, 24, kerja, 0)
+        r4 := sha512_rotr(kerja, 16, w_buf, o2, 19)
+        r5 := sha512_rotr(kerja, 24, w_buf, o2, 61)
+        r6 := sha512_shr(kerja, 8, w_buf, o2, 6)
+        x2 := sha512_xor3(kerja, 8, kerja, 16, kerja, 24, kerja, 8)
+        cp := sha512_salin(w_buf, woff, w_buf, o16)
+        ad1 := sha512_tambah(w_buf, woff, kerja, 0)
+        ad2 := sha512_tambah(w_buf, woff, w_buf, o7)
+        ad3 := sha512_tambah(w_buf, woff, kerja, 8)
+        i = i + 1
+    }
+    // a..h di kerja+32..+96 (8 pasang), S0 +96, S1 +104, ch +112, maj +120, t1 +128, t2 +136, tmp +144, tmp2 +152
+    j := 0
+    selama (j < 8) {
+        cp2 := sha512_salin(kerja, 32 + j * 8, st, j * 8)
+        j = j + 1
+    }
+    j = 0
+    selama (j < 80) {
+        // S1 = rotr14(e)^rotr18(e)^rotr41(e); e di +64
+        r1 := sha512_rotr(kerja, 144, kerja, 64, 14)
+        r2 := sha512_rotr(kerja, 152, kerja, 64, 18)
+        r3 := sha512_rotr(kerja, 104, kerja, 64, 41)
+        x1 := sha512_xor3(kerja, 104, kerja, 144, kerja, 152, kerja, 104)
+        // ch = (e&f)^(~e&g); f +72, g +80
+        ehi := mem::baca_u32(kerja, 64)
+        elo := mem::baca_u32(kerja, 68)
+        fhi := mem::baca_u32(kerja, 72)
+        flo := mem::baca_u32(kerja, 76)
+        ghi := mem::baca_u32(kerja, 80)
+        glo := mem::baca_u32(kerja, 84)
+        ch_hi := bit::xor(bit::and(ehi, fhi), bit::and(bit::not(ehi), ghi))
+        ch_lo := bit::xor(bit::and(elo, flo), bit::and(bit::not(elo), glo))
+        wc0 := mem::tulis_u32(kerja, 112, bit::and(ch_hi, 4294967295))
+        wc1 := mem::tulis_u32(kerja, 116, bit::and(ch_lo, 4294967295))
+        // t1 = h + S1 + ch + K[j] + W[j]; h +88
+        ct := sha512_salin(kerja, 128, kerja, 88)
+        at1 := sha512_tambah(kerja, 128, kerja, 104)
+        at2 := sha512_tambah(kerja, 128, kerja, 112)
+        at3 := sha512_tambah(kerja, 128, k_buf, j * 8)
+        at4 := sha512_tambah(kerja, 128, w_buf, j * 8)
+        // S0 = rotr28(a)^rotr34(a)^rotr39(a); a +32
+        r4 := sha512_rotr(kerja, 144, kerja, 32, 28)
+        r5 := sha512_rotr(kerja, 152, kerja, 32, 34)
+        r6 := sha512_rotr(kerja, 96, kerja, 32, 39)
+        x2 := sha512_xor3(kerja, 96, kerja, 144, kerja, 152, kerja, 96)
+        // maj = (a&b)^(a&c)^(b&c); b +40, c +48
+        ahi := mem::baca_u32(kerja, 32)
+        alo := mem::baca_u32(kerja, 36)
+        bhi := mem::baca_u32(kerja, 40)
+        blo := mem::baca_u32(kerja, 44)
+        chi2 := mem::baca_u32(kerja, 48)
+        clo2 := mem::baca_u32(kerja, 52)
+        mj_hi := bit::xor(bit::xor(bit::and(ahi, bhi), bit::and(ahi, chi2)), bit::and(bhi, chi2))
+        mj_lo := bit::xor(bit::xor(bit::and(alo, blo), bit::and(alo, clo2)), bit::and(blo, clo2))
+        wm0 := mem::tulis_u32(kerja, 120, bit::and(mj_hi, 4294967295))
+        wm1 := mem::tulis_u32(kerja, 124, bit::and(mj_lo, 4294967295))
+        ct2 := sha512_salin(kerja, 136, kerja, 96)
+        at5 := sha512_tambah(kerja, 136, kerja, 120)
+        // geser register: h=g g=f f=e e=d+t1 d=c c=b b=a a=t1+t2
+        s_h := sha512_salin(kerja, 88, kerja, 80)
+        s_g := sha512_salin(kerja, 80, kerja, 72)
+        s_f := sha512_salin(kerja, 72, kerja, 64)
+        s_e := sha512_salin(kerja, 64, kerja, 56)
+        ae := sha512_tambah(kerja, 64, kerja, 128)
+        s_d := sha512_salin(kerja, 56, kerja, 48)
+        s_c := sha512_salin(kerja, 48, kerja, 40)
+        s_b := sha512_salin(kerja, 40, kerja, 32)
+        s_a := sha512_salin(kerja, 32, kerja, 128)
+        aa := sha512_tambah(kerja, 32, kerja, 136)
+        j = j + 1
+    }
+    j = 0
+    selama (j < 8) {
+        ad := sha512_tambah(st, j * 8, kerja, 32 + j * 8)
+        j = j + 1
+    }
+    balik 0
+}
+
+f sha512_hitung(data: angka, panjang: angka, out: angka, arena: angka) hasil angka {
+    kalau (data == 0 atau out == 0 atau arena == 0 atau panjang < 0 atau panjang > 268435456) {
+        balik 0 - 1
+    }
+    st := arena
+    blk := arena + 128
+    k_buf := arena + 256
+    w_buf := arena + 1536
+    kerja := arena + 2816
+    ik := sha512_isi_k(k_buf)
+    h0a := mem::tulis_u32(st, 0, 1779033703)
+    h0b := mem::tulis_u32(st, 4, 4089235720)
+    h1a := mem::tulis_u32(st, 8, 3144134277)
+    h1b := mem::tulis_u32(st, 12, 2227873595)
+    h2a := mem::tulis_u32(st, 16, 1013904242)
+    h2b := mem::tulis_u32(st, 20, 4271175723)
+    h3a := mem::tulis_u32(st, 24, 2773480762)
+    h3b := mem::tulis_u32(st, 28, 1595750129)
+    h4a := mem::tulis_u32(st, 32, 1359893119)
+    h4b := mem::tulis_u32(st, 36, 2917565137)
+    h5a := mem::tulis_u32(st, 40, 2600822924)
+    h5b := mem::tulis_u32(st, 44, 725511199)
+    h6a := mem::tulis_u32(st, 48, 528734635)
+    h6b := mem::tulis_u32(st, 52, 4215389547)
+    h7a := mem::tulis_u32(st, 56, 1541459225)
+    h7b := mem::tulis_u32(st, 60, 327033209)
+    pos := 0
+    sisa := panjang
+    selama (sisa >= 128) {
+        bi := 0
+        selama (bi < 128) {
+            bv := mem::baca_u8(data, pos + bi)
+            rw := mem::tulis_u8(blk, bi, bv)
+            bi = bi + 1
+        }
+        rk := sha512_kompres(st, blk, k_buf, w_buf, kerja)
+        pos = pos + 128
+        sisa = sisa - 128
+    }
+    z := 0
+    selama (z < 128) {
+        rwz := mem::tulis_u8(blk, z, 0)
+        z = z + 1
+    }
+    m := 0
+    selama (m < sisa) {
+        bvm := mem::baca_u8(data, pos + m)
+        rwm := mem::tulis_u8(blk, m, bvm)
+        m = m + 1
+    }
+    wp := mem::tulis_u8(blk, sisa, 128)
+    kalau (sisa >= 112) {
+        rk2 := sha512_kompres(st, blk, k_buf, w_buf, kerja)
+        z2 := 0
+        selama (z2 < 128) {
+            rwz2 := mem::tulis_u8(blk, z2, 0)
+            z2 = z2 + 1
+        }
+    }
+    bit_len := panjang * 8
+    hi_len := bit::geser_kanan(bit_len, 32)
+    lo_len := bit::and(bit_len, 4294967295)
+    wl0 := sha_tulis_be32(blk, 112, 0)
+    wl1 := sha_tulis_be32(blk, 116, 0)
+    wl2 := sha_tulis_be32(blk, 120, hi_len)
+    wl3 := sha_tulis_be32(blk, 124, lo_len)
+    rk3 := sha512_kompres(st, blk, k_buf, w_buf, kerja)
+    o := 0
+    selama (o < 8) {
+        hv := mem::baca_u32(st, o * 8)
+        lv := mem::baca_u32(st, o * 8 + 4)
+        wt0 := sha_tulis_be32(out, o * 8, hv)
+        wt1 := sha_tulis_be32(out, o * 8 + 4, lv)
+        o = o + 1
+    }
+    balik 0
+}
+

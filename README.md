@@ -2,7 +2,7 @@
   <img src="assets/vue-logo.png" alt="Vue Lang" width="380">
 </p>
 
-# Vue Lang 2.1.6.1 (VDK 2.1)
+# Vue Lang 2.2.0 (VDK 2.1)
 
 Vue Lang adalah bahasa pemrograman sistem dan toolkit aplikasi native berbahasa Indonesia. Program Vue dikompilasi langsung menjadi biner Linux `x86_64` dan Android/Termux `ARM64`, dengan target **self-hosting penuh, 0 GC, dan tanpa LLVM**.
 
@@ -10,7 +10,7 @@ Vue Lang adalah bahasa pemrograman sistem dan toolkit aplikasi native berbahasa 
   <img src="assets/berries-logo.png" alt="Berries" width="140">
 </p>
 
-## Status 2.1.6.1
+## Status 2.2.0
 
 - `br bangun` terverifikasi di Termux ARM64 asli: **76 berkas, 267 kasus VDK + 52 inti, offline, skor Perify 100/100**.
 - Compiler `x86_64` dan `ARM64` self-host fixed-point gen2 = gen3.
@@ -20,9 +20,10 @@ Vue Lang adalah bahasa pemrograman sistem dan toolkit aplikasi native berbahasa 
 - Handler `mem::`, `sys::`, `bit::`, `kripto::`, jaringan, dan sistem menerima argumen ekspresi penuh.
 - Tema warna Berries persisten antar-proses.
 - Allocator memakai cache blok terbatas dan tetap 0 GC. Benchmark alloc 2.1.6 sekitar **119× lebih cepat** daripada 2.1.5 pada pengukuran x86_64 yang sama.
-- Paket Termux 2.1.6.1 memperbaiki mode berkas blueprint agar tidak executable; Perify tetap menolak blueprint executable.
+- TLS 1.3 mengautentikasi server sebelum data aplikasi: rantai X.509 ke trust anchor eksplisit, masa berlaku, BasicConstraints/pathlen, KeyUsage, EKU `serverAuth`, SAN/hostname, dan CertificateVerify RSA-PSS/ECDSA P-256/Ed25519.
+- ELF x86_64 dan ARM64 adalah static PIE dengan W^X, RELRO, NX stack, stack canary, CET x86_64, dan BTI/PAC ARM64.
 
-> TLS masih eksperimental dan fail-closed. Autentikasi X.509 penuh belum selesai, jadi TLS belum boleh disebut aman dan data aplikasi TLS masih ditolak.
+> Batas TLS: belum ada trust store bawaan atau CRL/OCSP, waktu tepercaya dari pemanggil, dan SHA-384/512 serta kurva selain P-256 belum didukung. Jangan klaim TLS aman tanpa batas ini.
 
 ## 5 Perintah Resmi Berries
 
@@ -40,10 +41,10 @@ Paket rilis Termux dipasang dari home Termux:
 
 ```sh
 pkg install python unzip
-cp ~/storage/downloads/Vue-Lang-Termux-2.1.6.1.zip ~/
+cp ~/storage/downloads/Vue-Lang-Termux-2.2.0.zip ~/
 cd ~
-unzip -o Vue-Lang-Termux-2.1.6.1.zip
-cd ~/Vue-Lang-Termux-2.1.6.1
+unzip -o Vue-Lang-Termux-2.2.0.zip
+cd ~/Vue-Lang-Termux-2.2.0
 sh install.sh
 br versi
 cd ~/vue-lang

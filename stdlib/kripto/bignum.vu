@@ -1,0 +1,437 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Bilangan bulat besar tak bertanda radix 2^26, limb little-endian,
+// tiap limb disimpan sebagai u64 dengan nilai < 67108864. Radix ini
+// membuat hasil kali dua limb (<2^52) plus limb dan carry tetap jauh
+// di bawah batas i64, sehingga tidak ada overflow bertanda.
+// Dipakai verifikasi RSA (maks 4096 bit = 158 limb), ECDSA P-256
+// (10 limb), dan reduksi skalar. Semua fungsi fail-closed pada
+// argumen nol/negatif. Tidak ada alokasi: buffer milik pemanggil.
+
+f bn_nol(a: angka, n: angka) hasil angka {
+    kalau (a == 0 atau n < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u64(a, i * 8, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f bn_salin(dst: angka, src: angka, n: angka) hasil angka {
+    kalau (dst == 0 atau src == 0 atau n < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < n) {
+        v := mem::baca_u64(src, i * 8)
+        w := mem::tulis_u64(dst, i * 8, v)
+        i = i + 1
+    }
+    balik 0
+}
+
+// Banding dua bilangan n limb: balik 1 (a>b), 0 (sama), -1 (a<b).
+f bn_banding(a: angka, b: angka, n: angka) hasil angka {
+    i := n - 1
+    selama (i >= 0) {
+        va := mem::baca_u64(a, i * 8)
+        vb := mem::baca_u64(b, i * 8)
+        kalau (va > vb) {
+            balik 1
+        }
+        kalau (va < vb) {
+            balik 0 - 1
+        }
+        i = i - 1
+    }
+    balik 0
+}
+
+f bn_nol_cek(a: angka, n: angka) hasil angka {
+    gabung := 0
+    i := 0
+    selama (i < n) {
+        v := mem::baca_u64(a, i * 8)
+        gabung = bit::or(gabung, v)
+        i = i + 1
+    }
+    kalau (gabung == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+// dst = a + b (n limb), balik carry keluar 0/1. dst boleh alias a/b.
+f bn_tambah(dst: angka, a: angka, b: angka, n: angka) hasil angka {
+    carry := 0
+    i := 0
+    selama (i < n) {
+        va := mem::baca_u64(a, i * 8)
+        vb := mem::baca_u64(b, i * 8)
+        s := va + vb + carry
+        w := mem::tulis_u64(dst, i * 8, bit::and(s, 67108863))
+        carry = bit::geser_kanan(s, 26)
+        i = i + 1
+    }
+    balik carry
+}
+
+// dst = a - b (n limb), balik borrow keluar 0/1 (1 berarti a<b dan
+// hasil wrap modulo 2^(26n)). dst boleh alias a/b.
+f bn_kurang(dst: angka, a: angka, b: angka, n: angka) hasil angka {
+    borrow := 0
+    i := 0
+    selama (i < n) {
+        va := mem::baca_u64(a, i * 8)
+        vb := mem::baca_u64(b, i * 8)
+        d := va - vb - borrow
+        kalau (d < 0) {
+            d = d + 67108864
+            borrow = 1
+        } kalau tidak {
+            borrow = 0
+        }
+        w := mem::tulis_u64(dst, i * 8, d)
+        i = i + 1
+    }
+    balik borrow
+}
+
+// Muat big-endian byte ke n limb. Gagal (-1) bila nilai tidak muat.
+f bn_dari_byte(a: angka, n: angka, bytes: angka, len: angka) hasil angka {
+    neg := 0 - 1
+    kalau (a == 0 atau bytes == 0 atau n < 1 atau len < 0 atau len > 8192) {
+        balik neg
+    }
+    z := bn_nol(a, n)
+    // bit ke-i dari kanan: byte len-1-(i/8), bit i%8
+    total_bit := len * 8
+    i := 0
+    selama (i < total_bit) {
+        byte_idx := len - 1 - (i / 8)
+        bv := mem::baca_u8(bytes, byte_idx)
+        bitv := bit::and(bit::geser_kanan(bv, i % 8), 1)
+        kalau (bitv == 1) {
+            limb := i / 26
+            kalau (limb >= n) {
+                balik neg
+            }
+            cur := mem::baca_u64(a, limb * 8)
+            nv := bit::or(cur, bit::geser_kiri(1, i % 26))
+            w := mem::tulis_u64(a, limb * 8, nv)
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+// Tulis n limb sebagai big-endian tepat len byte. Gagal bila tak muat.
+f bn_ke_byte(bytes: angka, len: angka, a: angka, n: angka) hasil angka {
+    neg := 0 - 1
+    kalau (bytes == 0 atau a == 0 atau n < 1 atau len < 1 atau len > 8192) {
+        balik neg
+    }
+    total_bit := len * 8
+    // bit di atas total_bit wajib nol
+    i := total_bit
+    batas := n * 26
+    selama (i < batas) {
+        limb := i / 26
+        cur := mem::baca_u64(a, limb * 8)
+        bitv := bit::and(bit::geser_kanan(cur, i % 26), 1)
+        kalau (bitv == 1) {
+            balik neg
+        }
+        i = i + 1
+    }
+    j := 0
+    selama (j < len) {
+        w := mem::tulis_u8(bytes, j, 0)
+        j = j + 1
+    }
+    i = 0
+    selama (i < total_bit) {
+        limb2 := i / 26
+        kalau (limb2 < n) {
+            cur2 := mem::baca_u64(a, limb2 * 8)
+            bitv2 := bit::and(bit::geser_kanan(cur2, i % 26), 1)
+            kalau (bitv2 == 1) {
+                byte_idx := len - 1 - (i / 8)
+                cur_b := mem::baca_u8(bytes, byte_idx)
+                nv := bit::or(cur_b, bit::geser_kiri(1, i % 8))
+                w2 := mem::tulis_u8(bytes, byte_idx, nv)
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+// Panjang bit nilai (0 untuk nol).
+f bn_panjang_bit(a: angka, n: angka) hasil angka {
+    i := n - 1
+    selama (i >= 0) {
+        v := mem::baca_u64(a, i * 8)
+        kalau (v != 0) {
+            bitpos := 25
+            selama (bitpos >= 0) {
+                kalau (bit::and(bit::geser_kanan(v, bitpos), 1) == 1) {
+                    balik i * 26 + bitpos + 1
+                }
+                bitpos = bitpos - 1
+            }
+        }
+        i = i - 1
+    }
+    balik 0
+}
+
+// dst (an+bn limb) = a * b. dst tidak boleh alias a/b.
+f bn_kali(dst: angka, a: angka, an: angka, b: angka, bn: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0 atau a == 0 atau b == 0 atau an < 1 atau bn < 1) {
+        balik neg
+    }
+    z := bn_nol(dst, an + bn)
+    i := 0
+    selama (i < an) {
+        ai := mem::baca_u64(a, i * 8)
+        carry := 0
+        j := 0
+        selama (j < bn) {
+            bj := mem::baca_u64(b, j * 8)
+            idx := i + j
+            cur := mem::baca_u64(dst, idx * 8)
+            t := cur + ai * bj + carry
+            w := mem::tulis_u64(dst, idx * 8, bit::and(t, 67108863))
+            carry = bit::geser_kanan(t, 26)
+            j = j + 1
+        }
+        top := i + bn
+        cur_top := mem::baca_u64(dst, top * 8)
+        w2 := mem::tulis_u64(dst, top * 8, cur_top + carry)
+        i = i + 1
+    }
+    balik 0
+}
+
+// dst = a mod m dengan pembagian panjang Knuth D radix 2^26.
+// dst kapasitas mn+1 limb (limb teratas dinolkan di akhir dan
+// dipakai sebagai scratch divisor ternormalisasi); a an limb dan
+// WAJIB dapat ditulis dengan kapasitas an+2 limb (isinya hancur);
+// m mn limb dan m > 0. dst tidak alias a/m.
+f bn_mod(dst: angka, a: angka, an: angka, m: angka, mn: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0 atau a == 0 atau m == 0 atau an < 1 atau mn < 1) {
+        balik neg
+    }
+    alen := an
+    trim_a := 1
+    selama (trim_a == 1 dan alen > 0) {
+        top_a := mem::baca_u64(a, (alen - 1) * 8)
+        kalau (top_a != 0) {
+            trim_a = 0
+        } kalau tidak {
+            alen = alen - 1
+        }
+    }
+    mlen := mn
+    trim_m := 1
+    selama (trim_m == 1 dan mlen > 0) {
+        top_m := mem::baca_u64(m, (mlen - 1) * 8)
+        kalau (top_m != 0) {
+            trim_m = 0
+        } kalau tidak {
+            mlen = mlen - 1
+        }
+    }
+    kalau (mlen < 1) {
+        balik neg
+    }
+    z := bn_nol(dst, mn + 1)
+    lebih_kecil := 0
+    kalau (alen < mlen) {
+        lebih_kecil = 1
+    }
+    kalau (alen == mlen) {
+        cmp := bn_banding(a, m, mlen)
+        kalau (cmp < 0) {
+            lebih_kecil = 1
+        }
+    }
+    kalau (lebih_kecil == 1) {
+        cp := bn_salin(dst, a, alen)
+        balik 0
+    }
+    kalau (mlen == 1) {
+        m0 := mem::baca_u64(m, 0)
+        rem := 0
+        i1 := alen - 1
+        selama (i1 >= 0) {
+            limb := mem::baca_u64(a, i1 * 8)
+            rem = (rem * 67108864 + limb) % m0
+            i1 = i1 - 1
+        }
+        w0 := mem::tulis_u64(dst, 0, rem)
+        balik 0
+    }
+    top_v := mem::baca_u64(m, (mlen - 1) * 8)
+    geser := 0
+    selama (bit::geser_kiri(top_v, geser) < 33554432) {
+        geser = geser + 1
+    }
+    carry := 0
+    i := 0
+    selama (i < mlen) {
+        mv := mem::baca_u64(m, i * 8)
+        t := bit::or(bit::geser_kiri(mv, geser), carry)
+        wv := mem::tulis_u64(dst, i * 8, bit::and(t, 67108863))
+        carry = bit::geser_kanan(t, 26)
+        i = i + 1
+    }
+    carry = 0
+    i = 0
+    selama (i < alen) {
+        av := mem::baca_u64(a, i * 8)
+        t2 := bit::or(bit::geser_kiri(av, geser), carry)
+        wa := mem::tulis_u64(a, i * 8, bit::and(t2, 67108863))
+        carry = bit::geser_kanan(t2, 26)
+        i = i + 1
+    }
+    wa2 := mem::tulis_u64(a, alen * 8, carry)
+    v_top := mem::baca_u64(dst, (mlen - 1) * 8)
+    v_next := mem::baca_u64(dst, (mlen - 2) * 8)
+    j := alen - mlen
+    selama (j >= 0) {
+        u_hi := mem::baca_u64(a, (j + mlen) * 8)
+        u_mid := mem::baca_u64(a, (j + mlen - 1) * 8)
+        num := u_hi * 67108864 + u_mid
+        qhat := num / v_top
+        rhat := num % v_top
+        u_lo := mem::baca_u64(a, (j + mlen - 2) * 8)
+        lagi := 1
+        selama (lagi == 1) {
+            kalau (qhat >= 67108864 atau qhat * v_next > 67108864 * rhat + u_lo) {
+                qhat = qhat - 1
+                rhat = rhat + v_top
+                kalau (rhat >= 67108864) {
+                    lagi = 0
+                }
+            } kalau tidak {
+                lagi = 0
+            }
+        }
+        borrow := 0
+        i = 0
+        selama (i < mlen) {
+            vv := mem::baca_u64(dst, i * 8)
+            prod := qhat * vv
+            p_lo := bit::and(prod, 67108863)
+            p_hi := bit::geser_kanan(prod, 26)
+            uv := mem::baca_u64(a, (i + j) * 8)
+            t3 := uv - borrow - p_lo
+            kalau (t3 < 0) {
+                t3 = t3 + 67108864
+                borrow = p_hi + 1
+                kalau (t3 < 0) {
+                    t3 = t3 + 67108864
+                    borrow = borrow + 1
+                }
+            } kalau tidak {
+                borrow = p_hi
+            }
+            wu := mem::tulis_u64(a, (i + j) * 8, t3)
+            i = i + 1
+        }
+        u_top := mem::baca_u64(a, (j + mlen) * 8)
+        t4 := u_top - borrow
+        wt := mem::tulis_u64(a, (j + mlen) * 8, t4)
+        kalau (t4 < 0) {
+            carry2 := 0
+            i = 0
+            selama (i < mlen) {
+                vv2 := mem::baca_u64(dst, i * 8)
+                uv2 := mem::baca_u64(a, (i + j) * 8)
+                t5 := uv2 + vv2 + carry2
+                wu2 := mem::tulis_u64(a, (i + j) * 8, bit::and(t5, 67108863))
+                carry2 = bit::geser_kanan(t5, 26)
+                i = i + 1
+            }
+            wu3 := mem::tulis_u64(a, (j + mlen) * 8, bit::and(t4 + carry2, 67108863))
+        }
+        j = j - 1
+    }
+    i = 0
+    selama (i < mlen) {
+        lo := mem::baca_u64(a, i * 8)
+        nilai := bit::geser_kanan(lo, geser)
+        kalau (geser > 0) {
+            hi := mem::baca_u64(a, (i + 1) * 8)
+            nilai = bit::or(nilai, bit::and(bit::geser_kiri(hi, 26 - geser), 67108863))
+        }
+        wr := mem::tulis_u64(dst, i * 8, nilai)
+        i = i + 1
+    }
+    i = mlen
+    selama (i <= mn) {
+        wz := mem::tulis_u64(dst, i * 8, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+// dst = (a * b) mod m; semua n limb, a,b < m. prod kapasitas 2n+2 limb.
+// dst boleh alias a/b (hasil kali di prod lebih dulu).
+f bn_mulmod(dst: angka, a: angka, b: angka, m: angka, n: angka, prod: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0 atau a == 0 atau b == 0 atau m == 0 atau prod == 0 atau n < 1) {
+        balik neg
+    }
+    r1 := bn_kali(prod, a, n, b, n)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    // bn_mod menulis n+1 limb ke dst; pemanggil menyediakan n+1 limb.
+    r2 := bn_mod(dst, prod, 2 * n, m, n)
+    balik r2
+}
+
+// dst = base^exp mod m. base, m, dst n limb (dst kapasitas n+1),
+// base < m, m > 1. exp big-endian byte. tmp n+1 limb, prod 2n limb.
+// dst boleh alias base (base disalin ke tmp2 lewat prod? tidak: base
+// dibaca tiap bit, jadi pemanggil wajib dst != base).
+f bn_powmod(dst: angka, base: angka, exp: angka, exp_len: angka, m: angka, n: angka, tmp: angka, prod: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0 atau base == 0 atau exp == 0 atau m == 0 atau tmp == 0 atau prod == 0) {
+        balik neg
+    }
+    kalau (n < 1 atau exp_len < 1 atau exp_len > 1024) {
+        balik neg
+    }
+    z := bn_nol(dst, n + 1)
+    w1 := mem::tulis_u64(dst, 0, 1)
+    total_bit := exp_len * 8
+    i := 0
+    selama (i < total_bit) {
+        // dst = dst^2 mod m (lewat tmp agar tidak alias prod)
+        r1 := bn_mulmod(tmp, dst, dst, m, n, prod)
+        kalau (r1 < 0) {
+            balik neg
+        }
+        cp := bn_salin(dst, tmp, n + 1)
+        byte_idx := i / 8
+        bv := mem::baca_u8(exp, byte_idx)
+        bitv := bit::and(bit::geser_kanan(bv, 7 - (i % 8)), 1)
+        kalau (bitv == 1) {
+            r2 := bn_mulmod(tmp, dst, base, m, n, prod)
+            kalau (r2 < 0) {
+                balik neg
+            }
+            cp2 := bn_salin(dst, tmp, n + 1)
+        }
+        i = i + 1
+    }
+    balik 0
+}

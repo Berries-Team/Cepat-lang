@@ -36,6 +36,7 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `tls_peringatan.vu`
 - `ulang_eksponensial.vu`
 - `url.vu`
+- `x509_verifikasi.vu` — validasi rantai X.509 + CertificateVerify TLS 1.3
 - `webhook.vu`
 - `websocket.vu`
 - `websocket_bingkai.vu`
