@@ -1,0 +1,79 @@
+masukan <arus>
+masukan <mem>
+
+// [TEST_INCLUDE_PF]
+
+fu() hasil angka {
+    // VDK-GOT-01 inisialisasi metadata relokasi dan GOT staging
+    p := got_buat_meta()
+    kalau (p == 0) {
+        arus::baris("FAIL:VDK-GOT-01 alok")
+        balik 1
+    }
+    sz := mem::baca_u64(p, 64)
+    kalau (sz != 32768) {
+        arus::baris("FAIL:VDK-GOT-01 size")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-01 metadata GOT dan relokasi 32768 byte")
+
+    // VDK-GOT-02 validasi 28 entri .rela.dyn dan tipe R_AARCH64_GLOB_DAT 1025
+    kalau (got_validasi_rela(p) != 0) {
+        arus::baris("FAIL:VDK-GOT-02 rela")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-02 validasi 28 entri rela.dyn tipe 1025")
+
+    // VDK-GOT-03 validasi perataan 8 byte dan ukuran 16 slot GOT
+    kalau (got_validasi_slot(p) != 0) {
+        arus::baris("FAIL:VDK-GOT-03 slot")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-03 16 slot GOT rata 8 byte dan aman")
+
+    // VDK-GOT-04 verifikasi bebas tabrakan dengan .hash dan .shstrtab
+    kalau (got_validasi_bebas_tabrakan(p) != 0) {
+        arus::baris("FAIL:VDK-GOT-04 tabrakan")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-04 bebas tabrakan antar seksi ELF64")
+
+    // VDK-GOT-05 penolakan jujur jika tipe relokasi salah
+    v := 999
+    _t := mem::tulis_u64(p, 48, v)
+    kalau (got_validasi_rela(p) >= 0) {
+        arus::baris("FAIL:VDK-GOT-05 tipe salah")
+        balik 1
+    }
+    v = 1025
+    _t = mem::tulis_u64(p, 48, v)
+    arus::baris("OK:VDK-GOT-05 penolakan tipe relokasi tidak valid")
+
+    // VDK-GOT-06 penolakan jujur jika GOT tidak rata 8 byte
+    v = 22705
+    _t = mem::tulis_u64(p, 24, v)
+    kalau (got_validasi_slot(p) >= 0) {
+        arus::baris("FAIL:VDK-GOT-06 align")
+        balik 1
+    }
+    v = 22704
+    _t = mem::tulis_u64(p, 24, v)
+    arus::baris("OK:VDK-GOT-06 penolakan alamat GOT tidak rata 8 byte")
+
+    // VDK-GOT-07 status jujur GPU fisik tetap pending sampai uji perangkat
+    gpu := mem::baca_u64(p, 72)
+    kalau (gpu != 0) {
+        arus::baris("FAIL:VDK-GOT-07 jujur")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-07 pelaporan jujur status GPU fisik pending")
+
+    // VDK-GOT-08 cleanup aman tanpa kebocoran memori
+    kalau (got_tutup(p) != 0) {
+        arus::baris("FAIL:VDK-GOT-08 cleanup")
+        balik 1
+    }
+    arus::baris("OK:VDK-GOT-08 pembersihan metadata GOT aman")
+
+    balik 0
+}

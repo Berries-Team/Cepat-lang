@@ -1,0 +1,213 @@
+// Vue Lang - Copyright 2026 Viana Studio
+// Antrean perintah render lintas backend VDK 2.1 Phase C
+// Format satu perintah ukuran 48 byte
+// 0 opcode 1 CLEAR 2 FILL_RECT 3 CLIP_SET 4 FLUSH
+// 8 arg0 x atau warna
+// 16 arg1 y
+// 24 arg2 lebar
+// 32 arg3 tinggi
+// 40 arg4 warna RGBA8888
+
+// Header antrean ukuran 40 byte
+// 0 kapasitas perintah
+// 8 jumlah perintah aktif
+// 16 pointer buffer perintah
+// 24 ukuran buffer byte
+// 32 total perintah dieksekusi
+
+f rq_buat(kapasitas: angka) hasil angka {
+    kalau (kapasitas <= 0) {
+        balik 0
+    }
+    kalau (kapasitas > 4096) {
+        balik 0
+    }
+    hdr := mem::alok(40)
+    kalau (hdr == 0) {
+        balik 0
+    }
+    buf_sz := kapasitas * 48
+    buf := mem::alok(buf_sz)
+    kalau (buf == 0) {
+        sz_h := 40
+        _bh := mem::bebas(hdr, sz_h)
+        balik 0
+    }
+    nol := 0
+    _t1 := mem::tulis_u64(hdr, 0, kapasitas)
+    _t2 := mem::tulis_u64(hdr, 8, nol)
+    _t3 := mem::tulis_u64(hdr, 16, buf)
+    _t4 := mem::tulis_u64(hdr, 24, buf_sz)
+    _t5 := mem::tulis_u64(hdr, 32, nol)
+    balik hdr
+}
+
+f _rq_valid(q: angka) hasil angka {
+    kalau (q <= 0) {
+        balik 0
+    }
+    kap_v := mem::baca_u64(q, 0)
+    jml_v := mem::baca_u64(q, 8)
+    buf_v := mem::baca_u64(q, 16)
+    sz_v := mem::baca_u64(q, 24)
+    kalau (kap_v < 1 atau kap_v > 4096 atau jml_v < 0 atau jml_v > kap_v) {
+        balik 0
+    }
+    kalau (buf_v <= 0 atau sz_v != kap_v * 48) {
+        balik 0
+    }
+    balik 1
+}
+
+f rq_reset(q: angka) hasil angka {
+    kalau (_rq_valid(q) == 0) {
+        balik -1
+    }
+    nol := 0
+    _t := mem::tulis_u64(q, 8, nol)
+    balik 0
+}
+
+f rq_jumlah(q: angka) hasil angka {
+    kalau (_rq_valid(q) == 0) {
+        balik 0
+    }
+    hsl := mem::baca_u64(q, 8)
+    balik hsl
+}
+
+f rq_tambah(q: angka, op: angka, a0: angka, a1: angka, a2: angka, a3: angka, a4: angka) hasil angka {
+    kalau (_rq_valid(q) == 0) {
+        balik -1
+    }
+    kalau (op < 1 atau op > 4) {
+        balik -1
+    }
+    kalau (op == 2 dan (a2 < 0 atau a2 > 8192 atau a3 < 0 atau a3 > 8192)) {
+        balik -1
+    }
+    kap := mem::baca_u64(q, 0)
+    jml := mem::baca_u64(q, 8)
+    kalau (jml >= kap) {
+        balik -2
+    }
+    buf := mem::baca_u64(q, 16)
+    base := jml * 48
+    b1 := base + 8
+    b2 := base + 16
+    b3 := base + 24
+    b4 := base + 32
+    b5 := base + 40
+    _t0 := mem::tulis_u64(buf, base, op)
+    _t1 := mem::tulis_u64(buf, b1, a0)
+    _t2 := mem::tulis_u64(buf, b2, a1)
+    _t3 := mem::tulis_u64(buf, b3, a2)
+    _t4 := mem::tulis_u64(buf, b4, a3)
+    _t5 := mem::tulis_u64(buf, b5, a4)
+    baru := jml + 1
+    _tj := mem::tulis_u64(q, 8, baru)
+    balik 0
+}
+
+f rq_tambah_clear(q: angka, warna: angka) hasil angka {
+    nol := 0
+    hsl := rq_tambah(q, 1, warna, nol, nol, nol, warna)
+    balik hsl
+}
+
+f rq_tambah_rect(q: angka, x: angka, y: angka, w: angka, h: angka, warna: angka) hasil angka {
+    hsl := rq_tambah(q, 2, x, y, w, h, warna)
+    balik hsl
+}
+
+f rq_tambah_flush(q: angka) hasil angka {
+    nol := 0
+    hsl := rq_tambah(q, 4, nol, nol, nol, nol, nol)
+    balik hsl
+}
+
+f rq_eksekusi_cpu(q: angka, ctx: angka) hasil angka {
+    kalau (_rq_valid(q) == 0) {
+        balik -1
+    }
+    cek := vg_cek_siap_gambar(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    buf := mem::baca_u64(q, 16)
+    jml := mem::baca_u64(q, 8)
+    i := 0
+    eks := 0
+    selama (i < jml) {
+        base := i * 48
+        op := mem::baca_u64(buf, base)
+        o1 := base + 8
+        o2 := base + 16
+        o3 := base + 24
+        o4 := base + 32
+        o5 := base + 40
+        a0 := mem::baca_u64(buf, o1)
+        a1 := mem::baca_u64(buf, o2)
+        a2 := mem::baca_u64(buf, o3)
+        a3 := mem::baca_u64(buf, o4)
+        a4 := mem::baca_u64(buf, o5)
+        kalau (op == 1) {
+            _rc := vg_cpu_clear(ctx, a4)
+            eks = eks + 1
+        }
+        kalau (op == 2) {
+            _rr := vg_cpu_draw_rect(ctx, a0, a1, a2, a3, a4)
+            eks = eks + 1
+        }
+        kalau (op == 4) {
+            _rp := vg_present(ctx)
+            eks = eks + 1
+        }
+        i = i + 1
+    }
+    total_lama := mem::baca_u64(q, 32)
+    total_baru := total_lama + eks
+    _tt := mem::tulis_u64(q, 32, total_baru)
+    balik eks
+}
+
+f rq_sidik_jari_fb(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik 0
+    }
+    fb := mem::baca_u64(ctx, 96)
+    lebar := mem::baca_u64(ctx, 32)
+    tinggi := mem::baca_u64(ctx, 40)
+    kalau (fb == 0 atau vg_validasi_ukuran(lebar, tinggi) != 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(ctx, 104) < lebar * tinggi * 4) {
+        balik 0
+    }
+    total := lebar * tinggi
+    h := 2166136261
+    i := 0
+    selama (i < total) {
+        off := i * 4
+        px := mem::baca_u32(fb, off)
+        h = (h * 33 + px) % 4294967295
+        i = i + 1
+    }
+    balik h
+}
+
+f rq_tutup(q: angka) hasil angka {
+    kalau (_rq_valid(q) == 0) {
+        balik 0
+    }
+    buf := mem::baca_u64(q, 16)
+    buf_sz := mem::baca_u64(q, 24)
+    nol_z := 0
+    _z1 := mem::tulis_u64(q, 16, nol_z)
+    _z2 := mem::tulis_u64(q, 24, nol_z)
+    _z3 := mem::tulis_u64(q, 0, nol_z)
+    _bb := mem::bebas(buf, buf_sz)
+    sz_h := 40
+    _bh := mem::bebas(q, sz_h)
+    balik 0
+}

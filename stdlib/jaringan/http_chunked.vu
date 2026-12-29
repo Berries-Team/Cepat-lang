@@ -21,43 +21,67 @@ f chk_nilai_hex(c: angka) hasil angka {
 }
 
 f chk_baca_ukuran(buf: angka, len: angka) hasil angka {
+    // Ketat: 1..8 digit hex, nilai <= 16 MiB, ekstensi tanpa kontrol,
+    // wajib diakhiri CRLF di dalam len. Dulu overflow wrap dan baris
+    // terpotong diterima.
     neg := 0 - 1
-    kalau (buf == 0) {
+    kalau (buf == 0 atau len <= 0) {
         balik neg
     }
     val := 0
-    ada := 0
+    digit := 0
     i := 0
-    selama (i < len) {
-        b := mem::baca_u8(buf, i)
-        kalau (b == 13) {
-            kalau (ada == 0) {
-                balik neg
-            }
-            balik val
-        }
-        kalau (b == 10) {
-            kalau (ada == 0) {
-                balik neg
-            }
-            balik val
-        }
-        kalau (b == 59) {
-            kalau (ada == 0) {
-                balik neg
-            }
-            balik val
-        }
-        h := chk_nilai_hex(b)
-        kalau (h < 0) {
+    baca := 1
+    selama (baca == 1) {
+        kalau (i >= len) {
             balik neg
         }
-        s := bit::geser_kiri(val, 4)
-        val = bit::or(s, h)
-        ada = 1
-        i = i + 1
+        b := mem::baca_u8(buf, i)
+        h := chk_nilai_hex(b)
+        kalau (h >= 0) {
+            digit = digit + 1
+            kalau (digit > 8) {
+                balik neg
+            }
+            val = val * 16 + h
+            kalau (val > 16777216) {
+                balik neg
+            }
+            i = i + 1
+        } kalau tidak {
+            baca = 0
+        }
     }
-    kalau (ada == 0) {
+    kalau (digit == 0) {
+        balik neg
+    }
+    kalau (i < len) {
+        be := mem::baca_u8(buf, i)
+        kalau (be == 59) {
+            i = i + 1
+            ext := 1
+            selama (ext == 1) {
+                kalau (i >= len) {
+                    balik neg
+                }
+                bx := mem::baca_u8(buf, i)
+                kalau (bx == 13) {
+                    ext = 0
+                } kalau tidak {
+                    kalau (bx < 32 atau bx == 127) {
+                        balik neg
+                    }
+                    i = i + 1
+                }
+            }
+        }
+    }
+    kalau (i + 1 >= len) {
+        balik neg
+    }
+    cr := mem::baca_u8(buf, i)
+    lf := mem::baca_u8(buf, i + 1)
+    kalau (cr != 13 atau lf != 10) {
         balik neg
     }
     balik val
