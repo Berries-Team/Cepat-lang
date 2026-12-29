@@ -1,4 +1,25 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// X25519 (RFC 7748). Arena minimum 3328 byte. Hasil all-zero (titik
+// small-order) WAJIB ditolak: x25519_skalar mengembalikan -1 dan menolkan
+// out_bytes, sesuai RFC 7748 Bagian 6.1 dan RFC 8446 Bagian 7.4.2.
+
+f x25519_hasil_nol(ptr: angka) hasil angka {
+    kalau (ptr == 0) {
+        balik 1
+    }
+    gabung := 0
+    i := 0
+    selama (i < 32) {
+        b := mem::baca_u8(ptr, i)
+        gabung = bit::or(gabung, b)
+        i = i + 1
+    }
+    kalau (gabung == 0) {
+        balik 1
+    }
+    balik 0
+}
+
 f gf_nol(dst: angka) hasil angka {
     i := 0
     selama (i < 16) {
@@ -319,5 +340,33 @@ f x25519_skalar(out_bytes: angka, k_bytes: angka, u_bytes: angka, arena: angka) 
     ri1 := gf_invers(c, c, inv_buf, mul_tmp)
     rm1 := gf_kali(a, a, c, mul_tmp)
     rp := gf_kemas(out_bytes, a, pack_m, pack_t)
+
+    // Tolak shared secret all-zero (u small-order) secara constant-time:
+    // akumulasi OR seluruh 32 byte tanpa early-exit. Kegagalan menolkan
+    // keluaran agar pemanggil yang mengabaikan kode balik tidak memakai
+    // rahasia nol yang dapat ditebak penyerang.
+    nol := x25519_hasil_nol(out_bytes)
+
+    // Nolkan material arena (salinan skalar ter-clamp dan hasil antara GF)
+    // kecuali bila out_bytes berada di dalam arena itu sendiri.
+    arena_akhir := arena + 3328
+    kalau (out_bytes < arena atau out_bytes >= arena_akhir) {
+        zi := 0
+        selama (zi < 3328) {
+            zw := mem::tulis_u8(arena, zi, 0)
+            zi = zi + 1
+        }
+    }
+    // Bila out_bytes alias di dalam arena, arena tidak dinolkan agar
+    // keluaran tidak rusak; pemanggil wajib menolkan arena sendiri.
+
+    kalau (nol == 1) {
+        zo := 0
+        selama (zo < 32) {
+            zow := mem::tulis_u8(out_bytes, zo, 0)
+            zo = zo + 1
+        }
+        balik neg
+    }
     balik 0
 }

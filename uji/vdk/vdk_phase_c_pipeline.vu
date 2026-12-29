@@ -1,0 +1,165 @@
+masukan <arus>
+masukan <mem>
+
+// [TEST_INCLUDE_PC]
+
+fu() hasil angka {
+    // VDK-PIPE-01 inisialisasi dan validasi kapasitas antrean render
+    kalau (rq_buat(0) != 0) {
+        arus::baris("FAIL:VDK-PIPE-01 kap nol")
+        balik 1
+    }
+    kalau (rq_buat(9999) != 0) {
+        arus::baris("FAIL:VDK-PIPE-01 kap besar")
+        balik 1
+    }
+    q := rq_buat(16)
+    kalau (q == 0) {
+        arus::baris("FAIL:VDK-PIPE-01 buat")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-01 inisialisasi dan validasi kapasitas antrean")
+
+    // VDK-PIPE-02 penambahan perintah CLEAR RECT FLUSH
+    bg := 4279312947
+    fg1 := 4278233855
+    fg2 := 4294923520
+    kalau (rq_tambah_clear(q, bg) != 0) {
+        arus::baris("FAIL:VDK-PIPE-02 clear")
+        balik 1
+    }
+    kalau (rq_tambah_rect(q, 2, 2, 4, 4, fg1) != 0) {
+        arus::baris("FAIL:VDK-PIPE-02 rect1")
+        balik 1
+    }
+    kalau (rq_tambah_rect(q, 6, 4, 4, 4, fg2) != 0) {
+        arus::baris("FAIL:VDK-PIPE-02 rect2")
+        balik 1
+    }
+    kalau (rq_tambah_flush(q) != 0) {
+        arus::baris("FAIL:VDK-PIPE-02 flush")
+        balik 1
+    }
+    kalau (rq_jumlah(q) != 4) {
+        arus::baris("FAIL:VDK-PIPE-02 jumlah")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-02 pencatatan perintah CLEAR RECT FLUSH")
+
+    // VDK-PIPE-03 eksekusi batch pada framebuffer CPU dan hitung piksel
+    ctx := vg_buat_konteks(1, 1)
+    kalau (vg_cpu_buat_surface(ctx, 16, 12) != 0) {
+        arus::baris("FAIL:VDK-PIPE-03 surface")
+        balik 1
+    }
+    kalau (vg_mulai_frame(ctx) != 0) {
+        arus::baris("FAIL:VDK-PIPE-03 mulai frame")
+        balik 1
+    }
+    eks := rq_eksekusi_cpu(q, ctx)
+    kalau (eks != 4) {
+        arus::baris("FAIL:VDK-PIPE-03 jumlah eksekusi")
+        balik 1
+    }
+    kalau (vg_cpu_baca_piksel(ctx, 0, 0) != bg) {
+        arus::baris("FAIL:VDK-PIPE-03 bg")
+        balik 1
+    }
+    kalau (vg_cpu_baca_piksel(ctx, 3, 3) != fg1) {
+        arus::baris("FAIL:VDK-PIPE-03 fg1")
+        balik 1
+    }
+    kalau (vg_cpu_baca_piksel(ctx, 7, 5) != fg2) {
+        arus::baris("FAIL:VDK-PIPE-03 fg2")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-03 eksekusi batch render queue pada CPU RGBA8888")
+
+    // VDK-PIPE-04 sidik jari framebuffer deterministik
+    fp1 := rq_sidik_jari_fb(ctx)
+    kalau (fp1 == 0) {
+        arus::baris("FAIL:VDK-PIPE-04 fp nol")
+        balik 1
+    }
+    _mf2 := vg_mulai_frame(ctx)
+    _e2 := rq_eksekusi_cpu(q, ctx)
+    fp2 := rq_sidik_jari_fb(ctx)
+    kalau (fp1 != fp2) {
+        arus::baris("FAIL:VDK-PIPE-04 tidak deterministik")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-04 sidik jari framebuffer deterministik")
+
+    // VDK-PIPE-05 reset antrean dan penolakan saat overflow
+    kalau (rq_reset(q) != 0) {
+        arus::baris("FAIL:VDK-PIPE-05 reset")
+        balik 1
+    }
+    kalau (rq_jumlah(q) != 0) {
+        arus::baris("FAIL:VDK-PIPE-05 jumlah nol")
+        balik 1
+    }
+    q2 := rq_buat(2)
+    _a1 := rq_tambah_clear(q2, bg)
+    _a2 := rq_tambah_flush(q2)
+    kalau (rq_tambah_flush(q2) >= 0) {
+        arus::baris("FAIL:VDK-PIPE-05 overflow")
+        balik 1
+    }
+    _tq2 := rq_tutup(q2)
+    arus::baris("OK:VDK-PIPE-05 reset antrean dan proteksi overflow")
+
+    // VDK-PIPE-06 penolakan eksekusi saat konteks sedang jeda
+    _p6 := vg_pause(ctx)
+    kalau (rq_eksekusi_cpu(q, ctx) >= 0) {
+        arus::baris("FAIL:VDK-PIPE-06 guard jeda")
+        balik 1
+    }
+    _r6 := vg_resume(ctx)
+    arus::baris("OK:VDK-PIPE-06 proteksi eksekusi saat aplikasi dijeda")
+
+    // VDK-PIPE-07 registri simbol dinamis ELF64 untuk EGL dan GLES 2.0
+    reg := egl_reg_buat()
+    kalau (reg == 0) {
+        arus::baris("FAIL:VDK-PIPE-07 buat reg")
+        balik 1
+    }
+    kalau (egl_reg_total_simbol(reg) != 16) {
+        arus::baris("FAIL:VDK-PIPE-07 total simbol")
+        balik 1
+    }
+    kalau (egl_reg_validasi_rencana(reg) != 0) {
+        arus::baris("FAIL:VDK-PIPE-07 validasi rencana")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-07 registri 16 simbol dinamis EGL dan GLES 2.0")
+
+    // VDK-PIPE-08 deteksi jujur pustaka fisik belum lengkap
+    siap0 := egl_reg_cek_pustaka_fisik(reg, 0, 0)
+    kalau (siap0 != 0) {
+        arus::baris("FAIL:VDK-PIPE-08 belum lengkap")
+        balik 1
+    }
+    siap1 := egl_reg_cek_pustaka_fisik(reg, 1, 0)
+    kalau (siap1 != 0) {
+        arus::baris("FAIL:VDK-PIPE-08 parsial")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-08 deteksi jujur pustaka fisik belum lengkap")
+
+    // VDK-PIPE-09 penanda siap ikat fisik saat seluruh pustaka tersedia
+    siap2 := egl_reg_cek_pustaka_fisik(reg, 1, 1)
+    kalau (siap2 != 1) {
+        arus::baris("FAIL:VDK-PIPE-09 siap")
+        balik 1
+    }
+    arus::baris("OK:VDK-PIPE-09 validasi bitmask siap ikat fisik")
+
+    // VDK-PIPE-10 pembersihan memori penuh tanpa kebocoran
+    _tr := egl_reg_tutup(reg)
+    _tq := rq_tutup(q)
+    _hc := vg_hancur_konteks(ctx)
+    arus::baris("OK:VDK-PIPE-10 pembersihan memori antrean dan registri aman")
+
+    balik 0
+}

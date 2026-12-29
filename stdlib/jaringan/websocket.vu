@@ -373,7 +373,296 @@ f ws_accept_key(gadai baca client_key: teks) hasil teks {
     balik acc
 }
 
+// --- Validasi ketat handshake & frame (RFC 6455) ---
+// ws_handshake_aman butuh http.vu (http_ambil_header/http_hitung_header/
+// http_framing_aman/http_ambil_metode) dimuat sebelum berkas ini.
+
+f ws_kunci_valid(gadai baca kunci: teks) hasil angka {
+    // Sec-WebSocket-Key: base64 16 byte = 24 char, padding "==".
+    n := teks::panjang(gadai baca kunci)
+    kalau (n != 24) {
+        balik 0
+    }
+    i := 0
+    selama (i < 22) {
+        b := teks::byte_di(gadai baca kunci, i)
+        ok := 0
+        kalau (b >= 65 dan b <= 90) {
+            ok = 1
+        }
+        kalau (b >= 97 dan b <= 122) {
+            ok = 1
+        }
+        kalau (b >= 48 dan b <= 57) {
+            ok = 1
+        }
+        kalau (b == 43 atau b == 47) {
+            ok = 1
+        }
+        kalau (ok == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    p22 := teks::byte_di(gadai baca kunci, 22)
+    p23 := teks::byte_di(gadai baca kunci, 23)
+    kalau (p22 != 61 atau p23 != 61) {
+        balik 0
+    }
+    balik 1
+}
+
+f ws_teks_sama(gadai baca a: teks, gadai baca b: teks) hasil angka {
+    na := teks::panjang(gadai baca a)
+    nb := teks::panjang(gadai baca b)
+    kalau (na != nb) {
+        balik 0
+    }
+    i := 0
+    selama (i < na) {
+        ba := teks::byte_di(gadai baca a, i)
+        bb := teks::byte_di(gadai baca b, i)
+        kalau (ba != bb) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f ws_token_header_ada(gadai baca nilai: teks, gadai baca token: teks) hasil angka {
+    // Daftar token dipisah koma, cocok utuh case-insensitive.
+    n := teks::panjang(gadai baca nilai)
+    nt := teks::panjang(gadai baca token)
+    i := 0
+    selama (i < n) {
+        awal := i
+        seg_akhir := n
+        j := awal
+        selama (j < n) {
+            bj := teks::byte_di(gadai baca nilai, j)
+            kalau (bj == 44) {
+                seg_akhir = j
+                j = n
+            } kalau tidak {
+                j = j + 1
+            }
+        }
+        sa2 := awal
+        sa_mulai := seg_akhir
+        selama (sa2 < seg_akhir) {
+            bs2 := teks::byte_di(gadai baca nilai, sa2)
+            kalau (bs2 != 32 dan bs2 != 9) {
+                sa_mulai = sa2
+                sa2 = seg_akhir
+            } kalau tidak {
+                sa2 = sa2 + 1
+            }
+        }
+        se := seg_akhir
+        se_scan := seg_akhir
+        selama (se_scan > sa_mulai) {
+            sm := se_scan - 1
+            bs3 := teks::byte_di(gadai baca nilai, sm)
+            kalau (bs3 == 32 atau bs3 == 9) {
+                se_scan = sm
+                se = sm
+            } kalau tidak {
+                se_scan = sa_mulai
+            }
+        }
+        kalau (se - sa_mulai == nt) {
+            cocok := 1
+            k := 0
+            selama (k < nt) {
+                ik := sa_mulai + k
+                b1 := teks::byte_di(gadai baca nilai, ik)
+                b1l := http_kecil_byte(b1)
+                b2 := teks::byte_di(gadai baca token, k)
+                b2l := http_kecil_byte(b2)
+                kalau (b1l != b2l) {
+                    cocok = 0
+                    k = nt
+                } kalau tidak {
+                    k = k + 1
+                }
+            }
+            kalau (cocok == 1) {
+                balik 1
+            }
+        }
+        i = seg_akhir + 1
+    }
+    balik 0
+}
+
+f ws_banding_rahasia(gadai baca masuk: teks, gadai baca harap: teks) hasil angka {
+    nm := teks::panjang(gadai baca masuk)
+    nh := teks::panjang(gadai baca harap)
+    kalau (nh == 0) {
+        balik 0
+    }
+    maks := nm
+    kalau (nh > maks) {
+        maks = nh
+    }
+    beda := 0
+    kalau (nm != nh) {
+        beda = 1
+    }
+    i := 0
+    selama (i < maks) {
+        b1 := 0
+        b2 := 0
+        kalau (i < nm) {
+            b1 = teks::byte_di(gadai baca masuk, i)
+        }
+        kalau (i < nh) {
+            b2 = teks::byte_di(gadai baca harap, i)
+        }
+        kalau (b1 != b2) {
+            beda = 1
+        }
+        i = i + 1
+    }
+    kalau (beda == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f ws_handshake_aman(gadai baca req: teks, gadai baca origin_izin: teks, gadai baca token: teks) hasil angka {
+    // origin_izin: Origin persis yang diizinkan; kosong = Origin apa pun
+    // ditolak, tanpa Origin (klien non-browser) diterima. token tidak
+    // kosong = wajib "Authorization: Bearer <token>".
+    kalau (http_framing_aman(gadai baca req) == 0) {
+        balik 0
+    }
+    met := http_ambil_metode(gadai baca req)
+    kalau (ws_teks_sama(gadai baca met, "GET") == 0) {
+        balik 0
+    }
+    host_jml := http_hitung_header(gadai baca req, "host")
+    kalau (host_jml != 1) {
+        balik 0
+    }
+    up_jml := http_hitung_header(gadai baca req, "upgrade")
+    conn_jml := http_hitung_header(gadai baca req, "connection")
+    key_jml := http_hitung_header(gadai baca req, "sec-websocket-key")
+    ver_jml := http_hitung_header(gadai baca req, "sec-websocket-version")
+    org_jml := http_hitung_header(gadai baca req, "origin")
+    kalau (up_jml != 1 atau conn_jml != 1 atau key_jml != 1) {
+        balik 0
+    }
+    kalau (ver_jml != 1 atau org_jml > 1) {
+        balik 0
+    }
+    up := http_ambil_header(gadai baca req, "upgrade")
+    kalau (ws_token_header_ada(gadai baca up, "websocket") == 0) {
+        balik 0
+    }
+    conn := http_ambil_header(gadai baca req, "connection")
+    kalau (ws_token_header_ada(gadai baca conn, "upgrade") == 0) {
+        balik 0
+    }
+    ver := http_ambil_header(gadai baca req, "sec-websocket-version")
+    kalau (ws_teks_sama(gadai baca ver, "13") == 0) {
+        balik 0
+    }
+    key := http_ambil_header(gadai baca req, "sec-websocket-key")
+    kalau (ws_kunci_valid(gadai baca key) == 0) {
+        balik 0
+    }
+    kalau (org_jml == 1) {
+        org := http_ambil_header(gadai baca req, "origin")
+        norg := teks::panjang(gadai baca org)
+        nizin := teks::panjang(gadai baca origin_izin)
+        kalau (norg == 0 atau nizin == 0) {
+            balik 0
+        }
+        kalau (ws_teks_sama(gadai baca org, gadai baca origin_izin) == 0) {
+            balik 0
+        }
+    }
+    ntok := teks::panjang(gadai baca token)
+    kalau (ntok > 0) {
+        auth := http_ambil_header(gadai baca req, "authorization")
+        nauth := teks::panjang(gadai baca auth)
+        perlu := ntok + 7
+        kalau (nauth != perlu) {
+            balik 0
+        }
+        skema := teks::potong(gadai baca auth, 0, 7)
+        kalau (ws_token_header_ada(gadai baca skema, "bearer") == 0) {
+            balik 0
+        }
+        masuk := teks::potong(gadai baca auth, 7, nauth)
+        kalau (ws_banding_rahasia(gadai baca masuk, gadai baca token) == 0) {
+            balik 0
+        }
+    }
+    balik 1
+}
+
+f ws_utf8_valid(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 128) {
+            i = i + 1
+        } kalau tidak {
+            perlu := 0
+            min_cp := 0
+            cp := 0
+            kalau (b >= 194 dan b <= 223) {
+                perlu = 1
+                cp = b - 192
+                min_cp = 128
+            }
+            kalau (b >= 224 dan b <= 239) {
+                perlu = 2
+                cp = b - 224
+                min_cp = 2048
+            }
+            kalau (b >= 240 dan b <= 244) {
+                perlu = 3
+                cp = b - 240
+                min_cp = 65536
+            }
+            kalau (perlu == 0) {
+                balik 0
+            }
+            kalau (i + perlu >= n) {
+                balik 0
+            }
+            j := 1
+            selama (j <= perlu) {
+                ij := i + j
+                cb := teks::byte_di(gadai baca s, ij)
+                kalau (cb < 128 atau cb > 191) {
+                    balik 0
+                }
+                cp = cp * 64 + (cb - 128)
+                j = j + 1
+            }
+            kalau (cp < min_cp atau cp > 1114111) {
+                balik 0
+            }
+            kalau (cp >= 55296 dan cp <= 57343) {
+                balik 0
+            }
+            i = i + perlu + 1
+        }
+    }
+    balik 1
+}
+
+
 f ws_respons_handshake(gadai baca client_key: teks) hasil teks {
+    kalau (ws_kunci_valid(gadai baca client_key) == 0) {
+        balik ""
+    }
     acc := ws_accept_key(gadai baca client_key)
     cr := teks::dari_byte(13 + 0)
     lf := teks::dari_byte(10 + 0)
@@ -387,18 +676,74 @@ f ws_respons_handshake(gadai baca client_key: teks) hasil teks {
     balik r
 }
 
-f ws_frame_bangun(opcode_byte: angka, gadai baca payload: teks) hasil teks {
-    n := teks::panjang(gadai baca payload)
-    out := teks::dari_byte(opcode_byte + 0)
-    kalau (n < 126) {
-        out = out + teks::dari_byte(n + 0)
-    } kalau tidak {
-        out = out + teks::dari_byte(126 + 0)
-        hi := n / 256
-        lo := n % 256
+f ws_opcode_byte_valid(opcode_byte: angka, pj: angka) hasil angka {
+    kalau (opcode_byte < 128 atau opcode_byte > 255) {
+        balik 0
+    }
+    opcode := opcode_byte % 16
+    rsv := opcode_byte % 128
+    kalau (rsv - opcode != 0) {
+        balik 0
+    }
+    op_ok := 0
+    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+        op_ok = 1
+    }
+    kalau (opcode == 9 atau opcode == 10) {
+        op_ok = 1
+    }
+    kalau (op_ok == 0 atau pj < 0 atau pj > 1048576) {
+        balik 0
+    }
+    kalau (opcode >= 8 dan pj > 125) {
+        balik 0
+    }
+    kalau (opcode == 8 dan pj == 1) {
+        balik 0
+    }
+    balik 1
+}
+
+f ws_tulis_panjang(pj: angka, mbit: angka) hasil teks {
+    out := ""
+    kalau (pj < 126) {
+        b1 := mbit + pj
+        balik teks::dari_byte(b1 + 0)
+    }
+    kalau (pj < 65536) {
+        out = out + teks::dari_byte(mbit + 126)
+        hi := pj / 256
+        lo := pj % 256
         out = out + teks::dari_byte(hi + 0)
         out = out + teks::dari_byte(lo + 0)
+        balik out
     }
+    out = out + teks::dari_byte(mbit + 127)
+    z := 0
+    selama (z < 4) {
+        out = out + teks::dari_byte(0 + 0)
+        z = z + 1
+    }
+    b6 := pj / 16777216
+    s6 := pj % 16777216
+    b7 := s6 / 65536
+    s7 := s6 % 65536
+    b8 := s7 / 256
+    b9 := s7 % 256
+    out = out + teks::dari_byte(b6 + 0)
+    out = out + teks::dari_byte(b7 + 0)
+    out = out + teks::dari_byte(b8 + 0)
+    out = out + teks::dari_byte(b9 + 0)
+    balik out
+}
+
+f ws_frame_bangun(opcode_byte: angka, gadai baca payload: teks) hasil teks {
+    n := teks::panjang(gadai baca payload)
+    kalau (ws_opcode_byte_valid(opcode_byte, n) == 0) {
+        balik ""
+    }
+    out := teks::dari_byte(opcode_byte + 0)
+    out = out + ws_tulis_panjang(n, 0)
     out = out + payload
     balik out
 }
@@ -426,17 +771,20 @@ f ws_frame_tutup() hasil teks {
 
 f ws_frame_mask_bangun(opcode_byte: angka, gadai baca payload: teks, m0: angka, m1: angka, m2: angka, m3: angka) hasil teks {
     n := teks::panjang(gadai baca payload)
-    out := teks::dari_byte(opcode_byte + 0)
-    kalau (n < 126) {
-        b1 := 128 + n
-        out = out + teks::dari_byte(b1 + 0)
-    } kalau tidak {
-        out = out + teks::dari_byte(254 + 0)
-        hi := n / 256
-        lo := n % 256
-        out = out + teks::dari_byte(hi + 0)
-        out = out + teks::dari_byte(lo + 0)
+    kalau (ws_opcode_byte_valid(opcode_byte, n) == 0) {
+        balik ""
     }
+    kalau (m0 < 0 atau m0 > 255 atau m1 < 0 atau m1 > 255) {
+        balik ""
+    }
+    kalau (m2 < 0 atau m2 > 255 atau m3 < 0 atau m3 > 255) {
+        balik ""
+    }
+    kalau (m0 == 0 dan m1 == 0 dan m2 == 0 dan m3 == 0) {
+        balik ""
+    }
+    out := teks::dari_byte(opcode_byte + 0)
+    out = out + ws_tulis_panjang(n, 128)
     out = out + teks::dari_byte(m0 + 0)
     out = out + teks::dari_byte(m1 + 0)
     out = out + teks::dari_byte(m2 + 0)
@@ -472,6 +820,98 @@ f ws_frame_ping_mask(gadai baca payload: teks, m0: angka, m1: angka, m2: angka, 
     balik out
 }
 
+f ws_frame_panjang_payload(gadai baca frame: teks, wajib_mask: angka) hasil angka {
+    // -1 invalid; selain itu panjang payload. Satu frame utuh harus
+    // menghabiskan seluruh buffer (streaming/reassembly di pemanggil).
+    // FIN wajib 1 dan opcode 0 ditolak: tidak ada API reassembly,
+    // fragmentasi gagal tertutup daripada diterima setengah.
+    n := teks::panjang(gadai baca frame)
+    kalau (n < 2) {
+        balik 0 - 1
+    }
+    b0 := teks::byte_di(gadai baca frame, 0)
+    kalau (b0 < 128) {
+        balik 0 - 1
+    }
+    rsv := b0 % 128
+    opcode := b0 % 16
+    kalau (rsv - opcode != 0) {
+        balik 0 - 1
+    }
+    op_ok := 0
+    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+        op_ok = 1
+    }
+    kalau (opcode == 9 atau opcode == 10) {
+        op_ok = 1
+    }
+    kalau (op_ok == 0) {
+        balik 0 - 1
+    }
+    b1 := teks::byte_di(gadai baca frame, 1)
+    masked := 0
+    len := b1
+    kalau (b1 >= 128) {
+        masked = 1
+        len = b1 - 128
+    }
+    kalau (wajib_mask == 1 dan masked == 0) {
+        balik 0 - 1
+    }
+    pos := 2
+    penanda := len
+    kalau (penanda == 126) {
+        kalau (n < 4) {
+            balik 0 - 1
+        }
+        hi := teks::byte_di(gadai baca frame, 2)
+        lo := teks::byte_di(gadai baca frame, 3)
+        len = hi * 256 + lo
+        kalau (len < 126) {
+            balik 0 - 1
+        }
+        pos = 4
+    }
+    kalau (penanda == 127) {
+        kalau (n < 10) {
+            balik 0 - 1
+        }
+        z2 := teks::byte_di(gadai baca frame, 2)
+        z3 := teks::byte_di(gadai baca frame, 3)
+        z4 := teks::byte_di(gadai baca frame, 4)
+        z5 := teks::byte_di(gadai baca frame, 5)
+        kalau (z2 != 0 atau z3 != 0 atau z4 != 0 atau z5 != 0) {
+            balik 0 - 1
+        }
+        l6 := teks::byte_di(gadai baca frame, 6)
+        l7 := teks::byte_di(gadai baca frame, 7)
+        l8 := teks::byte_di(gadai baca frame, 8)
+        l9 := teks::byte_di(gadai baca frame, 9)
+        len = (l6 * 16777216) + (l7 * 65536) + (l8 * 256) + l9
+        kalau (len < 65536) {
+            balik 0 - 1
+        }
+        pos = 10
+    }
+    kalau (len > 1048576) {
+        balik 0 - 1
+    }
+    kalau (opcode >= 8 dan len > 125) {
+        balik 0 - 1
+    }
+    kalau (opcode == 8 dan len == 1) {
+        balik 0 - 1
+    }
+    akhir := pos + len
+    kalau (masked == 1) {
+        akhir = akhir + 4
+    }
+    kalau (akhir != n) {
+        balik 0 - 1
+    }
+    balik len
+}
+
 f ws_baca_opcode(gadai baca frame: teks) hasil angka {
     n := teks::panjang(gadai baca frame)
     kalau (n < 2) {
@@ -482,92 +922,89 @@ f ws_baca_opcode(gadai baca frame: teks) hasil angka {
 }
 
 f ws_baca_payload(gadai baca frame: teks) hasil teks {
-    n := teks::panjang(gadai baca frame)
-    kalau (n < 2) {
+    // Ketat: frame invalid/terpotong/sisa byte -> "". Payload kosong
+    // valid juga ""; bedakan dengan ws_frame_panjang_payload().
+    len := ws_frame_panjang_payload(gadai baca frame, 0)
+    kalau (len < 0) {
         balik ""
     }
+    n := teks::panjang(gadai baca frame)
     b1 := teks::byte_di(gadai baca frame, 1)
     masked := 0
-    len := b1
+    penanda := b1
     kalau (b1 >= 128) {
         masked = 1
-        len = b1 - 128
+        penanda = b1 - 128
     }
     pos := 2
-    kalau (len == 126) {
-        kalau (n < 4) {
-            balik ""
-        }
-        hi := teks::byte_di(gadai baca frame, 2)
-        lo := teks::byte_di(gadai baca frame, 3)
-        len = hi * 256 + lo
+    kalau (penanda == 126) {
         pos = 4
-    } kalau tidak {
-        kalau (len == 127) {
-            kalau (n < 10) {
-                balik ""
-            }
-            b2 := teks::byte_di(gadai baca frame, 2)
-            b3 := teks::byte_di(gadai baca frame, 3)
-            b4 := teks::byte_di(gadai baca frame, 4)
-            b5 := teks::byte_di(gadai baca frame, 5)
-            kalau (b2 != 0 atau b3 != 0 atau b4 != 0 atau b5 != 0) {
-                balik ""
-            }
-            l6 := teks::byte_di(gadai baca frame, 6)
-            l7 := teks::byte_di(gadai baca frame, 7)
-            l8 := teks::byte_di(gadai baca frame, 8)
-            l9 := teks::byte_di(gadai baca frame, 9)
-            len = (l6 * 16777216) + (l7 * 65536) + (l8 * 256) + l9
-            kalau (len > 16777216) {
-                balik ""
-            }
-            pos = 10
-        }
+    }
+    kalau (penanda == 127) {
+        pos = 10
     }
     kalau (masked == 0) {
-        pend := pos + len
-        kalau (pend > n) {
-            pend = n
-        }
-        out_raw := teks::potong(gadai baca frame, pos, pend)
-        balik out_raw
+        akhir := pos + len
+        balik teks::potong(gadai baca frame, pos, akhir)
     }
-    p4 := pos + 4
-    kalau (n < p4) {
-        balik ""
-    }
-    p1 := pos + 1
-    p2 := pos + 2
-    p3 := pos + 3
     m0 := teks::byte_di(gadai baca frame, pos)
-    m1 := teks::byte_di(gadai baca frame, p1)
-    m2 := teks::byte_di(gadai baca frame, p2)
-    m3 := teks::byte_di(gadai baca frame, p3)
-    data_pos := p4
+    m1 := teks::byte_di(gadai baca frame, pos + 1)
+    m2 := teks::byte_di(gadai baca frame, pos + 2)
+    m3 := teks::byte_di(gadai baca frame, pos + 3)
+    data_pos := pos + 4
     out := ""
     i := 0
     selama (i < len) {
         di := data_pos + i
-        kalau (di >= n) {
-            i = len
-        } kalau tidak {
-            bd := teks::byte_di(gadai baca frame, di)
-            idx := i % 4
-            mk := m0
-            kalau (idx == 1) {
-                mk = m1
-            }
-            kalau (idx == 2) {
-                mk = m2
-            }
-            kalau (idx == 3) {
-                mk = m3
-            }
-            xb := ws_xor_byte(bd, mk)
-            out = out + teks::dari_byte(xb + 0)
-            i = i + 1
+        bd := teks::byte_di(gadai baca frame, di)
+        idx := i % 4
+        mk := m0
+        kalau (idx == 1) {
+            mk = m1
         }
+        kalau (idx == 2) {
+            mk = m2
+        }
+        kalau (idx == 3) {
+            mk = m3
+        }
+        xb := ws_xor_byte(bd, mk)
+        out = out + teks::dari_byte(xb + 0)
+        i = i + 1
     }
     balik out
 }
+
+f ws_baca_payload_klien(gadai baca frame: teks) hasil teks {
+    kalau (ws_frame_valid_klien(gadai baca frame) == 0) {
+        balik ""
+    }
+    balik ws_baca_payload(gadai baca frame)
+}
+
+
+f ws_frame_valid_klien(gadai baca frame: teks) hasil angka {
+    pj := ws_frame_panjang_payload(gadai baca frame, 1)
+    kalau (pj < 0) {
+        balik 0
+    }
+    op := ws_baca_opcode(gadai baca frame)
+    kalau (op == 1) {
+        pl := ws_baca_payload(gadai baca frame)
+        balik ws_utf8_valid(gadai baca pl)
+    }
+    kalau (op == 8 dan pj >= 2) {
+        pl2 := ws_baca_payload(gadai baca frame)
+        c0 := teks::byte_di(gadai baca pl2, 0)
+        c1 := teks::byte_di(gadai baca pl2, 1)
+        kode := c0 * 256 + c1
+        kalau (kode < 1000 atau kode > 4999) {
+            balik 0
+        }
+        kalau (kode == 1005 atau kode == 1006 atau kode == 1015) {
+            balik 0
+        }
+    }
+    balik 1
+}
+

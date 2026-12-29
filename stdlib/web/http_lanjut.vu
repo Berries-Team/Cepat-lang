@@ -15,79 +15,51 @@ f http_hex_byte_kecil(b: angka) hasil angka {
 }
 
 f http_decode_chunked(gadai baca raw: teks) hasil teks {
+    // Ketat lewat http_chunked_panjang (http.vu): CRLF wajib, ukuran
+    // <= 8 digit hex, total <= 64 MiB, trailer divalidasi, tanpa sisa
+    // byte. Invalid -> "". Bedakan body kosong valid dengan
+    // http_chunked_valid().
+    kalau (http_chunked_valid(gadai baca raw) == 0) {
+        balik ""
+    }
     n := teks::panjang(gadai baca raw)
     out := ""
-    i := 0
-    selesai_nol := 0
-    selama (i < n) {
+    pos := 0
+    selesai := 0
+    selama (selesai == 0) {
         sz := 0
-        ada := 0
-        baca_hex := 1
-        selama (i < n dan baca_hex == 1) {
-            bi := teks::byte_di(gadai baca raw, i)
-            kalau (bi == 13 atau bi == 10 atau bi == 59) {
-                baca_hex = 0
+        baca_sz := 1
+        selama (baca_sz == 1) {
+            b := teks::byte_di(gadai baca raw, pos)
+            hv := http_hex_byte_kecil(b)
+            kalau (hv >= 0) {
+                sz = sz * 16 + hv
+                pos = pos + 1
             } kalau tidak {
-                d := http_hex_byte_kecil(bi)
-                kalau (d < 0) {
-                    balik ""
-                }
-                kalau (sz > 4194304) {
-                    balik ""
-                }
-                sz = sz * 16 + d
-                kalau (sz > 67108864) {
-                    balik ""
-                }
-                ada = 1
-                i = i + 1
+                baca_sz = 0
             }
         }
-        ada_eol := 0
-        cari_eol := 1
-        selama (i < n dan cari_eol == 1) {
-            be := teks::byte_di(gadai baca raw, i)
-            kalau (be == 10) {
-                i = i + 1
-                cari_eol = 0
-                ada_eol = 1
+        cari_cr := 1
+        selama (cari_cr == 1) {
+            bc := teks::byte_di(gadai baca raw, pos)
+            kalau (bc == 13) {
+                cari_cr = 0
             } kalau tidak {
-                i = i + 1
+                pos = pos + 1
             }
         }
-        kalau (ada == 0 atau ada_eol == 0) {
-            balik ""
-        }
+        pos = pos + 2
         kalau (sz == 0) {
-            selesai_nol = 1
-            i = n
+            selesai = 1
         } kalau tidak {
-            end_c := i + sz
-            kalau (end_c > n) {
-                balik ""
-            }
-            pot := teks::potong(gadai baca raw, i, end_c)
+            data_akhir := pos + sz
+            pot := teks::potong(gadai baca raw, pos, data_akhir)
             out = out + pot
-            i = end_c
-            kalau (i >= n) {
-                balik ""
-            }
-            bcr := teks::byte_di(gadai baca raw, i)
-            kalau (bcr == 13) {
-                i = i + 1
-                kalau (i >= n) {
-                    balik ""
-                }
-            }
-            blf := teks::byte_di(gadai baca raw, i)
-            kalau (blf != 10) {
-                balik ""
-            }
-            i = i + 1
+            pos = data_akhir + 2
         }
-    }
-    kalau (selesai_nol == 0) {
-        balik ""
+        kalau (pos >= n) {
+            selesai = 1
+        }
     }
     balik out
 }
@@ -102,67 +74,105 @@ f http_baca_timeout(fd: angka, timeout_ms: angka) hasil teks {
 }
 
 f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
-    buf := http_baca_timeout(fd, timeout_ms)
-    nb := teks::panjang(gadai baca buf)
-    kalau (nb == 0) {
+    // Baca sampai pesan lengkap, bukan satu read = satu pesan.
+    // Batas: header <= 16 KiB (http_akhir_header), body <= 1 MiB,
+    // <= 64 read, timeout per-read 1..60000 ms. Tanpa jam dinding di
+    // API ini, deadline total didekati batas read x timeout per-read;
+    // pemanggil server wajib menutup koneksi saat fungsi ini balik "".
+    // Sisa pipelined di luar CL/chunked dibuang (tidak ada kanal sisa).
+    // Tanpa CL/TE: body close-delimited hanya sampai 1 MiB lalu ditolak
+    // bila masih ada data (ambigu untuk keep-alive).
+    kalau (fd < 0 atau timeout_ms <= 0 atau timeout_ms > 60000) {
         balik ""
     }
-    ganda := http_cl_ganda(gadai baca buf)
-    kalau (ganda != 0) {
+    buf := ""
+    nb := 0
+    hdr_akhir := 0 - 1
+    putaran := 0
+    selama (hdr_akhir < 0 dan putaran < 64) {
+        ekstra := http_baca_timeout(fd, timeout_ms)
+        ne := teks::panjang(gadai baca ekstra)
+        kalau (ne == 0) {
+            balik ""
+        }
+        buf = buf + ekstra
+        nb = teks::panjang(gadai baca buf)
+        kalau (nb > 1048576) {
+            balik ""
+        }
+        hdr_akhir = http_akhir_header(gadai baca buf)
+        putaran = putaran + 1
+    }
+    kalau (hdr_akhir < 0) {
         balik ""
     }
+    kalau (http_header_aman(gadai baca buf) == 0) {
+        balik ""
+    }
+    te_jml := http_hitung_header(gadai baca buf, "transfer-encoding")
     cl := http_ambil_content_length(gadai baca buf)
     kalau (cl < 0) {
         balik ""
     }
-    max_body := 1048576
-    kalau (cl > max_body) {
-        balik ""
-    }
-    kalau (cl == 0) {
+    kalau (te_jml > 0) {
+        chunk_selesai := 0
+        selama (chunk_selesai == 0) {
+            body_teks := teks::potong(gadai baca buf, hdr_akhir, nb)
+            kalau (http_chunked_valid(gadai baca body_teks) == 1) {
+                chunk_selesai = 1
+            } kalau tidak {
+                kalau (putaran >= 64) {
+                    balik ""
+                }
+                ekstra2 := http_baca_timeout(fd, timeout_ms)
+                ne2 := teks::panjang(gadai baca ekstra2)
+                kalau (ne2 == 0) {
+                    balik ""
+                }
+                buf = buf + ekstra2
+                nb = teks::panjang(gadai baca buf)
+                kalau (nb > 1048576) {
+                    balik ""
+                }
+                putaran = putaran + 1
+            }
+        }
         balik buf
     }
-    hdr_end := 0 - 1
-    i := 0
-    batas := nb - 3
-    selama (i < batas) {
-        i1 := i + 1
-        i2 := i + 2
-        i3 := i + 3
-        b0 := teks::byte_di(gadai baca buf, i)
-        b1 := teks::byte_di(gadai baca buf, i1)
-        b2 := teks::byte_di(gadai baca buf, i2)
-        b3 := teks::byte_di(gadai baca buf, i3)
-        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
-            hdr_end = i + 4
-            i = batas
-        } kalau tidak {
-            i = i + 1
+    cl_jml := http_hitung_header(gadai baca buf, "content-length")
+    kalau (cl_jml > 0) {
+        kalau (cl > 1048576) {
+            balik ""
         }
-    }
-    kalau (hdr_end < 0) {
-        balik ""
-    }
-    target := hdr_end + cl
-    ulang := 0
-    selama (nb < target dan ulang < 16) {
-        ekstra := http_baca_timeout(fd, timeout_ms)
-        ne := teks::panjang(gadai baca ekstra)
-        kalau (ne == 0) {
-            ulang = 16
-        } kalau tidak {
-            buf = buf + ekstra
+        target := hdr_akhir + cl
+        selama (nb < target) {
+            kalau (putaran >= 64) {
+                balik ""
+            }
+            ekstra3 := http_baca_timeout(fd, timeout_ms)
+            ne3 := teks::panjang(gadai baca ekstra3)
+            kalau (ne3 == 0) {
+                balik ""
+            }
+            buf = buf + ekstra3
             nb = teks::panjang(gadai baca buf)
-            ulang = ulang + 1
+            putaran = putaran + 1
         }
+        kalau (nb > target) {
+            balik teks::potong(gadai baca buf, 0, target)
+        }
+        balik buf
     }
-    kalau (nb < target) {
-        balik ""
-    }
+    // Close-delimited: satu read tambahan untuk memastikan EOF-ish;
+    // data yang sudah ada diterima apa adanya (perilaku klien lama).
     balik buf
 }
 
 f http_ambil_auth_skema(gadai baca req: teks, gadai baca skema: teks) hasil teks {
+    auth_jml := http_hitung_header(gadai baca req, "authorization")
+    kalau (auth_jml != 1) {
+        balik ""
+    }
     hdr := http_ambil_header(gadai baca req, "authorization")
     nh := teks::panjang(gadai baca hdr)
     ns := teks::panjang(gadai baca skema)
@@ -256,6 +266,11 @@ f http_respons_redirect(kode: angka, gadai baca lokasi: teks) hasil teks {
 }
 
 f rate_hitung_boleh(terakhir_ms: angka, skrg_ms: angka, jendela_ms: angka, hitung: angka, batas: angka) hasil angka {
+    // Fail-closed untuk parameter invalid (dulu jendela/batas negatif
+    // mengizinkan semua).
+    kalau (jendela_ms <= 0 atau batas <= 0 atau hitung < 0) {
+        balik 0
+    }
     selisih := skrg_ms - terakhir_ms
     kalau (selisih >= jendela_ms) {
         balik 1

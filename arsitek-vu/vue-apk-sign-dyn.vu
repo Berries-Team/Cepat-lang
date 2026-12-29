@@ -20,12 +20,15 @@ f nib(b: angka) hasil angka {
             balik b - 55
         }
     }
-    balik 0
+    balik 0 - 1
 }
 
 f hex_bin(gadai baca h: teks) hasil teks {
     out := ""
     n := teks::panjang(gadai baca h)
+    kalau (n % 2 != 0) {
+        balik ""
+    }
     i := 0
     selama (i < n) {
         i1 := i + 1
@@ -33,6 +36,9 @@ f hex_bin(gadai baca h: teks) hasil teks {
         bl := teks::byte_di(gadai baca h, i1)
         hi := nib(bh)
         lo := nib(bl)
+        kalau (hi < 0 atau lo < 0) {
+            balik ""
+        }
         v := hi * 16 + lo
         ch := teks::dari_byte(v + 0)
         out = out + ch
@@ -566,6 +572,205 @@ f mon_pow_from_mon(base_m: larik angka, gadai baca exp_le: teks, mod: larik angk
     balik out
 }
 
+f big_eq(a: larik angka, b: larik angka) hasil angka {
+    i := 0
+    selama (i < 64) {
+        av := larik::ambil(a, i)
+        bv := larik::ambil(b, i)
+        kalau (av != bv) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f big_nol(a: larik angka) hasil angka {
+    i := 0
+    selama (i < 64) {
+        av := larik::ambil(a, i)
+        kalau (av != 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f big_satu(a: larik angka) hasil angka {
+    a0 := larik::ambil(a, 0)
+    kalau (a0 != 1) {
+        balik 0
+    }
+    i := 1
+    selama (i < 64) {
+        av := larik::ambil(a, i)
+        kalau (av != 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f big_satu_baru() hasil larik angka {
+    out := larik::baru(64)
+    i := 0
+    selama (i < 64) {
+        larik::ubah(out, i, 0)
+        i = i + 1
+    }
+    larik::ubah(out, 0, 1)
+    balik out
+}
+
+// Reduksi bilangan 128 limb (2048 bit) modulo mod 64 limb, untuk cek sig mod p/q.
+f red_mod_128(x: larik angka, mod: larik angka) hasil larik angka {
+    acc := larik::baru(64)
+    i := 0
+    selama (i < 64) {
+        larik::ubah(acc, i, 0)
+        i = i + 1
+    }
+    li := 127
+    selama (li >= 0) {
+        d := 0
+        selama (d < 16) {
+            acc = big_add_mod(acc, acc, mod)
+            d = d + 1
+        }
+        tmp := larik::baru(64)
+        ti := 0
+        selama (ti < 64) {
+            larik::ubah(tmp, ti, 0)
+            ti = ti + 1
+        }
+        lv := larik::ambil(x, li)
+        larik::ubah(tmp, 0, lv)
+        acc = big_add_mod(acc, tmp, mod)
+        li = li - 1
+    }
+    balik acc
+}
+
+// Perkalian sekolah 64x64 limb menjadi 128 limb, untuk cek p*q == modulus SPKI.
+f mul_128(a: larik angka, b: larik angka) hasil larik angka {
+    out := larik::baru(128)
+    i := 0
+    selama (i < 128) {
+        larik::ubah(out, i, 0)
+        i = i + 1
+    }
+    hi_i := 0
+    selama (hi_i < 64) {
+        hv := larik::ambil(a, hi_i)
+        cry := 0
+        qj := 0
+        selama (qj < 64) {
+            idx_s := hi_i + qj
+            cur_s := larik::ambil(out, idx_s)
+            qv := larik::ambil(b, qj)
+            prod := cur_s + hv * qv
+            prod = prod + cry
+            pm := prod % 65536
+            larik::ubah(out, idx_s, pm)
+            cry = prod / 65536
+            qj = qj + 1
+        }
+        pos_c := hi_i + 64
+        selama (cry > 0) {
+            cv := larik::ambil(out, pos_c)
+            nv := cv + cry
+            nvm := nv % 65536
+            larik::ubah(out, pos_c, nvm)
+            cry = nv / 65536
+            pos_c = pos_c + 1
+        }
+        hi_i = hi_i + 1
+    }
+    balik out
+}
+
+// Cek modulus dan eksponen SPKI cocok dengan p*q dan e 65537.
+// Pola DER RSA-2048 dicari sebagai INTEGER 257 byte diikuti INTEGER e.
+f spki_cocok(p_m: larik angka, q_m: larik angka) hasil angka {
+    spki_raw := berkas::baca("sementara/vdk_spki_der.hex")
+    hlen := teks::panjang(gadai baca spki_raw)
+    trim := 1
+    selama (trim == 1) {
+        ws := 0
+        kalau (hlen > 0) {
+            lb := teks::byte_di(gadai baca spki_raw, hlen - 1)
+            kalau (lb == 10 atau lb == 13 atau lb == 32 atau lb == 9) {
+                ws = 1
+            }
+        }
+        kalau (ws == 1) {
+            hlen = hlen - 1
+        }
+        kalau (ws == 0) {
+            trim = 0
+        }
+    }
+    kalau (hlen < 200 atau hlen % 2 != 0) {
+        balik 0
+    }
+    spki_hex := teks::potong(gadai baca spki_raw, 0, hlen)
+    spki := hex_bin(gadai baca spki_hex)
+    slen := teks::panjang(gadai baca spki)
+    kalau (slen * 2 != hlen) {
+        balik 0
+    }
+    n_limbs := larik::baru(128)
+    ketemu := 0
+    i := 0
+    batas := slen - 266
+    selama (i <= batas) {
+        b0 := teks::byte_di(gadai baca spki, i)
+        b1 := teks::byte_di(gadai baca spki, i + 1)
+        b2 := teks::byte_di(gadai baca spki, i + 2)
+        b3 := teks::byte_di(gadai baca spki, i + 3)
+        b4 := teks::byte_di(gadai baca spki, i + 4)
+        kalau (b0 == 2 dan b1 == 130 dan b2 == 1 dan b3 == 1 dan b4 == 0) {
+            e_off := i + 261
+            e0 := teks::byte_di(gadai baca spki, e_off)
+            e1 := teks::byte_di(gadai baca spki, e_off + 1)
+            e2 := teks::byte_di(gadai baca spki, e_off + 2)
+            e3 := teks::byte_di(gadai baca spki, e_off + 3)
+            e4 := teks::byte_di(gadai baca spki, e_off + 4)
+            kalau (e0 == 2 dan e1 == 3 dan e2 == 1 dan e3 == 0 dan e4 == 1) {
+                ketemu = 1
+                mulai := i + 5
+                k := 0
+                selama (k < 128) {
+                    lo_idx := mulai + 255 - k * 2
+                    hi_idx := lo_idx - 1
+                    lo := teks::byte_di(gadai baca spki, lo_idx)
+                    hi := teks::byte_di(gadai baca spki, hi_idx)
+                    larik::ubah(n_limbs, k, lo + hi * 256)
+                    k = k + 1
+                }
+                i = batas + 1
+            }
+        }
+        i = i + 1
+    }
+    kalau (ketemu == 0) {
+        balik 0
+    }
+    pq := mul_128(p_m, q_m)
+    k := 0
+    selama (k < 128) {
+        pv := larik::ambil(pq, k)
+        nv := larik::ambil(n_limbs, k)
+        kalau (pv != nv) {
+            balik 0
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
 f ambil_baris_hex(gadai baca isi: teks, target: angka) hasil teks {
     n := teks::panjang(gadai baca isi)
     cur := 0
@@ -643,6 +848,11 @@ f apk_v2_hash_chunks(gadai baca sec: teks) hasil teks {
 }
 
 f rsa_sign_2048(gadai baca signed_hash: teks) hasil teks {
+    hash_len := teks::panjang(gadai baca signed_hash)
+    kalau (hash_len != 32) {
+        arus::baris("GALAT_KUNCI: hash bertanda tangan wajib tepat 32 byte")
+        balik ""
+    }
     em_di_h := "3031300d060960864801650304020105000420"
     em_di := hex_bin(gadai baca em_di_h)
     em := ""
@@ -667,7 +877,7 @@ f rsa_sign_2048(gadai baca signed_hash: teks) hasil teks {
     // baris 0: p_le, 1: q_le, 2: dp_le, 3: dq_le, 4: r2p_le, 5: r3p_le, 6: r2q_le, 7: r3q_le, 8: qinv_rp_le
     kunci_isi := berkas::baca("sementara/vdk_rsa_key.hex")
     kunci_len := teks::panjang(gadai baca kunci_isi)
-    kalau (kunci_len < 2300) {
+    kalau (kunci_len < 2300 atau kunci_len > 2313) {
         arus::baris("GALAT_KUNCI: berkas kunci privat eksternal 'sementara/vdk_rsa_key.hex' tidak ditemukan atau tidak lengkap")
         balik ""
     }
@@ -730,6 +940,13 @@ f rsa_sign_2048(gadai baca signed_hash: teks) hasil teks {
     r2q_le := hex_bin(gadai baca r2q_le_h0)
     r3q_le := hex_bin(gadai baca r3q_le_h0)
     qinv_rp_le := hex_bin(gadai baca qinv_rp_le_h0)
+    ekstra := ambil_baris_hex(gadai baca kunci_isi, 9)
+    ekstra_len := teks::panjang(gadai baca ekstra)
+    dek_len := teks::panjang(gadai baca p_le) + teks::panjang(gadai baca q_le) + teks::panjang(gadai baca dp_le) + teks::panjang(gadai baca dq_le) + teks::panjang(gadai baca r2p_le) + teks::panjang(gadai baca r3p_le) + teks::panjang(gadai baca r2q_le) + teks::panjang(gadai baca r3q_le) + teks::panjang(gadai baca qinv_rp_le)
+    kalau (ekstra_len != 0 atau dek_len != 1152) {
+        arus::baris("GALAT_KUNCI: hex kunci privat tidak valid atau ada baris ekstra (karakter non-hex ditolak)")
+        balik ""
+    }
 
     p_m := limbs_dari_bin_le(gadai baca p_le)
     q_m := limbs_dari_bin_le(gadai baca q_le)
@@ -749,6 +966,58 @@ f rsa_sign_2048(gadai baca signed_hash: teks) hasil teks {
     }
     n0inv_p := hitung_n0inv16(p0)
     n0inv_q := hitung_n0inv16(q0)
+
+    dp_m := limbs_dari_bin_le(gadai baca dp_le)
+    dq_m := limbs_dari_bin_le(gadai baca dq_le)
+    p_top := larik::ambil(p_m, 63)
+    q_top := larik::ambil(q_m, 63)
+    param_ok := 1
+    kalau (big_eq(p_m, q_m) == 1) {
+        param_ok = 0
+    }
+    kalau (p_top < 32768 atau q_top < 32768) {
+        param_ok = 0
+    }
+    kalau (big_nol(dp_m) == 1 atau big_satu(dp_m) == 1 atau big_geq(dp_m, p_m) == 1) {
+        param_ok = 0
+    }
+    kalau (big_nol(dq_m) == 1 atau big_satu(dq_m) == 1 atau big_geq(dq_m, q_m) == 1) {
+        param_ok = 0
+    }
+    kalau (big_nol(r2p) == 1 atau big_geq(r2p, p_m) == 1 atau big_nol(r3p) == 1 atau big_geq(r3p, p_m) == 1) {
+        param_ok = 0
+    }
+    kalau (big_nol(r2q) == 1 atau big_geq(r2q, q_m) == 1 atau big_nol(r3q) == 1 atau big_geq(r3q, q_m) == 1) {
+        param_ok = 0
+    }
+    kalau (big_nol(qirp) == 1 atau big_geq(qirp, p_m) == 1) {
+        param_ok = 0
+    }
+    kalau (param_ok == 0) {
+        arus::baris("GALAT_KUNCI: parameter CRT RSA tidak konsisten (p/q/dp/dq/r2/r3/qinv)")
+        balik ""
+    }
+    r3p_cek := mon_mul(r2p, r2p, p_m, n0inv_p)
+    r3q_cek := mon_mul(r2q, r2q, q_m, n0inv_q)
+    q_mod_p := larik::baru(64)
+    qi := 0
+    selama (qi < 64) {
+        qv2 := larik::ambil(q_m, qi)
+        larik::ubah(q_mod_p, qi, qv2)
+        qi = qi + 1
+    }
+    kalau (big_geq(q_mod_p, p_m) == 1) {
+        big_sub_inplace(q_mod_p, p_m)
+    }
+    qinv_cek := mon_mul(qirp, q_mod_p, p_m, n0inv_p)
+    kalau (big_eq(r3p_cek, r3p) == 0 atau big_eq(r3q_cek, r3q) == 0 atau big_satu(qinv_cek) == 0) {
+        arus::baris("GALAT_KUNCI: parameter Montgomery/qinv RSA tidak konsisten")
+        balik ""
+    }
+    kalau (spki_cocok(p_m, q_m) == 0) {
+        arus::baris("GALAT_KUNCI: p*q atau eksponen tidak cocok dengan SPKI (e wajib 65537)")
+        balik ""
+    }
 
     mp_hi := mon_mul(m_hi, r3p, p_m, n0inv_p)
     mp_lo := mon_mul(m_lo, r2p, p_m, n0inv_p)
@@ -836,6 +1105,35 @@ f rsa_sign_2048(gadai baca signed_hash: teks) hasil teks {
             pos_c = pos_c + 1
         }
         hi_i = hi_i + 1
+    }
+
+    // Self-verify wajib sebelum tanda tangan keluar dari fungsi ini:
+    // s1^e mod p == EM mod p, s2^e mod q == EM mod q, sig mod p == s1,
+    // sig mod q == s2. Gabungannya setara sig^e mod n == EM (CRT),
+    // sehingga tanda tangan cacat Bellcore tidak pernah ditulis ke APK.
+    e_le := ""
+    e_b1 := teks::dari_byte(1 + 0)
+    e_b0 := teks::dari_byte(0 + 0)
+    e_le = e_le + e_b1
+    e_le = e_le + e_b0
+    e_le = e_le + e_b1
+    ei := 3
+    selama (ei < 128) {
+        e_le = e_le + e_b0
+        ei = ei + 1
+    }
+    satu := big_satu_baru()
+    s1_mon := mon_mul(s1, r2p, p_m, n0inv_p)
+    v1 := mon_pow_from_mon(s1_mon, gadai baca e_le, p_m, n0inv_p, r2p)
+    em_p := mon_mul(m_mon_p, satu, p_m, n0inv_p)
+    s2_mon := mon_mul(s2, r2q, q_m, n0inv_q)
+    v2 := mon_pow_from_mon(s2_mon, gadai baca e_le, q_m, n0inv_q, r2q)
+    em_q := mon_mul(m_mon_q, satu, q_m, n0inv_q)
+    sig_mod_p := red_mod_128(sig_l, p_m)
+    sig_mod_q := red_mod_128(sig_l, q_m)
+    kalau (big_eq(v1, em_p) == 0 atau big_eq(v2, em_q) == 0 atau big_eq(sig_mod_p, s1) == 0 atau big_eq(sig_mod_q, s2) == 0) {
+        arus::baris("GALAT_VERIFIKASI: self-verify RSA gagal, tanda tangan dibatalkan sebelum APK ditulis")
+        balik ""
     }
 
     sig_out := ""
@@ -1048,6 +1346,38 @@ fu() hasil angka {
         spos = send
     }
 
+    cert_der_len := teks::panjang(gadai baca cert_der)
+    spki_der_len := teks::panjang(gadai baca spki_der)
+    kalau (cert_der_len * 2 != cert_hlen atau spki_der_len * 2 != spki_hlen) {
+        arus::baris("GALAT_CERT: hex sertifikat/SPKI tidak valid")
+        balik 1
+    }
+    spki_di_cert := 0
+    cscan := 0
+    cbatas := cert_der_len - spki_der_len
+    selama (cscan <= cbatas) {
+        cocok := 1
+        sj := 0
+        selama (sj < spki_der_len) {
+            cb2 := teks::byte_di(gadai baca cert_der, cscan + sj)
+            sb2 := teks::byte_di(gadai baca spki_der, sj)
+            kalau (cb2 != sb2) {
+                cocok = 0
+                sj = spki_der_len
+            }
+            sj = sj + 1
+        }
+        kalau (cocok == 1) {
+            spki_di_cert = 1
+            cscan = cbatas + 1
+        }
+        cscan = cscan + 1
+    }
+    kalau (spki_di_cert == 0) {
+        arus::baris("GALAT_CERT: SPKI tidak ditemukan di dalam sertifikat, identitas signer tidak cocok")
+        balik 1
+    }
+
     alg_le := enc_u32le(259)
     d_lp := lp_bin(gadai baca apk_digest)
     d_pair := ""
@@ -1068,7 +1398,8 @@ fu() hasil angka {
     sd_hash := sha256_bin(gadai baca sd)
     sig := rsa_sign_2048(gadai baca sd_hash)
     sig_len_chk := teks::panjang(gadai baca sig)
-    kalau (sig_len_chk == 0) {
+    kalau (sig_len_chk != 256) {
+        arus::baris("GALAT_VERIFIKASI: panjang tanda tangan RSA wajib tepat 256 byte")
         balik 1
     }
 

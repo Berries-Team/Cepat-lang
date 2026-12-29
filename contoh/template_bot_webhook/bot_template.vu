@@ -2,6 +2,9 @@
 masukan <arus>
 masukan <teks>
 masukan <jaringan>
+masukan <berkas>
+masukan <sistem>
+masukan <kripto>
 
 f http_angka_teks(v: angka) hasil teks {
     kalau (v == 0) {
@@ -857,9 +860,624 @@ f bot_proses_pesan(gadai baca pengirim: teks, gadai baca teks_masuk: teks) hasil
     balik out_def
 }
 
+
+// --- Gerbang parser ketat untuk server contoh ---
+// Salinan inline lama di berkas ini tetap ada untuk kompatibilitas,
+// tetapi request jaringan wajib lolos gerbang ini sebelum diproses:
+// CRLF saja, header <= 16 KiB/100, tanpa obs-fold/spasi-sebelum-colon,
+// header kritis ganda ditolak, TE ditolak (contoh ini tidak mendukung
+// chunked), CL ketat dan body harus persis sepanjang CL.
+
+f ketat_token_byte(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik 1
+    }
+    kalau (b >= 65 dan b <= 90) {
+        balik 1
+    }
+    kalau (b >= 97 dan b <= 122) {
+        balik 1
+    }
+    kalau (b == 33 atau b == 35 atau b == 36 atau b == 37 atau b == 38) {
+        balik 1
+    }
+    kalau (b == 39 atau b == 42 atau b == 43 atau b == 45 atau b == 46) {
+        balik 1
+    }
+    kalau (b == 94 atau b == 95 atau b == 96 atau b == 124 atau b == 126) {
+        balik 1
+    }
+    balik 0
+}
+
+f ketat_akhir_header(gadai baca req: teks) hasil angka {
+    n := teks::panjang(gadai baca req)
+    batas := 16384
+    kalau (n < batas) {
+        batas = n
+    }
+    i := 0
+    selama (i < batas) {
+        b := teks::byte_di(gadai baca req, i)
+        kalau (b == 10) {
+            balik 0 - 1
+        }
+        kalau (b == 13) {
+            kalau (i + 1 >= n) {
+                balik 0 - 1
+            }
+            b1 := teks::byte_di(gadai baca req, i + 1)
+            kalau (b1 != 10) {
+                balik 0 - 1
+            }
+            kalau (i + 3 < n) {
+                b2 := teks::byte_di(gadai baca req, i + 2)
+                b3 := teks::byte_di(gadai baca req, i + 3)
+                kalau (b2 == 13 dan b3 == 10) {
+                    balik i + 4
+                }
+            }
+            i = i + 2
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+f ketat_seg_ci(gadai baca s: teks, awal: angka, akhir: angka, gadai baca target: teks) hasil angka {
+    nt := teks::panjang(gadai baca target)
+    kalau (akhir - awal != nt) {
+        balik 0
+    }
+    k := 0
+    selama (k < nt) {
+        b1 := teks::byte_di(gadai baca s, awal + k)
+        b2 := teks::byte_di(gadai baca target, k)
+        kalau (b1 >= 65 dan b1 <= 90) {
+            b1 = b1 + 32
+        }
+        kalau (b2 >= 65 dan b2 <= 90) {
+            b2 = b2 + 32
+        }
+        kalau (b1 != b2) {
+            balik 0
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
+f ketat_parse_cl(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n <= 0 atau n > 7) {
+        balik 0 - 1
+    }
+    val := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0 - 1
+        }
+        val = val * 10 + (b - 48)
+        kalau (val > 1048576) {
+            balik 0 - 1
+        }
+        i = i + 1
+    }
+    balik val
+}
+
+f ketat_framing_aman(gadai baca req: teks) hasil angka {
+    n := teks::panjang(gadai baca req)
+    kalau (n <= 0 atau n > 1114112) {
+        balik 0
+    }
+    hdr_akhir := ketat_akhir_header(gadai baca req)
+    kalau (hdr_akhir < 0) {
+        balik 0
+    }
+    le0 := 0 - 1
+    i0 := 0
+    selama (i0 + 1 < hdr_akhir) {
+        bb0 := teks::byte_di(gadai baca req, i0)
+        bb1 := teks::byte_di(gadai baca req, i0 + 1)
+        kalau (bb0 == 13 dan bb1 == 10) {
+            le0 = i0
+            i0 = hdr_akhir
+        } kalau tidak {
+            kalau (bb0 < 32 atau bb0 == 127) {
+                balik 0
+            }
+            i0 = i0 + 1
+        }
+    }
+    kalau (le0 <= 0 atau le0 > 8192) {
+        balik 0
+    }
+    sp1 := 0 - 1
+    sp2 := 0 - 1
+    spj := 0
+    i1 := 0
+    selama (i1 < le0) {
+        bs := teks::byte_di(gadai baca req, i1)
+        kalau (bs == 32) {
+            kalau (sp1 < 0) {
+                sp1 = i1
+            }
+            sp2 = i1
+            spj = spj + 1
+        }
+        i1 = i1 + 1
+    }
+    kalau (spj != 2 atau sp1 <= 0) {
+        balik 0
+    }
+    mi := 0
+    selama (mi < sp1) {
+        mb := teks::byte_di(gadai baca req, mi)
+        kalau (ketat_token_byte(mb) == 0) {
+            balik 0
+        }
+        mi = mi + 1
+    }
+    pb := teks::byte_di(gadai baca req, sp1 + 1)
+    kalau (pb != 47 dan pb != 42) {
+        balik 0
+    }
+    ver_ok := 0
+    kalau (ketat_seg_ci(gadai baca req, sp2 + 1, le0, "http/1.1") == 1) {
+        ver_ok = 1
+    }
+    kalau (ketat_seg_ci(gadai baca req, sp2 + 1, le0, "http/1.0") == 1) {
+        ver_ok = 1
+    }
+    kalau (ver_ok == 0) {
+        balik 0
+    }
+    jml_cl := 0
+    jml_host := 0
+    jml_auth := 0
+    jml_ctype := 0
+    nilai_cl := 0 - 1
+    jml_header := 0
+    pos := le0 + 2
+    selama (pos < hdr_akhir) {
+        ls := pos
+        le := 0 - 1
+        cari := 1
+        selama (cari == 1) {
+            kalau (pos + 1 >= hdr_akhir) {
+                balik 0
+            }
+            cb0 := teks::byte_di(gadai baca req, pos)
+            cb1 := teks::byte_di(gadai baca req, pos + 1)
+            kalau (cb0 == 13 dan cb1 == 10) {
+                le = pos
+                pos = pos + 2
+                cari = 0
+            } kalau tidak {
+                pos = pos + 1
+                kalau (pos - ls > 8192) {
+                    balik 0
+                }
+            }
+        }
+        kalau (le == ls) {
+            pos = hdr_akhir
+        } kalau tidak {
+            jml_header = jml_header + 1
+            kalau (jml_header > 100) {
+                balik 0
+            }
+            fb := teks::byte_di(gadai baca req, ls)
+            kalau (fb == 32 atau fb == 9) {
+                balik 0
+            }
+            colon := 0 - 1
+            ci := ls
+            selama (ci < le) {
+                cb := teks::byte_di(gadai baca req, ci)
+                kalau (cb == 58 dan colon < 0) {
+                    colon = ci
+                }
+                ci = ci + 1
+            }
+            kalau (colon <= ls) {
+                balik 0
+            }
+            ni := ls
+            selama (ni < colon) {
+                nb := teks::byte_di(gadai baca req, ni)
+                kalau (ketat_token_byte(nb) == 0) {
+                    balik 0
+                }
+                ni = ni + 1
+            }
+            vs := colon + 1
+            vs_mulai := le
+            vscan := vs
+            selama (vscan < le) {
+                vb := teks::byte_di(gadai baca req, vscan)
+                kalau (vb != 32 dan vb != 9) {
+                    vs_mulai = vscan
+                    vscan = le
+                } kalau tidak {
+                    vscan = vscan + 1
+                }
+            }
+            ve := le
+            vscan2 := le
+            selama (vscan2 > vs_mulai) {
+                vm := vscan2 - 1
+                vb2 := teks::byte_di(gadai baca req, vm)
+                kalau (vb2 == 32 atau vb2 == 9) {
+                    vscan2 = vm
+                    ve = vm
+                } kalau tidak {
+                    vscan2 = vs_mulai
+                }
+            }
+            vi := vs_mulai
+            selama (vi < ve) {
+                vb3 := teks::byte_di(gadai baca req, vi)
+                kalau (vb3 == 127) {
+                    balik 0
+                }
+                kalau (vb3 < 32 dan vb3 != 9) {
+                    balik 0
+                }
+                vi = vi + 1
+            }
+            kalau (ketat_seg_ci(gadai baca req, ls, colon, "transfer-encoding") == 1) {
+                balik 0
+            }
+            kalau (ketat_seg_ci(gadai baca req, ls, colon, "content-length") == 1) {
+                jml_cl = jml_cl + 1
+                cl_teks := teks::potong(gadai baca req, vs_mulai, ve)
+                nilai_cl = ketat_parse_cl(gadai baca cl_teks)
+                kalau (nilai_cl < 0) {
+                    balik 0
+                }
+            }
+            kalau (ketat_seg_ci(gadai baca req, ls, colon, "host") == 1) {
+                jml_host = jml_host + 1
+                kalau (ve <= vs_mulai) {
+                    balik 0
+                }
+            }
+            kalau (ketat_seg_ci(gadai baca req, ls, colon, "authorization") == 1) {
+                jml_auth = jml_auth + 1
+            }
+            kalau (ketat_seg_ci(gadai baca req, ls, colon, "content-type") == 1) {
+                jml_ctype = jml_ctype + 1
+            }
+        }
+    }
+    kalau (jml_cl > 1 atau jml_host > 1 atau jml_auth > 1 atau jml_ctype > 1) {
+        balik 0
+    }
+    sisa := n - hdr_akhir
+    kalau (jml_cl > 0) {
+        kalau (sisa != nilai_cl) {
+            balik 0
+        }
+        balik 1
+    }
+    kalau (sisa != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f ketat_baca_request(fd: angka) hasil teks {
+    // Anti-slowloris sebatas API: maks 10 read x tunggu 1000 ms,
+    // total <= 64 KiB untuk contoh ini; incomplete/invalid -> "".
+    buf := ""
+    putaran := 0
+    selama (putaran < 10) {
+        siap := jaringan::tunggu_siap(fd, 1000)
+        kalau (siap <= 0) {
+            balik ""
+        }
+        ekstra := jaringan::baca(fd)
+        ne := teks::panjang(gadai baca ekstra)
+        kalau (ne == 0) {
+            balik ""
+        }
+        buf = buf + ekstra
+        nb := teks::panjang(gadai baca buf)
+        kalau (nb > 65536) {
+            balik ""
+        }
+        hdr_akhir := ketat_akhir_header(gadai baca buf)
+        kalau (hdr_akhir >= 0) {
+            cl_s := http_ambil_header(gadai baca buf, "content-length")
+            ncl := teks::panjang(gadai baca cl_s)
+            kalau (ncl == 0) {
+                kalau (ketat_framing_aman(gadai baca buf) == 1) {
+                    balik buf
+                }
+                // mungkin body tanpa CL belum lengkap tidak sah;
+                // bila sudah ada sisa byte, framing menolak di atas.
+                kalau (nb > hdr_akhir) {
+                    balik ""
+                }
+                balik ""
+            }
+            cl := ketat_parse_cl(gadai baca cl_s)
+            kalau (cl < 0) {
+                balik ""
+            }
+            target := hdr_akhir + cl
+            kalau (nb >= target) {
+                pot := teks::potong(gadai baca buf, 0, target)
+                kalau (ketat_framing_aman(gadai baca pot) == 1) {
+                    balik pot
+                }
+                balik ""
+            }
+        }
+        putaran = putaran + 1
+    }
+    balik ""
+}
+
+f ketat_hitung_header(gadai baca req: teks, gadai baca nama: teks) hasil angka {
+    // Hitung hanya di blok header CRLF.
+    hdr_akhir := ketat_akhir_header(gadai baca req)
+    kalau (hdr_akhir < 0) {
+        balik 0 - 1
+    }
+    nn := teks::panjang(gadai baca nama)
+    jml := 0
+    pos := 0
+    selama (pos < hdr_akhir) {
+        ls := pos
+        le := pos
+        cari := 1
+        selama (cari == 1) {
+            cb0 := teks::byte_di(gadai baca req, pos)
+            cb1 := teks::byte_di(gadai baca req, pos + 1)
+            kalau (cb0 == 13 dan cb1 == 10) {
+                le = pos
+                pos = pos + 2
+                cari = 0
+            } kalau tidak {
+                pos = pos + 1
+            }
+        }
+        kalau (le - ls > nn) {
+            colon := ls + nn
+            bc := teks::byte_di(gadai baca req, colon)
+            kalau (bc == 58) {
+                kalau (ketat_seg_ci(gadai baca req, ls, colon, gadai baca nama) == 1) {
+                    jml = jml + 1
+                }
+            }
+        }
+    }
+    balik jml
+}
+
+
+// --- Autentikasi webhook HMAC-SHA256 ---
+// Butuh masukan <kripto> di program pemanggil (kripto::sha256 -> hex).
+// Secret wajib dari environment/berkas rahasia pemanggil, >= 16 byte,
+// tidak pernah hardcoded. Tanda tangan: "sha256=<64 hex>".
+// Anti-replay: gabungkan webhook_timestamp_aman + penyimpanan ID
+// peristiwa sekali-pakai di pemanggil (pustaka ini stateless).
+
+f webhook_hex_nilai(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        balik b - 87
+    }
+    kalau (b >= 65 dan b <= 70) {
+        balik b - 55
+    }
+    balik 0 - 1
+}
+
+f webhook_hex_decode(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    kalau (n % 2 != 0) {
+        balik ""
+    }
+    out := ""
+    i := 0
+    selama (i < n) {
+        hi := webhook_hex_nilai(teks::byte_di(gadai baca s, i))
+        lo := webhook_hex_nilai(teks::byte_di(gadai baca s, i + 1))
+        kalau (hi < 0 atau lo < 0) {
+            balik ""
+        }
+        out = out + teks::dari_byte(hi * 16 + lo)
+        i = i + 2
+    }
+    balik out
+}
+
+f webhook_xor_pad(gadai baca kunci64: teks, pad: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca kunci64, i)
+        // xor byte manual (webhook.vu tidak bergantung bit::)
+        x := 0
+        bitv := 1
+        aa := b
+        bb := pad
+        selama (bitv < 256) {
+            abit := aa % 2
+            bbit := bb % 2
+            kalau (abit != bbit) {
+                x = x + bitv
+            }
+            aa = aa / 2
+            bb = bb / 2
+            bitv = bitv * 2
+        }
+        out = out + teks::dari_byte(x + 0)
+        i = i + 1
+    }
+    balik out
+}
+
+f webhook_hmac_sha256_hex(gadai baca secret: teks, gadai baca body: teks) hasil teks {
+    ns := teks::panjang(gadai baca secret)
+    kalau (ns < 16) {
+        balik ""
+    }
+    kunci := secret
+    kalau (ns > 64) {
+        kh := kripto::sha256(kunci)
+        kunci = webhook_hex_decode(gadai baca kh)
+        ns = teks::panjang(gadai baca kunci)
+        kalau (ns != 32) {
+            balik ""
+        }
+    }
+    kunci64 := kunci
+    selama (teks::panjang(gadai baca kunci64) < 64) {
+        kunci64 = kunci64 + teks::dari_byte(0 + 0)
+    }
+    ipad := webhook_xor_pad(gadai baca kunci64, 54)
+    opad := webhook_xor_pad(gadai baca kunci64, 92)
+    dalam_in := ipad + body
+    dalam_hex := kripto::sha256(dalam_in)
+    dalam := webhook_hex_decode(gadai baca dalam_hex)
+    kalau (teks::panjang(gadai baca dalam) != 32) {
+        balik ""
+    }
+    luar_in := opad + dalam
+    balik kripto::sha256(luar_in)
+}
+
+f webhook_verifikasi_hmac(gadai baca secret: teks, gadai baca body: teks, gadai baca tanda: teks) hasil angka {
+    nt := teks::panjang(gadai baca tanda)
+    kalau (nt != 71) {
+        balik 0
+    }
+    awalan := teks::potong(gadai baca tanda, 0, 7)
+    kalau (bot_verifikasi_token(gadai baca awalan, "sha256=") == 0) {
+        balik 0
+    }
+    hex_masuk := teks::potong(gadai baca tanda, 7, 71)
+    hex_norm := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca hex_masuk, i)
+        kalau (webhook_hex_nilai(b) < 0) {
+            balik 0
+        }
+        kalau (b >= 65 dan b <= 70) {
+            b = b + 32
+        }
+        hex_norm = hex_norm + teks::dari_byte(b + 0)
+        i = i + 1
+    }
+    harap := webhook_hmac_sha256_hex(gadai baca secret, gadai baca body)
+    kalau (teks::panjang(gadai baca harap) != 64) {
+        balik 0
+    }
+    balik bot_verifikasi_token(gadai baca hex_norm, gadai baca harap)
+}
+
+f webhook_timestamp_aman(gadai baca ts_teks: teks, sekarang_detik: angka, toleransi_detik: angka) hasil angka {
+    n := teks::panjang(gadai baca ts_teks)
+    kalau (n <= 0 atau n > 12) {
+        balik 0
+    }
+    kalau (sekarang_detik <= 0 atau toleransi_detik < 0 atau toleransi_detik > 3600) {
+        balik 0
+    }
+    val := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca ts_teks, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0
+        }
+        val = val * 10 + (b - 48)
+        i = i + 1
+    }
+    selisih := sekarang_detik - val
+    kalau (selisih < 0) {
+        selisih = 0 - selisih
+    }
+    kalau (selisih > toleransi_detik) {
+        balik 0
+    }
+    balik 1
+}
+
+f bot_muat_secret(gadai baca path: teks, bagian: angka) hasil teks {
+    // Berkas secret dua baris: baris1 token verifikasi GET, baris2
+    // kunci HMAC POST. Masing-masing >= 16 byte. Berkas ini dibuat
+    // operator di luar repo (jangan commit); tanpa berkas sah server
+    // menolak jalan (fail-closed).
+    isi := berkas::baca(gadai baca path)
+    n := teks::panjang(gadai baca isi)
+    lf := 0 - 1
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca isi, i)
+        kalau (b == 10 dan lf < 0) {
+            lf = i
+        }
+        i = i + 1
+    }
+    kalau (lf < 0) {
+        balik ""
+    }
+    baris1 := teks::potong(gadai baca isi, 0, lf)
+    baris2 := teks::potong(gadai baca isi, lf + 1, n)
+    n1 := teks::panjang(gadai baca baris1)
+    kalau (n1 > 0) {
+        b1 := teks::byte_di(gadai baca baris1, n1 - 1)
+        kalau (b1 == 13) {
+            baris1 = teks::potong(gadai baca baris1, 0, n1 - 1)
+        }
+    }
+    n2 := teks::panjang(gadai baca baris2)
+    selama (n2 > 0) {
+        b2 := teks::byte_di(gadai baca baris2, n2 - 1)
+        kalau (b2 == 10 atau b2 == 13) {
+            baris2 = teks::potong(gadai baca baris2, 0, n2 - 1)
+            n2 = n2 - 1
+        } kalau tidak {
+            n2 = 0
+        }
+    }
+    kalau (teks::panjang(gadai baca baris1) < 16) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca baris2) < 16) {
+        balik ""
+    }
+    kalau (bagian == 1) {
+        balik baris1
+    }
+    balik baris2
+}
+
 fu() hasil angka {
+    path_secret := "webhook_secret.txt"
+    kalau (sistem::arg_jumlah() >= 2) {
+        path_secret = sistem::arg_ambil(1)
+    }
+    token_rahasia := bot_muat_secret(gadai baca path_secret, 1)
+    kunci_hmac := bot_muat_secret(gadai baca path_secret, 2)
+    kalau (teks::panjang(gadai baca token_rahasia) < 16) {
+        arus::baris("eror: berkas secret webhook tidak sah (arg1=path, dua baris >=16 byte)")
+        balik 1
+    }
+    tanda_terakhir := ""
     port := 18083
-    token_rahasia := "vue-webhook-demo-token"
     srv := jaringan::server_buka(port)
     kalau (srv < 0) {
         arus::baris("eror: gagal membuka port template 18083")
@@ -879,7 +1497,7 @@ fu() hasil angka {
             idle = 0
             klien := jaringan::terima(srv)
             kalau (klien >= 0) {
-                req := jaringan::baca(klien)
+                req := ketat_baca_request(klien)
                 nreq := teks::panjang(gadai baca req)
                 kalau (nreq > 0) {
                     met := http_ambil_metode(gadai baca req)
@@ -921,9 +1539,19 @@ fu() hasil angka {
                     c3 := http_cocok_rute(gadai baca met, gadai baca pth, "GET", "/webhook")
                     kalau (c3 == 1) {
                         qs := http_ambil_query(gadai baca req)
+                        mode_hub := http_ambil_param(gadai baca qs, "hub.mode")
                         tk := http_ambil_param(gadai baca qs, "hub.verify_token")
                         ch := http_ambil_param(gadai baca qs, "hub.challenge")
                         ok := bot_verifikasi_token(gadai baca tk, gadai baca token_rahasia)
+                        kalau (mode_hub != "subscribe") {
+                            ok = 0
+                        }
+                        kalau (teks::panjang(gadai baca ch) == 0) {
+                            ok = 0
+                        }
+                        kalau (teks::panjang(gadai baca ch) > 512) {
+                            ok = 0
+                        }
                         kalau (ok == 1) {
                             tp_ok := "text/plain; charset=utf-8"
                             r_ok := http_respons(200, gadai baca tp_ok, gadai baca ch)
@@ -942,10 +1570,47 @@ fu() hasil angka {
                     c4 := http_cocok_rute(gadai baca met, gadai baca pth, "POST", "/webhook")
                     kalau (c4 == 1) {
                         bd := http_ambil_body(gadai baca req)
-                        dari := json_ambil_teks(gadai baca bd, "from")
-                        psn := json_ambil_teks(gadai baca bd, "text")
-                        out_js := bot_proses_pesan(gadai baca dari, gadai baca psn)
-                        bot_kirim_json(klien, 200, gadai baca out_js)
+                        ctype := http_ambil_header(gadai baca req, "content-type")
+                        tanda := http_ambil_header(gadai baca req, "x-hub-signature-256")
+                        tanda_jml := ketat_hitung_header(gadai baca req, "x-hub-signature-256")
+                        ts_hdr := http_ambil_header(gadai baca req, "x-webhook-timestamp")
+                        auth_ok := webhook_verifikasi_hmac(gadai baca kunci_hmac, gadai baca bd, gadai baca tanda)
+                        kalau (tanda_jml != 1) {
+                            auth_ok = 0
+                        }
+                        ct_awal := teks::potong(gadai baca ctype, 0, 16)
+                        kalau (ct_awal != "application/json") {
+                            auth_ok = 0
+                        }
+                        kalau (teks::panjang(gadai baca ts_hdr) > 0) {
+                            sekarang := sistem::waktu_ms() / 1000
+                            kalau (webhook_timestamp_aman(gadai baca ts_hdr, sekarang, 300) == 0) {
+                                auth_ok = 0
+                            }
+                        }
+                        kalau (auth_ok == 0) {
+                            j401 := "{" + q
+                            j401 = j401 + "eror" + q
+                            j401 = j401 + ":" + q
+                            j401 = j401 + "tanda tangan tidak valid" + q
+                            j401 = j401 + "}"
+                            bot_kirim_json(klien, 403, gadai baca j401)
+                        } kalau tidak {
+                            kalau (tanda == tanda_terakhir) {
+                                jdup := "{" + q
+                                jdup = jdup + "status" + q
+                                jdup = jdup + ":" + q
+                                jdup = jdup + "duplikat" + q
+                                jdup = jdup + "}"
+                                bot_kirim_json(klien, 200, gadai baca jdup)
+                            } kalau tidak {
+                                tanda_terakhir = tanda
+                                dari := json_ambil_teks(gadai baca bd, "from")
+                                psn := json_ambil_teks(gadai baca bd, "text")
+                                out_js := bot_proses_pesan(gadai baca dari, gadai baca psn)
+                                bot_kirim_json(klien, 200, gadai baca out_js)
+                            }
+                        }
                         cocok = 1
                     }
 

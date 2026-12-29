@@ -14,15 +14,16 @@ f _vdk_nav_valid(nav: angka) hasil angka {
     kalau (mg != 1448302408) {
         balik 0
     }
-    balik 1
-}
-
-f _vdk_nav_set_err(nav: angka, kode: angka) hasil angka {
-    kalau (_vdk_nav_valid(nav) == 0) {
+    ms_v := mem::baca_u64(nav, 24)
+    top_v := mem::baca_u64(nav, 32)
+    kalau (ms_v < 2 atau ms_v > 64 atau top_v < 0 atau top_v > ms_v) {
         balik 0
     }
-    _w := mem::tulis_u64(nav, 40, kode)
-    balik kode
+    total_harap := 128 + ms_v * 48 + ms_v * 64 + 448 + 1024 + 1280
+    kalau (mem::baca_u64(nav, 120) != total_harap) {
+        balik 0
+    }
+    balik 1
 }
 
 f vdk_nav_last_error(nav: angka) hasil angka {
@@ -381,8 +382,56 @@ f vdk_nav_transition_progress(nav: angka) hasil angka {
     balik rv
 }
 
+f _vdk_nav_find_top_overlay(nav: angka) hasil angka {
+    best_off := 0
+    best_z := 0
+    i := 0
+    selama (i < 8) {
+        off := _vdk_nav_ovl_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        kalau (act == 1) {
+            _o_rd_28 := off + 32
+            zo := mem::baca_u64(nav, _o_rd_28)
+            kalau (best_off == 0) {
+                best_off = off
+                best_z = zo
+            }
+            kalau (zo >= best_z) {
+                best_off = off
+                best_z = zo
+            }
+        }
+        i = i + 1
+    }
+    balik best_off
+}
+
+f _vdk_nav_modal_terkunci(nav: angka) hasil angka {
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff == 0) {
+        balik 0
+    }
+    o_ml := toff + 40
+    kalau (mem::baca_u64(nav, o_ml) == 1) {
+        balik 1
+    }
+    balik 0
+}
+
+f _vdk_nav_set_err(nav: angka, kode: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    _w := mem::tulis_u64(nav, 40, kode)
+    balik kode
+}
+
 f vdk_nav_push(nav: angka, route_id: angka, param_a: angka, param_b: angka, trans_kind: angka) hasil angka {
     kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
         balik 0
     }
     roff := _vdk_nav_find_route(nav, route_id)
@@ -465,30 +514,6 @@ f vdk_nav_push(nav: angka, route_id: angka, param_a: angka, param_b: angka, tran
     balik 1
 }
 
-f _vdk_nav_find_top_overlay(nav: angka) hasil angka {
-    best_off := 0
-    best_z := 0
-    i := 0
-    selama (i < 8) {
-        off := _vdk_nav_ovl_off(nav, i)
-        act := mem::baca_u64(nav, off)
-        kalau (act == 1) {
-            _o_rd_28 := off + 32
-            zo := mem::baca_u64(nav, _o_rd_28)
-            kalau (best_off == 0) {
-                best_off = off
-                best_z = zo
-            }
-            kalau (zo >= best_z) {
-                best_off = off
-                best_z = zo
-            }
-        }
-        i = i + 1
-    }
-    balik best_off
-}
-
 f vdk_nav_overlay_open(nav: angka, ovl_id: angka, kind: angka, wid: angka, z_order: angka, modal_lock: angka) hasil angka {
     kalau (_vdk_nav_valid(nav) == 0) {
         balik 0
@@ -496,7 +521,21 @@ f vdk_nav_overlay_open(nav: angka, ovl_id: angka, kind: angka, wid: angka, z_ord
     kalau (ovl_id <= 0) {
         balik 0
     }
+    kalau (modal_lock != 0 dan modal_lock != 1) {
+        balik 0
+    }
     wgt := mem::baca_u64(nav, 16)
+    kalau (wid != 0 dan vdk_widget_exists(wgt, wid) == 0) {
+        balik 0
+    }
+    di := 0
+    selama (di < 8) {
+        doff := _vdk_nav_ovl_off(nav, di)
+        kalau (mem::baca_u64(nav, doff) == 1 dan mem::baca_u64(nav, doff + 8) == ovl_id) {
+            balik 0
+        }
+        di = di + 1
+    }
     i := 0
     selama (i < 8) {
         off := _vdk_nav_ovl_off(nav, i)
@@ -622,7 +661,7 @@ f vdk_nav_input_allowed(nav: angka, target_wid: angka) hasil angka {
         kalau (cur == owid) {
             balik 1
         }
-        kalau (guard > 16) {
+        kalau (guard > 64) {
             balik 0
         }
         cur = vdk_widget_parent(wgt, cur)
@@ -642,14 +681,18 @@ f vdk_nav_outside_click(nav: angka) hasil angka {
     _o_rd_42 := toff + 40
     mlock := mem::baca_u64(nav, _o_rd_42)
     kalau (mlock == 1) {
-        rv := _vdk_nav_overlay_dismiss_idx(nav, toff, 3)
-        balik rv
+        balik 0
     }
-    balik 0
+    rv := _vdk_nav_overlay_dismiss_idx(nav, toff, 3)
+    balik rv
 }
 
 f vdk_nav_pop(nav: angka, trans_kind: angka) hasil angka {
     kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
         balik 0
     }
     _tc := vdk_nav_transition_cancel(nav)
@@ -714,6 +757,10 @@ f vdk_nav_replace(nav: angka, route_id: angka, param_a: angka, param_b: angka, t
     kalau (_vdk_nav_valid(nav) == 0) {
         balik 0
     }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
     roff := _vdk_nav_find_route(nav, route_id)
     kalau (roff == 0) {
         _e := _vdk_nav_set_err(nav, 5)
@@ -770,6 +817,10 @@ f vdk_nav_clear(nav: angka) hasil angka {
     kalau (_vdk_nav_valid(nav) == 0) {
         balik 0
     }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
     _tc := vdk_nav_transition_cancel(nav)
     wgt := mem::baca_u64(nav, 16)
     top := mem::baca_u64(nav, 32)
@@ -812,6 +863,21 @@ f vdk_form_register_field(nav: angka, field_id: angka, form_id: angka, wid: angk
     }
     kalau (field_id <= 0) {
         balik 0
+    }
+    kalau (rules < 0 atau rules > 63) {
+        balik 0
+    }
+    wgt_fr := mem::baca_u64(nav, 16)
+    kalau (wid <= 0 atau vdk_widget_exists(wgt_fr, wid) == 0) {
+        balik 0
+    }
+    fi := 0
+    selama (fi < 16) {
+        foff := _vdk_nav_form_off(nav, fi)
+        kalau (mem::baca_u64(nav, foff) == 1 dan mem::baca_u64(nav, foff + 8) == field_id) {
+            balik 0
+        }
+        fi = fi + 1
     }
     i := 0
     selama (i < 16) {
@@ -862,6 +928,11 @@ f vdk_form_validate_field(nav: angka, field_id: angka) hasil angka {
                 _o_rd_71 := off + 48
                 max_b := mem::baca_u64(nav, _o_rd_71)
                 kind := vdk_widget_kind(wgt, wid)
+                kalau (kind == 0) {
+                    _o_wr_72a := off + 56
+                    _ec0 := mem::tulis_u64(nav, _o_wr_72a, 9)
+                    balik 9
+                }
                 tlen := vdk_widget_text_len(wgt, wid)
                 val := vdk_widget_get_value(wgt, wid)
                 r_req := _vdk_nav_has_flag(rules, 1)
@@ -1016,6 +1087,12 @@ f vdk_a11y_set(nav: angka, wid: angka, role: angka, label_id: angka, focus_order
         balik 0
     }
     wgt := mem::baca_u64(nav, 16)
+    kalau (wid <= 0 atau vdk_widget_exists(wgt, wid) == 0) {
+        balik 0
+    }
+    kalau (role < 0 atau role > 64 atau focus_order < 0 atau focus_order > 100000) {
+        balik 0
+    }
     _wl := vdk_widget_set_label_id(wgt, wid, label_id)
     i := 0
     selama (i < 32) {

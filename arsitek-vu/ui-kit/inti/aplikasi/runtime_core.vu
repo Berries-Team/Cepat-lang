@@ -5,10 +5,55 @@ masukan "../../../../stdlib/apk/siklus_hidup.vu"
 masukan "../../../../stdlib/berry/kanvas_gambar.vu"
 
 f _vdk_app_valid(app: angka) hasil angka {
-    kalau (app == 0) {
+    kalau (app <= 0) {
         balik 0
     }
     kalau (mem::baca_u64(app, 0) != 20260721) {
+        balik 0
+    }
+    kap_k := mem::baca_u64(app, 32)
+    kap_s := mem::baca_u64(app, 48)
+    kap_d := mem::baca_u64(app, 64)
+    kap_r := mem::baca_u64(app, 80)
+    kalau (kap_k < 1 atau kap_k > 512 atau kap_s < 1 atau kap_s > 4096) {
+        balik 0
+    }
+    kalau (kap_d < 1 atau kap_d > 8192 atau kap_r < 1 atau kap_r > 32) {
+        balik 0
+    }
+    lebar_v := mem::baca_u64(app, 128)
+    tinggi_v := mem::baca_u64(app, 136)
+    kalau (lebar_v < 1 atau lebar_v > 4096 atau tinggi_v < 1 atau tinggi_v > 4096) {
+        balik 0
+    }
+    kalau (lebar_v * tinggi_v > 4194304) {
+        balik 0
+    }
+    jml_k := mem::baca_u64(app, 24)
+    jml_s := mem::baca_u64(app, 56)
+    jml_r := mem::baca_u64(app, 72)
+    kalau (jml_k < 0 atau jml_k > kap_k atau jml_s < 0 atau jml_s > kap_s) {
+        balik 0
+    }
+    kalau (jml_r < 0 atau jml_r > kap_r) {
+        balik 0
+    }
+    ukuran_harap := 256 + kap_k * 352 + kap_s * 32 + kap_d * 24 + kap_r * 32 + 112 + kap_d * 72 + 384
+    kalau (mem::baca_u64(app, 160) != ukuran_harap) {
+        balik 0
+    }
+    komp_harap := app + 256
+    state_harap := komp_harap + kap_k * 352
+    dep_harap := state_harap + kap_s * 32
+    res_harap := dep_harap + kap_d * 24
+    event_harap := res_harap + kap_r * 32
+    kalau (mem::baca_u64(app, 96) != komp_harap atau mem::baca_u64(app, 104) != state_harap) {
+        balik 0
+    }
+    kalau (mem::baca_u64(app, 112) != dep_harap atau mem::baca_u64(app, 120) != res_harap) {
+        balik 0
+    }
+    kalau (mem::baca_u64(app, 176) != event_harap atau mem::baca_u64(app, 184) != kap_d) {
         balik 0
     }
     balik 1
@@ -42,7 +87,8 @@ f vdk_app_buat(kapasitas_komponen: angka, kapasitas_state: angka, kapasitas_depe
         balik 0
     }
 
-    ukuran := 192
+    // Header 256 byte: offset 192 adalah pointer native pool (0 = direct canvas).
+    ukuran := 256
     ukuran = ukuran + kapasitas_komponen * 352
     ukuran = ukuran + kapasitas_state * 32
     ukuran = ukuran + kapasitas_dependensi * 24
@@ -53,7 +99,7 @@ f vdk_app_buat(kapasitas_komponen: angka, kapasitas_state: angka, kapasitas_depe
         balik 0
     }
 
-    komponen := app + 192
+    komponen := app + 256
     state := komponen + kapasitas_komponen * 352
     dependensi := state + kapasitas_state * 32
     resource := dependensi + kapasitas_dependensi * 24
@@ -116,7 +162,14 @@ f vdk_app_buat(kapasitas_komponen: angka, kapasitas_state: angka, kapasitas_depe
     _w27 := mem::tulis_u64(resource, 16, 2)
     _w28 := mem::tulis_u64(resource, 24, 1)
     _w29a := mem::tulis_u64(app, 72, 1)
-    _native_pool_initial := mem::tulis_u64(app, 188, 0)
+    _native_pool_initial := mem::tulis_u64(app, 192, 0)
+    _reserved0 := mem::tulis_u64(app, 200, 0)
+    _reserved1 := mem::tulis_u64(app, 208, 0)
+    _reserved2 := mem::tulis_u64(app, 216, 0)
+    _reserved3 := mem::tulis_u64(app, 224, 0)
+    _reserved4 := mem::tulis_u64(app, 232, 0)
+    _reserved5 := mem::tulis_u64(app, 240, 0)
+    _reserved6 := mem::tulis_u64(app, 248, 0)
     balik app
 }
 
@@ -405,6 +458,10 @@ f vdk_app_resource_miliki(app: angka, ptr: angka, ukuran: angka) hasil angka {
         balik 0
     }
     canvas := mem::baca_u64(app, 88)
+    kalau (kg_valid(canvas) == 0) {
+        _g3a := _vdk_app_galat(app, 3)
+        balik 0
+    }
     ukuran_app := mem::baca_u64(app, 160)
     akhir_app := app + ukuran_app
     if_app := _vdk_resource_tumpang_tindih(ptr, ukuran, app, ukuran_app)
@@ -436,17 +493,32 @@ f vdk_app_resource_miliki(app: angka, ptr: angka, ukuran: angka) hasil angka {
         }
         i = i + 1
     }
-    kalau (jumlah >= kapasitas) {
+    slot_bebas := 0 - 1
+    si := 0
+    selama (si < jumlah) {
+        entri_si := daftar + si * 32
+        kalau (mem::baca_u64(entri_si, 24) == 0 dan slot_bebas < 0) {
+            slot_bebas = si
+        }
+        si = si + 1
+    }
+    kalau (slot_bebas < 0 dan jumlah >= kapasitas) {
         _g5 := _vdk_app_galat(app, 3)
         balik 0
     }
-    entri_baru := daftar + jumlah * 32
+    indeks_baru := jumlah
+    kalau (slot_bebas >= 0) {
+        indeks_baru = slot_bebas
+    }
+    entri_baru := daftar + indeks_baru * 32
     _w31 := mem::tulis_u64(entri_baru, 0, ptr)
     _w32 := mem::tulis_u64(entri_baru, 8, ukuran)
     _w33 := mem::tulis_u64(entri_baru, 16, 1)
     _w34 := mem::tulis_u64(entri_baru, 24, 1)
-    _mv18 := jumlah + 1
-    _w35 := mem::tulis_u64(app, 72, _mv18)
+    kalau (slot_bebas < 0) {
+        _mv18 := jumlah + 1
+        _w35 := mem::tulis_u64(app, 72, _mv18)
+    }
     _g6 := _vdk_app_galat(app, 0)
     balik 1
 }
@@ -465,6 +537,10 @@ f vdk_app_resource_lepas(app: angka, ptr: angka) hasil angka {
         tipe := mem::baca_u64(entri, 16)
         ukuran := mem::baca_u64(entri, 8)
         kalau (aktif == 1 dan p == ptr) {
+            kalau (ukuran < 1 atau ukuran > 134217728) {
+                _g7a := _vdk_app_galat(app, 3)
+                balik 0
+            }
             hasil := 0
             kalau (tipe == 1) {
                 hasil = mem::bebas(p, ukuran)
@@ -477,6 +553,9 @@ f vdk_app_resource_lepas(app: angka, ptr: angka) hasil angka {
                 balik 0
             }
             _w36 := mem::tulis_u64(entri, 24, 0)
+            _w36a := mem::tulis_u64(entri, 0, 0)
+            _w36b := mem::tulis_u64(entri, 8, 0)
+            _w36c := mem::tulis_u64(entri, 16, 0)
             _g9 := _vdk_app_galat(app, 0)
             balik 1
         }
@@ -522,6 +601,14 @@ f vdk_app_tutup(app: angka) hasil angka {
                 gagal = 1
             }
             _w38 := mem::tulis_u64(entri, 24, 0)
+        }
+    }
+    native_pool := mem::baca_u64(app, 192)
+    kalau (native_pool != 0) {
+        _pool_free := mem::bebas(native_pool, 4992)
+        _pool_clear := mem::tulis_u64(app, 192, 0)
+        kalau (_pool_free != 0) {
+            gagal = 1
         }
     }
     ukuran_app := mem::baca_u64(app, 160)

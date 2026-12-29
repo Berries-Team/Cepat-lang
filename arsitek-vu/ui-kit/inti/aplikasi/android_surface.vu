@@ -6,11 +6,29 @@
 // Tidak ada tanda sama dengan di baris komentar agar parser ARM64 tetap aman.
 
 f _vdk_sfc_valid(sfc: angka) hasil angka {
-    kalau (sfc == 0) {
+    kalau (sfc <= 0) {
         balik 0
     }
     magic := mem::baca_u64(sfc, 0)
     kalau (magic != 1447316308) {
+        balik 0
+    }
+    w_v := mem::baca_u64(sfc, 32)
+    h_v := mem::baca_u64(sfc, 40)
+    bp_v := mem::baca_u64(sfc, 64)
+    bb_v := mem::baca_u64(sfc, 72)
+    dpi_v := mem::baca_u64(sfc, 48)
+    fmt_v := mem::baca_u64(sfc, 56)
+    kalau (w_v < 1 atau w_v > 4096 atau h_v < 1 atau h_v > 4096) {
+        balik 0
+    }
+    kalau (w_v * h_v > 4194304) {
+        balik 0
+    }
+    kalau (bp_v <= 0 atau bb_v < w_v * h_v * 8 atau bb_v > 33554432) {
+        balik 0
+    }
+    kalau (dpi_v < 1 atau dpi_v > 1000 atau fmt_v < 1 atau fmt_v > 3) {
         balik 0
     }
     balik 1
@@ -78,9 +96,15 @@ f vdk_sfc_init(app: angka, w: angka, h: angka, dpi: angka) hasil angka {
     kalau (w > 4096 atau h > 4096) {
         balik 0
     }
+    kalau (w * h > 4194304) {
+        balik 0
+    }
     eff_dpi := dpi
     kalau (eff_dpi <= 0) {
         eff_dpi = 160
+    }
+    kalau (eff_dpi > 1000) {
+        eff_dpi = 1000
     }
     sfc := mem::alok(256)
     kalau (sfc == 0) {
@@ -93,9 +117,14 @@ f vdk_sfc_init(app: angka, w: angka, h: angka, dpi: angka) hasil angka {
     }
     buf_bytes := w * h * 8
     buf := mem::alok(buf_bytes)
-    kalau (buf == 0) {
+    kalau (buf == 0 atau buf < 0) {
         _fb0 := mem::bebas(sfc, 256)
         balik 0
+    }
+    bzi := 0
+    selama (bzi < w * h) {
+        _bz := mem::tulis_u64(buf, bzi * 8, 0)
+        bzi = bzi + 1
     }
     _m := mem::tulis_u64(sfc, 0, 1447316308)
     _a := mem::tulis_u64(sfc, 8, app)
@@ -133,15 +162,16 @@ f vdk_sfc_destroy(sfc: angka) hasil angka {
     }
     bp := mem::baca_u64(sfc, 64)
     bb := mem::baca_u64(sfc, 72)
-    kalau (bp != 0) {
-        _fb := mem::bebas(bp, bb)
-    }
     _zbp := mem::tulis_u64(sfc, 64, 0)
     _zbb := mem::tulis_u64(sfc, 72, 0)
     _zst := mem::tulis_u64(sfc, 24, 0)
     _zdt := mem::tulis_u64(sfc, 96, 0)
     _zm := mem::tulis_u64(sfc, 0, 0)
+    _fb := mem::bebas(bp, bb)
     _fs := mem::bebas(sfc, 256)
+    kalau (_fb != 0 atau _fs != 0) {
+        balik 0
+    }
     balik 1
 }
 
@@ -201,6 +231,14 @@ f vdk_sfc_set_insets(sfc: angka, l: angka, t: angka, r: angka, b: angka) hasil a
         _e := _vdk_sfc_set_err(sfc, 2)
         balik 0
     }
+    kalau (l > 4096 atau r > 4096 atau t > 4096 atau b > 4096) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
+    kalau (l + r >= mem::baca_u64(sfc, 32) atau t + b >= mem::baca_u64(sfc, 40)) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
     _il := mem::tulis_u64(sfc, 128, l)
     _it := mem::tulis_u64(sfc, 136, t)
     _ir := mem::tulis_u64(sfc, 144, r)
@@ -250,9 +288,16 @@ f vdk_sfc_resize(sfc: angka, new_w: angka, new_h: angka, new_dpi: angka) hasil a
         _e := _vdk_sfc_set_err(sfc, 2)
         balik 0
     }
+    kalau (new_w * new_h > 4194304) {
+        _e := _vdk_sfc_set_err(sfc, 2)
+        balik 0
+    }
     eff_dpi := new_dpi
     kalau (eff_dpi <= 0) {
         eff_dpi = mem::baca_u64(sfc, 48)
+    }
+    kalau (eff_dpi > 1000) {
+        eff_dpi = 1000
     }
     need_bytes := new_w * new_h * 8
     cur_buf := mem::baca_u64(sfc, 64)
@@ -263,15 +308,20 @@ f vdk_sfc_resize(sfc: angka, new_w: angka, new_h: angka, new_dpi: angka) hasil a
         _rc := mem::tulis_u64(sfc, 80, rc_n)
     } kalau tidak {
         new_buf := mem::alok(need_bytes)
-        kalau (new_buf == 0) {
+        kalau (new_buf == 0 atau new_buf < 0) {
             _e := _vdk_sfc_set_err(sfc, 4)
             balik 0
         }
-        kalau (cur_buf != 0) {
-            _fb := mem::bebas(cur_buf, cur_bytes)
+        nzi := 0
+        selama (nzi < new_w * new_h) {
+            _nz := mem::tulis_u64(new_buf, nzi * 8, 0)
+            nzi = nzi + 1
         }
         _nb := mem::tulis_u64(sfc, 64, new_buf)
         _ns := mem::tulis_u64(sfc, 72, need_bytes)
+        kalau (cur_buf != 0) {
+            _fb := mem::bebas(cur_buf, cur_bytes)
+        }
     }
     _ww := mem::tulis_u64(sfc, 32, new_w)
     _hh := mem::tulis_u64(sfc, 40, new_h)
@@ -294,6 +344,28 @@ f vdk_sfc_resize(sfc: angka, new_w: angka, new_h: angka, new_dpi: angka) hasil a
 f vdk_sfc_invalidate(sfc: angka, dx: angka, dy: angka, dw: angka, dh: angka) hasil angka {
     kalau (vdk_sfc_ready(sfc) == 0) {
         balik 0
+    }
+    sw_iv := mem::baca_u64(sfc, 32)
+    sh_iv := mem::baca_u64(sfc, 40)
+    kalau (dw <= 0 atau dh <= 0) {
+        balik 0
+    }
+    kalau (dx < 0) {
+        dw = dw + dx
+        dx = 0
+    }
+    kalau (dy < 0) {
+        dh = dh + dy
+        dy = 0
+    }
+    kalau (dx >= sw_iv atau dy >= sh_iv atau dw <= 0 atau dh <= 0) {
+        balik 0
+    }
+    kalau (dw > sw_iv - dx) {
+        dw = sw_iv - dx
+    }
+    kalau (dh > sh_iv - dy) {
+        dh = sh_iv - dy
     }
     dirty := mem::baca_u64(sfc, 96)
     kalau (dirty != 0) {
@@ -377,15 +449,22 @@ f vdk_sfc_render_frame(sfc: angka) hasil angka {
         balik 0
     }
     app := mem::baca_u64(sfc, 8)
+    kalau (_vdk_app_valid(app) == 0) {
+        balik 0
+    }
     _lr := vdk_layout_run(app)
     _nr := vdk_app_render(app)
-    src := vdk_app_pixel_buffer(app)
+    canvas_rf := mem::baca_u64(app, 88)
+    kalau (kg_valid(canvas_rf) == 0) {
+        balik 0
+    }
+    src := mem::baca_u64(canvas_rf, 16)
     dst := mem::baca_u64(sfc, 64)
     sw := mem::baca_u64(sfc, 32)
     sh := mem::baca_u64(sfc, 40)
     fmt := mem::baca_u64(sfc, 56)
-    aw := mem::baca_u64(app, 128)
-    ah := mem::baca_u64(app, 136)
+    aw := mem::baca_u64(canvas_rf, 0)
+    ah := mem::baca_u64(canvas_rf, 8)
     copy_w := sw
     kalau (aw > 0 dan aw < copy_w) {
         copy_w = aw
@@ -432,7 +511,13 @@ f vdk_sfc_pixel_at(sfc: angka, x: angka, y: angka) hasil angka {
 
 f vdk_sfc_dp_to_px(sfc: angka, dp: angka) hasil angka {
     kalau (_vdk_sfc_valid(sfc) == 0) {
-        balik dp
+        balik 0
+    }
+    kalau (dp < 0 - 100000) {
+        dp = 0 - 100000
+    }
+    kalau (dp > 100000) {
+        dp = 100000
     }
     dpi := mem::baca_u64(sfc, 48)
     balik (dp * dpi) / 160
@@ -440,11 +525,17 @@ f vdk_sfc_dp_to_px(sfc: angka, dp: angka) hasil angka {
 
 f vdk_sfc_px_to_dp(sfc: angka, px: angka) hasil angka {
     kalau (_vdk_sfc_valid(sfc) == 0) {
-        balik px
+        balik 0
+    }
+    kalau (px < 0 - 100000) {
+        px = 0 - 100000
+    }
+    kalau (px > 100000) {
+        px = 100000
     }
     dpi := mem::baca_u64(sfc, 48)
     kalau (dpi <= 0) {
-        balik px
+        balik 0
     }
     balik (px * 160) / dpi
 }
@@ -453,8 +544,31 @@ f vdk_sfc_touch(sfc: angka, phase: angka, pointer_id: angka, raw_x: angka, raw_y
     kalau (vdk_sfc_ready(sfc) == 0) {
         balik 0
     }
+    kalau (phase < 1 atau phase > 4 atau pointer_id < 0 atau pointer_id > 31) {
+        balik 0
+    }
+    kalau (pressure < 0) {
+        pressure = 0
+    }
+    kalau (pressure > 1000) {
+        pressure = 1000
+    }
     il := mem::baca_u64(sfc, 128)
     it := mem::baca_u64(sfc, 136)
+    sw_tc := mem::baca_u64(sfc, 32)
+    sh_tc := mem::baca_u64(sfc, 40)
+    kalau (raw_x < 0) {
+        raw_x = 0
+    }
+    kalau (raw_y < 0) {
+        raw_y = 0
+    }
+    kalau (raw_x >= sw_tc) {
+        raw_x = sw_tc - 1
+    }
+    kalau (raw_y >= sh_tc) {
+        raw_y = sh_tc - 1
+    }
     ax := raw_x - il
     ay := raw_y - it
     kalau (ax < 0) {
@@ -462,6 +576,12 @@ f vdk_sfc_touch(sfc: angka, phase: angka, pointer_id: angka, raw_x: angka, raw_y
     }
     kalau (ay < 0) {
         ay = 0
+    }
+    kalau (ax >= sw_tc) {
+        ax = sw_tc - 1
+    }
+    kalau (ay >= sh_tc) {
+        ay = sh_tc - 1
     }
     tc := mem::baca_u64(sfc, 168)
     kalau (phase == 1) {
