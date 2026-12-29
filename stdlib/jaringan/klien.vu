@@ -62,9 +62,72 @@ f klien_parse_ipv4(gadai baca ip: teks) hasil angka {
     balik hasil_ip
 }
 
+f klien_ip_publik_aman(gadai baca ip: teks) hasil angka {
+    // Untuk fetch URL tak tepercaya: hanya IPv4 publik global.
+    // klien_sambung biasa tetap bebas (bahasa sistem tepercaya,
+    // jaringan lokal sah); varian _publik yang menegakkan guard.
+    u32 := klien_parse_ipv4(gadai baca ip)
+    kalau (u32 < 0) {
+        balik 0
+    }
+    a := u32 / 16777216
+    sisa := u32 % 16777216
+    b := sisa / 65536
+    kalau (a == 0 atau a == 10 atau a == 127 atau a >= 224) {
+        balik 0
+    }
+    kalau (a == 100 dan b >= 64 dan b <= 127) {
+        balik 0
+    }
+    kalau (a == 169 dan b == 254) {
+        balik 0
+    }
+    kalau (a == 172 dan b >= 16 dan b <= 31) {
+        balik 0
+    }
+    kalau (a == 192 dan b == 168) {
+        balik 0
+    }
+    kalau (a == 192 dan b == 0) {
+        balik 0
+    }
+    kalau (a == 192 dan b == 2) {
+        balik 0
+    }
+    kalau (a == 192 dan b == 88) {
+        balik 0
+    }
+    kalau (a == 198 dan b == 51) {
+        balik 0
+    }
+    kalau (a == 198 dan b == 18) {
+        balik 0
+    }
+    kalau (a == 198 dan b == 19) {
+        balik 0
+    }
+    kalau (a == 203 dan b == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f klien_sambung_publik(gadai baca ip: teks, port: angka) hasil angka {
+    kalau (klien_ip_publik_aman(gadai baca ip) == 0) {
+        balik 0 - 1
+    }
+    kalau (port <= 0 atau port > 65535) {
+        balik 0 - 1
+    }
+    balik klien_sambung(gadai baca ip, port)
+}
+
 f klien_sambung(gadai baca ip: teks, port: angka) hasil angka {
     ip_u32 := klien_parse_ipv4(gadai baca ip)
     kalau (ip_u32 < 0) {
+        balik 0 - 1
+    }
+    kalau (port <= 0 atau port > 65535) {
         balik 0 - 1
     }
     fd := jaringan::sambung(ip_u32, port)
@@ -172,7 +235,15 @@ f klien_buat_post(gadai baca host: teks, gadai baca path: teks, gadai baca tipe:
 }
 
 f klien_ambil_status(gadai baca resp: teks) hasil angka {
+    // Status-line ketat: "HTTP/1.x NNN" persis.
     n := teks::panjang(gadai baca resp)
+    kalau (n < 12) {
+        balik 0
+    }
+    awalan := teks::potong(gadai baca resp, 0, 9)
+    kalau (awalan != "HTTP/1.1 " dan awalan != "HTTP/1.0 ") {
+        balik 0
+    }
     i := 0
     sp := 0 - 1
     selama (i < n) {
@@ -201,7 +272,11 @@ f klien_ambil_status(gadai baca resp: teks) hasil angka {
             j = n
         }
     }
-    kalau (ada == 0) {
+    kalau (ada == 0 atau kode < 100 atau kode > 599) {
+        balik 0
+    }
+    digit_jml := j - sp - 1
+    kalau (digit_jml != 3) {
         balik 0
     }
     balik kode

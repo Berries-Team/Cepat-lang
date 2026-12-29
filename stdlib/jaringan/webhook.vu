@@ -158,3 +158,156 @@ f bot_json_balas(gadai baca ke: teks, gadai baca isi: teks) hasil teks {
     r = r + "}"
     balik r
 }
+
+// --- Autentikasi webhook HMAC-SHA256 ---
+// Butuh masukan <kripto> di program pemanggil (kripto::sha256 -> hex).
+// Secret wajib dari environment/berkas rahasia pemanggil, >= 16 byte,
+// tidak pernah hardcoded. Tanda tangan: "sha256=<64 hex>".
+// Anti-replay: gabungkan webhook_timestamp_aman + penyimpanan ID
+// peristiwa sekali-pakai di pemanggil (pustaka ini stateless).
+
+f webhook_hex_nilai(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        balik b - 87
+    }
+    kalau (b >= 65 dan b <= 70) {
+        balik b - 55
+    }
+    balik 0 - 1
+}
+
+f webhook_hex_decode(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    kalau (n % 2 != 0) {
+        balik ""
+    }
+    out := ""
+    i := 0
+    selama (i < n) {
+        hi := webhook_hex_nilai(teks::byte_di(gadai baca s, i))
+        lo := webhook_hex_nilai(teks::byte_di(gadai baca s, i + 1))
+        kalau (hi < 0 atau lo < 0) {
+            balik ""
+        }
+        out = out + teks::dari_byte(hi * 16 + lo)
+        i = i + 2
+    }
+    balik out
+}
+
+f webhook_xor_pad(gadai baca kunci64: teks, pad: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca kunci64, i)
+        // xor byte manual (webhook.vu tidak bergantung bit::)
+        x := 0
+        bitv := 1
+        aa := b
+        bb := pad
+        selama (bitv < 256) {
+            abit := aa % 2
+            bbit := bb % 2
+            kalau (abit != bbit) {
+                x = x + bitv
+            }
+            aa = aa / 2
+            bb = bb / 2
+            bitv = bitv * 2
+        }
+        out = out + teks::dari_byte(x + 0)
+        i = i + 1
+    }
+    balik out
+}
+
+f webhook_hmac_sha256_hex(gadai baca secret: teks, gadai baca body: teks) hasil teks {
+    ns := teks::panjang(gadai baca secret)
+    kalau (ns < 16) {
+        balik ""
+    }
+    kunci := secret
+    kalau (ns > 64) {
+        kh := kripto::sha256(kunci)
+        kunci = webhook_hex_decode(gadai baca kh)
+        ns = teks::panjang(gadai baca kunci)
+        kalau (ns != 32) {
+            balik ""
+        }
+    }
+    kunci64 := kunci
+    selama (teks::panjang(gadai baca kunci64) < 64) {
+        kunci64 = kunci64 + teks::dari_byte(0 + 0)
+    }
+    ipad := webhook_xor_pad(gadai baca kunci64, 54)
+    opad := webhook_xor_pad(gadai baca kunci64, 92)
+    dalam_in := ipad + body
+    dalam_hex := kripto::sha256(dalam_in)
+    dalam := webhook_hex_decode(gadai baca dalam_hex)
+    kalau (teks::panjang(gadai baca dalam) != 32) {
+        balik ""
+    }
+    luar_in := opad + dalam
+    balik kripto::sha256(luar_in)
+}
+
+f webhook_verifikasi_hmac(gadai baca secret: teks, gadai baca body: teks, gadai baca tanda: teks) hasil angka {
+    nt := teks::panjang(gadai baca tanda)
+    kalau (nt != 71) {
+        balik 0
+    }
+    awalan := teks::potong(gadai baca tanda, 0, 7)
+    kalau (bot_verifikasi_token(gadai baca awalan, "sha256=") == 0) {
+        balik 0
+    }
+    hex_masuk := teks::potong(gadai baca tanda, 7, 71)
+    hex_norm := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca hex_masuk, i)
+        kalau (webhook_hex_nilai(b) < 0) {
+            balik 0
+        }
+        kalau (b >= 65 dan b <= 70) {
+            b = b + 32
+        }
+        hex_norm = hex_norm + teks::dari_byte(b + 0)
+        i = i + 1
+    }
+    harap := webhook_hmac_sha256_hex(gadai baca secret, gadai baca body)
+    kalau (teks::panjang(gadai baca harap) != 64) {
+        balik 0
+    }
+    balik bot_verifikasi_token(gadai baca hex_norm, gadai baca harap)
+}
+
+f webhook_timestamp_aman(gadai baca ts_teks: teks, sekarang_detik: angka, toleransi_detik: angka) hasil angka {
+    n := teks::panjang(gadai baca ts_teks)
+    kalau (n <= 0 atau n > 12) {
+        balik 0
+    }
+    kalau (sekarang_detik <= 0 atau toleransi_detik < 0 atau toleransi_detik > 3600) {
+        balik 0
+    }
+    val := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca ts_teks, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0
+        }
+        val = val * 10 + (b - 48)
+        i = i + 1
+    }
+    selisih := sekarang_detik - val
+    kalau (selisih < 0) {
+        selisih = 0 - selisih
+    }
+    kalau (selisih > toleransi_detik) {
+        balik 0
+    }
+    balik 1
+}

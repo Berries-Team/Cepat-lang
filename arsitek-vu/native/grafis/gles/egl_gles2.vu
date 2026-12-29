@@ -1,0 +1,203 @@
+// Vue Lang - Copyright 2026 Viana Studio
+// Kontrak backend EGL dan OpenGL ES 2.0 untuk Android VDK 2.1
+// Menyediakan validasi ketat pemulihan context lost dan fallback CPU aman
+// Catatan jujur driver fisik Android libEGL.so dan libGLESv2.so belum terikat di host
+
+// Offset blok state EGL ukuran 128 byte
+// 0 status egl_display 1 ada 0 kosong
+// 8 status egl_config 1 ada 0 kosong
+// 16 status egl_context 1 ada 0 kosong
+// 24 status egl_surface 1 ada 0 kosong
+// 32 status make_current 1 aktif 0 tidak
+// 40 flag simulasi gagal display
+// 48 flag simulasi gagal config
+// 56 flag simulasi gagal context
+// 64 flag simulasi gagal surface
+// 72 jumlah swap_buffers
+// 80 kode error EGL terakhir
+// 88 jumlah pembersihan parsial
+// 96 jumlah pemulihan konteks sukses
+// 104 versi target GLES 2 untuk 2.0
+// 112 flag native_lib_bound 0 belum terikat di perangkat nyata
+// 120 cadangan
+
+f vg_egl_buat_state() hasil angka {
+    p := mem::alok(128)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 128) {
+        z := 0
+        _t := mem::tulis_u64(p, i, z)
+        i = i + 8
+    }
+    ver := 2
+    _tv := mem::tulis_u64(p, 104, ver)
+    balik p
+}
+
+f vg_egl_bersihkan_parsial(egl: angka) hasil angka {
+    kalau (egl == 0) {
+        balik 0
+    }
+    z := 0
+    _t1 := mem::tulis_u64(egl, 32, z)
+    _t2 := mem::tulis_u64(egl, 24, z)
+    _t3 := mem::tulis_u64(egl, 16, z)
+    _t4 := mem::tulis_u64(egl, 8, z)
+    _t5 := mem::tulis_u64(egl, 0, z)
+    jml := mem::baca_u64(egl, 88)
+    jml = jml + 1
+    _t6 := mem::tulis_u64(egl, 88, jml)
+    balik 0
+}
+
+f vg_egl_inisialisasi(ctx: angka, egl: angka, lebar: angka, tinggi: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    kalau (egl == 0) {
+        balik -1
+    }
+    val := vg_validasi_ukuran(lebar, tinggi)
+    kalau (val != 0) {
+        _te := mem::tulis_u64(egl, 80, val)
+        balik val
+    }
+    gagal_d := mem::baca_u64(egl, 40)
+    kalau (gagal_d == 1) {
+        err := -40
+        _te1 := mem::tulis_u64(egl, 80, err)
+        _tb1 := vg_egl_bersihkan_parsial(egl)
+        balik err
+    }
+    satu := 1
+    _td := mem::tulis_u64(egl, 0, satu)
+    gagal_cfg := mem::baca_u64(egl, 48)
+    kalau (gagal_cfg == 1) {
+        err := -41
+        _te2 := mem::tulis_u64(egl, 80, err)
+        _tb2 := vg_egl_bersihkan_parsial(egl)
+        balik err
+    }
+    _tcfg := mem::tulis_u64(egl, 8, satu)
+    gagal_ctx := mem::baca_u64(egl, 56)
+    kalau (gagal_ctx == 1) {
+        err := -42
+        _te3 := mem::tulis_u64(egl, 80, err)
+        _tb3 := vg_egl_bersihkan_parsial(egl)
+        balik err
+    }
+    _tctx := mem::tulis_u64(egl, 16, satu)
+    gagal_sfc := mem::baca_u64(egl, 64)
+    kalau (gagal_sfc == 1) {
+        err := -43
+        _te4 := mem::tulis_u64(egl, 80, err)
+        _tb4 := vg_egl_bersihkan_parsial(egl)
+        balik err
+    }
+    _tsfc := mem::tulis_u64(egl, 24, satu)
+    _tmc := mem::tulis_u64(egl, 32, satu)
+    _t1 := mem::tulis_u64(ctx, 32, lebar)
+    _t2 := mem::tulis_u64(ctx, 40, tinggi)
+    _t3 := mem::tulis_u64(ctx, 48, satu)
+    dua := 2
+    _t4 := mem::tulis_u64(ctx, 8, dua)
+    _t5 := mem::tulis_u64(ctx, 24, satu)
+    _t6 := mem::tulis_u64(ctx, 112, egl)
+    nol := 0
+    _t7 := mem::tulis_u64(egl, 80, nol)
+    _t8 := mem::tulis_u64(ctx, 128, nol)
+    balik 0
+}
+
+f vg_egl_mulai_dengan_fallback(ctx: angka, egl: angka, lebar: angka, tinggi: angka) hasil angka {
+    kalau (ctx == 0 atau egl == 0) {
+        balik -1
+    }
+    res := vg_egl_inisialisasi(ctx, egl, lebar, tinggi)
+    kalau (res == 0) {
+        // Mengembalikan 2 artinya backend aktif GLES
+        balik 2
+    }
+    boleh_fb := mem::baca_u64(ctx, 16)
+    kalau (boleh_fb == 1) {
+        cpu_res := vg_cpu_buat_surface(ctx, lebar, tinggi)
+        kalau (cpu_res == 0) {
+            // Mengembalikan 1 artinya fallback otomatis aman ke CPU
+            balik 1
+        }
+        balik cpu_res
+    }
+    balik res
+}
+
+f vg_egl_tandai_context_lost(ctx: angka, egl: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    satu := 1
+    tiga := 3
+    _t1 := mem::tulis_u64(ctx, 128, satu)
+    _t2 := mem::tulis_u64(ctx, 24, tiga)
+    kalau (egl != 0) {
+        _tb := vg_egl_bersihkan_parsial(egl)
+    }
+    balik 0
+}
+
+f vg_egl_pulihkan_konteks(ctx: angka, egl: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    kalau (egl == 0) {
+        balik -1
+    }
+    lebar := mem::baca_u64(ctx, 32)
+    tinggi := mem::baca_u64(ctx, 40)
+    res := vg_egl_inisialisasi(ctx, egl, lebar, tinggi)
+    kalau (res != 0) {
+        balik res
+    }
+    jml := mem::baca_u64(egl, 96)
+    jml = jml + 1
+    _t1 := mem::tulis_u64(egl, 96, jml)
+    rec := mem::baca_u64(ctx, 136)
+    rec = rec + 1
+    _t2 := mem::tulis_u64(ctx, 136, rec)
+    balik 0
+}
+
+f vg_egl_swap_buffers(ctx: angka, egl: angka) hasil angka {
+    kalau (ctx == 0 atau egl == 0) {
+        balik -1
+    }
+    cek := vg_cek_siap_gambar(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    mc := mem::baca_u64(egl, 32)
+    kalau (mc != 1) {
+        err := -44
+        _te := mem::tulis_u64(egl, 80, err)
+        balik err
+    }
+    sw := mem::baca_u64(egl, 72)
+    sw = sw + 1
+    _ts := mem::tulis_u64(egl, 72, sw)
+    hsl := vg_present(ctx)
+    balik hsl
+}
+
+f vg_egl_tutup_state(egl: angka) hasil angka {
+    kalau (egl == 0) {
+        balik 0
+    }
+    _b := vg_egl_bersihkan_parsial(egl)
+    nol_z := 0
+    _zv := mem::tulis_u64(egl, 104, nol_z)
+    sz := 128
+    _f := mem::bebas(egl, sz)
+    balik 0
+}

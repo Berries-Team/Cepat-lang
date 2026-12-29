@@ -1,6 +1,8 @@
 #!/bin/sh
-# Peluncur universal Berries (otomatis deteksi x86_64 & arm64/aarch64 + resolve symlink)
+# Peluncur terpadu Berries (Vue! VDK 2.1) — otomatis x86_64 & arm64/aarch64
+# Hanya 5 perintah resmi: bangun, jalankan, daftar, warna, versi
 set -e
+umask 077
 
 SELF="$0"
 while [ -L "$SELF" ]; do
@@ -13,378 +15,198 @@ done
 SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
 ARCH="$(uname -m)"
 
+[ -f "$SELF_DIR/br-ui.sh" ] && . "$SELF_DIR/br-ui.sh"
+
 case "$ARCH" in
-    x86_64|amd64)
-        BR_BIN="$SELF_DIR/br-vu-x86_64"
-        BR_AI_BIN="$SELF_DIR/br-ai-x86_64"
-        VUE_ELF="$SELF_DIR/vue-elf64-x86_64"
-        ;;
-    aarch64|arm64)
-        BR_BIN="$SELF_DIR/br-vu-arm64"
-        BR_AI_BIN="$SELF_DIR/br-ai-arm64"
-        VUE_ELF="$SELF_DIR/vue-elf64-arm64"
-        ;;
+    x86_64|amd64)   ARCH_LABEL="x86_64" ;;
+    aarch64|arm64)  ARCH_LABEL="arm64"  ;;
     *)
-        echo "✗ eror: arsitektur belum didukung: $ARCH" >&2
+        printf '%sx gagal%s arsitektur belum didukung: %s\n' "${C_CRIT:-}" "${C_RST:-}" "$ARCH" >&2
         exit 1
         ;;
 esac
 
-if [ "${1:-}" = "bangun" ] && [ -f "sumber/utama.vu" ] && grep -qE '^[[:space:]]*masukan[[:space:]]+<berry>' sumber/utama.vu 2>/dev/null; then
-    VROOT="$(CDPATH= cd -- "$SELF_DIR/.." && pwd)"
-    GULA_SRC="$VROOT/stdlib/berry/gula_berry.vu"
-    if [ ! -f "$GULA_SRC" ] && [ -f "/data/data/com.termux/files/usr/share/vuelang/stdlib/berry/gula_berry.vu" ]; then
-        VROOT="/data/data/com.termux/files/usr/share/vuelang"
-        GULA_SRC="$VROOT/stdlib/berry/gula_berry.vu"
+CMD="${1:-}"
+BR_CLI="$SELF_DIR/br-cli-$ARCH_LABEL"
+# Tema kanonis di $HOME/.berries_tema agar persisten antar-proses/cwd/upgrade;
+# .berries_tema cwd disinkronkan untuk br-cli native yang membacanya.
+_tema_valid() {
+    case "$1" in ungu|biru|hijau|kuning|cyan|champagne|gold|mati) return 0 ;; *) return 1 ;; esac
+}
+_tema_dari() {
+    _t=""
+    if [ -n "${1:-}" ] && [ -f "$1" ] && [ ! -L "$1" ]; then
+        IFS= read -r _t < "$1" || _t=""
     fi
-    if [ -f "$GULA_SRC" ] && [ -x "$VUE_ELF" ]; then
-        mkdir -p sementara hasil
-        cp -f sumber/utama.vu sementara/gula_masuk.vu
-        cp -f "$GULA_SRC" sementara/v5_masukan.vu
-        rm -f sementara/v5_keluaran.elf sementara/gula_keluar.vu
-        "$VUE_ELF" >/dev/null 2>&1 || { echo "✗ eror: gagal mengompilasi gula_berry.vu" >&2; exit 1; }
-        chmod +x sementara/v5_keluaran.elf
-        (cd "$VROOT" && cp -f "$OLDPWD/sementara/gula_masuk.vu" sementara/gula_masuk.vu 2>/dev/null || true)
-        mkdir -p "$VROOT/sementara"
-        cp -f sementara/v5_keluaran.elf "$VROOT/sementara/.gb_bin_tmp"
-        cp -f sementara/gula_masuk.vu "$VROOT/sementara/gula_masuk.vu"
-        (cd "$VROOT" && ./sementara/.gb_bin_tmp) || { rm -f "$VROOT/sementara/.gb_bin_tmp"; echo "✗ eror: gagal memproses modul berry" >&2; exit 1; }
-        if [ "$PWD" != "$VROOT" ]; then cp -f "$VROOT/sementara/gula_keluar.vu" sementara/gula_keluar.vu; fi
-        rm -f "$VROOT/sementara/.gb_bin_tmp"
-        cp -f sementara/gula_keluar.vu sementara/v5_masukan.vu
-        rm -f sementara/v5_keluaran.elf
-        "$VUE_ELF" >/dev/null 2>&1 || { echo "✗ eror: gagal mengompilasi hasil berry" >&2; exit 1; }
-        chmod +x sementara/v5_keluaran.elf
-        mv -f sementara/v5_keluaran.elf hasil/app
-        chmod +x hasil/app
-        echo "[mantap] bangun berry selesai -> hasil/app"
-        exit 0
-    fi
-fi
-
-if [ "${1:-}" = "gula" ] || [ "${1:-}" = "gula-jalan" ]; then
-    MODE_GULA="$1"
-    SRC_GULA="${2:-}"
-    if [ -z "$SRC_GULA" ] || [ ! -f "$SRC_GULA" ]; then
-        echo "✗ eror: berkas sumber tidak ditemukan: $SRC_GULA" >&2
-        exit 1
-    fi
-    if [ ! -x "$VUE_ELF" ]; then
-        echo "✗ eror: kompilator tidak ditemukan: $VUE_ELF" >&2
-        exit 1
-    fi
-    VROOT="$(CDPATH= cd -- "$SELF_DIR/.." && pwd)"
-    GULA_SRC="$VROOT/stdlib/berry/gula_berry.vu"
-    if [ ! -f "$GULA_SRC" ] && [ -f "/data/data/com.termux/files/usr/share/vuelang/stdlib/berry/gula_berry.vu" ]; then
-        VROOT="/data/data/com.termux/files/usr/share/vuelang"
-        GULA_SRC="$VROOT/stdlib/berry/gula_berry.vu"
-    fi
-    if [ ! -f "$GULA_SRC" ]; then
-        echo "✗ eror: stdlib instalasi gula_berry.vu tidak ditemukan" >&2
-        exit 1
-    fi
-    mkdir -p sementara "$VROOT/sementara"
-    cp -f "$SRC_GULA" sementara/gula_masuk.vu
-    if [ "$PWD" != "$VROOT" ]; then cp -f "$SRC_GULA" "$VROOT/sementara/gula_masuk.vu"; fi
-    cp -f "$GULA_SRC" sementara/v5_masukan.vu
-    rm -f sementara/v5_keluaran.elf sementara/gula_keluar.vu "$VROOT/sementara/gula_keluar.vu"
-    "$VUE_ELF" >/dev/null 2>&1 || { echo "✗ eror: gagal mengompilasi gula_berry.vu" >&2; exit 1; }
-    chmod +x sementara/v5_keluaran.elf
-    cp -f sementara/v5_keluaran.elf "$VROOT/sementara/.gb_bin_tmp"
-    (cd "$VROOT" && ./sementara/.gb_bin_tmp) || { rm -f "$VROOT/sementara/.gb_bin_tmp"; echo "✗ eror: gula_berry gagal memproses $SRC_GULA" >&2; exit 1; }
-    if [ "$PWD" != "$VROOT" ]; then cp -f "$VROOT/sementara/gula_keluar.vu" sementara/gula_keluar.vu; fi
-    rm -f "$VROOT/sementara/.gb_bin_tmp"
-    if [ "$MODE_GULA" = "gula-jalan" ]; then
-        cp -f sementara/gula_keluar.vu sementara/v5_masukan.vu
-        rm -f sementara/v5_keluaran.elf
-        "$VUE_ELF" >/dev/null 2>&1 || { echo "✗ eror: gagal mengompilasi hasil gula dari $SRC_GULA" >&2; exit 1; }
-        chmod +x sementara/v5_keluaran.elf
-        exec ./sementara/v5_keluaran.elf
-    fi
-    exit 0
-fi
-
-if [ "${1:-}" = "preview" ]; then
-    VROOT="$(CDPATH= cd -- "$SELF_DIR/.." && pwd)"
-    KOMP_SRC="$VROOT/stdlib/berry/komponen_ios.vu"
-    KANVAS_SRC="$VROOT/stdlib/berry/kanvas_gambar.vu"
-    if [ ! -f "$KANVAS_SRC" ] && [ -f "/data/data/com.termux/files/usr/share/vuelang/stdlib/berry/kanvas_gambar.vu" ]; then
-        VROOT="/data/data/com.termux/files/usr/share/vuelang"
-        KOMP_SRC="$VROOT/stdlib/berry/komponen_ios.vu"
-        KANVAS_SRC="$VROOT/stdlib/berry/kanvas_gambar.vu"
-    fi
-    SRC_PREV="${2:-$VROOT/contoh/preview_berry_shop/utama.vu}"
-    if [ ! -f "$SRC_PREV" ]; then
-        echo "✗ eror: berkas sumber preview tidak ditemukan: $SRC_PREV" >&2
-        exit 1
-    fi
-    if [ ! -f "$KOMP_SRC" ] || [ ! -f "$KANVAS_SRC" ]; then
-        echo "✗ eror: stdlib Berry UI (komponen_ios.vu / kanvas_gambar.vu) tidak ditemukan" >&2
-        exit 1
-    fi
-    if [ ! -x "$VUE_ELF" ]; then
-        echo "✗ eror: kompilator tidak ditemukan: $VUE_ELF" >&2
-        exit 1
-    fi
-    mkdir -p sementara hasil
-    {
-        printf 'masukan <arus>\nmasukan <mem>\nmasukan <teks>\nmasukan <berkas>\nmasukan <sistem>\n\n'
-        grep -v '^masukan <' "$KOMP_SRC"
-        printf '\n'
-        grep -v '^masukan <' "$KANVAS_SRC"
-        printf '\n'
-        grep -v '^masukan <' "$SRC_PREV"
-    } > sementara/v5_masukan.vu
-    rm -f sementara/v5_keluaran.elf
-    "$VUE_ELF" || { echo "✗ eror: gagal mengompilasi preview Berry UI dari $SRC_PREV" >&2; exit 1; }
-    chmod +x sementara/v5_keluaran.elf
-    ./sementara/v5_keluaran.elf || { echo "✗ eror: gagal menjalankan preview Berry UI dari $SRC_PREV" >&2; exit 1; }
-    echo "[mantap] preview Berry UI selesai -> hasil/"
-    exit 0
-fi
-
-if [ "${1:-}" = "uji" ] || [ "${1:-}" = "uji-cepat" ]; then
-    if [ ! -x "$VUE_ELF" ]; then
-        echo "✗ eror: kompilator tidak ditemukan: $VUE_ELF" >&2
-        exit 1
-    fi
-    mkdir -p sementara
-    LOCK_DIR="sementara/.uji-cepat.lock"
-    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-        echo "✗ eror: uji-cepat lain sedang berjalan atau kunci tertinggal: $LOCK_DIR" >&2
-        exit 73
-    fi
-    BACKUP_DIR="$LOCK_DIR/cadangan"
-    if ! mkdir "$BACKUP_DIR"; then
-        rm -rf "$LOCK_DIR"
-        echo "✗ eror: tidak bisa membuat cadangan file sementara" >&2
-        exit 1
-    fi
-    for name in v5_masukan.vu v5_keluaran.elf t.json; do
-        if [ -e "sementara/$name" ]; then
-            if ! cp -p "sementara/$name" "$BACKUP_DIR/$name"; then
-                rm -rf "$LOCK_DIR"
-                echo "✗ eror: gagal mencadangkan sementara/$name" >&2
-                exit 1
-            fi
-            : > "$BACKUP_DIR/.ada-$name"
+    printf '%s' "$_t"
+}
+if [ -n "${HOME:-}" ]; then
+    _th="$(_tema_dari "$HOME/.berries_tema")"
+    if _tema_valid "$_th"; then
+        if [ -f "./berries.vue" ] || [ -f "./.berries_tema" ]; then
+            printf '%s\n' "$_th" > "./.berries_tema" 2>/dev/null || true
         fi
-    done
-    TEST_OUT="$LOCK_DIR/keluaran"
-    TEST_ERR="$LOCK_DIR/eror"
-    cleanup_uji_cepat() {
-        for name in v5_masukan.vu v5_keluaran.elf t.json; do
-            if [ -f "$BACKUP_DIR/.ada-$name" ]; then
-                mv -f "$BACKUP_DIR/$name" "sementara/$name"
-            else
-                rm -f "sementara/$name"
+        BR_THEME="$_th"; export BR_THEME
+    fi
+fi
+if [ -x "$BR_CLI" ]; then
+    case "$CMD" in
+        ""|bantuan|--help|-h|versi|daftar|warna)
+            "$BR_CLI" "$@"
+            _rc=$?
+            if [ "$CMD" = "warna" ] && [ "$_rc" -eq 0 ] && [ -n "${HOME:-}" ]; then
+                _tc="$(_tema_dari "./.berries_tema")"
+                if _tema_valid "$_tc"; then
+                    printf '%s\n' "$_tc" > "$HOME/.berries_tema" 2>/dev/null || true
+                fi
+            fi
+            exit "$_rc"
+            ;;
+    esac
+fi
+
+if [ -z "$CMD" ] || [ "$CMD" = "bantuan" ] || [ "$CMD" = "--help" ] || [ "$CMD" = "-h" ]; then
+    _P="${C_BERRY:-}"
+    _A="${C_ROSE:-}"
+    _R="${C_RST:-}"
+    _D="${C_DIM:-}"
+    printf '%sBerries 2.7.0 · Vue! VDK 2.1%s\n\n' "$_P" "$_R"
+    printf '%sPemakaian:%s\n' "$_P" "$_R"
+    printf '  br <perintah> [pilihan]\n\n'
+    printf '%sPerintah:%s\n' "$_P" "$_R"
+    printf '  %s%-10s%s %s\n' "$_A" "bangun"   "$_R" "Perify, kompilasi, bangun, uji & kunci SHA-256"
+    printf '  %s%-10s%s %s\n' "$_A" "jalankan" "$_R" "Jalankan program atau server hasil bangun"
+    printf '  %s%-10s%s %s\n' "$_A" "daftar"   "$_R" "Daftar berkas & SHA-256 (setelah bangun)"
+    printf '  %s%-10s%s %s\n' "$_A" "warna"    "$_R" "Pilih tema (ungu/biru/hijau/kuning/"
+    printf '  %-10s %s\n' "" "cyan/champagne/gold/mati)"
+    printf '  %s%-10s%s %s\n' "$_A" "versi"    "$_R" "Info versi, tema aktif & arsitektur"
+    printf '\n%sTema aktif:%s %s · %s\n' "$_D" "$_R" "${BR_THEME:-ungu}" "$ARCH_LABEL"
+    exit 0
+fi
+
+case "$CMD" in
+    bangun)
+        shift || true
+        if [ "$#" -eq 1 ] && [ "$1" = "--bebas" ]; then
+            exec sh "$SELF_DIR/br-pipeline.sh" --bebas
+        fi
+        if [ "$#" -gt 0 ]; then
+            printf '%sx gagal%s gunakan cukup: br bangun (tanpa opsi tambahan)\n' "${C_CRIT:-}" "${C_RST:-}" >&2
+            exit 2
+        fi
+        exec sh "$SELF_DIR/br-pipeline.sh"
+        ;;
+
+    jalankan)
+        shift || true
+        if [ ! -f "sementara/.bangun_selesai" ]; then
+            printf '%sx gagal%s belum ada hasil bangun, jalankan br bangun dulu\n' "${C_CRIT:-}" "${C_RST:-}" >&2
+            exit 1
+        fi
+        _RUN=""
+        _CFG_RUN=""
+        [ -s "sementara/.br_jalankan_target" ] && _CFG_RUN="$(head -n 1 sementara/.br_jalankan_target 2>/dev/null || true)"
+        for _cand in "$_CFG_RUN" "hasil/app" "hasil/server" "hasil/utama" "hasil/program" "sementara/v5_keluaran.elf"; do
+            [ -z "$_cand" ] && continue
+            case "$_cand" in
+                /*|../*|*/../*|*/..|..|*//*|*[!a-zA-Z0-9_./-]*) continue ;;
+                hasil/*|sementara/v5_keluaran.elf) ;;
+                *) continue ;;
+            esac
+            if [ -f "$_cand" ] && [ ! -L "$_cand" ] && [ -x "$_cand" ]; then
+                _RUN="$_cand"
+                break
             fi
         done
-        rm -rf "$LOCK_DIR"
-    }
-    trap cleanup_uji_cepat 0
-    trap 'exit 130' HUP INT TERM
-
-    LULUS=0
-    GAGAL=0
-    TOTAL=0
-    T0="$(date +%s 2>/dev/null || echo 0)"
-    for f in uji/*.vu; do
-        [ -f "$f" ] || continue
-        TOTAL=$((TOTAL + 1))
-        need_tj=0
-        case "$f" in
-            *tes_modul_json.vu)
-                printf '{"nama":"Budi","umur":21,"skor":-15,"kota":"Pemalang"}' >sementara/t.json
-                need_tj=1
-                ;;
-        esac
-        cp -f "$f" sementara/v5_masukan.vu
-        rm -f sementara/v5_keluaran.elf
-        : > "$TEST_OUT"
-        : > "$TEST_ERR"
-        if "$VUE_ELF" >/dev/null 2>&1 && [ -f sementara/v5_keluaran.elf ]; then
-            chmod +x sementara/v5_keluaran.elf
-            if ./sementara/v5_keluaran.elf >"$TEST_OUT" 2>"$TEST_ERR"; then
-                EXPECTED="${f%.vu}.expected"
-                if [ -f "$EXPECTED" ] && ! cmp -s "$EXPECTED" "$TEST_OUT"; then
-                    echo "GAGAL:$f (keluaran tidak cocok dengan $EXPECTED)"
-                    GAGAL=$((GAGAL + 1))
-                else
-                    echo "OK:$f"
-                    LULUS=$((LULUS + 1))
-                fi
-            else
-                echo "GAGAL:$f (program keluar dengan eror)"
-                if [ -s "$TEST_ERR" ]; then
-                    cat "$TEST_ERR" >&2
-                fi
-                GAGAL=$((GAGAL + 1))
-            fi
-        else
-            echo "GAGAL:$f (kompilasi gagal)"
-            GAGAL=$((GAGAL + 1))
+        if [ -z "$_RUN" ]; then
+            printf '%s[info]%s target APK/pustaka tidak dijalankan di terminal; berkas ada di hasil/\n' "${C_BERRY:-}" "${C_RST:-}"
+            exit 0
         fi
-    done
-    T1="$(date +%s 2>/dev/null || echo 0)"
-    DT=$((T1 - T0))
-    echo "ringkas:$LULUS:$GAGAL:$TOTAL"
-    if [ "$TOTAL" -eq 0 ]; then
-        echo "✗ eror: tidak ada berkas uji/*.vu yang ditemukan" >&2
-        exit 2
-    elif [ "$GAGAL" -eq 0 ]; then
-        echo "[mantap] semua pengujian di uji/ lolos · ${DT} detik"
+        exec "./$_RUN" "$@"
+        ;;
+
+    daftar)
+        _P="${C_BERRY:-}"
+        _A="${C_ROSE:-}"
+        _R="${C_RST:-}"
+        _D="${C_DIM:-}"
+        printf '%s[daftar]%s hasil/\n' "$_P" "$_R"
+        _BUILT=0
+        if [ -f "sementara/.bangun_selesai" ] && [ -s "sementara/.perify_sha256.json" ]; then
+            _BUILT=1
+        fi
+        if [ "$_BUILT" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
+            python3 - << 'PYEOF'
+import json, os
+p = "sementara/.perify_sha256.json"
+with open(p, "r", encoding="utf-8") as f:
+    data = json.load(f)
+theme = os.environ.get("BR_THEME", "ungu")
+codes = {"ungu": 177, "biru": 75, "hijau": 84, "kuning": 227, "cyan": 87, "champagne": 224, "gold": 214}
+use_c = (os.environ.get("NO_COLOR", "") == "") and theme != "mati" and os.sys.stdout.isatty()
+ca = f"\033[38;5;{codes.get(theme, 177)}m" if use_c else ""
+cr = "\033[0m" if use_c else ""
+cw = "\033[38;5;255m" if use_c else ""
+for k in sorted(data):
+    sz = os.path.getsize(k) if os.path.exists(k) else 0
+    print(f"  {ca}{k}{cr} ({sz} B)")
+    print(f"     {cw}sha256: {data[k][:32]}...{cr}")
+PYEOF
+        else
+            for _f in hasil/*; do
+                [ -e "$_f" ] || continue
+                _sz="$(wc -c < "$_f" 2>/dev/null | tr -d ' ')"
+                printf '  %s%s%s (%s B)\n' "$_A" "$_f" "$_R" "$_sz"
+            done
+            printf '\n%s(checksum SHA-256 muncul otomatis setelah br bangun selesai)%s\n' "$_D" "$_R"
+        fi
         exit 0
-    else
-        echo "✗ eror: ada pengujian gagal di uji/ (${DT} detik)" >&2
-        exit 1
-    fi
-fi
+        ;;
 
-if [ "${1:-}" = "analisis" ]; then
-    if [ ! -s ".vue_eror_terakhir.txt" ] && [ ! -s "sementara/eror_terakhir.txt" ]; then
-        echo "[mantap] pekerjaan eror sebelum nya belum ada."
-        exit 0
-    fi
-    case "$ARCH" in
-        x86_64|amd64) BR_AN="$SELF_DIR/br-analisis-x86_64" ;;
-        aarch64|arm64) BR_AN="$SELF_DIR/br-analisis-arm64" ;;
-    esac
-    if [ ! -x "$BR_AN" ]; then
-        echo "✗ eror: biner Berries analisis belum tersedia: $BR_AN" >&2
-        exit 1
-    fi
-    shift
-    exec "$BR_AN" "$@"
-fi
-
-if [ "${1:-}" = "ai" ]; then
-    if [ ! -x "$BR_AI_BIN" ]; then
-        echo "✗ eror: biner Berries AI belum tersedia: $BR_AI_BIN" >&2
-        exit 1
-    fi
-    shift
-    PATH="$SELF_DIR:$PATH" exec "$BR_AI_BIN" "$@"
-fi
-
-if [ "${1:-}" = "vdk" ]; then
-    shift
-    MODE=""
-    GRAFIS="cpu"
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --bangun) MODE="bangun" ;;
-            --uji) MODE="uji" ;;
-            --status) MODE="status" ;;
-            --bantuan|-h|--help) MODE="bantuan" ;;
-            --grafis)
-                shift
-                GRAFIS="${1:-cpu}"
+    warna)
+        shift || true
+        _NEW="${1:-}"
+        if [ -z "$_NEW" ]; then
+            printf '%s[warna]%s tema aktif: %s\n' "${C_BERRY:-}" "${C_RST:-}" "${BR_THEME:-ungu}"
+            printf '  pilihan: ungu (default), biru, hijau, kuning, cyan, champagne, gold, mati\n'
+            exit 0
+        fi
+        case "$_NEW" in
+            ungu|biru|hijau|kuning|cyan|champagne|gold|mati)
+                printf '%s\n' "$_NEW" > "${HOME:-.}/.berries_tema" 2>/dev/null || true
+                printf '%s\n' "$_NEW" > ".berries_tema" 2>/dev/null || true
+                BR_THEME="$_NEW"
+                export BR_THEME
+                [ -f "$SELF_DIR/br-ui.sh" ] && . "$SELF_DIR/br-ui.sh"
+                printf '%s✓%s tema diubah ke %s%s%s\n' "${C_MINT:-}" "${C_RST:-}" "${C_BERRY:-}" "$_NEW" "${C_RST:-}"
+                exit 0
                 ;;
-            --grafis=*)
-                GRAFIS="${1#--grafis=}"
+            pink)
+                printf '%sx gagal%s tema pink sudah dihapus, pilih: ungu/biru/hijau/kuning/cyan/champagne/gold/mati\n' "${C_CRIT:-}" "${C_RST:-}" >&2
+                exit 2
                 ;;
             *)
-                echo "✗ eror: opsi vdk tidak dikenal: $1" >&2
-                echo "  gunakan: br vdk --bangun [--grafis cpu|gles|vulkan|auto] | --uji | --status" >&2
+                printf '%sx gagal%s tema tidak dikenal: %s\n' "${C_CRIT:-}" "${C_RST:-}" "$_NEW" >&2
+                printf '  pilihan: ungu, biru, hijau, kuning, cyan, champagne, gold, mati\n' >&2
                 exit 2
                 ;;
         esac
-        shift
-    done
-    case "$GRAFIS" in
-        cpu|gles|vulkan|auto) ;;
-        *)
-            echo "✗ eror: backend grafis tidak valid: $GRAFIS (pilih: cpu, gles, vulkan, auto)" >&2
-            exit 2
-            ;;
-    esac
-    if [ -z "$MODE" ] || [ "$MODE" = "bantuan" ]; then
-        echo "VDK 2.0 CLI (murni Vue!)"
-        echo "  br vdk --bangun [--grafis cpu|gles|vulkan|auto]"
-        echo "      Membangun libvue_arm64.so, libvue_x86_64.so, AndroidManifest.xml, dan APK."
-        echo "  br vdk --uji"
-        echo "      Menjalankan uji backend grafis, surface, layanan Android, dan inti runtime."
-        echo "  br vdk --status"
-        echo "      Menampilkan status artefak VDK dan kapabilitas backend grafis."
-        exit 0
-    fi
-    if [ "$MODE" = "status" ]; then
-        echo "=== STATUS VDK 2.0 ==="
-        echo "Arsitektur host : $ARCH"
-        echo "Backend CPU     : AKTIF (software renderer ANativeWindow)"
-        echo "Backend OpenGL  : FALLBACK_CPU (menunggu pengikatan libEGL.so/libGLESv2.so di perangkat)"
-        echo "Backend Vulkan  : FALLBACK_CPU (menunggu pengikatan libvulkan.so di perangkat)"
-        for f in hasil/libvue_arm64.so hasil/libvue_x86_64.so hasil/AndroidManifest.xml hasil/vueapp-unsigned.apk hasil/vueapp-signed-dyn.apk; do
-            if [ -f "$f" ]; then
-                SZ="$(wc -c < "$f" | tr -d ' ')"
-                echo "Ada             : $f ($SZ byte)"
-            else
-                echo "Belum ada       : $f"
-            fi
-        done
-        exit 0
-    fi
-    if [ "$MODE" = "uji" ]; then
-        sh uji/vdk_vulkan_api.sh
-        sh uji/vdk_graphics_backend.sh
-        sh uji/vdk_android_surface.sh
-        sh uji/vdk_android_services.sh
-        sh uji/vdk_core_runtime.sh
-        sh uji/vdk_widget.sh
-        sh uji/vdk_app_nav.sh
-        echo "[mantap] seluruh uji VDK 2.0 lolos"
-        exit 0
-    fi
-    if [ "$MODE" = "bangun" ]; then
-        mkdir -p sementara hasil
-        printf 'grafis=%s\n' "$GRAFIS" > sementara/vdk_grafis.conf
-        if [ "$GRAFIS" = "cpu" ]; then
-            echo "[vdk] backend grafis: CPU (aktif)"
-        else
-            echo "[vdk] backend grafis diminta: $GRAFIS (fallback otomatis aman ke CPU jika driver GPU belum terikat)"
-        fi
-        echo "[vdk] 1/4 memeriksa pustaka native hasil/libvue_arm64.so"
-        if [ -f "arsitek-vu/vue-so-dinamis.vu" ] && [ ! -f "hasil/libvue_arm64.so" ]; then
-            cp -f "arsitek-vu/vue-so-dinamis.vu" sementara/v5_masukan.vu
-            "$VUE_ELF" >/dev/null
-            chmod +x sementara/v5_keluaran.elf
-            ./sementara/v5_keluaran.elf
-        fi
-        if [ -f "hasil/libvue_arm64.so" ]; then
-            echo "      OK: hasil/libvue_arm64.so siap"
-        else
-            echo "✗ eror: hasil/libvue_arm64.so gagal dibuat" >&2
-            exit 1
-        fi
-        echo "[vdk] 2/4 membangun hasil/AndroidManifest.xml (vue-axml-dyn.vu)"
-        cp -f "arsitek-vu/vue-axml-dyn.vu" sementara/v5_masukan.vu
-        "$VUE_ELF" >/dev/null
-        chmod +x sementara/v5_keluaran.elf
-        ./sementara/v5_keluaran.elf
-        echo "[vdk] 3/4 mengemas hasil/vueapp-unsigned.apk (vue-apk-pack.vu)"
-        cp -f "arsitek-vu/vue-apk-pack.vu" sementara/v5_masukan.vu
-        "$VUE_ELF" >/dev/null
-        chmod +x sementara/v5_keluaran.elf
-        ./sementara/v5_keluaran.elf
-        echo "[vdk] 4/4 menandatangani APK v2 (vue-apk-sign-dyn.vu)"
-        if [ -s "sementara/vdk_rsa_key.hex" ] && [ -s "sementara/vdk_cert_der.hex" ] && [ -s "sementara/vdk_spki_der.hex" ]; then
-            cp -f "arsitek-vu/vue-apk-sign-dyn.vu" sementara/v5_masukan.vu
-            "$VUE_ELF" >/dev/null
-            chmod +x sementara/v5_keluaran.elf
-            ./sementara/v5_keluaran.elf
-            echo "[mantap] APK bertanda tangan siap: hasil/vueapp-signed-dyn.apk"
-        else
-            echo "[info] kunci sementara/vdk_rsa_key.hex, vdk_cert_der.hex, atau vdk_spki_der.hex belum tersedia"
-            echo "[mantap] APK belum bertanda tangan siap: hasil/vueapp-unsigned.apk"
-        fi
-        exit 0
-    fi
-fi
+        ;;
 
-if [ ! -x "$BR_BIN" ]; then
-    echo "✗ eror: biner tidak ditemukan atau tidak bisa dijalankan: $BR_BIN" >&2
-    exit 1
-fi
+    versi)
+        _BMODE="offline"
+        if [ -f "berries.vue" ]; then
+            _bm="$(grep -E '^[[:space:]]*status[[:space:]]+"' berries.vue 2>/dev/null | head -n 1 | sed 's/.*status[[:space:]]*"\([^"]*\)".*/\1/' || true)"
+            [ -n "$_bm" ] && _BMODE="$_bm"
+        fi
+        printf '%sBerries 2.7.0%s · Vue! VDK 2.1 · %s · tema %s%s%s · %s\n' \
+            "${C_BERRY:-}" "${C_RST:-}" "$_BMODE" "${C_ROSE:-}" "${BR_THEME:-ungu}" "${C_RST:-}" "$ARCH_LABEL"
+        exit 0
+        ;;
 
-PATH="$SELF_DIR:$PATH" exec "$BR_BIN" "$@"
+    *)
+        printf '%sx gagal%s perintah tidak dikenal: %s\n' "${C_CRIT:-}" "${C_RST:-}" "$CMD" >&2
+        printf '  perintah resmi: br bangun | br jalankan | br daftar | br warna | br versi\n' >&2
+        exit 2
+        ;;
+esac

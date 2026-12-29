@@ -6,7 +6,7 @@ masukan <kripto>
 masukan <sistem>
 
 f pakai_warna() hasil angka {
-    no_c := sistem::jalankan("test x$NO_COLOR != x")
+    no_c := sistem::jalankan("test -n \"${NO_COLOR:-}\"")
     kalau (no_c == 0) {
         balik 0
     }
@@ -208,10 +208,14 @@ f buang_komentar(baris: teks) hasil teks {
     selama (i < n) {
         c := teks::byte_di(baris, i)
         kalau (dalam_str == 1) {
-            kalau (c == 34) {
-                dalam_str = 0
+            kalau (c == 92) {
+                i = i + 2
+            } kalau tidak {
+                kalau (c == 34) {
+                    dalam_str = 0
+                }
+                i = i + 1
             }
-            i = i + 1
         } kalau tidak {
             kalau (c == 34) {
                 dalam_str = 1
@@ -850,6 +854,11 @@ fu() hasil angka {
 
     isi := berkas::baca("sementara/perify_target.vu")
     n := teks::panjang(isi)
+    kalau (n > 16777216) {
+        m_besar := wm("[eror] Berkas melebihi batas pindai 16 MiB (fail-closed)", w)
+        arus::baris(m_besar)
+        balik 2
+    }
     sha := kripto::sha256(isi)
 
     er_del := cek_keseimbangan(isi, n)
@@ -873,7 +882,8 @@ fu() hasil angka {
     mode_sistem := 0
     // Hanya penanda komentar mandiri yang eksplisit boleh mengecualikan modul sistem.
     // Nama fungsi atau teks di dalam string tidak boleh mematikan peringatan memori.
-    ms1 := ada_pola(isi, "\n// perify:sistem\n")
+    kepala := teks::potong(isi, 0, 200)
+    ms1 := ada_pola(kepala, "// perify:sistem")
     kalau (ms1 == 1) {
         mode_sistem = 1
     }
@@ -1081,8 +1091,14 @@ fu() hasil angka {
                     } kalau tidak {
                         kalau (ada_kutip_sj == 0) {
                             det_u := "argumen dinamis '" + arg_sj + "' tidak bisa dibuktikan aman oleh analisis teks"
-                            cetak_peringatan(no_baris, "SYS-02", "Argumen sistem::jalankan tidak dapat dianalisis", det_u, w)
-                            peringatan = peringatan + 1
+                            arg_risiko := ada_di_himp(himp_risiko, arg_sj)
+                            kalau (arg_risiko == 1) {
+                                cetak_eror(no_baris, "SYS-02", "Data kotor mengalir ke sistem::jalankan", det_u, w)
+                                kritis = kritis + 1
+                            } kalau tidak {
+                                cetak_peringatan(no_baris, "SYS-02", "Argumen sistem::jalankan tidak dapat dianalisis", det_u, w)
+                                peringatan = peringatan + 1
+                            }
                         }
                     }
                 }
@@ -1150,6 +1166,26 @@ fu() hasil angka {
                     peringatan = peringatan + 1
                 }
 
+                ada_sj_ml := ada_pola(kode_bersih, "sistem::jalankan(")
+                kalau (ada_sj_ml == 1) {
+                    kd_ml := 0
+                    im_ml := 0
+                    bn_ml := teks::panjang(kode_bersih)
+                    selama (im_ml < bn_ml) {
+                        bm_ml := teks::byte_di(kode_bersih, im_ml)
+                        kalau (bm_ml == 40) {
+                            kd_ml = kd_ml + 1
+                        }
+                        kalau (bm_ml == 41) {
+                            kd_ml = kd_ml - 1
+                        }
+                        im_ml = im_ml + 1
+                    }
+                    kalau (kd_ml > 0) {
+                        cetak_eror(no_baris, "SYS-03", "sistem::jalankan multi-baris tidak dapat dianalisis Perify (fail-closed)", "tulis argumen dalam satu baris agar dapat diaudit", w)
+                        kritis = kritis + 1
+                    }
+                }
                 ada_sj_call := ada_pola(baris, "sistem::jalankan(")
                 ada_plus := ada_pola(baris, " + ")
                 kalau (ada_sj_call == 1 dan ada_plus == 1) {

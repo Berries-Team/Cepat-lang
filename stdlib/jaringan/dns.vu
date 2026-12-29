@@ -22,44 +22,82 @@ f dns_angka_teks(v: angka) hasil teks {
 }
 
 f dns_encode_nama(gadai baca domain: teks) hasil teks {
+    // Hostname LDH ketat; satu titik akhir (FQDN) diterima. Invalid
+    // -> satu byte 0 (root) yang ditolak dns_buat_query_a lewat
+    // dns_nama_domain_valid; pemanggil lama tetap dapat hasil lama.
     n := teks::panjang(gadai baca domain)
-    kalau (n <= 0 atau n > 253) {
+    kalau (n <= 0 atau n > 254) {
+        balik teks::dari_byte(0 + 0)
+    }
+    akhir := n
+    b_akhir := teks::byte_di(gadai baca domain, n - 1)
+    kalau (b_akhir == 46) {
+        akhir = n - 1
+    }
+    kalau (akhir <= 0 atau akhir > 253) {
         balik teks::dari_byte(0 + 0)
     }
     out := ""
     i := 0
-    selama (i < n) {
-        j := i
-        selama (j < n) {
-            bj := teks::byte_di(gadai baca domain, j)
-            kalau (bj == 46) {
-                titik := j
-                j = n
-                lbl_len := titik - i
-                kalau (lbl_len <= 0 atau lbl_len > 63) {
-                    balik teks::dari_byte(0 + 0)
-                }
-                out = out + teks::dari_byte(lbl_len + 0)
-                lbl := teks::potong(gadai baca domain, i, titik)
-                out = out + lbl
-                i = titik + 1
+    selama (i < akhir) {
+        lbl_akhir := akhir
+        k := i
+        selama (k < akhir) {
+            bk := teks::byte_di(gadai baca domain, k)
+            kalau (bk == 46) {
+                lbl_akhir = k
+                k = akhir
             } kalau tidak {
-                j = j + 1
-                kalau (j == n) {
-                    lbl_len2 := n - i
-                    kalau (lbl_len2 <= 0 atau lbl_len2 > 63) {
-                        balik teks::dari_byte(0 + 0)
-                    }
-                    out = out + teks::dari_byte(lbl_len2 + 0)
-                    lbl2 := teks::potong(gadai baca domain, i, n)
-                    out = out + lbl2
-                    i = n
-                }
+                k = k + 1
             }
         }
+        lbl_len := lbl_akhir - i
+        kalau (lbl_len <= 0 atau lbl_len > 63) {
+            balik teks::dari_byte(0 + 0)
+        }
+        ci := i
+        selama (ci < lbl_akhir) {
+            bc := teks::byte_di(gadai baca domain, ci)
+            ok := 0
+            kalau (bc >= 48 dan bc <= 57) {
+                ok = 1
+            }
+            kalau (bc >= 65 dan bc <= 90) {
+                ok = 1
+            }
+            kalau (bc >= 97 dan bc <= 122) {
+                ok = 1
+            }
+            kalau (bc == 45 atau bc == 95) {
+                ok = 1
+            }
+            kalau (ok == 0) {
+                balik teks::dari_byte(0 + 0)
+            }
+            ci = ci + 1
+        }
+        b_awal_lbl := teks::byte_di(gadai baca domain, i)
+        b_akhir_lbl := teks::byte_di(gadai baca domain, lbl_akhir - 1)
+        kalau (b_awal_lbl == 45 atau b_akhir_lbl == 45) {
+            balik teks::dari_byte(0 + 0)
+        }
+        out = out + teks::dari_byte(lbl_len + 0)
+        out = out + teks::potong(gadai baca domain, i, lbl_akhir)
+        i = lbl_akhir + 1
     }
     out = out + teks::dari_byte(0 + 0)
+    kalau (teks::panjang(gadai baca out) > 255) {
+        balik teks::dari_byte(0 + 0)
+    }
     balik out
+}
+
+f dns_nama_domain_valid(gadai baca domain: teks) hasil angka {
+    enc := dns_encode_nama(gadai baca domain)
+    kalau (teks::panjang(gadai baca enc) <= 1) {
+        balik 0
+    }
+    balik 1
 }
 
 f dns_buat_query_a(id: angka, gadai baca domain: teks) hasil teks {
@@ -80,6 +118,9 @@ f dns_buat_query_a(id: angka, gadai baca domain: teks) hasil teks {
     hdr = hdr + teks::dari_byte(0 + 0)
     hdr = hdr + teks::dari_byte(0 + 0)
     hdr = hdr + teks::dari_byte(0 + 0)
+    kalau (dns_nama_domain_valid(gadai baca domain) == 0) {
+        balik ""
+    }
     qname := dns_encode_nama(gadai baca domain)
     tail := teks::dari_byte(0 + 0)
     tail = tail + teks::dari_byte(1 + 0)
@@ -128,35 +169,185 @@ f dns_baca_jumlah_jawaban(gadai baca pkt: teks) hasil angka {
 }
 
 f dns_lewati_nama(gadai baca pkt: teks, pos: angka) hasil angka {
+    // Posisi sesudah nama, atau -1 bila invalid (dulu mengembalikan
+    // panjang paket, ambigu dengan nama di ujung). Pointer kompresi
+    // wajib menunjuk offset lebih kecil dan rantai label target sah;
+    // label 01/10 (bukan 00/11) ditolak.
     n := teks::panjang(gadai baca pkt)
     kalau (pos < 0 atau pos >= n) {
-        balik n
+        balik 0 - 1
     }
     p := pos
+    lompat := 0
+    hasil := 0 - 1
     selama (p < n) {
         b := teks::byte_di(gadai baca pkt, p)
         kalau (b == 0) {
-            balik p + 1
+            kalau (hasil < 0) {
+                hasil = p + 1
+            }
+            balik hasil
         }
         kalau (b >= 192) {
-            sisa_ptr := n - p
-            kalau (sisa_ptr < 2) {
-                balik n
+            kalau (p + 1 >= n) {
+                balik 0 - 1
             }
-            balik p + 2
+            b2 := teks::byte_di(gadai baca pkt, p + 1)
+            target := (b - 192) * 256 + b2
+            kalau (target >= p) {
+                balik 0 - 1
+            }
+            kalau (hasil < 0) {
+                hasil = p + 2
+            }
+            lompat = lompat + 1
+            kalau (lompat > 16) {
+                balik 0 - 1
+            }
+            p = target
+        } kalau tidak {
+            kalau (b > 63) {
+                balik 0 - 1
+            }
+            kalau (p + 1 + b > n) {
+                balik 0 - 1
+            }
+            p = p + 1 + b
         }
-        kalau (b > 63) {
-            balik n
-        }
-        sisa_lbl := n - p
-        butuh := b + 1
-        kalau (butuh > sisa_lbl) {
-            balik n
-        }
-        p = p + b
-        p = p + 1
     }
-    balik n
+    balik 0 - 1
+}
+
+f dns_nama_sama_domain(gadai baca pkt: teks, pos: angka, gadai baca domain: teks) hasil angka {
+    // Nama wire (tanpa kompresi, untuk question) == domain, ci.
+    n := teks::panjang(gadai baca pkt)
+    nd := teks::panjang(gadai baca domain)
+    akhir_d := nd
+    kalau (nd > 0) {
+        bd_akhir := teks::byte_di(gadai baca domain, nd - 1)
+        kalau (bd_akhir == 46) {
+            akhir_d = nd - 1
+        }
+    }
+    p := pos
+    d := 0
+    selama (1 == 1) {
+        kalau (p >= n) {
+            balik 0
+        }
+        lbl := teks::byte_di(gadai baca pkt, p)
+        kalau (lbl == 0) {
+            kalau (d == akhir_d) {
+                balik 1
+            }
+            balik 0
+        }
+        kalau (lbl > 63) {
+            balik 0
+        }
+        kalau (p + 1 + lbl > n) {
+            balik 0
+        }
+        kalau (d + lbl > akhir_d) {
+            balik 0
+        }
+        k := 0
+        selama (k < lbl) {
+            bw := teks::byte_di(gadai baca pkt, p + 1 + k)
+            bd := teks::byte_di(gadai baca domain, d + k)
+            kalau (bw >= 65 dan bw <= 90) {
+                bw = bw + 32
+            }
+            kalau (bd >= 65 dan bd <= 90) {
+                bd = bd + 32
+            }
+            kalau (bw != bd) {
+                balik 0
+            }
+            k = k + 1
+        }
+        d = d + lbl
+        p = p + 1 + lbl
+        kalau (d < akhir_d) {
+            bdot := teks::byte_di(gadai baca domain, d)
+            kalau (bdot != 46) {
+                balik 0
+            }
+            d = d + 1
+        }
+    }
+    balik 0
+}
+
+f dns_respons_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) hasil angka {
+    // Respons A yang sah untuk query (id, domain): QR=1, opcode=0,
+    // TC=0, rcode=0, QD=1, question persis, semua RR (answer/authority/
+    // additional) terparse dan paket habis tepat. Kelas IN untuk
+    // answer; OPT (tipe 41) di additional diterima apa adanya.
+    n := teks::panjang(gadai baca pkt)
+    kalau (n < 12 atau n > 4096) {
+        balik 0
+    }
+    rid := dns_baca_u16(gadai baca pkt, 0)
+    flags := dns_baca_u16(gadai baca pkt, 2)
+    qd := dns_baca_u16(gadai baca pkt, 4)
+    an := dns_baca_u16(gadai baca pkt, 6)
+    ns := dns_baca_u16(gadai baca pkt, 8)
+    ar := dns_baca_u16(gadai baca pkt, 10)
+    kalau (rid != id) {
+        balik 0
+    }
+    kalau (flags < 32768) {
+        balik 0
+    }
+    opcode := (flags / 2048) % 16
+    tc := (flags / 512) % 2
+    rcode := flags % 16
+    kalau (opcode != 0 atau tc != 0 atau rcode != 0) {
+        balik 0
+    }
+    kalau (qd != 1) {
+        balik 0
+    }
+    kalau (dns_nama_sama_domain(gadai baca pkt, 12, gadai baca domain) == 0) {
+        balik 0
+    }
+    p := dns_lewati_nama(gadai baca pkt, 12)
+    kalau (p < 0 atau p + 4 > n) {
+        balik 0
+    }
+    qtype := dns_baca_u16(gadai baca pkt, p)
+    qclass := dns_baca_u16(gadai baca pkt, p + 2)
+    kalau (qtype != 1 atau qclass != 1) {
+        balik 0
+    }
+    p = p + 4
+    total_rr := an + ns + ar
+    ri := 0
+    selama (ri < total_rr) {
+        p = dns_lewati_nama(gadai baca pkt, p)
+        kalau (p < 0 atau p + 10 > n) {
+            balik 0
+        }
+        rtype := dns_baca_u16(gadai baca pkt, p)
+        rclass := dns_baca_u16(gadai baca pkt, p + 2)
+        rdlen := dns_baca_u16(gadai baca pkt, p + 8)
+        kalau (ri < an dan rclass != 1) {
+            balik 0
+        }
+        kalau (rtype == 1 dan rdlen != 4) {
+            balik 0
+        }
+        p = p + 10 + rdlen
+        kalau (p > n) {
+            balik 0
+        }
+        ri = ri + 1
+    }
+    kalau (p != n) {
+        balik 0
+    }
+    balik 1
 }
 
 f dns_baca_ip_a(gadai baca pkt: teks) hasil teks {
@@ -164,9 +355,16 @@ f dns_baca_ip_a(gadai baca pkt: teks) hasil teks {
     kalau (n < 12) {
         balik ""
     }
+    flags := dns_baca_u16(gadai baca pkt, 2)
     qd := dns_baca_u16(gadai baca pkt, 4)
     an := dns_baca_u16(gadai baca pkt, 6)
-    kalau (qd < 0 atau an <= 0) {
+    kalau (flags < 32768 atau flags % 16 != 0) {
+        balik ""
+    }
+    kalau ((flags / 512) % 2 != 0) {
+        balik ""
+    }
+    kalau (qd != 1 atau an <= 0) {
         balik ""
     }
     p := 12
@@ -188,6 +386,10 @@ f dns_baca_ip_a(gadai baca pkt: teks) hasil teks {
             balik ""
         }
         rtype := dns_baca_u16(gadai baca pkt, p)
+        rclass := dns_baca_u16(gadai baca pkt, p + 2)
+        kalau (rclass != 1) {
+            balik ""
+        }
         p8 := p + 8
         rdlen := dns_baca_u16(gadai baca pkt, p8)
         kalau (rtype < 0 atau rdlen < 0) {

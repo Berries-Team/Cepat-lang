@@ -1,0 +1,66 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Regresi cache allocator jalur C 2.1.6: nol-terisi, pakai ulang,
+// double-free ditolak, blok besar dan ukuran invalid lewat jalur langsung.
+masukan <arus>
+masukan <mem>
+fu() hasil angka {
+    // alok nol-terisi, tulis, bebas, alok lagi ukuran sama harus nol lagi
+    p := mem::alok(4096)
+    arus::baris(mem::baca_u64(p, 0))
+    arus::baris(mem::baca_u64(p, 4088))
+    w := mem::tulis_u64(p, 0, 12345)
+    w = mem::tulis_u64(p, 4088, 6789)
+    arus::baris(mem::bebas(p, 4096))
+    q := mem::alok(4096)
+    arus::baris(mem::baca_u64(q, 0))
+    arus::baris(mem::baca_u64(q, 4088))
+    // double-free terdeteksi, blok tetap bisa dipakai sesudah bebas sah
+    arus::baris(mem::bebas(q, 4096))
+    arus::baris(mem::bebas(q, 4096))
+    r := mem::alok(4096)
+    arus::baris(mem::baca_u64(r, 0))
+    w = mem::tulis_u64(r, 0, 777)
+    arus::baris(mem::bebas(r, 4096))
+    // ukuran kecil berbagi kelas 4KiB, tetap nol pada byte yang diminta
+    s := mem::alok(64)
+    arus::baris(mem::baca_u64(s, 0))
+    arus::baris(mem::baca_u64(s, 56))
+    w = mem::tulis_u64(s, 56, 999)
+    arus::baris(mem::bebas(s, 64))
+    t := mem::alok(64)
+    arus::baris(mem::baca_u64(t, 56))
+    arus::baris(mem::bebas(t, 64))
+    // dua blok hidup bersamaan tidak boleh alias
+    a := mem::alok(8192)
+    b := mem::alok(8192)
+    w = mem::tulis_u64(a, 0, 111)
+    w = mem::tulis_u64(b, 0, 222)
+    arus::baris(mem::baca_u64(a, 0))
+    arus::baris(mem::baca_u64(b, 0))
+    arus::baris(mem::bebas(a, 8192))
+    arus::baris(mem::bebas(b, 8192))
+    // ukuran besar > 1 MiB lewat mmap langsung
+    g := mem::alok(2097152)
+    w = mem::tulis_u64(g, 2097144, 4242)
+    arus::baris(mem::baca_u64(g, 2097144))
+    arus::baris(mem::bebas(g, 2097152))
+    // tidak valid
+    arus::baris(mem::alok(0))
+    arus::baris(mem::alok(0 - 5))
+    arus::baris(mem::bebas(0, 4096))
+    arus::baris(mem::bebas(0, 0))
+    // banyak ukuran bergantian, isi tidak tercampur
+    tot := 0
+    i := 0
+    selama (i < 1000) {
+        sz := 4096 + (i % 8) * 4096
+        x := mem::alok(sz)
+        w = mem::tulis_u64(x, 0, i)
+        w = mem::tulis_u64(x, sz - 8, i + 1)
+        tot = tot + mem::baca_u64(x, 0) + mem::baca_u64(x, sz - 8)
+        w = mem::bebas(x, sz)
+        i = i + 1
+    }
+    arus::baris(tot)
+    balik 0
+}

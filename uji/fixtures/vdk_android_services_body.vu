@@ -34,7 +34,7 @@ fu() hasil angka {
         arus::baris("FAIL:VDK-SVC-01")
     }
 
-    // VDK-SVC-02: Permission handling (reuses stdlib/apk/izin_runtime.vu)
+    // VDK-SVC-02: Izin tidak dapat diberikan sendiri dan capability jujur blocked
     ok2 := 1
     kalau (vdk_svc_permission_check(svc, 1) != 0) {
         ok2 = 0
@@ -45,14 +45,23 @@ fu() hasil angka {
     kalau (vdk_svc_last_error(svc) != 3) {
         ok2 = 0
     }
-    kalau (vdk_svc_permission_set(svc, 1, 1) != 1) {
+    kalau (vdk_svc_permission_set(svc, 1, 1) != 0) {
         ok2 = 0
     }
-    kalau (vdk_svc_permission_check(svc, 1) != 1) {
+    kalau (vdk_svc_permission_check(svc, 1) != 0) {
+        ok2 = 0
+    }
+    kalau (vdk_svc_capability(svc, 3) != 0) {
+        ok2 = 0
+    }
+    kalau (vdk_svc_capability(svc, 4) != 0) {
+        ok2 = 0
+    }
+    kalau (vdk_svc_capability(svc, 5) != 0) {
         ok2 = 0
     }
     kalau (ok2 == 1) {
-        arus::baris("OK:VDK-SVC-02 permission handling and error codes")
+        arus::baris("OK:VDK-SVC-02 permission blocked honest capability")
     } kalau tidak {
         gagal = gagal + 1
         arus::baris("FAIL:VDK-SVC-02")
@@ -148,7 +157,7 @@ fu() hasil angka {
         arus::baris("FAIL:VDK-SVC-04")
     }
 
-    // VDK-SVC-05: Storage write/read/exists/metadata/delete + permission error
+    // VDK-SVC-05: Storage blocked tanpa callback izin sistem Android
     ok5 := 1
     _pr_den := vdk_svc_permission_set(svc, 1, 2)
     kalau (vdk_svc_storage_write_u64(svc, 10, 999) != 0) {
@@ -158,43 +167,27 @@ fu() hasil angka {
         ok5 = 0
     }
     _pr_ok := vdk_svc_permission_set(svc, 1, 1)
-    kalau (vdk_svc_storage_write_u64(svc, 10, 123456) != 1) {
+    kalau (_pr_ok != 0) {
         ok5 = 0
     }
-    kalau (vdk_svc_storage_exists(svc, 10) != 1) {
-        ok5 = 0
-    }
-    kalau (vdk_svc_storage_size(svc, 10) != 8) {
-        ok5 = 0
-    }
-    kalau (vdk_svc_storage_read_u64(svc, 10) != 123456) {
-        ok5 = 0
-    }
-    kalau (vdk_svc_storage_write_u64(svc, 10, 777) != 1) {
-        ok5 = 0
-    }
-    kalau (vdk_svc_storage_read_u64(svc, 10) != 777) {
-        ok5 = 0
-    }
-    kalau (vdk_svc_storage_delete(svc, 10) != 1) {
+    kalau (vdk_svc_storage_write_u64(svc, 10, 123456) != 0) {
         ok5 = 0
     }
     kalau (vdk_svc_storage_exists(svc, 10) != 0) {
         ok5 = 0
     }
     kalau (ok5 == 1) {
-        arus::baris("OK:VDK-SVC-05 storage write read meta delete and perm")
+        arus::baris("OK:VDK-SVC-05 storage blocked without system permission")
     } kalau tidak {
         gagal = gagal + 1
         arus::baris("FAIL:VDK-SVC-05")
     }
 
-    // VDK-SVC-06: Notification channel, permission (API 34), create/update/click/cancel
+    // VDK-SVC-06: Notifikasi blocked tanpa izin sistem Android
     ok6 := 1
     kalau (vdk_svc_notif_channel_create(svc, 1) != 1) {
         ok6 = 0
     }
-    // API 34 requires POST_NOTIFICATIONS permission
     kalau (vdk_svc_notif_create(svc, 1, 42, field) != 0) {
         ok6 = 0
     }
@@ -202,41 +195,22 @@ fu() hasil angka {
         ok6 = 0
     }
     _pn_ok := vdk_svc_permission_set(svc, 2, 1)
-    nid := vdk_svc_notif_create(svc, 1, 42, field)
-    kalau (nid <= 0) {
+    kalau (_pn_ok != 0) {
         ok6 = 0
     }
-    kalau (vdk_svc_notif_status(svc, nid) != 1) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_update(svc, nid, 99) != 1) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_status(svc, nid) != 2) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_click(svc, nid) != 1) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_cancel(svc, nid) != 1) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_status(svc, nid) != 3) {
-        ok6 = 0
-    }
-    kalau (vdk_svc_notif_update(svc, nid, 100) != 0) {
+    kalau (vdk_svc_notif_create(svc, 1, 42, field) != 0) {
         ok6 = 0
     }
     kalau (ok6 == 1) {
-        arus::baris("OK:VDK-SVC-06 notification channel perm lifecycle click")
+        arus::baris("OK:VDK-SVC-06 notification blocked without system permission")
     } kalau tidak {
         gagal = gagal + 1
         arus::baris("FAIL:VDK-SVC-06")
     }
 
-    // VDK-SVC-07: Sensor availability, permission, start/stop, event dispatch
+    // VDK-SVC-07: Sensor blocked tanpa bridge dan izin sistem Android
     ok7 := 1
-    kalau (vdk_svc_sensor_available(svc, 1) != 1) {
+    kalau (vdk_svc_sensor_available(svc, 1) != 0) {
         ok7 = 0
     }
     kalau (vdk_svc_sensor_available(svc, 9) != 0) {
@@ -246,26 +220,20 @@ fu() hasil angka {
         ok7 = 0
     }
     _ps_ok := vdk_svc_permission_set(svc, 3, 1)
-    kalau (vdk_svc_sensor_start(svc, 1, root) != 1) {
+    kalau (_ps_ok != 0) {
         ok7 = 0
     }
-    kalau (vdk_svc_sensor_active(svc, 1) != 1) {
+    kalau (vdk_svc_sensor_start(svc, 1, root) != 0) {
         ok7 = 0
     }
-    kalau (vdk_svc_sensor_push_event(svc, 1, 981) != 1) {
+    kalau (vdk_svc_sensor_active(svc, 1) != 0) {
         ok7 = 0
     }
-    kalau (vdk_svc_sensor_last_value(svc, 1) != 981) {
-        ok7 = 0
-    }
-    kalau (vdk_svc_sensor_stop(svc, 1) != 1) {
-        ok7 = 0
-    }
-    kalau (vdk_svc_sensor_push_event(svc, 1, 500) != 0) {
+    kalau (vdk_svc_sensor_push_event(svc, 1, 981) != 0) {
         ok7 = 0
     }
     kalau (ok7 == 1) {
-        arus::baris("OK:VDK-SVC-07 sensor availability start stop event")
+        arus::baris("OK:VDK-SVC-07 sensor blocked without bridge")
     } kalau tidak {
         gagal = gagal + 1
         arus::baris("FAIL:VDK-SVC-07")

@@ -2,6 +2,9 @@
 masukan <arus>
 masukan <teks>
 masukan <jaringan>
+masukan <berkas>
+masukan <sistem>
+masukan <kripto>
 
 f http_angka_teks(v: angka) hasil teks {
     kalau (v == 0) {
@@ -810,7 +813,241 @@ f kirim_req(gadai baca raw: teks) hasil teks {
     balik resp
 }
 
+
+// --- Autentikasi webhook HMAC-SHA256 ---
+// Butuh masukan <kripto> di program pemanggil (kripto::sha256 -> hex).
+// Secret wajib dari environment/berkas rahasia pemanggil, >= 16 byte,
+// tidak pernah hardcoded. Tanda tangan: "sha256=<64 hex>".
+// Anti-replay: gabungkan webhook_timestamp_aman + penyimpanan ID
+// peristiwa sekali-pakai di pemanggil (pustaka ini stateless).
+
+f webhook_hex_nilai(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        balik b - 87
+    }
+    kalau (b >= 65 dan b <= 70) {
+        balik b - 55
+    }
+    balik 0 - 1
+}
+
+f webhook_hex_decode(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    kalau (n % 2 != 0) {
+        balik ""
+    }
+    out := ""
+    i := 0
+    selama (i < n) {
+        hi := webhook_hex_nilai(teks::byte_di(gadai baca s, i))
+        lo := webhook_hex_nilai(teks::byte_di(gadai baca s, i + 1))
+        kalau (hi < 0 atau lo < 0) {
+            balik ""
+        }
+        out = out + teks::dari_byte(hi * 16 + lo)
+        i = i + 2
+    }
+    balik out
+}
+
+f webhook_xor_pad(gadai baca kunci64: teks, pad: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca kunci64, i)
+        // xor byte manual (webhook.vu tidak bergantung bit::)
+        x := 0
+        bitv := 1
+        aa := b
+        bb := pad
+        selama (bitv < 256) {
+            abit := aa % 2
+            bbit := bb % 2
+            kalau (abit != bbit) {
+                x = x + bitv
+            }
+            aa = aa / 2
+            bb = bb / 2
+            bitv = bitv * 2
+        }
+        out = out + teks::dari_byte(x + 0)
+        i = i + 1
+    }
+    balik out
+}
+
+f webhook_hmac_sha256_hex(gadai baca secret: teks, gadai baca body: teks) hasil teks {
+    ns := teks::panjang(gadai baca secret)
+    kalau (ns < 16) {
+        balik ""
+    }
+    kunci := secret
+    kalau (ns > 64) {
+        kh := kripto::sha256(kunci)
+        kunci = webhook_hex_decode(gadai baca kh)
+        ns = teks::panjang(gadai baca kunci)
+        kalau (ns != 32) {
+            balik ""
+        }
+    }
+    kunci64 := kunci
+    selama (teks::panjang(gadai baca kunci64) < 64) {
+        kunci64 = kunci64 + teks::dari_byte(0 + 0)
+    }
+    ipad := webhook_xor_pad(gadai baca kunci64, 54)
+    opad := webhook_xor_pad(gadai baca kunci64, 92)
+    dalam_in := ipad + body
+    dalam_hex := kripto::sha256(dalam_in)
+    dalam := webhook_hex_decode(gadai baca dalam_hex)
+    kalau (teks::panjang(gadai baca dalam) != 32) {
+        balik ""
+    }
+    luar_in := opad + dalam
+    balik kripto::sha256(luar_in)
+}
+
+f webhook_verifikasi_hmac(gadai baca secret: teks, gadai baca body: teks, gadai baca tanda: teks) hasil angka {
+    nt := teks::panjang(gadai baca tanda)
+    kalau (nt != 71) {
+        balik 0
+    }
+    awalan := teks::potong(gadai baca tanda, 0, 7)
+    kalau (bot_verifikasi_token(gadai baca awalan, "sha256=") == 0) {
+        balik 0
+    }
+    hex_masuk := teks::potong(gadai baca tanda, 7, 71)
+    hex_norm := ""
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(gadai baca hex_masuk, i)
+        kalau (webhook_hex_nilai(b) < 0) {
+            balik 0
+        }
+        kalau (b >= 65 dan b <= 70) {
+            b = b + 32
+        }
+        hex_norm = hex_norm + teks::dari_byte(b + 0)
+        i = i + 1
+    }
+    harap := webhook_hmac_sha256_hex(gadai baca secret, gadai baca body)
+    kalau (teks::panjang(gadai baca harap) != 64) {
+        balik 0
+    }
+    balik bot_verifikasi_token(gadai baca hex_norm, gadai baca harap)
+}
+
+f webhook_timestamp_aman(gadai baca ts_teks: teks, sekarang_detik: angka, toleransi_detik: angka) hasil angka {
+    n := teks::panjang(gadai baca ts_teks)
+    kalau (n <= 0 atau n > 12) {
+        balik 0
+    }
+    kalau (sekarang_detik <= 0 atau toleransi_detik < 0 atau toleransi_detik > 3600) {
+        balik 0
+    }
+    val := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca ts_teks, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0
+        }
+        val = val * 10 + (b - 48)
+        i = i + 1
+    }
+    selisih := sekarang_detik - val
+    kalau (selisih < 0) {
+        selisih = 0 - selisih
+    }
+    kalau (selisih > toleransi_detik) {
+        balik 0
+    }
+    balik 1
+}
+
+f bot_muat_secret(gadai baca path: teks, bagian: angka) hasil teks {
+    // Berkas secret dua baris: baris1 token verifikasi GET, baris2
+    // kunci HMAC POST. Masing-masing >= 16 byte. Berkas ini dibuat
+    // operator di luar repo (jangan commit); tanpa berkas sah server
+    // menolak jalan (fail-closed).
+    isi := berkas::baca(gadai baca path)
+    n := teks::panjang(gadai baca isi)
+    lf := 0 - 1
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca isi, i)
+        kalau (b == 10 dan lf < 0) {
+            lf = i
+        }
+        i = i + 1
+    }
+    kalau (lf < 0) {
+        balik ""
+    }
+    baris1 := teks::potong(gadai baca isi, 0, lf)
+    baris2 := teks::potong(gadai baca isi, lf + 1, n)
+    n1 := teks::panjang(gadai baca baris1)
+    kalau (n1 > 0) {
+        b1 := teks::byte_di(gadai baca baris1, n1 - 1)
+        kalau (b1 == 13) {
+            baris1 = teks::potong(gadai baca baris1, 0, n1 - 1)
+        }
+    }
+    n2 := teks::panjang(gadai baca baris2)
+    selama (n2 > 0) {
+        b2 := teks::byte_di(gadai baca baris2, n2 - 1)
+        kalau (b2 == 10 atau b2 == 13) {
+            baris2 = teks::potong(gadai baca baris2, 0, n2 - 1)
+            n2 = n2 - 1
+        } kalau tidak {
+            n2 = 0
+        }
+    }
+    kalau (teks::panjang(gadai baca baris1) < 16) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca baris2) < 16) {
+        balik ""
+    }
+    kalau (bagian == 1) {
+        balik baris1
+    }
+    balik baris2
+}
+
+f uji_tambah_header(gadai baca req: teks, gadai baca nama: teks, gadai baca nilai: teks) hasil teks {
+    n := teks::panjang(gadai baca req)
+    crlf := http_crlf()
+    hdr_line := nama + ": " + nilai + crlf
+    pos := 0
+    selama (pos + 3 < n) {
+        b0 := teks::byte_di(gadai baca req, pos)
+        b1 := teks::byte_di(gadai baca req, pos + 1)
+        b2 := teks::byte_di(gadai baca req, pos + 2)
+        b3 := teks::byte_di(gadai baca req, pos + 3)
+        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
+            kepala := teks::potong(gadai baca req, 0, pos + 2)
+            sisa := teks::potong(gadai baca req, pos + 2, n)
+            balik kepala + hdr_line + sisa
+        }
+        pos = pos + 1
+    }
+    balik req
+}
+
 fu() hasil angka {
+    path_secret := "webhook_secret.txt"
+    kalau (sistem::arg_jumlah() >= 2) {
+        path_secret = sistem::arg_ambil(1)
+    }
+    token_rahasia := bot_muat_secret(gadai baca path_secret, 1)
+    kunci_hmac := bot_muat_secret(gadai baca path_secret, 2)
+    kalau (teks::panjang(gadai baca token_rahasia) < 16) {
+        arus::baris("eror: berkas secret webhook tidak sah")
+        balik 1
+    }
     arus::baris("BOT_UJI_MULAI")
     r1 := klien_buat_get("127.0.0.1:18083", "/sehat")
     h1 := kirim_req(gadai baca r1)
@@ -822,7 +1059,7 @@ fu() hasil angka {
     s2 := klien_ambil_status(gadai baca h2)
     arus::baris(s2)
 
-    r3 := klien_buat_get("127.0.0.1:18083", "/webhook?hub.mode=subscribe&hub.verify_token=vue-webhook-demo-token&hub.challenge=123456")
+    r3 := klien_buat_get("127.0.0.1:18083", "/webhook?hub.mode=subscribe&hub.verify_token=salah&hub.challenge=tantangan-uji" + token_rahasia + "&hub.challenge=tantangan-uji")
     h3 := kirim_req(gadai baca r3)
     s3 := klien_ambil_status(gadai baca h3)
     s3s := http_angka_teks(s3)
@@ -847,6 +1084,10 @@ fu() hasil angka {
     jp1 = jp1 + "/halo Rasya" + q
     jp1 = jp1 + "}"
     r5 := klien_buat_post("127.0.0.1:18083", "/webhook", "application/json", gadai baca jp1)
+    tanda5 := "sha256=" + webhook_hmac_sha256_hex(gadai baca kunci_hmac, gadai baca jp1)
+    r5 = uji_tambah_header(gadai baca r5, "X-Hub-Signature-256", gadai baca tanda5)
+    ts5 := http_angka_teks(sistem::waktu_ms() / 1000)
+    r5 = uji_tambah_header(gadai baca r5, "X-Webhook-Timestamp", gadai baca ts5)
     h5 := kirim_req(gadai baca r5)
     b5 := klien_ambil_body(gadai baca h5)
     arus::baris(b5)
@@ -861,6 +1102,10 @@ fu() hasil angka {
     jp2 = jp2 + "/ping" + q
     jp2 = jp2 + "}"
     r6 := klien_buat_post("127.0.0.1:18083", "/webhook", "application/json", gadai baca jp2)
+    tanda6 := "sha256=" + webhook_hmac_sha256_hex(gadai baca kunci_hmac, gadai baca jp2)
+    r6 = uji_tambah_header(gadai baca r6, "X-Hub-Signature-256", gadai baca tanda6)
+    ts6 := http_angka_teks(sistem::waktu_ms() / 1000)
+    r6 = uji_tambah_header(gadai baca r6, "X-Webhook-Timestamp", gadai baca ts6)
     h6 := kirim_req(gadai baca r6)
     b6 := klien_ambil_body(gadai baca h6)
     arus::baris(b6)

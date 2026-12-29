@@ -1,6 +1,13 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Pembangun ClientHello dan pengurai ServerHello TLS 1.3 (RFC 8446 Bagian 4.1.2 & 4.1.3).
-// Seluruh operasi memakai pengecekan batas ketat dan argumen rata agar aman di x86_64 dan ARM64.
+// Pembangun ClientHello dan pengurai ServerHello TLS 1.3 (RFC 8446 4.1.2/4.1.3).
+// Hanya menawarkan TLS_CHACHA20_POLY1305_SHA256 (0x1303), grup x25519,
+// dan signature_algorithms ed25519/ecdsa_secp256r1_sha256/rsa_pss_rsae_sha256.
+// ServerHello divalidasi ketat: cipher harus yang ditawarkan, legacy
+// session id harus echo kosong (ClientHello kami kosong), HelloRetryRequest
+// dan sentinel downgrade ditolak (fail-closed, belum didukung), ekstensi
+// duplikat/tidak ditawarkan/trailing byte ditolak.
+// Urutan masukan: kripto/x25519.vu, kripto/csprng.vu sebelum berkas ini
+// bila memakai tls13_bangun_client_hello_aman.
 
 f tls13_tulis_be16(buf: angka, off: angka, val: angka) hasil angka {
     hi := bit::geser_kanan(val, 8)
@@ -46,6 +53,69 @@ f tls13_baca_be24(buf: angka, off: angka) hasil angka {
     balik bit::or(g, b2)
 }
 
+
+// Hostname SNI sah: label LDH 1..63, total <=253, tanpa titik awal/akhir,
+// tanpa label kosong, tanpa hyphen di tepi label, bukan literal IPv4.
+f tls13_host_sah(host: angka, host_len: angka) hasil angka {
+    kalau (host == 0 atau host_len < 1 atau host_len > 253) {
+        balik 0
+    }
+    label_len := 0
+    semua_angka_titik := 1
+    i := 0
+    selama (i < host_len) {
+        b := mem::baca_u8(host, i)
+        kalau (b == 46) {
+            kalau (label_len < 1) {
+                balik 0
+            }
+            pi := i - 1
+            pb := mem::baca_u8(host, pi)
+            kalau (pb == 45) {
+                balik 0
+            }
+            label_len = 0
+        } kalau tidak {
+            sah := 0
+            kalau (b >= 97 dan b <= 122) {
+                sah = 1
+            }
+            kalau (b >= 65 dan b <= 90) {
+                sah = 1
+            }
+            kalau (b >= 48 dan b <= 57) {
+                sah = 1
+            }
+            kalau (b == 45 dan label_len > 0) {
+                sah = 1
+            }
+            kalau (sah == 0) {
+                balik 0
+            }
+            kalau (b < 48 atau b > 57) {
+                semua_angka_titik = 0
+            }
+            label_len = label_len + 1
+            kalau (label_len > 63) {
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    kalau (label_len < 1) {
+        balik 0
+    }
+    akhir_i := host_len - 1
+    akhir_b := mem::baca_u8(host, akhir_i)
+    kalau (akhir_b == 45) {
+        balik 0
+    }
+    kalau (semua_angka_titik == 1) {
+        balik 0
+    }
+    balik 1
+}
+
 f tls13_bangun_client_hello(acak32: angka, nama_host: angka, host_len: angka, kunci_pub: angka, out_rekaman: angka) hasil angka {
     neg := 0 - 1
     kalau (acak32 == 0) {
@@ -64,6 +134,22 @@ f tls13_bangun_client_hello(acak32: angka, nama_host: angka, host_len: angka, ku
         balik neg
     }
     kalau (host_len > 253) {
+        balik neg
+    }
+    kalau (tls13_host_sah(nama_host, host_len) == 0) {
+        balik neg
+    }
+    gabung_acak := 0
+    gabung_pub := 0
+    gi := 0
+    selama (gi < 32) {
+        byte_acak := mem::baca_u8(acak32, gi)
+        byte_pub := mem::baca_u8(kunci_pub, gi)
+        gabung_acak = bit::or(gabung_acak, byte_acak)
+        gabung_pub = bit::or(gabung_pub, byte_pub)
+        gi = gi + 1
+    }
+    kalau (gabung_acak == 0 atau gabung_pub == 0) {
         balik neg
     }
 
@@ -203,9 +289,7 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
         balik neg
     }
     kalau (vmin != 3) {
-        kalau (vmin != 1) {
-            balik neg
-        }
+        balik neg
     }
     rec_len := tls13_baca_be16(rekaman, 3)
     harapan := 5 + rec_len
@@ -218,8 +302,121 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
     }
     hs_len := tls13_baca_be24(rekaman, 6)
     batas_hs := 9 + hs_len
-    kalau (batas_hs > total_len) {
+    kalau (batas_hs != total_len) {
         balik neg
+    }
+    // Tolak HelloRetryRequest (random sentinel RFC 8446 4.1.3): belum
+    // didukung, fail-closed daripada salah tafsir sebagai ServerHello.
+    hrr_cocok := 1
+    hrr_b0 := mem::baca_u8(rekaman, 11)
+    hrr_b1 := mem::baca_u8(rekaman, 12)
+    hrr_b2 := mem::baca_u8(rekaman, 13)
+    hrr_b3 := mem::baca_u8(rekaman, 14)
+    hrr_b4 := mem::baca_u8(rekaman, 15)
+    hrr_b5 := mem::baca_u8(rekaman, 16)
+    hrr_b6 := mem::baca_u8(rekaman, 17)
+    hrr_b7 := mem::baca_u8(rekaman, 18)
+    kalau (hrr_b0 != 207 atau hrr_b1 != 33 atau hrr_b2 != 173 atau hrr_b3 != 116) {
+        hrr_cocok = 0
+    }
+    kalau (hrr_b4 != 229 atau hrr_b5 != 154 atau hrr_b6 != 97 atau hrr_b7 != 17) {
+        hrr_cocok = 0
+    }
+    hi := 19
+    selama (hi < 43) {
+        hb := mem::baca_u8(rekaman, hi)
+        kalau (hi == 19 dan hb != 190) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 20 dan hb != 29) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 21 dan hb != 140) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 22 dan hb != 2) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 23 dan hb != 30) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 24 dan hb != 101) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 25 dan hb != 184) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 26 dan hb != 145) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 27 dan hb != 194) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 28 dan hb != 162) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 29 dan hb != 17) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 30 dan hb != 22) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 31 dan hb != 122) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 32 dan hb != 187) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 33 dan hb != 140) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 34 dan hb != 94) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 35 dan hb != 7) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 36 dan hb != 158) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 37 dan hb != 9) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 38 dan hb != 226) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 39 dan hb != 200) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 40 dan hb != 168) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 41 dan hb != 51) {
+            hrr_cocok = 0
+        }
+        kalau (hi == 42 dan hb != 156) {
+            hrr_cocok = 0
+        }
+        hi = hi + 1
+    }
+    kalau (hrr_cocok == 1) {
+        balik neg
+    }
+    // Tolak sentinel downgrade TLS1.2/1.1 di 8 byte terakhir random.
+    dg0 := mem::baca_u8(rekaman, 35)
+    dg1 := mem::baca_u8(rekaman, 36)
+    dg2 := mem::baca_u8(rekaman, 37)
+    dg3 := mem::baca_u8(rekaman, 38)
+    dg4 := mem::baca_u8(rekaman, 39)
+    dg5 := mem::baca_u8(rekaman, 40)
+    dg6 := mem::baca_u8(rekaman, 41)
+    dg7 := mem::baca_u8(rekaman, 42)
+    kalau (dg0 == 68 dan dg1 == 79 dan dg2 == 87 dan dg3 == 78) {
+        kalau (dg4 == 71 dan dg5 == 82 dan dg6 == 68) {
+            kalau (dg7 == 1 atau dg7 == 0) {
+                balik neg
+            }
+        }
     }
 
     leg_v := tls13_baca_be16(rekaman, 9)
@@ -232,6 +429,9 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
         balik neg
     }
     sid_len := mem::baca_u8(rekaman, pos)
+    kalau (sid_len != 0) {
+        balik neg
+    }
     pos = pos + 1
     sid_end := pos + sid_len
     sid_cek := sid_end + 5
@@ -241,6 +441,9 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
     pos = sid_end
 
     cs := tls13_baca_be16(rekaman, pos)
+    kalau (cs != 4867) {
+        balik neg
+    }
     pos = pos + 2
     comp := mem::baca_u8(rekaman, pos)
     pos = pos + 1
@@ -269,41 +472,49 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
         }
 
         kalau (etipe == 43) {
-            kalau (elen != 2) {
+            kalau (versi_ok == 1 atau elen != 2) {
                 balik neg
             }
             vpilih := tls13_baca_be16(rekaman, pos)
-            kalau (vpilih == 772) {
-                versi_ok = 1
+            kalau (vpilih != 772) {
+                balik neg
             }
+            versi_ok = 1
         }
 
         kalau (etipe == 51) {
-            kalau (elen < 4) {
+            kalau (kunci_ok == 1 atau elen != 36) {
                 balik neg
             }
             grup := tls13_baca_be16(rekaman, pos)
             p_klen := pos + 2
             klen := tls13_baca_be16(rekaman, p_klen)
-            cek_ks := 4 + klen
-            kalau (grup == 29) {
-                kalau (klen == 32) {
-                    kalau (cek_ks == elen) {
-                        p_kunci := pos + 4
-                        i := 0
-                        selama (i < 32) {
-                            pk_i := p_kunci + i
-                            kb := mem::baca_u8(rekaman, pk_i)
-                            wkb := mem::tulis_u8(pub_server_out, i, kb)
-                            i = i + 1
-                        }
-                        kunci_ok = 1
-                    }
-                }
+            kalau (grup != 29 atau klen != 32) {
+                balik neg
             }
+            p_kunci := pos + 4
+            gabung_pub := 0
+            i := 0
+            selama (i < 32) {
+                pk_i := p_kunci + i
+                kb := mem::baca_u8(rekaman, pk_i)
+                gabung_pub = bit::or(gabung_pub, kb)
+                wkb := mem::tulis_u8(pub_server_out, i, kb)
+                i = i + 1
+            }
+            kalau (gabung_pub == 0) {
+                balik neg
+            }
+            kunci_ok = 1
+        }
+        kalau (etipe != 43 dan etipe != 51) {
+            balik neg
         }
         pos = next_pos
         pos4 = pos + 4
+    }
+    kalau (pos != ext_end) {
+        balik neg
     }
 
     kalau (versi_ok == 1) {
@@ -313,4 +524,38 @@ f tls13_urai_server_hello(rekaman: angka, total_len: angka, pub_server_out: angk
         }
     }
     balik neg
+}
+
+// Bangun ClientHello dengan random + kunci ephemeral segar dari CSPRNG
+// sistem (fail-closed). sk_out wajib dinolkan pemanggil setelah DH.
+// acak_out 32 byte, pub_out 32 byte, arena minimum 8192 byte.
+f tls13_bangun_client_hello_aman(nama_host: angka, host_len: angka, sk_out: angka, pub_out: angka, acak_out: angka, out_rekaman: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (nama_host == 0 atau sk_out == 0 atau pub_out == 0 atau acak_out == 0 atau out_rekaman == 0 atau arena == 0) {
+        balik neg
+    }
+    r1 := kripto_acak_isi(acak_out, 32)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    r2 := kripto_kunci_ephemeral_x25519(sk_out, pub_out, arena)
+    kalau (r2 < 0) {
+        zi := 0
+        selama (zi < 32) {
+            zw := mem::tulis_u8(acak_out, zi, 0)
+            zi = zi + 1
+        }
+        balik neg
+    }
+    ch_len := tls13_bangun_client_hello(acak_out, nama_host, host_len, pub_out, out_rekaman)
+    kalau (ch_len < 0) {
+        zi2 := 0
+        selama (zi2 < 32) {
+            zw2 := mem::tulis_u8(sk_out, zi2, 0)
+            zw3 := mem::tulis_u8(acak_out, zi2, 0)
+            zi2 = zi2 + 1
+        }
+        balik neg
+    }
+    balik ch_len
 }

@@ -37,6 +37,8 @@ bentuk KeadaanEkspresi {
     out: teks,
     lagi: logika,
     dalam_bentuk: logika,
+    galat: angka,
+    kedalaman: angka,
 }
 
 bentuk KeadaanParam {
@@ -161,13 +163,63 @@ f baca_angka_akhir(gadai baca sumber: teks, n: angka, mulai: angka) hasil angka 
 
 f baca_teks_akhir(gadai baca sumber: teks, n: angka, mulai: angka) hasil angka {
     i := mulai + 1
-    selama (i < n dan teks::byte_di(gadai baca sumber, i) != 34) {
-        i = i + 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca sumber, i)
+        kalau (b == 92) {
+            i = i + 2
+        } kalau tidak {
+            kalau (b == 34) {
+                balik i + 1
+            }
+            kalau (b == 10) {
+                balik 0 - 1
+            }
+            i = i + 1
+        }
     }
-    kalau (i < n) {
-        i = i + 1
+    balik 0 - 1
+}
+
+f oktal3(v: angka) hasil teks {
+    d1 := v / 64
+    d2 := (v / 8) % 8
+    d3 := v % 8
+    bs := teks::dari_byte(92)
+    balik bs + teks::dari_byte(48 + d1) + teks::dari_byte(48 + d2) + teks::dari_byte(48 + d3)
+}
+
+f escape_cpp_teks(gadai baca sumber: teks, awal: angka, akhir: angka) hasil teks {
+    out := ""
+    i := awal
+    selama (i < akhir) {
+        b := teks::byte_di(gadai baca sumber, i)
+        kalau (b == 92 dan i + 1 < akhir) {
+            e := teks::byte_di(gadai baca sumber, i + 1)
+            v := e
+            kalau (e == 110) {
+                v = 10
+            }
+            kalau (e == 116) {
+                v = 9
+            }
+            kalau (e == 114) {
+                v = 13
+            }
+            kalau (e == 48) {
+                v = 0
+            }
+            out = out + oktal3(v + 0)
+            i = i + 2
+        } kalau tidak {
+            kalau (b == 34 atau b == 92 atau b < 32 atau b == 127) {
+                out = out + oktal3(b + 0)
+            } kalau tidak {
+                out = out + teks::dari_byte(b + 0)
+            }
+            i = i + 1
+        }
     }
-    balik i
+    balik out
 }
 
 f petakan_tipe_cpp(gadai baca nama_tipe: teks) hasil teks {
@@ -304,9 +356,15 @@ f terjemah_atom_angka(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, n
 f terjemah_atom_teks(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, n: angka) hasil nol {
     mulai := ke.indeks
     akhir := baca_teks_akhir(gadai baca sumber, n + 0, mulai + 0)
-    lit := teks::potong(gadai baca sumber, mulai, akhir)
-    ke.out = ke.out + "std::string(" + lit + ")"
-    ke.indeks = akhir
+    kalau (akhir < 0) {
+        ke.galat = ke.galat + 1
+        ke.indeks = n
+    } kalau tidak {
+        isi_esc := escape_cpp_teks(gadai baca sumber, mulai + 1, akhir - 1)
+        q := teks::dari_byte(34)
+        ke.out = ke.out + "std::string(" + q + isi_esc + q + ")"
+        ke.indeks = akhir
+    }
 }
 
 f terjemah_atom_simbol(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, n: angka, b: angka) hasil nol {
@@ -336,7 +394,40 @@ f terjemah_atom_simbol(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, 
         sudah = benar
     }
     kalau (sudah == salah) {
-        ke.out = ke.out + teks::dari_byte(b + 0)
+        diizinkan := salah
+        kalau (b == 40 atau b == 41 atau b == 44 atau b == 46) {
+            diizinkan = benar
+        }
+        kalau (b == 43 atau b == 45 atau b == 42 atau b == 47 atau b == 37) {
+            diizinkan = benar
+        }
+        kalau (b == 60 atau b == 62 atau b == 61 atau b == 33) {
+            diizinkan = benar
+        }
+        kalau (b == 38 atau b == 124 atau b == 94 atau b == 126 atau b == 63) {
+            diizinkan = benar
+        }
+        kalau (b == 91 atau b == 93) {
+            diizinkan = benar
+        }
+        kalau (b == 40 atau b == 91) {
+            ke.kedalaman = ke.kedalaman + 1
+            kalau (ke.kedalaman > 256) {
+                ke.galat = ke.galat + 1
+            }
+        }
+        kalau (b == 41 atau b == 93) {
+            ke.kedalaman = ke.kedalaman - 1
+            kalau (ke.kedalaman < 0) {
+                ke.galat = ke.galat + 1
+                ke.kedalaman = 0
+            }
+        }
+        kalau (diizinkan) {
+            ke.out = ke.out + teks::dari_byte(b + 0)
+        } kalau tidak {
+            ke.galat = ke.galat + 1
+        }
         ke.indeks = ke.indeks + 1
     }
 }
@@ -375,11 +466,12 @@ f langkah_ekspresi(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, n: a
     }
 }
 
-f terjemah_sampai_baris(gadai baca sumber: teks, n: angka, mulai: angka) hasil KeadaanEkspresi {
-    ke := KeadaanEkspresi { indeks: mulai, out: "", lagi: benar, dalam_bentuk: salah }
+f terjemah_sampai_baris(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, mulai: angka) hasil KeadaanEkspresi {
+    ke := KeadaanEkspresi { indeks: mulai, out: "", lagi: benar, dalam_bentuk: salah, galat: 0, kedalaman: 0 }
     selama (ke.indeks < n dan ke.lagi) {
         langkah_ekspresi(gadai ubah ke, gadai baca sumber, n + 0)
     }
+    kt.galat = kt.galat + ke.galat
     balik kurir ke
 }
 
@@ -401,11 +493,12 @@ f langkah_ekspresi_blok(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks,
     }
 }
 
-f terjemah_sampai_blok(gadai baca sumber: teks, n: angka, mulai: angka) hasil KeadaanEkspresi {
-    ke := KeadaanEkspresi { indeks: mulai, out: "", lagi: benar, dalam_bentuk: salah }
+f terjemah_sampai_blok(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, mulai: angka) hasil KeadaanEkspresi {
+    ke := KeadaanEkspresi { indeks: mulai, out: "", lagi: benar, dalam_bentuk: salah, galat: 0, kedalaman: 0 }
     selama (ke.indeks < n dan ke.lagi) {
         langkah_ekspresi_blok(gadai ubah ke, gadai baca sumber, n + 0)
     }
+    kt.galat = kt.galat + ke.galat
     balik kurir ke
 }
 
@@ -506,6 +599,32 @@ f baca_daftar_param(gadai baca sumber: teks, n: angka, mulai: angka) hasil Keada
 }
 
 f proses_masukan(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka) hasil nol {
+    i := lewati_horizontal(gadai baca sumber, n + 0, kt.indeks + 0)
+    sah := salah
+    kalau (teks::byte_di(gadai baca sumber, i) == 60) {
+        a := baca_kata_akhir(gadai baca sumber, n + 0, i + 1)
+        modul := teks::potong(gadai baca sumber, i + 1, a)
+        kalau (teks::byte_di(gadai baca sumber, a) == 62) {
+            kalau (modul == "arus" atau modul == "teks" atau modul == "berkas") {
+                sah = benar
+            }
+            kalau (modul == "sistem" atau modul == "mem" atau modul == "kripto") {
+                sah = benar
+            }
+            kalau (modul == "jaringan" atau modul == "larik" atau modul == "bit") {
+                sah = benar
+            }
+            kalau (modul == "matematika" atau modul == "waktu" atau modul == "json") {
+                sah = benar
+            }
+            kalau (modul == "koleksi" atau modul == "berry" atau modul == "sys") {
+                sah = benar
+            }
+        }
+    }
+    kalau (sah == salah) {
+        kt.galat = kt.galat + 1
+    }
     kt.indeks = lewati_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 0)
 }
 
@@ -519,7 +638,7 @@ f isi_tipe_hasil(gadai ubah ke: KeadaanEkspresi, gadai baca sumber: teks, n: ang
 
 f baca_tipe_hasil(gadai baca sumber: teks, n: angka, mulai: angka) hasil KeadaanEkspresi {
     i := lewati_horizontal(gadai baca sumber, n + 0, mulai + 0)
-    ke := KeadaanEkspresi { indeks: i, out: "long long", lagi: salah, dalam_bentuk: salah }
+    ke := KeadaanEkspresi { indeks: i, out: "long long", lagi: salah, dalam_bentuk: salah, galat: 0, kedalaman: 0 }
     m1 := i
     a1 := baca_kata_akhir(gadai baca sumber, n + 0, m1 + 0)
     kata := teks::potong(gadai baca sumber, m1, a1)
@@ -600,7 +719,7 @@ f proses_berkas_stmt(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n
     }
     a := baca_kata_akhir(gadai baca sumber, n + 0, i + 0)
     anggota := teks::potong(gadai baca sumber, i, a)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, a + 0)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, a + 0)
     kt.out = kt.out + "    vue_berkas_" + anggota + ke.out + ";" + nl
     kt.indeks = ke.indeks
     kt.jumlah_pernyataan = kt.jumlah_pernyataan + 1
@@ -661,7 +780,7 @@ f proses_kalau_tidak(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n
 
 f proses_kalau_kondisi(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_blok(gadai baca sumber, n + 0, kt.indeks + 0)
+    ke := terjemah_sampai_blok(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 0)
     kt.indeks = lewati_sampai_kurung_buka(gadai baca sumber, n + 0, ke.indeks + 0)
     kt.out = kt.out + "    if " + ke.out + " {" + nl
     kt.jumlah_kalau = kt.jumlah_kalau + 1
@@ -681,7 +800,7 @@ f proses_kalau(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angk
 
 f proses_selama(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_blok(gadai baca sumber, n + 0, kt.indeks + 0)
+    ke := terjemah_sampai_blok(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 0)
     kt.indeks = lewati_sampai_kurung_buka(gadai baca sumber, n + 0, ke.indeks + 0)
     kt.out = kt.out + "    while " + ke.out + " {" + nl
     kt.jumlah_selama = kt.jumlah_selama + 1
@@ -689,7 +808,7 @@ f proses_selama(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: ang
 
 f proses_balik(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 0)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 0)
     kt.out = kt.out + "    return (" + ke.out + ");" + nl
     kt.indeks = ke.indeks
     kt.jumlah_pernyataan = kt.jumlah_pernyataan + 1
@@ -706,7 +825,7 @@ f proses_arus_baris(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n:
     kalau (i < n) {
         i = i + 1
     }
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, i + 0)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, i + 0)
     sq := teks::dari_byte(39)
     kt.out = kt.out + "    std::cout << (" + ke.out + " << " + sq + bs + "n" + sq + ";" + nl
     kt.indeks = ke.indeks
@@ -715,7 +834,7 @@ f proses_arus_baris(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n:
 
 f emit_deklarasi_var(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, gadai baca nama: teks) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 2)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 2)
     kt.out = kt.out + "    auto vue_" + nama + " = (" + ke.out + ");" + nl
     kt.indeks = ke.indeks
     kt.jumlah_pernyataan = kt.jumlah_pernyataan + 1
@@ -730,7 +849,7 @@ f bisa_ubah_plus_sama(gadai baca rhs: teks) hasil logika {
 
 f emit_ubah_var(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, gadai baca nama: teks) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 1)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 1)
     ekspresi := ke.out
     awalan := "vue_" + nama + "+"
     pa := teks::panjang(gadai baca awalan)
@@ -756,7 +875,7 @@ f emit_ubah_var(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: ang
 
 f emit_ubah_plus_sama(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, gadai baca nama: teks) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 2)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 2)
     kt.out = kt.out + "    vue_" + nama + " += (" + ke.out + ");" + nl
     kt.indeks = ke.indeks
     kt.jumlah_pernyataan = kt.jumlah_pernyataan + 1
@@ -764,7 +883,7 @@ f emit_ubah_plus_sama(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, 
 
 f emit_panggil_stmt(gadai ubah kt: KeadaanTranspile, gadai baca sumber: teks, n: angka, gadai baca nama: teks) hasil nol {
     nl := teks::dari_byte(10)
-    ke := terjemah_sampai_baris(gadai baca sumber, n + 0, kt.indeks + 0)
+    ke := terjemah_sampai_baris(gadai ubah kt, gadai baca sumber, n + 0, kt.indeks + 0)
     kt.out = kt.out + "    vue_" + nama + ke.out + ";" + nl
     kt.indeks = ke.indeks
     kt.jumlah_pernyataan = kt.jumlah_pernyataan + 1
@@ -962,9 +1081,18 @@ f transpile_ke_cpp(gadai baca sumber: teks, gadai baca jalur_keluar: teks) hasil
     }
     kt.out = kt.out + "int " + "main() { return static_cast<int>(vue_fu()); }" + nl
     hasil_cpp := kt.out
-    berkas::tulis(gadai baca jalur_keluar, gadai baca hasil_cpp)
+    kalau (n > 16777216) {
+        kt.galat = kt.galat + 1
+    }
+    kalau (kt.galat == 0) {
+        berkas::tulis(gadai baca jalur_keluar, gadai baca hasil_cpp)
+    }
 
-    arus::baris("TRANSPILE:ok")
+    kalau (kt.galat > 0) {
+        arus::baris("TRANSPILE:galat")
+    } kalau tidak {
+        arus::baris("TRANSPILE:ok")
+    }
     arus::baris(kt.jumlah_bentuk)
     arus::baris(kt.jumlah_fungsi)
     arus::baris(kt.jumlah_fu)

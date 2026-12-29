@@ -327,7 +327,536 @@ f http_parse_cl_ketat(gadai baca s: teks) hasil angka {
     balik val
 }
 
+
+// --- Validator framing ketat (anti request-smuggling/desinkronisasi) ---
+// Batas: blok header <= 16384 byte, <= 100 header, baris <= 8192 byte,
+// body Content-Length/chunked total <= 67108864 byte (sesuai parse CL).
+// Hanya CRLF yang diterima; bare-LF, obs-fold, spasi sebelum titik dua,
+// header kritis ganda (Content-Length/Transfer-Encoding/Host/Authorization/
+// Content-Type), TE selain tepat "chunked", dan TE+CL ditolak.
+
+f http_token_byte(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik 1
+    }
+    kalau (b >= 65 dan b <= 90) {
+        balik 1
+    }
+    kalau (b >= 97 dan b <= 122) {
+        balik 1
+    }
+    kalau (b == 33 atau b == 35 atau b == 36 atau b == 37 atau b == 38) {
+        balik 1
+    }
+    kalau (b == 39 atau b == 42 atau b == 43 atau b == 45 atau b == 46) {
+        balik 1
+    }
+    kalau (b == 94 atau b == 95 atau b == 96 atau b == 124 atau b == 126) {
+        balik 1
+    }
+    balik 0
+}
+
+f http_akhir_header(gadai baca req: teks) hasil angka {
+    n := teks::panjang(gadai baca req)
+    batas := 16384
+    kalau (n < batas) {
+        batas = n
+    }
+    i := 0
+    selama (i < batas) {
+        b := teks::byte_di(gadai baca req, i)
+        kalau (b == 10) {
+            balik 0 - 1
+        }
+        kalau (b == 13) {
+            i1 := i + 1
+            kalau (i1 >= n) {
+                balik 0 - 1
+            }
+            b1 := teks::byte_di(gadai baca req, i1)
+            kalau (b1 != 10) {
+                balik 0 - 1
+            }
+            i2 := i + 2
+            i3 := i + 3
+            kalau (i3 < n) {
+                b2 := teks::byte_di(gadai baca req, i2)
+                b3 := teks::byte_di(gadai baca req, i3)
+                kalau (b2 == 13 dan b3 == 10) {
+                    balik i + 4
+                }
+            }
+            i = i + 2
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+f http_seg_sama_ci(gadai baca s: teks, awal: angka, akhir: angka, gadai baca target: teks) hasil angka {
+    nt := teks::panjang(gadai baca target)
+    pj := akhir - awal
+    kalau (pj != nt) {
+        balik 0
+    }
+    k := 0
+    selama (k < nt) {
+        ik := awal + k
+        b1 := teks::byte_di(gadai baca s, ik)
+        b1l := http_kecil_byte(b1)
+        b2 := teks::byte_di(gadai baca target, k)
+        b2l := http_kecil_byte(b2)
+        kalau (b1l != b2l) {
+            balik 0
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
+f http_chunked_panjang(gadai baca raw: teks) hasil angka {
+    n := teks::panjang(gadai baca raw)
+    kalau (n <= 0) {
+        balik 0 - 1
+    }
+    pos := 0
+    total := 0
+    selesai := 0
+    selama (selesai == 0) {
+        sz := 0
+        digit := 0
+        baca_sz := 1
+        selama (baca_sz == 1) {
+            kalau (pos >= n) {
+                balik 0 - 1
+            }
+            b := teks::byte_di(gadai baca raw, pos)
+            hv := http_hex_nilai(b)
+            kalau (hv >= 0) {
+                digit = digit + 1
+                kalau (digit > 8) {
+                    balik 0 - 1
+                }
+                sz = sz * 16 + hv
+                kalau (sz > 16777216) {
+                    balik 0 - 1
+                }
+                pos = pos + 1
+            } kalau tidak {
+                baca_sz = 0
+            }
+        }
+        kalau (digit == 0) {
+            balik 0 - 1
+        }
+        kalau (pos < n) {
+            be := teks::byte_di(gadai baca raw, pos)
+            kalau (be == 59) {
+                pos = pos + 1
+                ext := 1
+                selama (ext == 1) {
+                    kalau (pos >= n) {
+                        balik 0 - 1
+                    }
+                    bx := teks::byte_di(gadai baca raw, pos)
+                    kalau (bx == 13) {
+                        ext = 0
+                    } kalau tidak {
+                        kalau (bx < 32 atau bx == 127) {
+                            balik 0 - 1
+                        }
+                        pos = pos + 1
+                    }
+                }
+            }
+        }
+        kalau (pos + 1 >= n) {
+            balik 0 - 1
+        }
+        cr1 := teks::byte_di(gadai baca raw, pos)
+        lf1 := teks::byte_di(gadai baca raw, pos + 1)
+        kalau (cr1 != 13 atau lf1 != 10) {
+            balik 0 - 1
+        }
+        pos = pos + 2
+        kalau (sz == 0) {
+            trailer_selesai := 0
+            selama (trailer_selesai == 0) {
+                kalau (pos + 1 >= n) {
+                    balik 0 - 1
+                }
+                tc0 := teks::byte_di(gadai baca raw, pos)
+                tc1 := teks::byte_di(gadai baca raw, pos + 1)
+                kalau (tc0 == 13 dan tc1 == 10) {
+                    pos = pos + 2
+                    trailer_selesai = 1
+                } kalau tidak {
+                    tls := pos
+                    tcolon := 0 - 1
+                    tcari := 1
+                    selama (tcari == 1) {
+                        kalau (pos >= n) {
+                            balik 0 - 1
+                        }
+                        tb := teks::byte_di(gadai baca raw, pos)
+                        kalau (tb == 13) {
+                            tcari = 0
+                        } kalau tidak {
+                            kalau (tb == 10 atau tb == 127) {
+                                balik 0 - 1
+                            }
+                            kalau (tb < 32 dan tb != 9) {
+                                balik 0 - 1
+                            }
+                            kalau (tb == 58 dan tcolon < 0) {
+                                tcolon = pos
+                            }
+                            pos = pos + 1
+                            kalau (pos - tls > 8192) {
+                                balik 0 - 1
+                            }
+                        }
+                    }
+                    kalau (tcolon <= tls) {
+                        balik 0 - 1
+                    }
+                    tn_i := tls
+                    selama (tn_i < tcolon) {
+                        tnb := teks::byte_di(gadai baca raw, tn_i)
+                        kalau (http_token_byte(tnb) == 0) {
+                            balik 0 - 1
+                        }
+                        tn_i = tn_i + 1
+                    }
+                    kalau (http_seg_sama_ci(gadai baca raw, tls, tcolon, "content-length") == 1) {
+                        balik 0 - 1
+                    }
+                    kalau (http_seg_sama_ci(gadai baca raw, tls, tcolon, "transfer-encoding") == 1) {
+                        balik 0 - 1
+                    }
+                    kalau (http_seg_sama_ci(gadai baca raw, tls, tcolon, "host") == 1) {
+                        balik 0 - 1
+                    }
+                    kalau (http_seg_sama_ci(gadai baca raw, tls, tcolon, "trailer") == 1) {
+                        balik 0 - 1
+                    }
+                    kalau (pos + 1 >= n) {
+                        balik 0 - 1
+                    }
+                    tlf := teks::byte_di(gadai baca raw, pos + 1)
+                    kalau (tlf != 10) {
+                        balik 0 - 1
+                    }
+                    pos = pos + 2
+                }
+            }
+            selesai = 1
+        } kalau tidak {
+            total = total + sz
+            kalau (total > 67108864) {
+                balik 0 - 1
+            }
+            data_akhir := pos + sz
+            kalau (data_akhir + 1 >= n) {
+                balik 0 - 1
+            }
+            dcr := teks::byte_di(gadai baca raw, data_akhir)
+            dlf := teks::byte_di(gadai baca raw, data_akhir + 1)
+            kalau (dcr != 13 atau dlf != 10) {
+                balik 0 - 1
+            }
+            pos = data_akhir + 2
+        }
+    }
+    kalau (pos != n) {
+        balik 0 - 1
+    }
+    balik total
+}
+
+f http_chunked_valid(gadai baca raw: teks) hasil angka {
+    pj := http_chunked_panjang(gadai baca raw)
+    kalau (pj < 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f http_framing_inti(gadai baca req: teks, ketat_body: angka) hasil angka {
+    n := teks::panjang(gadai baca req)
+    kalau (n <= 0) {
+        balik 0
+    }
+    hdr_akhir := http_akhir_header(gadai baca req)
+    kalau (hdr_akhir < 0) {
+        balik 0
+    }
+    // Baris pertama: request-line atau status-line.
+    le0 := 0 - 1
+    i0 := 0
+    selama (i0 + 1 < hdr_akhir) {
+        bb0 := teks::byte_di(gadai baca req, i0)
+        bb1 := teks::byte_di(gadai baca req, i0 + 1)
+        kalau (bb0 == 13 dan bb1 == 10) {
+            le0 = i0
+            i0 = hdr_akhir
+        } kalau tidak {
+            kalau (bb0 < 32 atau bb0 == 127) {
+                balik 0
+            }
+            i0 = i0 + 1
+        }
+    }
+    kalau (le0 <= 0 atau le0 > 8192) {
+        balik 0
+    }
+    sp_pertama := 0 - 1
+    sp_terakhir := 0 - 1
+    sp_jml := 0
+    i1 := 0
+    selama (i1 < le0) {
+        bs := teks::byte_di(gadai baca req, i1)
+        kalau (bs == 32) {
+            kalau (sp_pertama < 0) {
+                sp_pertama = i1
+            }
+            sp_terakhir = i1
+            sp_jml = sp_jml + 1
+        }
+        i1 = i1 + 1
+    }
+    kalau (sp_jml < 2 atau sp_pertama <= 0) {
+        balik 0
+    }
+    kalau (http_seg_sama_ci(gadai baca req, 0, 5, "http/") == 1) {
+        kalau (sp_pertama != 8) {
+            balik 0
+        }
+        v_ok := 0
+        kalau (http_seg_sama_ci(gadai baca req, 0, 8, "http/1.1") == 1) {
+            v_ok = 1
+        }
+        kalau (http_seg_sama_ci(gadai baca req, 0, 8, "http/1.0") == 1) {
+            v_ok = 1
+        }
+        kalau (v_ok == 0) {
+            balik 0
+        }
+        kode_awal := 9
+        kode_akhir := kode_awal + 3
+        kalau (kode_akhir > le0) {
+            balik 0
+        }
+        ki := kode_awal
+        selama (ki < kode_akhir) {
+            kb := teks::byte_di(gadai baca req, ki)
+            kalau (kb < 48 atau kb > 57) {
+                balik 0
+            }
+            ki = ki + 1
+        }
+    } kalau tidak {
+        mi := 0
+        selama (mi < sp_pertama) {
+            mb := teks::byte_di(gadai baca req, mi)
+            kalau (http_token_byte(mb) == 0) {
+                balik 0
+            }
+            mi = mi + 1
+        }
+        kalau (sp_jml != 2) {
+            balik 0
+        }
+        path_awal := sp_pertama + 1
+        kalau (path_awal >= sp_terakhir) {
+            balik 0
+        }
+        pb := teks::byte_di(gadai baca req, path_awal)
+        kalau (pb != 47 dan pb != 42) {
+            balik 0
+        }
+        ver_awal := sp_terakhir + 1
+        v2_ok := 0
+        kalau (http_seg_sama_ci(gadai baca req, ver_awal, le0, "http/1.1") == 1) {
+            v2_ok = 1
+        }
+        kalau (http_seg_sama_ci(gadai baca req, ver_awal, le0, "http/1.0") == 1) {
+            v2_ok = 1
+        }
+        kalau (v2_ok == 0) {
+            balik 0
+        }
+    }
+    // Header.
+    jml_cl := 0
+    jml_te := 0
+    jml_host := 0
+    jml_auth := 0
+    jml_ctype := 0
+    nilai_cl := 0 - 1
+    jml_header := 0
+    pos := le0 + 2
+    selama (pos < hdr_akhir) {
+        ls := pos
+        le := 0 - 1
+        cari := 1
+        selama (cari == 1) {
+            kalau (pos + 1 >= hdr_akhir) {
+                balik 0
+            }
+            cb0 := teks::byte_di(gadai baca req, pos)
+            cb1 := teks::byte_di(gadai baca req, pos + 1)
+            kalau (cb0 == 13 dan cb1 == 10) {
+                le = pos
+                pos = pos + 2
+                cari = 0
+            } kalau tidak {
+                pos = pos + 1
+                kalau (pos - ls > 8192) {
+                    balik 0
+                }
+            }
+        }
+        kalau (le == ls) {
+            kalau (pos != hdr_akhir) {
+                balik 0
+            }
+            pos = hdr_akhir
+        } kalau tidak {
+            jml_header = jml_header + 1
+            kalau (jml_header > 100) {
+                balik 0
+            }
+            fb := teks::byte_di(gadai baca req, ls)
+            kalau (fb == 32 atau fb == 9) {
+                balik 0
+            }
+            colon := 0 - 1
+            ci := ls
+            selama (ci < le) {
+                cb := teks::byte_di(gadai baca req, ci)
+                kalau (cb == 58 dan colon < 0) {
+                    colon = ci
+                }
+                ci = ci + 1
+            }
+            kalau (colon <= ls) {
+                balik 0
+            }
+            ni := ls
+            selama (ni < colon) {
+                nb := teks::byte_di(gadai baca req, ni)
+                kalau (http_token_byte(nb) == 0) {
+                    balik 0
+                }
+                ni = ni + 1
+            }
+            vs_mulai := colon + 1
+            vscan := vs_mulai
+            vs_mulai = le
+            selama (vscan < le) {
+                vb2 := teks::byte_di(gadai baca req, vscan)
+                kalau (vb2 != 32 dan vb2 != 9) {
+                    vs_mulai = vscan
+                    vscan = le
+                } kalau tidak {
+                    vscan = vscan + 1
+                }
+            }
+            ve := le
+            vscan2 := le
+            selama (vscan2 > vs_mulai) {
+                vm := vscan2 - 1
+                vb3 := teks::byte_di(gadai baca req, vm)
+                kalau (vb3 == 32 atau vb3 == 9) {
+                    vscan2 = vm
+                    ve = vm
+                } kalau tidak {
+                    vscan2 = vs_mulai
+                }
+            }
+            vi := vs_mulai
+            selama (vi < ve) {
+                vb4 := teks::byte_di(gadai baca req, vi)
+                kalau (vb4 == 127) {
+                    balik 0
+                }
+                kalau (vb4 < 32 dan vb4 != 9) {
+                    balik 0
+                }
+                vi = vi + 1
+            }
+            kalau (http_seg_sama_ci(gadai baca req, ls, colon, "content-length") == 1) {
+                jml_cl = jml_cl + 1
+                cl_teks := teks::potong(gadai baca req, vs_mulai, ve)
+                nilai_cl = http_parse_cl_ketat(gadai baca cl_teks)
+                kalau (nilai_cl < 0) {
+                    balik 0
+                }
+            }
+            kalau (http_seg_sama_ci(gadai baca req, ls, colon, "transfer-encoding") == 1) {
+                jml_te = jml_te + 1
+                kalau (http_seg_sama_ci(gadai baca req, vs_mulai, ve, "chunked") == 0) {
+                    balik 0
+                }
+            }
+            kalau (http_seg_sama_ci(gadai baca req, ls, colon, "host") == 1) {
+                jml_host = jml_host + 1
+                kalau (ve <= vs_mulai) {
+                    balik 0
+                }
+            }
+            kalau (http_seg_sama_ci(gadai baca req, ls, colon, "authorization") == 1) {
+                jml_auth = jml_auth + 1
+            }
+            kalau (http_seg_sama_ci(gadai baca req, ls, colon, "content-type") == 1) {
+                jml_ctype = jml_ctype + 1
+            }
+        }
+    }
+    kalau (jml_cl > 1 atau jml_te > 1 atau jml_host > 1) {
+        balik 0
+    }
+    kalau (jml_auth > 1 atau jml_ctype > 1) {
+        balik 0
+    }
+    kalau (jml_cl > 0 dan jml_te > 0) {
+        balik 0
+    }
+    kalau (ketat_body == 0) {
+        balik 1
+    }
+    sisa := n - hdr_akhir
+    kalau (jml_cl > 0) {
+        kalau (sisa != nilai_cl) {
+            balik 0
+        }
+        balik 1
+    }
+    kalau (jml_te > 0) {
+        body_teks := teks::potong(gadai baca req, hdr_akhir, n)
+        balik http_chunked_valid(gadai baca body_teks)
+    }
+    kalau (sisa != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f http_header_aman(gadai baca req: teks) hasil angka {
+    balik http_framing_inti(gadai baca req, 0)
+}
+
+f http_framing_aman(gadai baca req: teks) hasil angka {
+    balik http_framing_inti(gadai baca req, 1)
+}
+
 f http_ambil_header(gadai baca req: teks, gadai baca nama: teks) hasil teks {
+    kalau (http_akhir_header(gadai baca req) < 0) {
+        balik ""
+    }
     n := teks::panjang(gadai baca req)
     nn := teks::panjang(gadai baca nama)
     i := 0
@@ -422,47 +951,43 @@ f http_ambil_header(gadai baca req: teks, gadai baca nama: teks) hasil teks {
 }
 
 f http_ambil_body(gadai baca req: teks) hasil teks {
-    n := teks::panjang(gadai baca req)
-    i := 0
-    batas := n - 3
-    selama (i < batas) {
-        i1 := i + 1
-        i2 := i + 2
-        i3 := i + 3
-        i4 := i + 4
-        b0 := teks::byte_di(gadai baca req, i)
-        b1 := teks::byte_di(gadai baca req, i1)
-        b2 := teks::byte_di(gadai baca req, i2)
-        b3 := teks::byte_di(gadai baca req, i3)
-        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
-            cl_s := http_ambil_header(gadai baca req, "content-length")
-            cl := http_parse_cl_ketat(gadai baca cl_s)
-            kalau (cl >= 0) {
-                end_b := i4 + cl
-                kalau (end_b > n) {
-                    end_b = n
-                }
-                balik teks::potong(gadai baca req, i4, end_b)
-            }
-            out := teks::potong(gadai baca req, i4, n)
-            balik out
-        }
-        i = i + 1
+    // Ketat: framing invalid/terpotong/pipelined/TE -> "" (TE: pakai
+    // http_decode_chunked). Tanpa CL/TE body harus kosong.
+    kalau (http_framing_aman(gadai baca req) == 0) {
+        balik ""
     }
-    balik ""
+    n := teks::panjang(gadai baca req)
+    hdr_akhir := http_akhir_header(gadai baca req)
+    te_jml := http_hitung_header(gadai baca req, "transfer-encoding")
+    kalau (te_jml > 0) {
+        balik ""
+    }
+    cl_jml := http_hitung_header(gadai baca req, "content-length")
+    kalau (cl_jml == 0) {
+        balik ""
+    }
+    balik teks::potong(gadai baca req, hdr_akhir, n)
 }
 
 f http_ambil_content_length(gadai baca req: teks) hasil angka {
-    raw := http_ambil_header(gadai baca req, "content-length")
-    val := http_parse_cl_ketat(gadai baca raw)
-    kalau (val >= 0) {
-        balik val
+    // -1 bila header invalid / CL ganda / konflik TE+CL / CL invalid;
+    // 0 bila CL tidak ada; selain itu nilai CL terverifikasi.
+    kalau (http_header_aman(gadai baca req) == 0) {
+        balik 0 - 1
     }
-    balik 0
+    cl_jml := http_hitung_header(gadai baca req, "content-length")
+    kalau (cl_jml == 0) {
+        balik 0
+    }
+    raw := http_ambil_header(gadai baca req, "content-length")
+    balik http_parse_cl_ketat(gadai baca raw)
 }
 
 
 f http_hitung_header(gadai baca req: teks, gadai baca nama: teks) hasil angka {
+    kalau (http_akhir_header(gadai baca req) < 0) {
+        balik 0 - 1
+    }
     n := teks::panjang(gadai baca req)
     nn := teks::panjang(gadai baca nama)
     jml := 0
@@ -542,11 +1067,15 @@ f http_cl_ganda(gadai baca req: teks) hasil angka {
 }
 
 f http_ada_konflik_te_cl(gadai baca req: teks) hasil angka {
-    te := http_ambil_header(gadai baca req, "transfer-encoding")
-    cl := http_ambil_header(gadai baca req, "content-length")
-    nte := teks::panjang(gadai baca te)
-    ncl := teks::panjang(gadai baca cl)
-    kalau (nte > 0 dan ncl > 0) {
+    te_jml := http_hitung_header(gadai baca req, "transfer-encoding")
+    cl_jml := http_hitung_header(gadai baca req, "content-length")
+    kalau (te_jml < 0 atau cl_jml < 0) {
+        balik 1
+    }
+    kalau (te_jml > 1 atau cl_jml > 1) {
+        balik 1
+    }
+    kalau (te_jml > 0 dan cl_jml > 0) {
         balik 1
     }
     balik 0
