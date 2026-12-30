@@ -1,7 +1,5 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// situs — backend native Vue-Lang (Cherry fase 1 bagian A)
-// Fase 1 tambah keep-alive situs_terima_lanjut dan kirim tetap
-// Klien sekuensial memakai ulang satu koneksi tanpa pipelining
+// situs — backend native Vue-Lang (Cherry fase 0, bagian C)
 //
 // Permukaan API yang dituju (sintaks biasa Vue, full Indo):
 //   masukan <situs>
@@ -33,7 +31,8 @@ masukan "../web/json.vu"
 
 // Tata letak pegangan situs (16384 byte, 0 GC, pemilik memanggil situs_bebas):
 //   +0 ajaib, +8 jumlah rute, +16 fd server, +24 fd klien aktif,
-//   +32 panjang rahasia, +40 jumlah sesi
+//   +32 panjang rahasia, +40 jumlah sesi,
+//   +48 keep-alive respons ini (0/1), +56 request terlayani di koneksi aktif
 //   1024..2047 sesi: 16 slot x 64 byte (id heksa 32 char + panjang di +56)
 //   2048..6655 rute: 32 slot x 144 byte (metode 16, pola 104, pj di +120/+128)
 //   8192..8447 rahasia backend (maks 255 byte, hanya memori native)
@@ -75,6 +74,10 @@ f situs_bebas(s: angka) hasil angka {
     srv := mem::baca_u64(s, 16)
     kalau (srv >= 0) {
         t := jaringan::tutup(srv)
+    }
+    klien := mem::baca_u64(s, 24)
+    kalau (klien >= 0) {
+        t2 := jaringan::tutup(klien)
     }
     // Hapus rahasia + sesi dari memori sebelum bebas.
     i := 1024
@@ -305,7 +308,7 @@ f situs_status_teks(kode: angka) hasil teks {
     balik "500 Internal Server Error"
 }
 
-f situs_respons_tetap(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks, tetap: angka) hasil teks {
+f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks, ka: angka) hasil teks {
     nl := http_crlf()
     r := "HTTP/1.1 " + situs_status_teks(kode) + nl
     r = r + "Content-Type: " + http_bersih_header(gadai baca tipe) + nl
@@ -315,56 +318,18 @@ f situs_respons_tetap(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, 
     kalau (teks::panjang(gadai baca kepala_ekstra) > 0) {
         r = r + http_bersih_header(gadai baca kepala_ekstra) + nl
     }
-    kalau (tetap == 1) {
-        r = r + "Connection: keep-alive" + nl + "Keep-Alive: timeout=5, max=1000" + nl + nl + isi
+    kalau (ka == 1) {
+        r = r + "Connection: keep-alive" + nl + nl + isi
     } kalau tidak {
         r = r + "Connection: close" + nl + nl + isi
     }
     balik r
 }
 
+// Pembangun murni lama tetap menutup koneksi; jalur situs_kirim_*
+// memakai situs_respons_ka mengikuti negosiasi keep-alive request ini.
 f situs_respons(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks) hasil teks {
-    balik situs_respons_tetap(kode, gadai baca tipe, gadai baca isi, gadai baca kepala_ekstra, 0)
-}
-
-// Apakah request minta koneksi tetap HTTP satu satu bawaan tetap
-// kecuali Connection close HTTP satu nol hanya bila keep-alive eksplisit
-f situs_minta_tetap(gadai baca req: teks) hasil angka {
-    nilai := http_ambil_header(gadai baca req, "connection")
-    n := teks::panjang(gadai baca nilai)
-    rendah := ""
-    i := 0
-    selama (i < n) {
-        rendah = rendah + teks::dari_byte(http_kecil_byte(teks::byte_di(gadai baca nilai, i)))
-        i = i + 1
-    }
-    kalau (teks::panjang(gadai baca rendah) >= 5) {
-        j := 0
-        selama (j + 5 <= teks::panjang(gadai baca rendah)) {
-            kalau (teks::potong(gadai baca rendah, j, j + 5) == "close") {
-                balik 0
-            }
-            j = j + 1
-        }
-    }
-    kalau (teks::panjang(gadai baca rendah) >= 10) {
-        j2 := 0
-        selama (j2 + 10 <= teks::panjang(gadai baca rendah)) {
-            kalau (teks::potong(gadai baca rendah, j2, j2 + 10) == "keep-alive") {
-                balik 1
-            }
-            j2 = j2 + 1
-        }
-    }
-    baris_pertama := teks::potong(gadai baca req, 0, 64)
-    k := 0
-    selama (k + 8 <= teks::panjang(gadai baca baris_pertama)) {
-        kalau (teks::potong(gadai baca baris_pertama, k, k + 8) == "HTTP/1.1") {
-            balik 1
-        }
-        k = k + 1
-    }
-    balik 0
+    balik situs_respons_ka(kode, gadai baca tipe, gadai baca isi, gadai baca kepala_ekstra, 0)
 }
 
 f situs_json(kode: angka, gadai baca isi: teks) hasil teks {
@@ -558,9 +523,84 @@ f situs_baca_request(fd: angka) hasil teks {
     balik ""
 }
 
+// Cari target (huruf kecil) di s[0:batas] tanpa peka huruf besar/kecil.
+f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (batas > n) {
+        batas = n
+    }
+    nt := teks::panjang(gadai baca target)
+    i := 0
+    selama (i + nt <= batas) {
+        cocok := 1
+        j := 0
+        selama (j < nt) {
+            b1 := http_kecil_byte(teks::byte_di(gadai baca s, i + j))
+            b2 := http_kecil_byte(teks::byte_di(gadai baca target, j))
+            kalau (b1 != b2) {
+                cocok = 0
+                j = nt
+            } kalau tidak {
+                j = j + 1
+            }
+        }
+        kalau (cocok == 1) {
+            balik 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+// Negosiasi keep-alive: "Connection: close" selalu menang; HTTP/1.0
+// hanya bila eksplisit keep-alive; HTTP/1.1 bawaan keep-alive.
+f situs_minta_keep(gadai baca req: teks) hasil angka {
+    conn := http_ambil_header(gadai baca req, "connection")
+    nc := teks::panjang(gadai baca conn)
+    kalau (situs_mengandung_ci(gadai baca conn, "close", nc) == 1) {
+        balik 0
+    }
+    kalau (situs_mengandung_ci(gadai baca conn, "keep-alive", nc) == 1) {
+        balik 1
+    }
+    // Versi hanya dari baris request (sebelum CRLF pertama).
+    n := teks::panjang(gadai baca req)
+    akhir_baris := n
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca req, i) == 13) {
+            akhir_baris = i
+            i = n
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (situs_mengandung_ci(gadai baca req, "http/1.0", akhir_baris) == 1) {
+        balik 0
+    }
+    balik 1
+}
+
+// Cherry fase 1 sistem: keep-alive terbatas. Server sekuensial satu
+// utas, jadi koneksi ditahan maks 8 request lalu ditutup bergiliran
+// (adil ke antrean backlog, hemat accept/connect per request), dan
+// request berikutnya ditunggu maks 5 ms sebelum koneksi ditutup dan
+// klien berikutnya diterima (anti penahanan idle/slowloris).
+f situs_atur_keep(s: angka, gadai baca req: teks) hasil angka {
+    hitung := mem::baca_u64(s, 56)
+    ka := 0
+    kalau (situs_minta_keep(gadai baca req) == 1 dan hitung + 1 < 8) {
+        ka = 1
+    }
+    w := mem::tulis_u64(s, 48, ka)
+    balik ka
+}
+
 // Tunggu satu klien (batas_ms), baca request-nya, simpan fd klien di
-// pegangan. Balik teks request sah, atau "" bila timeout/tidak sah
-// (klien tidak sah langsung ditutup di sini).
+// pegangan. Bila koneksi keep-alive sebelumnya masih terbuka, request
+// berikutnya di koneksi itu didahulukan (tunggu maks 5 ms). Balik teks
+// request sah, atau "" bila timeout/tidak sah (klien tidak sah
+// langsung ditutup di sini).
 f situs_terima(s: angka, batas_ms: angka) hasil teks {
     kalau (situs_sah(s) == 0) {
         balik ""
@@ -568,6 +608,21 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
     srv := mem::baca_u64(s, 16)
     kalau (srv < 0) {
         balik ""
+    }
+    klien_lama := mem::baca_u64(s, 24)
+    kalau (klien_lama >= 0) {
+        siap_lama := jaringan::tunggu_siap(klien_lama, 5)
+        kalau (siap_lama > 0) {
+            req_lama := situs_baca_request(klien_lama)
+            kalau (teks::panjang(gadai baca req_lama) > 0) {
+                ka_lama := situs_atur_keep(s, gadai baca req_lama)
+                balik req_lama
+            }
+        }
+        t_lama := jaringan::tutup(klien_lama)
+        w_lama := mem::tulis_u64(s, 24, 0 - 1)
+        w_hitung := mem::tulis_u64(s, 56, 0)
+        w_ka := mem::tulis_u64(s, 48, 0)
     }
     siap := jaringan::tunggu_siap(srv, batas_ms)
     kalau (siap <= 0) {
@@ -583,91 +638,62 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
         balik ""
     }
     w := mem::tulis_u64(s, 24, klien)
+    w2 := mem::tulis_u64(s, 56, 0)
+    ka := situs_atur_keep(s, gadai baca req)
     balik req
 }
 
-// Lanjut baca request berikutnya dari koneksi tetap yang sama
-// Balik kosong dan tutup bila klien pergi timeout atau tidak sah
-// Pipelining tidak didukung byte ekstra dalam satu baca dibuang
-// oleh pembaca framing sehingga klien wajib sekuensial
-f situs_terima_lanjut(s: angka, batas_ms: angka) hasil teks {
-    kalau (situs_sah(s) == 0) {
-        balik ""
-    }
-    klien := mem::baca_u64(s, 24)
-    kalau (klien < 0) {
-        balik situs_terima(s, batas_ms)
-    }
-    siap := jaringan::tunggu_siap(klien, batas_ms)
-    kalau (siap <= 0) {
-        t := jaringan::tutup(klien)
-        w := mem::tulis_u64(s, 24, 0 - 1)
-        balik ""
-    }
-    req := situs_baca_request(klien)
-    kalau (teks::panjang(gadai baca req) == 0) {
-        t2 := jaringan::tutup(klien)
-        w2 := mem::tulis_u64(s, 24, 0 - 1)
-        balik ""
-    }
-    balik req
-}
-
-f situs_klien_tutup(s: angka) hasil angka {
-    klien := mem::baca_u64(s, 24)
-    kalau (klien < 0) {
-        balik 0
-    }
-    t := jaringan::tutup(klien)
-    w := mem::tulis_u64(s, 24, 0 - 1)
-    balik 0
-}
-
-f situs_kirim_tetap(s: angka, gadai baca respons: teks, tetap: angka) hasil angka {
+// Jalur panas situs_kirim_*: respons dibangun situs_respons_ka dari
+// flag yang sama, jadi tidak perlu memindai ulang teks respons.
+f situs_kirim_mentah(s: angka, gadai baca respons: teks, ka: angka) hasil angka {
     klien := mem::baca_u64(s, 24)
     kalau (klien < 0) {
         balik 0 - 1
     }
     hasil := jaringan::kirim(klien, gadai baca respons)
-    kalau (tetap != 1 atau hasil < 0) {
-        t := jaringan::tutup(klien)
-        w := mem::tulis_u64(s, 24, 0 - 1)
+    w_ka := mem::tulis_u64(s, 48, 0)
+    kalau (ka == 1 dan hasil > 0) {
+        hitung := mem::baca_u64(s, 56)
+        w := mem::tulis_u64(s, 56, hitung + 1)
+        balik hasil
     }
+    t := jaringan::tutup(klien)
+    w2 := mem::tulis_u64(s, 24, 0 - 1)
+    w3 := mem::tulis_u64(s, 56, 0)
     balik hasil
 }
 
 f situs_kirim(s: angka, gadai baca respons: teks) hasil angka {
-    balik situs_kirim_tetap(s, gadai baca respons, 0)
-}
-
-f situs_kirim_json_tetap(s: angka, kode: angka, gadai baca isi: teks, tetap: angka) hasil angka {
-    balik situs_kirim_tetap(s, situs_respons_tetap(kode, "application/json; charset=utf-8", gadai baca isi, "", tetap), tetap)
-}
-
-f situs_kirim_html_tetap(s: angka, kode: angka, gadai baca isi: teks, tetap: angka) hasil angka {
-    balik situs_kirim_tetap(s, situs_respons_tetap(kode, "text/html; charset=utf-8", gadai baca isi, "", tetap), tetap)
-}
-
-f situs_kirim_json_cookie_tetap(s: angka, kode: angka, gadai baca isi: teks, gadai baca set_cookie: teks, tetap: angka) hasil angka {
-    resp := situs_respons_tetap(kode, "application/json; charset=utf-8", gadai baca isi, gadai baca set_cookie, tetap)
-    balik situs_kirim_tetap(s, gadai baca resp, tetap)
+    // Respons dari pembangun murni lama menyatakan close: hormati itu
+    // walau request dinegosiasikan keep-alive, agar klien tidak
+    // menggantung menunggu di koneksi yang dijanjikan tutup.
+    nr := teks::panjang(gadai baca respons)
+    ka := mem::baca_u64(s, 48)
+    kalau (situs_mengandung_ci(gadai baca respons, "connection: close", nr) == 1) {
+        ka = 0
+    }
+    balik situs_kirim_mentah(s, gadai baca respons, ka)
 }
 
 f situs_kirim_json(s: angka, kode: angka, gadai baca isi: teks) hasil angka {
-    balik situs_kirim(s, situs_json(kode, gadai baca isi))
+    ka := mem::baca_u64(s, 48)
+    balik situs_kirim_mentah(s, situs_respons_ka(kode, "application/json; charset=utf-8", gadai baca isi, "", ka), ka)
 }
 
 f situs_kirim_teks(s: angka, kode: angka, gadai baca isi: teks) hasil angka {
-    balik situs_kirim(s, situs_teks(kode, gadai baca isi))
+    ka := mem::baca_u64(s, 48)
+    balik situs_kirim_mentah(s, situs_respons_ka(kode, "text/plain; charset=utf-8", gadai baca isi, "", ka), ka)
 }
 
 f situs_kirim_html(s: angka, kode: angka, gadai baca isi: teks) hasil angka {
-    balik situs_kirim(s, situs_html(kode, gadai baca isi))
+    ka := mem::baca_u64(s, 48)
+    balik situs_kirim_mentah(s, situs_respons_ka(kode, "text/html; charset=utf-8", gadai baca isi, "", ka), ka)
 }
 
 f situs_kirim_json_cookie(s: angka, kode: angka, gadai baca isi: teks, gadai baca set_cookie: teks) hasil angka {
-    resp := situs_respons(kode, "application/json; charset=utf-8", gadai baca isi, gadai baca set_cookie)
-    balik situs_kirim(s, gadai baca resp)
+    ka := mem::baca_u64(s, 48)
+    resp := situs_respons_ka(kode, "application/json; charset=utf-8", gadai baca isi, gadai baca set_cookie, ka)
+    balik situs_kirim_mentah(s, gadai baca resp, ka)
 }
 
 // --- Pembaca request untuk handler ---

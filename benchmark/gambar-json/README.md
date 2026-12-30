@@ -102,3 +102,61 @@ Jalankan dari akar salinan dengan biner x86_64:
 Berkas beban JSON dan PNG pembanding berada di luar paket pada direktori
 sementara host ukur, jadi benchmark sebelum dan sesudah memerlukan berkas
 itu dibuat ulang oleh alat ukur eksternal.
+
+## Fase1 gambar perbaikan
+
+Salinan kerja `vue-lang-cherry-fase1-gambar` dari fase0. Hanya
+`stdlib/gambar/gambar_cepat.vu` native `.vu` diubah, ditambah
+`rinci_fase1.vu` dan `uji_kebenaran_fase1.vu`. Pembanding PIL hanya
+alat ukur luar paket. Beban sama 1024x1024 gradien butir hash,
+PNG PIL bawaan 2.512.160 byte filter Paeth 558 baris Sub 435 Up 31,
+121 blok DEFLATE dinamis sekitar 3,9 juta literal.
+
+Perubahan: unfilter Paeth SWAR empat kanal jalur 16 bit dan
+penunjuk berjalan; inflate tabel Huffman 9 bit entri u32 bangun
+satu lintasan lewati pengosongan bila kode lengkap Kraft, tabel
+jarak 8 bit dan CL 7 bit, bitbuf 64 bit isi ulang sekali, gelung
+literal buka gulung dua, buka filter RGBA di tempat; kabur kotak
+pembagian jalur satu kali kali untuk empat kanal dengan koreksi
+galat terbukti paling besar satu tingkat per lintasan pada radius
+yang memenuhi batas delta, segmen tengah penunjuk berjalan buka
+gulung, perbaikan bug lama kanal biru alfa jalur umum radius
+besar; resize bilinear jalur rb ga dua kanal sekali kali buka
+gulung dua; sandi PNG satu lintasan salin CRC32 iris delapan
+entri u32 dan Adler32 tertunda grup 128 byte akumulator jalur.
+Bentuk yang dicoba dan ditolak karena lebih lambat terukur:
+tabel pasangan literal 12 bit, fusi unfilter per baris ke
+inflate, CRC iris enam belas, unroll Paeth dan kabur mendatar
+empat.
+
+Angka terbaik selang seling host bersama x86_64 ms per operasi,
+sebelum dari tugas fase1 dan sesudah pengukuran fase1:
+
+| Operasi | Sebelum Vue | Sesudah Vue | PIL |
+| --- | ---: | ---: | ---: |
+| Buka PNG 1024 | 122,7 | 61,0 | 52,1 sampai 52,6 |
+| Kabur kotak radius 8 | 39,5 sampai 40,2 | 25,3 | 31,3 sampai 34,7 |
+| Kabur kotak radius 32 | 39,7 sampai 40,5 | 25,6 | tidak diukur |
+| Sandi PNG tersimpan | 19,9 sampai 20,3 | 14,5 | 64,1 sampai 67,3 tersimpan |
+| Resize 1024 ke 640 | 13,5 | 9,1 | 15,9 sampai 17,9 bilinear |
+| Resize 1024 ke 512 | 3,6 | 3,6 | 14,0 bilinear |
+
+Jujur target belum semua: buka PNG membaik sekitar dua kali
+tetapi belum mengalahkan PIL, sandi PNG sekitar 4,4 kali PIL
+tersimpan belum lima kali dan berkas tersimpan tetap jauh lebih
+besar dari PNG PIL bawaan, kabur mengalahkan PIL sekitar 1,2
+kali bukan lima kali, resize 640 sekitar 1,9 kali PIL bilinear
+dengan kernel titik sampel berbeda dari kernel segitiga PIL.
+Rincian buka PNG inflate sekitar 36,9 ms dan unfilter sekitar
+20,0 ms dari total sekitar 61 ms.
+
+Uji kebenaran `uji_kebenaran_fase1.vu` gagal nol: unfilter
+filter 0 sampai 4 persis ukuran 37x23, kabur radius 1 3 8 15 16
+32 beda maksimum satu tingkat dari rujukan kotak naif, resize
+umum dan setengah beda maksimum satu tingkat, PNG putaran
+persis ukuran 1x1 3x2 37x23 64x64 255x17, CRC32 vektor baku
+123456789 persis, buka PNG PIL 1024 jumlah byte dan sampel
+persis. PNG kecil hasil sandi Vue dibuka PIL dengan sah.
+Berkas beban di luar paket pada tmp gj gambar png idat bin
+dibuat alat ukur eksternal dari pola yang sama.
+Belum teruji Termux ARM64 asli.

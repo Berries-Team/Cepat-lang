@@ -164,7 +164,7 @@ f glb_sah(gadai baca data: teks) hasil angka {
         balik 0
     }
     json_panjang := model_u32le(gadai baca data, 12)
-    kalau (20 + json_panjang > n) {
+    kalau (json_panjang % 4 != 0 atau 20 + json_panjang > n) {
         balik 0
     }
     // chunk JSON tipe JSON dan chunk kedua BIN bila ada
@@ -172,10 +172,18 @@ f glb_sah(gadai baca data: teks) hasil angka {
         balik 0
     }
     bin := 20 + json_panjang
-    kalau (bin + 8 <= n) {
-        kalau (teks::byte_di(gadai baca data, bin + 4) != 66 atau teks::byte_di(gadai baca data, bin + 5) != 73 atau teks::byte_di(gadai baca data, bin + 6) != 78) {
-            balik 0
-        }
+    kalau (bin == n) {
+        balik 1
+    }
+    kalau (bin + 8 > n) {
+        balik 0
+    }
+    bin_panjang := model_u32le(gadai baca data, bin)
+    kalau (bin_panjang % 4 != 0 atau bin + 8 + bin_panjang != n) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, bin + 4) != 66 atau teks::byte_di(gadai baca data, bin + 5) != 73 atau teks::byte_di(gadai baca data, bin + 6) != 78 atau teks::byte_di(gadai baca data, bin + 7) != 0) {
+        balik 0
     }
     balik 1
 }
@@ -223,11 +231,13 @@ f glb_kunci_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks
     kalau (objek < 0) {
         balik 0 - 1
     }
-    // batas akhir objek
+    // Batas akhir adalah kurung tutup objek ini sendiri. Kunci dari
+    // objek berikutnya tidak boleh terbaca sebagai milik objek ini.
     n := teks::panjang(gadai baca data)
     dalam := 0
     akhir := objek
-    selama (akhir < n) {
+    selesai := 0
+    selama (akhir < n dan selesai == 0) {
         d := teks::byte_di(gadai baca data, akhir)
         kalau (d == 123) {
             dalam = dalam + 1
@@ -235,15 +245,18 @@ f glb_kunci_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks
         kalau (d == 125) {
             dalam = dalam - 1
             kalau (dalam == 0) {
-                akhir = n
+                selesai = 1
             }
         }
-        kalau (akhir < n) {
+        kalau (selesai == 0) {
             akhir = akhir + 1
         }
     }
+    kalau (selesai == 0) {
+        balik 0 - 1
+    }
     p := model_cari(gadai baca data, gadai baca kunci, objek)
-    kalau (p < 0 atau p > akhir) {
+    kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
         balik 0 - 1
     }
     balik model_angka_setelah(gadai baca data, p + teks::panjang(gadai baca kunci))

@@ -968,6 +968,153 @@ f daftar_slot(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil angka {
   balik slot
 }
 
+// Cherry Fase1 compiler paritas ARM64: lokal yang paling sering
+// dipakai didaftarkan sebelum parameter agar mendapat register
+// callee saved x21 sampai x26. Parameter yang jarang dipakai boleh
+// tinggal di tumpukan. Register slot ARM tidak bertabrakan dengan
+// register argumen x0 dan seterusnya, jadi urutan pemindahan
+// parameter tetap aman. Komentar dan isi teks tidak dihitung.
+f hitung_kata_arm(gadai baca s: teks, mulai: angka, akhir: angka, gadai baca nama: teks) hasil angka {
+  jml := 0
+  i := mulai
+  dalam_str := 0
+  selama (i < akhir) {
+    c := teks::byte_di(gadai baca s, i)
+    kalau (dalam_str == 1) {
+      kalau (c == 92) {
+        i = i + 1
+      } kalau tidak {
+        kalau (c == 34) {
+          dalam_str = 0
+        }
+      }
+      i = i + 1
+    } kalau tidak {
+      kalau (c == 34) {
+        dalam_str = 1
+        i = i + 1
+      } kalau tidak {
+        kalau (c == 47 dan i + 1 < akhir dan teks::byte_di(gadai baca s, i + 1) == 47) {
+          i = lewati_baris(gadai baca s, akhir + 0, i + 2)
+        } kalau tidak {
+          kalau (apakah_huruf(c + 0)) {
+            ea := baca_kata(gadai baca s, akhir + 0, i + 0)
+            kalau (teks::potong(gadai baca s, i, ea) == nama) {
+              jml = jml + 1
+            }
+            i = ea
+          } kalau tidak {
+            i = i + 1
+          }
+        }
+      }
+    }
+  }
+  balik jml
+}
+
+f daftar_lokal_panas_arm(gadai ubah k: KeadaanELF, gadai baca s: teks, mulai: angka, akhir: angka) hasil nol {
+  kalau (akhir - mulai > 32768) {
+    balik
+  }
+  nama_daftar := ""
+  jml_nama := 0
+  i := mulai
+  dalam_str := 0
+  selama (i < akhir) {
+    c := teks::byte_di(gadai baca s, i)
+    kalau (dalam_str == 1) {
+      kalau (c == 92) {
+        i = i + 1
+      } kalau tidak {
+        kalau (c == 34) {
+          dalam_str = 0
+        }
+      }
+      i = i + 1
+    } kalau tidak {
+      kalau (c == 34) {
+        dalam_str = 1
+        i = i + 1
+      } kalau tidak {
+        kalau (c == 47 dan i + 1 < akhir dan teks::byte_di(gadai baca s, i + 1) == 47) {
+          i = lewati_baris(gadai baca s, akhir + 0, i + 2)
+        } kalau tidak {
+          kalau (apakah_huruf(c + 0)) {
+            ea := baca_kata(gadai baca s, akhir + 0, i + 0)
+            kata := teks::potong(gadai baca s, i, ea)
+            jt := lewati_h(gadai baca s, akhir + 0, ea + 0)
+            kalau (jt + 1 < akhir dan teks::byte_di(gadai baca s, jt) == 58 dan teks::byte_di(gadai baca s, jt + 1) == 61) {
+              sudah := salah
+              p0 := 0
+              selama (p0 < teks::panjang(gadai baca nama_daftar)) {
+                p1 := p0
+                selama (p1 < teks::panjang(gadai baca nama_daftar) dan teks::byte_di(gadai baca nama_daftar, p1) != 44) {
+                  p1 = p1 + 1
+                }
+                kalau (teks::potong(gadai baca nama_daftar, p0, p1) == kata) {
+                  sudah = benar
+                }
+                p0 = p1 + 1
+              }
+              kalau (sudah == salah dan cari_slot(gadai baca k, gadai baca kata) < 0) {
+                nama_daftar = nama_daftar + kata + ","
+                jml_nama = jml_nama + 1
+              }
+            }
+            i = ea
+          } kalau tidak {
+            i = i + 1
+          }
+        }
+      }
+    }
+  }
+  kalau (jml_nama == 0 atau jml_nama > 64) {
+    balik
+  }
+  terdaftar := ""
+  putaran := 0
+  selama (putaran < 6 dan putaran < jml_nama) {
+    terbaik := ""
+    terbaik_jml := 0 - 1
+    p0 := 0
+    selama (p0 < teks::panjang(gadai baca nama_daftar)) {
+      p1 := p0
+      selama (p1 < teks::panjang(gadai baca nama_daftar) dan teks::byte_di(gadai baca nama_daftar, p1) != 44) {
+        p1 = p1 + 1
+      }
+      nama := teks::potong(gadai baca nama_daftar, p0, p1)
+      sudah := salah
+      r0 := 0
+      selama (r0 < teks::panjang(gadai baca terdaftar)) {
+        r1 := r0
+        selama (r1 < teks::panjang(gadai baca terdaftar) dan teks::byte_di(gadai baca terdaftar, r1) != 44) {
+          r1 = r1 + 1
+        }
+        kalau (teks::potong(gadai baca terdaftar, r0, r1) == nama) {
+          sudah = benar
+        }
+        r0 = r1 + 1
+      }
+      kalau (sudah == salah) {
+        jml := hitung_kata_arm(gadai baca s, mulai + 0, akhir + 0, gadai baca nama)
+        kalau (jml > terbaik_jml) {
+          terbaik = nama
+          terbaik_jml = jml
+        }
+      }
+      p0 = p1 + 1
+    }
+    kalau (teks::panjang(gadai baca terbaik) == 0) {
+      balik
+    }
+    sl_p := daftar_slot(gadai ubah k, gadai baca terbaik)
+    terdaftar = terdaftar + terbaik + ","
+    putaran = putaran + 1
+  }
+}
+
 // Hitung konstanta magic untuk pembagi literal d antara 2 dan
 // 2147483647 bukan pangkat dua, dengan pembagian panjang bit per bit.
 // Syarat cukup yang dipakai sama seperti jalur x86_64.
@@ -2713,6 +2860,8 @@ f emit_rt_kripto_sha256(gadai ubah k: KeadaanELF) hasil nol {
 }
 
 
+// Cherry fase 1 sistem: listen backlog 1024 (mov x1, #1024; sebelumnya
+// 16) agar ledakan 50 koneksi tidak kehilangan SYN/retransmisi ~1 detik.
 f emit_rt_jaringan_server_buka(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 2847757299)
   emit_op(gadai ubah k, 2852127732)
@@ -2758,12 +2907,32 @@ f emit_rt_jaringan_server_buka(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 2831373299)
 }
 
+// Cherry fase 1 sistem: terima (inline) memasang TCP_NODELAY
+// (setsockopt IPPROTO_TCP=6, TCP_NODELAY=1) pada soket klien;
+// x19 disimpan/dipulihkan, gagal setsockopt diabaikan.
 f emit_rt_jaringan_terima(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 3531603969)
   emit_op(gadai ubah k, 3531603970)
   emit_op(gadai ubah k, 3531603971)
   emit_op(gadai ubah k, 3531611720)
   emit_op(gadai ubah k, 3556769793)
+  emit_op(gadai ubah k, 4043309087)
+  emit_op(gadai ubah k, 1409286667)
+  emit_op(gadai ubah k, 2847898611)
+  emit_op(gadai ubah k, 2852127731)
+  emit_op(gadai ubah k, 3506455551)
+  emit_op(gadai ubah k, 1384120361)
+  emit_op(gadai ubah k, 3103785961)
+  emit_op(gadai ubah k, 2853372896)
+  emit_op(gadai ubah k, 3531604161)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 2432697315)
+  emit_op(gadai ubah k, 3531604100)
+  emit_op(gadai ubah k, 3531610632)
+  emit_op(gadai ubah k, 3556769793)
+  emit_op(gadai ubah k, 2853372896)
+  emit_op(gadai ubah k, 2432713727)
+  emit_op(gadai ubah k, 2831252467)
 }
 
 f emit_rt_jaringan_baca(gadai ubah k: KeadaanELF) hasil nol {
@@ -9944,6 +10113,37 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       }
     }
     kalau (leaf_ok == salah) {
+    jb_arm := lewati_sampai_buka(gadai baca s, n + 0, ea + 0)
+    akhir_arm := jb_arm
+    dalam_arm := 1
+    str_arm := 0
+    selama (akhir_arm < n dan dalam_arm > 0) {
+      c_arm := teks::byte_di(gadai baca s, akhir_arm)
+      kalau (str_arm == 1) {
+        kalau (c_arm == 92) {
+          akhir_arm = akhir_arm + 1
+        } kalau tidak {
+          kalau (c_arm == 34) {
+            str_arm = 0
+          }
+        }
+      } kalau tidak {
+        kalau (c_arm == 34) {
+          str_arm = 1
+        }
+        kalau (c_arm == 47 dan akhir_arm + 1 < n dan teks::byte_di(gadai baca s, akhir_arm + 1) == 47) {
+          akhir_arm = lewati_baris(gadai baca s, n + 0, akhir_arm + 2) - 1
+        }
+        kalau (c_arm == 123) {
+          dalam_arm = dalam_arm + 1
+        }
+        kalau (c_arm == 125) {
+          dalam_arm = dalam_arm - 1
+        }
+      }
+      akhir_arm = akhir_arm + 1
+    }
+    daftar_lokal_panas_arm(gadai ubah k, gadai baca s, jb_arm + 0, akhir_arm - 1)
     k.dalam_f = benar
     emit_op(gadai ubah k, 3573752639)
     emit_op(gadai ubah k, 2847898621)
