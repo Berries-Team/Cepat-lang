@@ -1,0 +1,169 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Berry Cair 3.2.0 - program bukti: pembangkit shader + probe jalur
+// Jalankan: br jalankan uji_cair.vu [platform]
+//   platform 0 = Linux desktop (bawaan), 1 = Android/Termux
+// Kode keluar 0 hanya bila semua pemeriksaan shader dan tabel
+// pemilihan jalur lolos. Jalur terpilih di host ini dilaporkan
+// apa adanya; CPU adalah hasil sah bila GPU tidak terbukti.
+
+masukan <arus>
+masukan <teks>
+masukan <sistem>
+masukan "shader_cair.vu"
+masukan "jalur_render.vu"
+
+f cek(nama: teks, syarat: angka) hasil angka {
+    kalau (syarat == 1) {
+        arus::baris("LOLOS " + nama)
+        balik 0
+    }
+    arus::baris("GAGAL " + nama)
+    balik 1
+}
+
+fu() hasil angka {
+    gagal := 0
+    platform := 0
+    kalau (sistem::arg_jumlah() > 1) {
+        kalau (sistem::arg_ambil(1) == "1") {
+            platform = 1
+        }
+    }
+    arus::baris("=== BERRY CAIR 3.2.0 UJI ===")
+    arus::cetak("platform=")
+    arus::baris(platform)
+
+    // --- Pembangkit shader: cetak utuh + panjang + sidik ---
+    frag_gl := cair_shader_frag(0, 5, 1)
+    frag_vk := cair_shader_frag(1, 5, 1)
+    vert_gl := cair_shader_vertex(0)
+    vert_vk := cair_shader_vertex(1)
+
+    arus::baris("--- SHADER FRAGMENT GLES 3.0 (hasil bangkitan .vu) ---")
+    arus::cetak(frag_gl)
+    arus::baris("--- SHADER FRAGMENT VULKAN GLSL 450 (hasil bangkitan .vu) ---")
+    arus::cetak(frag_vk)
+    arus::baris("--- SHADER VERTEX GLES ---")
+    arus::cetak(vert_gl)
+    arus::baris("--- SHADER VERTEX VULKAN ---")
+    arus::cetak(vert_vk)
+
+    arus::cetak("panjang frag_gles=")
+    arus::baris(teks::panjang(frag_gl))
+    arus::cetak("sidik frag_gles=")
+    arus::baris(cair_sidik_heks(frag_gl))
+    arus::cetak("panjang frag_vulkan=")
+    arus::baris(teks::panjang(frag_vk))
+    arus::cetak("sidik frag_vulkan=")
+    arus::baris(cair_sidik_heks(frag_vk))
+    arus::cetak("sidik vert_gles=")
+    arus::baris(cair_sidik_heks(vert_gl))
+    arus::cetak("sidik vert_vulkan=")
+    arus::baris(cair_sidik_heks(vert_vk))
+
+    // Varian parameter wajib menghasilkan teks dan sidik berbeda:
+    // bukti shader benar-benar dibangkitkan, bukan satu konstanta.
+    frag_hemat := cair_shader_frag(0, 1, 0)
+    frag_mewah := cair_shader_frag(0, 9, 1)
+    arus::cetak("sidik frag_gles_sampel1_tanpa_bayangan=")
+    arus::baris(cair_sidik_heks(frag_hemat))
+    arus::cetak("sidik frag_gles_sampel9=")
+    arus::baris(cair_sidik_heks(frag_mewah))
+    beda := 0
+    kalau (cair_sidik_heks(frag_hemat) != cair_sidik_heks(frag_gl)) {
+        kalau (cair_sidik_heks(frag_mewah) != cair_sidik_heks(frag_gl)) {
+            beda = 1
+        }
+    }
+    gagal = gagal + cek("varian parameter mengubah sidik shader", beda)
+
+    // Deterministik: bangkitan ulang identik byte demi byte.
+    ulang := cair_shader_frag(0, 5, 1)
+    sama := 0
+    kalau (ulang == frag_gl) {
+        sama = 1
+    }
+    gagal = gagal + cek("pembangkitan deterministik", sama)
+
+    // Isi wajib kedua target.
+    gagal = gagal + cek("gles versi 300 es", cair_ada_kata(frag_gl, "#version 300 es"))
+    gagal = gagal + cek("vulkan versi 450", cair_ada_kata(frag_vk, "#version 450"))
+    gagal = gagal + cek("vulkan push constant", cair_ada_kata(frag_vk, "layout(push_constant)"))
+    gagal = gagal + cek("sdf kotak membulat", cair_ada_kata(frag_gl, "sdfKotak"))
+    gagal = gagal + cek("buram sampel mip textureLod", cair_ada_kata(frag_gl, "textureLod(uLatar, uv, uMip)"))
+    gagal = gagal + cek("saturasi", cair_ada_kata(frag_gl, "uSaturasi"))
+    gagal = gagal + cek("tint", cair_ada_kata(frag_gl, "uTint"))
+    gagal = gagal + cek("refraksi dispersi", cair_ada_kata(frag_gl, "uDispersi"))
+    gagal = gagal + cek("rim specular cahaya", cair_ada_kata(frag_gl, "uCahaya"))
+    gagal = gagal + cek("bayangan lembut", cair_ada_kata(frag_gl, "alfaBay"))
+    tanpa_bay := 0
+    kalau (cair_ada_kata(frag_hemat, "sdBay") == 0) {
+        tanpa_bay = 1
+    }
+    gagal = gagal + cek("varian tanpa bayangan benar-benar tanpa kode bayangan", tanpa_bay)
+
+    // --- Tabel pemilihan jalur (logika murni) ---
+    t1 := 0
+    kalau (cair_pilih_dari(0, 0) == 3) { t1 = 1 }
+    gagal = gagal + cek("tabel vulkan siap -> vulkan", t1)
+    t2 := 0
+    kalau (cair_pilih_dari(3, 0) == 2) { t2 = 1 }
+    gagal = gagal + cek("tabel vulkan gagal gles siap -> gles", t2)
+    t3 := 0
+    kalau (cair_pilih_dari(1, 1) == 1) { t3 = 1 }
+    gagal = gagal + cek("tabel keduanya gagal -> cpu", t3)
+
+    // --- Probe host nyata (hanya baca berkas, tanpa dlopen) ---
+    arus::baris("--- PROBE JALUR RENDER HOST INI ---")
+    jalur_vk := cair_cari_kandidat(platform, 0)
+    arus::cetak("pustaka vulkan ditemukan=")
+    kalau (teks::panjang(jalur_vk) == 0) {
+        arus::baris("(tidak ada)")
+    } kalau tidak {
+        arus::baris(jalur_vk)
+    }
+    jalur_egl := cair_cari_kandidat(platform, 1)
+    arus::cetak("pustaka egl ditemukan=")
+    kalau (teks::panjang(jalur_egl) == 0) {
+        arus::baris("(tidak ada)")
+    } kalau tidak {
+        arus::baris(jalur_egl)
+    }
+    jalur_gl := cair_cari_kandidat(platform, 2)
+    arus::cetak("pustaka gles ditemukan=")
+    kalau (teks::panjang(jalur_gl) == 0) {
+        arus::baris("(tidak ada)")
+    } kalau tidak {
+        arus::baris(jalur_gl)
+    }
+    perangkat := cair_cari_kandidat(platform, 3)
+    arus::cetak("perangkat gpu ditemukan=")
+    kalau (teks::panjang(perangkat) == 0) {
+        arus::baris("(tidak ada)")
+    } kalau tidak {
+        arus::baris(perangkat)
+    }
+
+    alasan_vk := cair_probe_vulkan(platform, 0)
+    alasan_gl := cair_probe_gles(platform)
+    arus::cetak("alasan vulkan=")
+    arus::cetak(alasan_vk)
+    arus::baris(" " + cair_teks_alasan(alasan_vk))
+    arus::cetak("alasan gles=")
+    arus::cetak(alasan_gl)
+    arus::baris(" " + cair_teks_alasan(alasan_gl))
+
+    jalur := cair_pilih_dari(alasan_vk, alasan_gl)
+    arus::cetak("jalur terpilih=")
+    arus::cetak(jalur)
+    arus::baris(" " + cair_nama_jalur(jalur))
+    arus::baris("catatan: probe berkas saja; belum ada panggilan fungsi GPU (dlopen/FFI belum tersedia di runtime)")
+
+    kalau (gagal == 0) {
+        arus::baris("HASIL UJI: SEMUA LOLOS")
+        balik 0
+    }
+    arus::cetak("HASIL UJI: GAGAL jumlah=")
+    arus::baris(gagal)
+    balik 1
+}
