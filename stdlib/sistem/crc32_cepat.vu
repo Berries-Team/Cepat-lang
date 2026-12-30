@@ -1,0 +1,122 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// CRC32 IEEE slice-by-4 bertabel untuk masukan besar, bitwise untuk
+// masukan kecil agar biaya bangun tabel tidak mendominasi.
+f crc32_tabel_buat(tabel: angka) hasil angka {
+    i := 0
+    selama (i < 256) {
+        crc := i
+        k := 0
+        selama (k < 8) {
+            kalau (bit::and(crc, 1) == 1) {
+                crc = bit::xor(bit::geser_kanan(crc, 1), 3988292384)
+            } kalau tidak {
+                crc = bit::geser_kanan(crc, 1)
+            }
+            k = k + 1
+        }
+        w := mem::tulis_u32(tabel, i * 4, bit::and(crc, 4294967295))
+        i = i + 1
+    }
+    tingkat := 1
+    selama (tingkat < 4) {
+        dasar := tingkat * 1024
+        sebelum := dasar - 1024
+        i = 0
+        selama (i < 256) {
+            v := mem::baca_u32(tabel, sebelum + i * 4)
+            w2 := mem::tulis_u32(tabel, dasar + i * 4, bit::xor(bit::geser_kanan(v, 8), mem::baca_u32(tabel, bit::and(v, 255) * 4)))
+            i = i + 1
+        }
+        tingkat = tingkat + 1
+    }
+    balik 0
+}
+f crc32_bitwise_buf(buf: angka, len: angka, crc_awal: angka) hasil angka {
+    crc := crc_awal
+    i := 0
+    selama (i < len) {
+        crc = bit::xor(crc, mem::baca_u8(buf, i))
+        k := 0
+        selama (k < 8) {
+            kalau (bit::and(crc, 1) == 1) {
+                crc = bit::xor(bit::geser_kanan(crc, 1), 3988292384)
+            } kalau tidak {
+                crc = bit::geser_kanan(crc, 1)
+            }
+            k = k + 1
+        }
+        crc = bit::and(crc, 4294967295)
+        i = i + 1
+    }
+    balik crc
+}
+f crc32_hitung_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0 atau len < 0) {
+        balik 0
+    }
+    kalau (len < 512) {
+        balik bit::and(bit::xor(crc32_bitwise_buf(buf, len, 4294967295), 4294967295), 4294967295)
+    }
+    tabel := mem::alok(4096)
+    kalau (tabel == 0) {
+        balik bit::and(bit::xor(crc32_bitwise_buf(buf, len, 4294967295), 4294967295), 4294967295)
+    }
+    bt := crc32_tabel_buat(tabel)
+    crc := 4294967295
+    i := 0
+    selama (i + 16 <= len) {
+        j := 0
+        selama (j < 4) {
+            v := bit::xor(crc, mem::baca_u32(buf, i + j * 4))
+            crc = bit::xor(bit::xor(mem::baca_u32(tabel, 3072 + bit::and(v, 255) * 4), mem::baca_u32(tabel, 2048 + bit::and(bit::geser_kanan(v, 8), 255) * 4)), bit::xor(mem::baca_u32(tabel, 1024 + bit::and(bit::geser_kanan(v, 16), 255) * 4), mem::baca_u32(tabel, bit::and(bit::geser_kanan(v, 24), 255) * 4)))
+            j = j + 1
+        }
+        i = i + 16
+    }
+    selama (i + 4 <= len) {
+        v2 := bit::xor(crc, mem::baca_u32(buf, i))
+        crc = bit::xor(bit::xor(mem::baca_u32(tabel, 3072 + bit::and(v2, 255) * 4), mem::baca_u32(tabel, 2048 + bit::and(bit::geser_kanan(v2, 8), 255) * 4)), bit::xor(mem::baca_u32(tabel, 1024 + bit::and(bit::geser_kanan(v2, 16), 255) * 4), mem::baca_u32(tabel, bit::and(bit::geser_kanan(v2, 24), 255) * 4)))
+        i = i + 4
+    }
+    selama (i < len) {
+        crc = bit::xor(bit::geser_kanan(crc, 8), mem::baca_u32(tabel, bit::and(bit::xor(crc, mem::baca_u8(buf, i)), 255) * 4))
+        i = i + 1
+    }
+    bb := mem::bebas(tabel, 4096)
+    balik bit::and(bit::xor(crc, 4294967295), 4294967295)
+}
+f crc32_hitung_teks(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 512) {
+        crc := 4294967295
+        i := 0
+        selama (i < n) {
+            crc = bit::xor(crc, teks::byte_di(gadai baca s, i))
+            k := 0
+            selama (k < 8) {
+                kalau (bit::and(crc, 1) == 1) {
+                    crc = bit::xor(bit::geser_kanan(crc, 1), 3988292384)
+                } kalau tidak {
+                    crc = bit::geser_kanan(crc, 1)
+                }
+                k = k + 1
+            }
+            crc = bit::and(crc, 4294967295)
+            i = i + 1
+        }
+        balik bit::and(bit::xor(crc, 4294967295), 4294967295)
+    }
+    tabel := mem::alok(4096)
+    kalau (tabel == 0) {
+        balik 0
+    }
+    bt := crc32_tabel_buat(tabel)
+    crc2 := 4294967295
+    i2 := 0
+    selama (i2 < n) {
+        crc2 = bit::xor(bit::geser_kanan(crc2, 8), mem::baca_u32(tabel, bit::and(bit::xor(crc2, teks::byte_di(gadai baca s, i2)), 255) * 4))
+        i2 = i2 + 1
+    }
+    bb := mem::bebas(tabel, 4096)
+    balik bit::and(bit::xor(crc2, 4294967295), 4294967295)
+}

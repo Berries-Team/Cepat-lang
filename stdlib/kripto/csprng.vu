@@ -1,0 +1,97 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// CSPRNG fail-closed untuk kunci ephemeral dan random TLS.
+//
+// Sumber entropi hanya primitif sistem bawaan kripto::acak_byte()
+// (getrandom(2) di Linux x86_64/ARM64). TIDAK ADA fallback ke PRNG
+// deterministik, seed tetap, jam, atau pola uji: bila primitif sistem
+// gagal, mengembalikan panjang tidak tepat, atau menghasilkan all-zero,
+// fungsi ini mengembalikan -1 dan menolkan dst. Pemanggil wajib
+// membatalkan handshake pada -1.
+//
+// Catatan: kripto::acak_byte mengembalikan teks; salinan teks perantara
+// tidak dapat dinolkan dari stdlib. Buffer tujuan (dst) tetap milik
+// pemanggil dan wajib dinolkan pemanggil setelah dipakai.
+//
+// Urutan masukan: muat x25519.vu sebelum berkas ini bila memakai
+// kripto_kunci_ephemeral_x25519.
+
+f kripto_acak_isi(dst: angka, n: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (n < 1 atau n > 4096) {
+        balik neg
+    }
+    rb := kripto::acak_byte(n)
+    nr := teks::panjang(gadai baca rb)
+    kalau (nr != n) {
+        zi := 0
+        selama (zi < n) {
+            zw := mem::tulis_u8(dst, zi, 0)
+            zi = zi + 1
+        }
+        balik neg
+    }
+    gabung := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca rb, i)
+        gabung = bit::or(gabung, b)
+        w := mem::tulis_u8(dst, i, b)
+        i = i + 1
+    }
+    kalau (gabung == 0) {
+        zi2 := 0
+        selama (zi2 < n) {
+            zw2 := mem::tulis_u8(dst, zi2, 0)
+            zi2 = zi2 + 1
+        }
+        balik neg
+    }
+    balik 0
+}
+
+// Pasangan kunci ephemeral X25519 baru dari CSPRNG sistem.
+// sk_out/pub_out masing-masing 32 byte. Arena minimum 4160 byte
+// (3328 untuk x25519_skalar + buffer titik dasar di arena+4096).
+// Pada kegagalan sk_out dan pub_out dinolkan dan hasil -1.
+// Pemanggil wajib menolkan sk_out segera setelah DH selesai.
+f kripto_kunci_ephemeral_x25519(sk_out: angka, pub_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (sk_out == 0 atau pub_out == 0 atau arena == 0) {
+        balik neg
+    }
+    r := kripto_acak_isi(sk_out, 32)
+    kalau (r < 0) {
+        zi := 0
+        selama (zi < 32) {
+            zw := mem::tulis_u8(pub_out, zi, 0)
+            zi = zi + 1
+        }
+        balik neg
+    }
+    dasar := arena + 4096
+    di := 0
+    selama (di < 32) {
+        dw := mem::tulis_u8(dasar, di, 0)
+        di = di + 1
+    }
+    dw9 := mem::tulis_u8(dasar, 0, 9)
+    rx := x25519_skalar(pub_out, sk_out, dasar, arena)
+    zi2 := 0
+    selama (zi2 < 32) {
+        zw2 := mem::tulis_u8(dasar, zi2, 0)
+        zi2 = zi2 + 1
+    }
+    kalau (rx < 0) {
+        zi3 := 0
+        selama (zi3 < 32) {
+            zw3 := mem::tulis_u8(sk_out, zi3, 0)
+            zw4 := mem::tulis_u8(pub_out, zi3, 0)
+            zi3 = zi3 + 1
+        }
+        balik neg
+    }
+    balik 0
+}

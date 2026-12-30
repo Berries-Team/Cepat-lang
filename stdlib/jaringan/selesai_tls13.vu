@@ -1,0 +1,394 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Finished (RFC 8446 4.4.4), EncryptedExtensions, dan parser struktural
+// Certificate/CertificateVerify TLS 1.3.
+//
+// PENTING: Finished yang valid TIDAK mengautentikasi server. Tanpa
+// validasi rantai X.509 + CertificateVerify kriptografis, MITM dapat
+// membuat DH dan Finished yang konsisten. Gerbang data aplikasi ada di
+// sesi_tls13.vu dan hanya terbuka lewat autentikasi X.509 penuh
+// (jaringan/x509_verifikasi.vu). Parser Certificate/CertificateVerify
+// di sini hanya struktural; bukan bukti identitas dengan sendirinya.
+// Urutan masukan: kripto/hkdf_sha256.vu, kripto/tls13_kunci.vu, dan
+// jaringan/jabat_tangan_tls13.vu sebelum berkas ini. Arena min 8192.
+
+f tls13_kunci_finished(rahasia_dasar: angka, kunci_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_dasar == 0) {
+        balik neg
+    }
+    kalau (kunci_out == 0) {
+        balik neg
+    }
+    kalau (arena == 0) {
+        balik neg
+    }
+    lbl := arena + 5632
+    kosong := arena + 5664
+    w0 := mem::tulis_u8(lbl, 0, 102)
+    w1 := mem::tulis_u8(lbl, 1, 105)
+    w2 := mem::tulis_u8(lbl, 2, 110)
+    w3 := mem::tulis_u8(lbl, 3, 105)
+    w4 := mem::tulis_u8(lbl, 4, 115)
+    w5 := mem::tulis_u8(lbl, 5, 104)
+    w6 := mem::tulis_u8(lbl, 6, 101)
+    w7 := mem::tulis_u8(lbl, 7, 100)
+    r := tls13_kembang_label(rahasia_dasar, lbl, 8, kosong, 0, kunci_out, 32, arena)
+    rz := tls13_nolkan_buf(lbl, 8)
+    kalau (r < 0) {
+        zk := tls13_nolkan_buf(kunci_out, 32)
+        balik neg
+    }
+    balik 0
+}
+
+f tls13_hitung_finished(kunci_fin: angka, hash_transkrip: angka, mac_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci_fin == 0) {
+        balik neg
+    }
+    kalau (hash_transkrip == 0) {
+        balik neg
+    }
+    kalau (mac_out == 0) {
+        balik neg
+    }
+    kalau (arena == 0) {
+        balik neg
+    }
+    balik hmac_sha256_hitung(kunci_fin, 32, hash_transkrip, 32, mac_out, arena)
+}
+
+f tls13_cocok_finished(mac_a: angka, mac_b: angka) hasil angka {
+    kalau (mac_a == 0) {
+        balik 0
+    }
+    kalau (mac_b == 0) {
+        balik 0
+    }
+    beda := 0
+    i := 0
+    selama (i < 32) {
+        ba := mem::baca_u8(mac_a, i)
+        bb := mem::baca_u8(mac_b, i)
+        xr := bit::xor(ba, bb)
+        beda = bit::or(beda, xr)
+        i = i + 1
+    }
+    kalau (beda == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f tls13_bangun_pesan_finished(mac_in: angka, out_pesan: angka) hasil angka {
+    neg := 0 - 1
+    kalau (mac_in == 0) {
+        balik neg
+    }
+    kalau (out_pesan == 0) {
+        balik neg
+    }
+    w0 := mem::tulis_u8(out_pesan, 0, 20)
+    w1 := mem::tulis_u8(out_pesan, 1, 0)
+    w2 := mem::tulis_u8(out_pesan, 2, 0)
+    w3 := mem::tulis_u8(out_pesan, 3, 32)
+    i := 0
+    selama (i < 32) {
+        mb := mem::baca_u8(mac_in, i)
+        dst := 4 + i
+        wm := mem::tulis_u8(out_pesan, dst, mb)
+        i = i + 1
+    }
+    balik 36
+}
+
+f tls13_urai_encrypted_extensions(pesan: angka, panjang: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0) {
+        balik neg
+    }
+    kalau (panjang < 6) {
+        balik neg
+    }
+    tipe := mem::baca_u8(pesan, 0)
+    kalau (tipe != 8) {
+        balik neg
+    }
+    b1 := mem::baca_u8(pesan, 1)
+    b2 := mem::baca_u8(pesan, 2)
+    b3 := mem::baca_u8(pesan, 3)
+    s1 := bit::geser_kiri(b1, 16)
+    s2 := bit::geser_kiri(b2, 8)
+    g := bit::or(s1, s2)
+    hs_len := bit::or(g, b3)
+    harapan_tot := 4 + hs_len
+    kalau (harapan_tot != panjang) {
+        balik neg
+    }
+    kalau (hs_len < 2) {
+        balik neg
+    }
+    e0 := mem::baca_u8(pesan, 4)
+    e1 := mem::baca_u8(pesan, 5)
+    es := bit::geser_kiri(e0, 8)
+    ext_len := bit::or(es, e1)
+    harapan_ext := 2 + ext_len
+    kalau (harapan_ext != hs_len) {
+        balik neg
+    }
+    // Parse tiap ekstensi: batas persis, tanpa duplikat, hanya yang
+    // ditawarkan ClientHello kami dan sah di EncryptedExtensions
+    // (server_name=0 dengan isi kosong, supported_groups=10).
+    pos := 6
+    akhir := 4 + hs_len
+    lihat_sni := 0
+    lihat_grup := 0
+    selama (pos < akhir) {
+        sisa := akhir - pos
+        kalau (sisa < 4) {
+            balik neg
+        }
+        etipe := tls13_baca_be16(pesan, pos)
+        p_elen := pos + 2
+        elen := tls13_baca_be16(pesan, p_elen)
+        pos = pos + 4
+        kalau (elen > akhir - pos) {
+            balik neg
+        }
+        kalau (etipe == 0) {
+            kalau (lihat_sni == 1 atau elen != 0) {
+                balik neg
+            }
+            lihat_sni = 1
+        } kalau tidak {
+            kalau (etipe == 10) {
+                kalau (lihat_grup == 1 atau elen < 4) {
+                    balik neg
+                }
+                glen := tls13_baca_be16(pesan, pos)
+                kalau (glen + 2 != elen atau glen < 2) {
+                    balik neg
+                }
+                lihat_grup = 1
+            } kalau tidak {
+                balik neg
+            }
+        }
+        pos = pos + elen
+    }
+    kalau (pos != akhir) {
+        balik neg
+    }
+    balik ext_len
+}
+
+// Verifikasi pesan Finished server/klien dari traffic secret arah
+// pengirim dan Hash transkrip sebelum Finished tersebut.
+// pesan wajib tepat 36 byte (tipe 20, panjang 32, verify_data 32).
+// Perbandingan constant-time; kunci Finished sementara dinolkan.
+f tls13_verifikasi_finished(rahasia_lalu_lintas: angka, hash_transkrip: angka, pesan: angka, pesan_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_lalu_lintas == 0 atau hash_transkrip == 0 atau pesan == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (pesan_len != 36) {
+        balik neg
+    }
+    tipe := mem::baca_u8(pesan, 0)
+    b1 := mem::baca_u8(pesan, 1)
+    b2 := mem::baca_u8(pesan, 2)
+    b3 := mem::baca_u8(pesan, 3)
+    kalau (tipe != 20 atau b1 != 0 atau b2 != 0 atau b3 != 32) {
+        balik neg
+    }
+    fk := arena + 5760
+    mac := arena + 5792
+    r1 := tls13_kunci_finished(rahasia_lalu_lintas, fk, arena)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    r2 := tls13_hitung_finished(fk, hash_transkrip, mac, arena)
+    zk := tls13_nolkan_buf(fk, 32)
+    kalau (r2 < 0) {
+        zm := tls13_nolkan_buf(mac, 32)
+        balik neg
+    }
+    diterima := pesan + 4
+    cocok := tls13_cocok_finished(mac, diterima)
+    zm2 := tls13_nolkan_buf(mac, 32)
+    kalau (cocok != 1) {
+        balik neg
+    }
+    balik 0
+}
+
+// Bangun pesan Finished (36 byte) dari traffic secret arah pengirim.
+f tls13_bangun_finished_dari_rahasia(rahasia_lalu_lintas: angka, hash_transkrip: angka, out_pesan: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_lalu_lintas == 0 atau hash_transkrip == 0 atau out_pesan == 0 atau arena == 0) {
+        balik neg
+    }
+    fk := arena + 5760
+    mac := arena + 5792
+    r1 := tls13_kunci_finished(rahasia_lalu_lintas, fk, arena)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    r2 := tls13_hitung_finished(fk, hash_transkrip, mac, arena)
+    zk := tls13_nolkan_buf(fk, 32)
+    kalau (r2 < 0) {
+        zm := tls13_nolkan_buf(mac, 32)
+        balik neg
+    }
+    total := tls13_bangun_pesan_finished(mac, out_pesan)
+    zm2 := tls13_nolkan_buf(mac, 32)
+    balik total
+}
+
+// Parser struktural Certificate (tipe 11) autentikasi server:
+// context wajib kosong, daftar sertifikat wajib tepat mengisi pesan,
+// minimal satu entri, tiap entri cert_data>0 dan ekstensi tepat.
+// meta_out (24 byte): +0 offset leaf, +8 panjang leaf, +16 jumlah.
+// Ini BUKAN validasi rantai/identitas.
+f tls13_urai_sertifikat(pesan: angka, panjang: angka, meta_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0 atau meta_out == 0) {
+        balik neg
+    }
+    kalau (panjang < 12 atau panjang > 1048576) {
+        balik neg
+    }
+    tipe := mem::baca_u8(pesan, 0)
+    hs_len := tls13_baca_be24(pesan, 1)
+    kalau (tipe != 11 atau hs_len + 4 != panjang) {
+        balik neg
+    }
+    ctx_len := mem::baca_u8(pesan, 4)
+    kalau (ctx_len != 0) {
+        balik neg
+    }
+    daftar_len := tls13_baca_be24(pesan, 5)
+    kalau (daftar_len + 8 != panjang atau daftar_len < 4) {
+        balik neg
+    }
+    pos := 8
+    jumlah := 0
+    leaf_off := 0
+    leaf_len := 0
+    selama (pos < panjang) {
+        kalau (panjang - pos < 5) {
+            balik neg
+        }
+        cert_len := tls13_baca_be24(pesan, pos)
+        pos = pos + 3
+        kalau (cert_len < 1 atau cert_len > panjang - pos) {
+            balik neg
+        }
+        kalau (jumlah == 0) {
+            leaf_off = pos
+            leaf_len = cert_len
+        }
+        pos = pos + cert_len
+        kalau (panjang - pos < 2) {
+            balik neg
+        }
+        ext_len := tls13_baca_be16(pesan, pos)
+        pos = pos + 2
+        kalau (ext_len > panjang - pos) {
+            balik neg
+        }
+        pos = pos + ext_len
+        jumlah = jumlah + 1
+        kalau (jumlah > 16) {
+            balik neg
+        }
+    }
+    kalau (pos != panjang atau jumlah < 1) {
+        balik neg
+    }
+    w0 := mem::tulis_u64(meta_out, 0, leaf_off)
+    w1 := mem::tulis_u64(meta_out, 8, leaf_len)
+    w2 := mem::tulis_u64(meta_out, 16, jumlah)
+    balik 0
+}
+
+// Parser struktural CertificateVerify (tipe 15). Algoritma wajib salah
+// satu yang ditawarkan ClientHello kami. meta_out (24 byte):
+// +0 algoritma, +8 offset tanda tangan, +16 panjang tanda tangan.
+// Ini BUKAN verifikasi tanda tangan.
+f tls13_urai_verifikasi_sertifikat(pesan: angka, panjang: angka, meta_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan == 0 atau meta_out == 0) {
+        balik neg
+    }
+    kalau (panjang < 10 atau panjang > 8192) {
+        balik neg
+    }
+    tipe := mem::baca_u8(pesan, 0)
+    hs_len := tls13_baca_be24(pesan, 1)
+    kalau (tipe != 15 atau hs_len + 4 != panjang) {
+        balik neg
+    }
+    alg := tls13_baca_be16(pesan, 4)
+    sig_len := tls13_baca_be16(pesan, 6)
+    kalau (sig_len + 8 != panjang atau sig_len < 1) {
+        balik neg
+    }
+    kalau (alg == 2055) {
+        kalau (sig_len != 64) {
+            balik neg
+        }
+    } kalau tidak {
+        kalau (alg == 1027) {
+            kalau (sig_len < 8 atau sig_len > 512) {
+                balik neg
+            }
+        } kalau tidak {
+            kalau (alg == 2052) {
+                kalau (sig_len < 128 atau sig_len > 1024) {
+                    balik neg
+                }
+            } kalau tidak {
+                balik neg
+            }
+        }
+    }
+    w0 := mem::tulis_u64(meta_out, 0, alg)
+    w1 := mem::tulis_u64(meta_out, 8, 8)
+    w2 := mem::tulis_u64(meta_out, 16, sig_len)
+    balik 0
+}
+
+// Isi yang ditandatangani CertificateVerify server (RFC 8446 4.4.3):
+// 64 spasi + "TLS 1.3, server CertificateVerify" + 0x00 + Hash
+// transkrip (ClientHello..Certificate). Total 130 byte.
+f tls13_isi_tanda_tangan_cv(hash_transkrip: angka, out: angka, out_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (hash_transkrip == 0 atau out == 0 atau out_kap < 130) {
+        balik neg
+    }
+    i := 0
+    selama (i < 64) {
+        w := mem::tulis_u8(out, i, 32)
+        i = i + 1
+    }
+    lbl := out + 64
+    n := tls13_salin_label(lbl, "TLS 1.3, server Certi")
+    kalau (n < 0) {
+        balik neg
+    }
+    lbl2 := out + 85
+    n2 := tls13_salin_label(lbl2, "ficateVerify")
+    kalau (n2 < 0) {
+        balik neg
+    }
+    wz := mem::tulis_u8(out, 97, 0)
+    j := 0
+    selama (j < 32) {
+        hb := mem::baca_u8(hash_transkrip, j)
+        pos := 98 + j
+        wh := mem::tulis_u8(out, pos, hb)
+        j = j + 1
+    }
+    balik 130
+}

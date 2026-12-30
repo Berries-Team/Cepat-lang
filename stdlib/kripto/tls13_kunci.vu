@@ -1,0 +1,311 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Penjadwalan kunci TLS 1.3 (RFC 8446 Bagian 7.1) menggunakan HKDF-SHA256.
+// Seluruh fungsi meratakan argumen dan membersihkan penyangga sementara.
+// Arena minimum 8192 byte (buffer kerja sampai arena+5760).
+//
+// Key schedule lengkap:
+//   Early -> Handshake -> c/s hs traffic -> Master -> c/s ap traffic.
+// Kunci/IV rekaman HANYA boleh diturunkan dari traffic secret per arah
+// (c_hs/s_hs/c_ap/s_ap) lewat tls13_kunci_lalu_lintas. Menurunkan kunci
+// langsung dari Handshake Secret untuk kedua arah membuat kunci+IV sama
+// dan nonce AEAD berulang antar-arah; jalur lama itu sudah ditutup di
+// sesi_tls13.vu (tls13_sesi_kunci_dari_dh sekarang fail-closed).
+
+f tls13_rahasia_nol(ptr: angka) hasil angka {
+    kalau (ptr == 0) {
+        balik 1
+    }
+    gabung := 0
+    i := 0
+    selama (i < 32) {
+        b := mem::baca_u8(ptr, i)
+        gabung = bit::or(gabung, b)
+        i = i + 1
+    }
+    kalau (gabung == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f tls13_nolkan_buf(ptr: angka, panjang: angka) hasil angka {
+    kalau (ptr == 0 atau panjang < 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(ptr, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f tls13_kembang_label(rahasia: angka, label: angka, label_len: angka, konteks: angka, konteks_len: angka, out: angka, out_len: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia == 0 atau label == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (konteks_len < 0 atau konteks_len > 64) {
+        balik neg
+    }
+    kalau (konteks_len > 0 dan konteks == 0) {
+        balik neg
+    }
+    kalau (label_len < 1 atau label_len > 128) {
+        balik neg
+    }
+    kalau (out_len < 1 atau out_len > 255) {
+        balik neg
+    }
+
+    info_buf := arena + 5120
+    len_hi := bit::geser_kanan(out_len, 8)
+    len_hi = bit::and(len_hi, 255)
+    len_lo := bit::and(out_len, 255)
+    lbl_total := 6 + label_len
+
+    w0 := mem::tulis_u8(info_buf, 0, len_hi)
+    w1 := mem::tulis_u8(info_buf, 1, len_lo)
+    w2 := mem::tulis_u8(info_buf, 2, lbl_total)
+    w3 := mem::tulis_u8(info_buf, 3, 116)
+    w4 := mem::tulis_u8(info_buf, 4, 108)
+    w5 := mem::tulis_u8(info_buf, 5, 115)
+    w6 := mem::tulis_u8(info_buf, 6, 49)
+    w7 := mem::tulis_u8(info_buf, 7, 51)
+    w8 := mem::tulis_u8(info_buf, 8, 32)
+
+    pos := 9
+    i := 0
+    selama (i < label_len) {
+        lb := mem::baca_u8(label, i)
+        wl := mem::tulis_u8(info_buf, pos, lb)
+        pos = pos + 1
+        i = i + 1
+    }
+
+    wk := mem::tulis_u8(info_buf, pos, konteks_len)
+    pos = pos + 1
+    j := 0
+    selama (j < konteks_len) {
+        kb := mem::baca_u8(konteks, j)
+        wkb := mem::tulis_u8(info_buf, pos, kb)
+        pos = pos + 1
+        j = j + 1
+    }
+
+    rh := hkdf_kembang(rahasia, info_buf, pos, out, out_len, arena)
+    rz := tls13_nolkan_buf(info_buf, pos)
+    kalau (rh < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+f tls13_turun_rahasia(rahasia: angka, label: angka, label_len: angka, transkrip_hash: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_kembang_label(rahasia, label, label_len, transkrip_hash, 32, out, 32, arena)
+}
+
+f tls13_rahasia_awal(psk: angka, psk_len: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (out == 0 atau arena == 0) {
+        balik neg
+    }
+    nol_buf := arena + 5440
+    zn := tls13_nolkan_buf(nol_buf, 32)
+    kalau (psk_len == 0) {
+        re0 := hkdf_ekstrak(nol_buf, 32, nol_buf, 32, out, arena)
+        balik re0
+    }
+    kalau (psk == 0 atau psk_len < 0 atau psk_len > 384) {
+        balik neg
+    }
+    re1 := hkdf_ekstrak(nol_buf, 32, psk, psk_len, out, arena)
+    balik re1
+}
+
+f tls13_rahasia_jabat_tangan(rahasia_awal: angka, dh_bersama: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_awal == 0 atau dh_bersama == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    // Pertahanan berlapis K-06: shared secret all-zero (small-order)
+    // tidak pernah boleh masuk key schedule, walau pemanggil lupa
+    // memeriksa kode balik x25519_skalar.
+    kalau (tls13_rahasia_nol(dh_bersama) == 1) {
+        zo := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    kosong_hash := arena + 5504
+    derived := arena + 5568
+    lbl_buf := arena + 5632
+    kosong_in := arena + 5664
+    l0 := mem::tulis_u8(lbl_buf, 0, 100)
+    l1 := mem::tulis_u8(lbl_buf, 1, 101)
+    l2 := mem::tulis_u8(lbl_buf, 2, 114)
+    l3 := mem::tulis_u8(lbl_buf, 3, 105)
+    l4 := mem::tulis_u8(lbl_buf, 4, 118)
+    l5 := mem::tulis_u8(lbl_buf, 5, 101)
+    l6 := mem::tulis_u8(lbl_buf, 6, 100)
+
+    r_sh := sha256_hitung(kosong_in, 0, kosong_hash, arena)
+    kalau (r_sh < 0) {
+        balik neg
+    }
+    r_dr := tls13_turun_rahasia(rahasia_awal, lbl_buf, 7, kosong_hash, derived, arena)
+    kalau (r_dr < 0) {
+        zd0 := tls13_nolkan_buf(derived, 32)
+        balik neg
+    }
+    r_ex := hkdf_ekstrak(derived, 32, dh_bersama, 32, out, arena)
+    zd1 := tls13_nolkan_buf(derived, 32)
+    zl1 := tls13_nolkan_buf(lbl_buf, 7)
+    kalau (r_ex < 0) {
+        balik neg
+    }
+    balik 0
+}
+
+// Turunkan kunci+IV rekaman dari SATU traffic secret per arah.
+// Pemanggil wajib memanggil fungsi ini terpisah untuk rahasia klien dan
+// rahasia server; memakai hasil yang sama untuk kirim dan terima adalah
+// pengulangan nonce ChaCha20-Poly1305.
+f tls13_kunci_lalu_lintas(rahasia: angka, kunci_out: angka, iv_out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia == 0 atau kunci_out == 0 atau iv_out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (tls13_rahasia_nol(rahasia) == 1) {
+        zk0 := tls13_nolkan_buf(kunci_out, 32)
+        zi0 := tls13_nolkan_buf(iv_out, 12)
+        balik neg
+    }
+    lbl_buf := arena + 5632
+    kosong := arena + 5664
+    k0 := mem::tulis_u8(lbl_buf, 0, 107)
+    k1 := mem::tulis_u8(lbl_buf, 1, 101)
+    k2 := mem::tulis_u8(lbl_buf, 2, 121)
+    rk := tls13_kembang_label(rahasia, lbl_buf, 3, kosong, 0, kunci_out, 32, arena)
+    kalau (rk < 0) {
+        zk := tls13_nolkan_buf(kunci_out, 32)
+        balik neg
+    }
+    v0 := mem::tulis_u8(lbl_buf, 0, 105)
+    v1 := mem::tulis_u8(lbl_buf, 1, 118)
+    ri := tls13_kembang_label(rahasia, lbl_buf, 2, kosong, 0, iv_out, 12, arena)
+    zl := tls13_nolkan_buf(lbl_buf, 3)
+    kalau (ri < 0) {
+        zk2 := tls13_nolkan_buf(kunci_out, 32)
+        zi2 := tls13_nolkan_buf(iv_out, 12)
+        balik neg
+    }
+    balik 0
+}
+
+// Salin label ASCII ke buffer; mengembalikan panjang atau -1.
+f tls13_salin_label(dst: angka, s: teks) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1 atau n > 32) {
+        balik neg
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        w := mem::tulis_u8(dst, i, b)
+        i = i + 1
+    }
+    balik n
+}
+
+// Derive-Secret(rahasia, label, hash_transkrip) dengan label teks.
+// hash_transkrip wajib 32 byte (Hash pesan handshake, TANPA header
+// rekaman TLS). Hasil 32 byte di out; dinolkan bila gagal.
+f tls13_turun_label_teks(rahasia: angka, label: teks, hash_transkrip: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia == 0 atau hash_transkrip == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (tls13_rahasia_nol(rahasia) == 1) {
+        zo := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    lbl := arena + 5632
+    n := tls13_salin_label(lbl, label)
+    kalau (n < 0) {
+        balik neg
+    }
+    r := tls13_turun_rahasia(rahasia, lbl, n, hash_transkrip, out, arena)
+    zl := tls13_nolkan_buf(lbl, n)
+    kalau (r < 0) {
+        zo2 := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    balik 0
+}
+
+// client_handshake_traffic_secret = Derive-Secret(HS, "c hs traffic",
+// Hash(ClientHello..ServerHello)).
+f tls13_rahasia_hs_klien(rahasia_hs: angka, hash_ch_sh: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_turun_label_teks(rahasia_hs, "c hs traffic", hash_ch_sh, out, arena)
+}
+
+// server_handshake_traffic_secret = Derive-Secret(HS, "s hs traffic",
+// Hash(ClientHello..ServerHello)).
+f tls13_rahasia_hs_server(rahasia_hs: angka, hash_ch_sh: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_turun_label_teks(rahasia_hs, "s hs traffic", hash_ch_sh, out, arena)
+}
+
+// Master Secret = HKDF-Extract(Derive-Secret(HS, "derived", Hash("")), 0^32). Wajib sebelum application traffic secret.
+f tls13_rahasia_master(rahasia_hs: angka, out: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (rahasia_hs == 0 atau out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (tls13_rahasia_nol(rahasia_hs) == 1) {
+        zo := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    kosong_hash := arena + 5504
+    derived := arena + 5568
+    lbl := arena + 5632
+    kosong_in := arena + 5664
+    nol_buf := arena + 5696
+    n := tls13_salin_label(lbl, "derived")
+    kalau (n < 0) {
+        balik neg
+    }
+    r_sh := sha256_hitung(kosong_in, 0, kosong_hash, arena)
+    kalau (r_sh < 0) {
+        balik neg
+    }
+    r_dr := tls13_turun_rahasia(rahasia_hs, lbl, n, kosong_hash, derived, arena)
+    zl := tls13_nolkan_buf(lbl, n)
+    kalau (r_dr < 0) {
+        zd := tls13_nolkan_buf(derived, 32)
+        zo2 := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    zn := tls13_nolkan_buf(nol_buf, 32)
+    r_ex := hkdf_ekstrak(derived, 32, nol_buf, 32, out, arena)
+    zd2 := tls13_nolkan_buf(derived, 32)
+    kalau (r_ex < 0) {
+        zo3 := tls13_nolkan_buf(out, 32)
+        balik neg
+    }
+    balik 0
+}
+
+// client_application_traffic_secret_0 = Derive-Secret(Master,
+// "c ap traffic", Hash(ClientHello..server Finished)).
+f tls13_rahasia_ap_klien(rahasia_master: angka, hash_ch_sfin: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_turun_label_teks(rahasia_master, "c ap traffic", hash_ch_sfin, out, arena)
+}
+
+// server_application_traffic_secret_0 = Derive-Secret(Master,
+// "s ap traffic", Hash(ClientHello..server Finished)).
+f tls13_rahasia_ap_server(rahasia_master: angka, hash_ch_sfin: angka, out: angka, arena: angka) hasil angka {
+    balik tls13_turun_label_teks(rahasia_master, "s ap traffic", hash_ch_sfin, out, arena)
+}

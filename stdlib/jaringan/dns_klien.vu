@@ -1,0 +1,82 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Klien DNS UDP dengan validasi ID transaksi, rentang timeout, dan panjang paket.
+
+f dns_id_acak(seed: angka) hasil angka {
+    // Fail-closed: tanpa CSPRNG tidak ada fallback yang dapat ditebak.
+    // Parameter seed dipertahankan untuk kompatibilitas API, diabaikan.
+    rb := kripto::acak_byte(2)
+    nr := teks::panjang(gadai baca rb)
+    kalau (nr < 2) {
+        balik 0 - 1
+    }
+    b0 := teks::byte_di(gadai baca rb, 0)
+    b1 := teks::byte_di(gadai baca rb, 1)
+    balik b0 * 256 + b1
+}
+
+f dns_tanya_a(gadai baca server_ip: teks, port: angka, id: angka, gadai baca domain: teks, timeout_ms: angka) hasil teks {
+    kalau (id < 0 atau id > 65535) {
+        balik ""
+    }
+    kalau (port <= 0 atau port > 65535) {
+        balik ""
+    }
+    kalau (timeout_ms <= 0 atau timeout_ms > 60000) {
+        balik ""
+    }
+    kalau (dns_nama_domain_valid(gadai baca domain) == 0) {
+        balik ""
+    }
+    ip_u32 := klien_parse_ipv4(gadai baca server_ip)
+    kalau (ip_u32 < 0) {
+        balik ""
+    }
+    fd := jaringan::udp_sambung(ip_u32, port)
+    kalau (fd < 0) {
+        balik ""
+    }
+    q := dns_buat_query_a(id, gadai baca domain)
+    n := teks::panjang(gadai baca q)
+    kalau (n < 12) {
+        jaringan::tutup(fd)
+        balik ""
+    }
+    rk := jaringan::kirim(fd, q)
+    kalau (rk <= 0) {
+        jaringan::tutup(fd)
+        balik ""
+    }
+    // Abaikan paket spoof/rusak (maks 4) alih-alih gagal pada paket
+    // pertama; validasi penuh ID+flags+question+RR. Alamat sumber
+    // tidak terekspos API jaringan::baca, jadi spoof yang menebak ID
+    // dan question tetap mungkin: pakai DoT/DoH/DNSSEC untuk jaminan.
+    percobaan := 0
+    selama (percobaan < 4) {
+        siap := jaringan::tunggu_siap(fd, timeout_ms)
+        kalau (siap <= 0) {
+            jaringan::tutup(fd)
+            balik ""
+        }
+        resp := jaringan::baca(fd)
+        kalau (dns_respons_aman(gadai baca resp, id, gadai baca domain) == 1) {
+            jaringan::tutup(fd)
+            balik dns_baca_ip_a(gadai baca resp)
+        }
+        percobaan = percobaan + 1
+    }
+    jaringan::tutup(fd)
+    balik ""
+}
+
+f dns_tanya_a_acak(gadai baca server_ip: teks, port: angka, seed: angka, gadai baca domain: teks, timeout_ms: angka) hasil teks {
+    id := dns_id_acak(seed)
+    kalau (id < 0) {
+        balik ""
+    }
+    balik dns_tanya_a(gadai baca server_ip, port, id, gadai baca domain, timeout_ms)
+}
+
+f dns_tanya_a_lokal(port: angka, id: angka, gadai baca domain: teks, timeout_ms: angka) hasil teks {
+    srv := "127.0.0.1"
+    balik dns_tanya_a(gadai baca srv, port, id, gadai baca domain, timeout_ms)
+}

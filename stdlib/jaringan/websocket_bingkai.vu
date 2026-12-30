@@ -1,0 +1,167 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+f ws_bangun_header(dst: angka, opcode: angka, pakai_mask: angka, panjang: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (panjang < 0) {
+        balik neg
+    }
+    kalau (panjang > 65535) {
+        balik neg
+    }
+    kalau (pakai_mask != 0 dan pakai_mask != 1) {
+        balik neg
+    }
+    op_ok := 0
+    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+        op_ok = 1
+    }
+    kalau (opcode == 9 atau opcode == 10) {
+        op_ok = 1
+    }
+    kalau (op_ok == 0) {
+        balik neg
+    }
+    kalau (opcode >= 8 dan panjang > 125) {
+        balik neg
+    }
+    op := opcode
+    b0 := bit::or(128, op)
+    w0 := mem::tulis_u8(dst, 0, b0)
+    mbit := 0
+    kalau (pakai_mask == 1) {
+        mbit = 128
+    }
+    kalau (panjang < 126) {
+        b1 := bit::or(mbit, panjang)
+        w1 := mem::tulis_u8(dst, 1, b1)
+        balik 2
+    }
+    b1 := bit::or(mbit, 126)
+    w1 := mem::tulis_u8(dst, 1, b1)
+    hi := bit::geser_kanan(panjang, 8)
+    hib := bit::and(hi, 255)
+    lob := bit::and(panjang, 255)
+    w2 := mem::tulis_u8(dst, 2, hib)
+    w3 := mem::tulis_u8(dst, 3, lob)
+    balik 4
+}
+
+// Legacy tanpa panjang: pemanggil wajib memastikan buf >= 2 byte;
+// pakai ws_frame_buf_valid untuk input jaringan.
+f ws_baca_opcode(buf: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    b0 := mem::baca_u8(buf, 0)
+    balik bit::and(b0, 15)
+}
+
+// Legacy tanpa panjang: lihat catatan ws_baca_opcode.
+f ws_baca_panjang(buf: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    b1 := mem::baca_u8(buf, 1)
+    p := bit::and(b1, 127)
+    kalau (p < 126) {
+        balik p
+    }
+    hi := mem::baca_u8(buf, 2)
+    lo := mem::baca_u8(buf, 3)
+    sh := bit::geser_kiri(hi, 8)
+    nilai := bit::or(sh, lo)
+    kalau (nilai < 126) {
+        balik neg
+    }
+    balik nilai
+}
+
+f ws_frame_buf_valid(buf: angka, len: angka, wajib_mask: angka) hasil angka {
+    // Satu frame klien utuh di buf[0..len): FIN=1, RSV=0, opcode sah,
+    // mask sesuai wajib_mask, encoding panjang minimal, kontrol
+    // <= 125, payload <= 65535 (bentuk 127 ditolak di API buf ini),
+    // tanpa sisa/terpotong.
+    kalau (buf == 0 atau len < 2) {
+        balik 0
+    }
+    b0 := mem::baca_u8(buf, 0)
+    kalau (b0 < 128) {
+        balik 0
+    }
+    opcode := bit::and(b0, 15)
+    rsv := bit::and(b0, 112)
+    kalau (rsv != 0) {
+        balik 0
+    }
+    op_ok := 0
+    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+        op_ok = 1
+    }
+    kalau (opcode == 9 atau opcode == 10) {
+        op_ok = 1
+    }
+    kalau (op_ok == 0) {
+        balik 0
+    }
+    b1 := mem::baca_u8(buf, 1)
+    masked := 0
+    pj := bit::and(b1, 127)
+    kalau (b1 >= 128) {
+        masked = 1
+    }
+    kalau (wajib_mask == 1 dan masked == 0) {
+        balik 0
+    }
+    pos := 2
+    kalau (pj == 126) {
+        pj = ws_baca_panjang_aman(buf, len)
+        kalau (pj < 0) {
+            balik 0
+        }
+        pos = 4
+    }
+    kalau (pj == 127) {
+        balik 0
+    }
+    kalau (opcode >= 8 dan pj > 125) {
+        balik 0
+    }
+    kalau (opcode == 8 dan pj == 1) {
+        balik 0
+    }
+    akhir := pos + pj
+    kalau (masked == 1) {
+        akhir = akhir + 4
+    }
+    kalau (akhir != len) {
+        balik 0
+    }
+    balik 1
+}
+
+f ws_baca_panjang_aman(buf: angka, len: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (len < 2) {
+        balik neg
+    }
+    b1 := mem::baca_u8(buf, 1)
+    p := bit::and(b1, 127)
+    kalau (p < 126) {
+        balik p
+    }
+    kalau (p == 127) {
+        balik neg
+    }
+    kalau (len < 4) {
+        balik neg
+    }
+    hi := mem::baca_u8(buf, 2)
+    lo := mem::baca_u8(buf, 3)
+    sh := bit::geser_kiri(hi, 8)
+    balik bit::or(sh, lo)
+}

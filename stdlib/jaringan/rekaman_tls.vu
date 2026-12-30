@@ -1,0 +1,322 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Rekaman TLS 1.3 (RFC 8446 Bagian 5.2) ChaCha20-Poly1305.
+// Kunci/IV WAJIB per arah (traffic secret klien != server) dan urutan
+// WAJIB naik monoton per arah. API state menegakkan itu: urutan naik
+// hanya setelah sukses, kegagalan AEAD menonaktifkan state
+// (fail-closed anti-replay/oracle). API lama dipertahankan; pemanggilnya
+// bertanggung jawab atas urutan dan arena >= 32768. API state menerima
+// arena_kap eksplisit (bungkus >= 17985, buka >= 2048).
+// Urutan masukan: kripto/aead_chacha_poly.vu sebelum berkas ini.
+
+f tls_nolkan(ptr: angka, panjang: angka) hasil angka {
+    neg := 0 - 1
+    kalau (ptr == 0 atau panjang < 0) {
+        balik neg
+    }
+    i := 0
+    selama (i < panjang) {
+        w := mem::tulis_u8(ptr, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f tls_buat_nonce(iv: angka, urutan: angka, nonce_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (iv == 0 atau nonce_out == 0 atau urutan < 0) {
+        balik neg
+    }
+    i := 0
+    selama (i < 12) {
+        bv := mem::baca_u8(iv, i)
+        rw := mem::tulis_u8(nonce_out, i, bv)
+        i = i + 1
+    }
+    s := 0
+    selama (s < 8) {
+        geser := s * 8
+        sv := bit::geser_kanan(urutan, geser)
+        sb := bit::and(sv, 255)
+        pos := 11 - s
+        ib := mem::baca_u8(iv, pos)
+        xr := bit::xor(ib, sb)
+        rwn := mem::tulis_u8(nonce_out, pos, xr)
+        s = s + 1
+    }
+    balik 0
+}
+
+f tls_tipe_dalam_sah(tipe_dalam: angka) hasil angka {
+    kalau (tipe_dalam == 21 atau tipe_dalam == 22 atau tipe_dalam == 23) {
+        balik 1
+    }
+    balik 0
+}
+
+// tipe_dalam: 21 alert, 22 handshake, 23 application_data.
+f tls_bungkus_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, isi: angka, isi_len: angka, tipe_dalam: angka, out_rekaman: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci == 0 atau iv == 0 atau isi == 0 atau out_rekaman == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (isi_len < 0 atau isi_len > 16384 atau urutan < 0) {
+        balik neg
+    }
+    kalau (tls_tipe_dalam_sah(tipe_dalam) == 0) {
+        balik neg
+    }
+    nonce := arena + 1536
+    rn := tls_buat_nonce(iv, urutan, nonce)
+    kalau (rn < 0) {
+        zn0 := tls_nolkan(nonce, 12)
+        balik neg
+    }
+    len_dalam := isi_len + 17
+    len_hi := bit::geser_kanan(len_dalam, 8)
+    len_hi = bit::and(len_hi, 255)
+    len_lo := bit::and(len_dalam, 255)
+
+    w0 := mem::tulis_u8(out_rekaman, 0, 23)
+    w1 := mem::tulis_u8(out_rekaman, 1, 3)
+    w2 := mem::tulis_u8(out_rekaman, 2, 3)
+    w3 := mem::tulis_u8(out_rekaman, 3, len_hi)
+    w4 := mem::tulis_u8(out_rekaman, 4, len_lo)
+
+    pt_tmp := arena + 1600
+    i := 0
+    selama (i < isi_len) {
+        bv := mem::baca_u8(isi, i)
+        rw := mem::tulis_u8(pt_tmp, i, bv)
+        i = i + 1
+    }
+    wt := mem::tulis_u8(pt_tmp, isi_len, tipe_dalam)
+
+    ct_len := isi_len + 1
+    ct_ptr := out_rekaman + 5
+    tag_ptr := ct_ptr + ct_len
+    rx := aead_xor_stream(kunci, nonce, pt_tmp, ct_ptr, ct_len, arena)
+    rt := aead_hitung_tag(kunci, nonce, out_rekaman, 5, ct_ptr, ct_len, tag_ptr, arena)
+
+    z_pt := tls_nolkan(pt_tmp, ct_len)
+    z_nn := tls_nolkan(nonce, 12)
+    kalau (rx < 0 atau rt < 0) {
+        balik neg
+    }
+    total := 5 + len_dalam
+    balik total
+}
+
+f tls_bungkus_rekaman(kunci: angka, iv: angka, urutan: angka, isi: angka, isi_len: angka, out_rekaman: angka, arena: angka) hasil angka {
+    balik tls_bungkus_rekaman_tipe(kunci, iv, urutan, isi, isi_len, 23, out_rekaman, arena)
+}
+
+// Tipe dalam harus persis tipe_harapan. Pada kegagalan isi_out dinolkan
+// sepanjang ciphertext agar plaintext lama tidak terbaca.
+// Inti pembuka rekaman. tipe_harapan 0 berarti tipe dalam sah apa
+// pun (21/22/23) diterima dan ditulis ke tipe_out bila bukan nol;
+// selain itu tipe dalam wajib sama persis dengan tipe_harapan.
+f tls_buka_rekaman_tipe_inti(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka, tipe_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (kunci == 0 atau iv == 0 atau rekaman == 0 atau isi_out == 0 atau arena == 0) {
+        balik neg
+    }
+    kalau (total_len < 22 atau urutan < 0) {
+        balik neg
+    }
+    kalau (tipe_harapan != 0) {
+        kalau (tls_tipe_dalam_sah(tipe_harapan) == 0) {
+            balik neg
+        }
+    }
+    t0 := mem::baca_u8(rekaman, 0)
+    kalau (t0 != 23) {
+        balik neg
+    }
+    v_maj := mem::baca_u8(rekaman, 1)
+    v_min := mem::baca_u8(rekaman, 2)
+    kalau (v_maj != 3 atau v_min != 3) {
+        balik neg
+    }
+    l_hi := mem::baca_u8(rekaman, 3)
+    l_lo := mem::baca_u8(rekaman, 4)
+    l_hi_s := bit::geser_kiri(l_hi, 8)
+    len_dalam := bit::or(l_hi_s, l_lo)
+    kalau (len_dalam < 17 atau len_dalam > 16640) {
+        balik neg
+    }
+    harapan_total := 5 + len_dalam
+    kalau (harapan_total != total_len) {
+        balik neg
+    }
+    ct_len := len_dalam - 16
+    ct_ptr := rekaman + 5
+    tag_in := ct_ptr + ct_len
+    nonce := arena + 1536
+    tag_cek := arena + 1568
+    rn := tls_buat_nonce(iv, urutan, nonce)
+    rt := aead_hitung_tag(kunci, nonce, rekaman, 5, ct_ptr, ct_len, tag_cek, arena)
+    ok := aead_tag_cocok(tag_in, tag_cek)
+    kalau (rn < 0 atau rt < 0 atau ok == 0) {
+        zn1 := tls_nolkan(nonce, 12)
+        zt1 := tls_nolkan(tag_cek, 16)
+        zo1 := tls_nolkan(isi_out, ct_len)
+        balik neg
+    }
+    rx := aead_xor_stream(kunci, nonce, ct_ptr, isi_out, ct_len, arena)
+    zn2 := tls_nolkan(nonce, 12)
+    zt2 := tls_nolkan(tag_cek, 16)
+    kalau (rx < 0) {
+        zo2 := tls_nolkan(isi_out, ct_len)
+        balik neg
+    }
+    akhir := ct_len - 1
+    selama (akhir >= 0) {
+        tb := mem::baca_u8(isi_out, akhir)
+        kalau (tb != 0) {
+            kalau (tls_tipe_dalam_sah(tb) == 0) {
+                zr := tls_nolkan(isi_out, ct_len)
+                balik neg
+            }
+            kalau (tipe_harapan != 0 dan tb != tipe_harapan) {
+                zr2 := tls_nolkan(isi_out, ct_len)
+                balik neg
+            }
+            kalau (tipe_out != 0) {
+                wt := mem::tulis_u64(tipe_out, 0, tb)
+            }
+            balik akhir
+        }
+        akhir = akhir - 1
+    }
+    zr3 := tls_nolkan(isi_out, ct_len)
+    balik neg
+}
+
+f tls_buka_rekaman_tipe(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka) hasil angka {
+    balik tls_buka_rekaman_tipe_inti(kunci, iv, urutan, rekaman, total_len, tipe_harapan, isi_out, arena, 0)
+}
+
+// Buka rekaman dan laporkan tipe dalam (21 alert, 22 handshake
+// pasca-jabat-tangan seperti NewSessionTicket, 23 data aplikasi).
+f tls_buka_rekaman_tipe_apa(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka, tipe_out: angka) hasil angka {
+    kalau (tipe_out == 0) {
+        balik 0 - 1
+    }
+    balik tls_buka_rekaman_tipe_inti(kunci, iv, urutan, rekaman, total_len, 0, isi_out, arena, tipe_out)
+}
+
+f tls_buka_rekaman(kunci: angka, iv: angka, urutan: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka) hasil angka {
+    balik tls_buka_rekaman_tipe(kunci, iv, urutan, rekaman, total_len, 23, isi_out, arena)
+}
+
+// --- State rekaman per arah (64 byte) ---
+// +0 kunci[32], +32 iv[12], +48 urutan u64, +56 aktif u64.
+f tls_rekaman_state_mulai(state: angka, kunci: angka, iv: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0 atau kunci == 0 atau iv == 0) {
+        balik neg
+    }
+    i := 0
+    selama (i < 32) {
+        kb := mem::baca_u8(kunci, i)
+        wk := mem::tulis_u8(state, i, kb)
+        i = i + 1
+    }
+    j := 0
+    selama (j < 12) {
+        vb := mem::baca_u8(iv, j)
+        pos := 32 + j
+        wv := mem::tulis_u8(state, pos, vb)
+        j = j + 1
+    }
+    wu := mem::tulis_u64(state, 48, 0)
+    wa := mem::tulis_u64(state, 56, 1)
+    balik 0
+}
+
+f tls_rekaman_state_tutup(state: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0) {
+        balik neg
+    }
+    balik tls_nolkan(state, 64)
+}
+
+f tls_rekaman_state_bungkus(state: angka, isi: angka, isi_len: angka, tipe_dalam: angka, out_rekaman: angka, arena: angka, arena_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0 atau arena == 0 atau arena_kap < 17985) {
+        balik neg
+    }
+    aktif := mem::baca_u64(state, 56)
+    urutan := mem::baca_u64(state, 48)
+    kalau (aktif != 1 atau urutan < 0) {
+        zt := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    iv := state + 32
+    total := tls_bungkus_rekaman_tipe(state, iv, urutan, isi, isi_len, tipe_dalam, out_rekaman, arena)
+    kalau (total < 0) {
+        balik neg
+    }
+    baru := urutan + 1
+    kalau (baru < 0) {
+        zt2 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    wu := mem::tulis_u64(state, 48, baru)
+    balik total
+}
+
+f tls_rekaman_state_buka(state: angka, rekaman: angka, total_len: angka, tipe_harapan: angka, isi_out: angka, arena: angka, arena_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0 atau arena == 0 atau arena_kap < 2048) {
+        balik neg
+    }
+    aktif := mem::baca_u64(state, 56)
+    urutan := mem::baca_u64(state, 48)
+    kalau (aktif != 1 atau urutan < 0) {
+        zt := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    iv := state + 32
+    hasil := tls_buka_rekaman_tipe(state, iv, urutan, rekaman, total_len, tipe_harapan, isi_out, arena)
+    kalau (hasil < 0) {
+        zt2 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    baru := urutan + 1
+    kalau (baru < 0) {
+        zt3 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    wu := mem::tulis_u64(state, 48, baru)
+    balik hasil
+}
+
+// Seperti tls_rekaman_state_buka tetapi tipe dalam dilaporkan,
+// bukan diwajibkan. Kegagalan tetap mematikan state.
+f tls_rekaman_state_buka_tipe_apa(state: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka, arena_kap: angka, tipe_out: angka) hasil angka {
+    neg := 0 - 1
+    kalau (state == 0 atau arena == 0 atau arena_kap < 2048 atau tipe_out == 0) {
+        balik neg
+    }
+    aktif := mem::baca_u64(state, 56)
+    urutan := mem::baca_u64(state, 48)
+    kalau (aktif != 1 atau urutan < 0) {
+        zt := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    iv := state + 32
+    hasil := tls_buka_rekaman_tipe_apa(state, iv, urutan, rekaman, total_len, isi_out, arena, tipe_out)
+    kalau (hasil < 0) {
+        zt2 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    baru := urutan + 1
+    kalau (baru < 0) {
+        zt3 := tls_rekaman_state_tutup(state)
+        balik neg
+    }
+    wu := mem::tulis_u64(state, 48, baru)
+    balik hasil
+}

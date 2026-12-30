@@ -1,0 +1,345 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Ray tracing CPU Vue-Lang 30 Bagian B titik tetap skala 1024
+// Adegan bola dan bidang papan catur dengan bayangan difus spekular
+// dan satu pantulan Tanpa float dan tanpa GPU Hasil PPM biner P6
+// Membutuhkan masukan teks mem bit dan penyangga dinamis
+masukan "../sistem/penyangga_dinamis.vu"
+f rt3_akar(v: angka) hasil angka {
+    kalau (v <= 0) {
+        balik 0
+    }
+    x := v
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+f rt3_klem(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) {
+        balik lo
+    }
+    kalau (v > hi) {
+        balik hi
+    }
+    balik v
+}
+f rt3_dot(ax: angka, ay: angka, az: angka, bx: angka, by: angka, bz: angka) hasil angka {
+    balik ax * bx + ay * by + az * bz
+}
+f rt3_bola_jumlah() hasil angka {
+    balik 4
+}
+f rt3_bola_pusat(idx: angka, sumbu: angka) hasil angka {
+    kalau (idx == 0) {
+        kalau (sumbu == 0) {
+            balik 0 - 1229
+        }
+        kalau (sumbu == 1) {
+            balik 0
+        }
+        balik 0 - 5120
+    }
+    kalau (idx == 1) {
+        kalau (sumbu == 0) {
+            balik 1331
+        }
+        kalau (sumbu == 1) {
+            balik 307
+        }
+        balik 0 - 5632
+    }
+    kalau (idx == 2) {
+        kalau (sumbu == 0) {
+            balik 102
+        }
+        kalau (sumbu == 1) {
+            balik 0 - 512
+        }
+        balik 0 - 4096
+    }
+    kalau (sumbu == 0) {
+        balik 0 - 256
+    }
+    kalau (sumbu == 1) {
+        balik 1229
+    }
+    balik 0 - 7168
+}
+f rt3_bola_radius(idx: angka) hasil angka {
+    kalau (idx == 0) {
+        balik 1024
+    }
+    kalau (idx == 1) {
+        balik 819
+    }
+    kalau (idx == 2) {
+        balik 512
+    }
+    balik 614
+}
+f rt3_bola_warna(idx: angka, kanal: angka) hasil angka {
+    kalau (idx == 0) {
+        kalau (kanal == 0) {
+            balik 230
+        }
+        kalau (kanal == 1) {
+            balik 60
+        }
+        balik 50
+    }
+    kalau (idx == 1) {
+        kalau (kanal == 0) {
+            balik 40
+        }
+        kalau (kanal == 1) {
+            balik 110
+        }
+        balik 230
+    }
+    kalau (idx == 2) {
+        kalau (kanal == 0) {
+            balik 250
+        }
+        kalau (kanal == 1) {
+            balik 190
+        }
+        balik 40
+    }
+    kalau (kanal == 0) {
+        balik 70
+    }
+    kalau (kanal == 1) {
+        balik 210
+    }
+    balik 120
+}
+f rt3_tabrak_bola(ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, idx: angka) hasil angka {
+    cx := rt3_bola_pusat(idx, 0)
+    cy := rt3_bola_pusat(idx, 1)
+    cz := rt3_bola_pusat(idx, 2)
+    r := rt3_bola_radius(idx)
+    ocx := ox - cx
+    ocy := oy - cy
+    ocz := oz - cz
+    a := rt3_dot(dx, dy, dz, dx, dy, dz)
+    b := rt3_dot(dx, dy, dz, ocx, ocy, ocz)
+    c := rt3_dot(ocx, ocy, ocz, ocx, ocy, ocz) - r * r
+    disk := b * b - a * c
+    kalau (disk < 0) {
+        balik 0 - 1
+    }
+    akar := rt3_akar(disk)
+    t := (0 - b - akar) * 1024 / a
+    kalau (t <= 10) {
+        t = (0 - b + akar) * 1024 / a
+    }
+    kalau (t <= 10) {
+        balik 0 - 1
+    }
+    balik t
+}
+f rt3_tabrak_bidang(oy: angka, dy: angka) hasil angka {
+    kalau (dy >= 0 - 1) {
+        balik 0 - 1
+    }
+    t := (0 - 1024 - oy) * 1024 / dy
+    kalau (t <= 10) {
+        balik 0 - 1
+    }
+    balik t
+}
+f rt3_terhalang(ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, abaikan: angka) hasil angka {
+    i := 0
+    selama (i < rt3_bola_jumlah()) {
+        kalau (i != abaikan) {
+            t := rt3_tabrak_bola(ox, oy, oz, dx, dy, dz, i)
+            kalau (t > 10) {
+                balik 1
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+f rt3_warna_sinar(ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, dalam: angka, kotak: angka) hasil angka {
+    t_terbaik := 0 - 1
+    bola_terbaik := 0 - 1
+    i := 0
+    selama (i < rt3_bola_jumlah()) {
+        t := rt3_tabrak_bola(ox, oy, oz, dx, dy, dz, i)
+        kalau (t > 0) {
+            kalau (t_terbaik < 0 atau t < t_terbaik) {
+                t_terbaik = t
+                bola_terbaik = i
+            }
+        }
+        i = i + 1
+    }
+    t_bidang := rt3_tabrak_bidang(oy, dy)
+    kena_bidang := 0
+    kalau (t_bidang > 0) {
+        kalau (t_terbaik < 0 atau t_bidang < t_terbaik) {
+            t_terbaik = t_bidang
+            kena_bidang = 1
+            bola_terbaik = 0 - 1
+        }
+    }
+    kalau (t_terbaik < 0) {
+        campuran := rt3_klem((dy + 1024) * 255 / 2048, 0, 255)
+        r := 135 + campuran * 80 / 255
+        g := 180 + campuran * 60 / 255
+        b := 235
+        w0 := mem::tulis_u64(kotak, 0, rt3_klem(r, 0, 255))
+        w1 := mem::tulis_u64(kotak, 8, rt3_klem(g, 0, 255))
+        w2 := mem::tulis_u64(kotak, 16, b)
+        balik 0
+    }
+    hx := ox + dx * t_terbaik / 1024
+    hy := oy + dy * t_terbaik / 1024
+    hz := oz + dz * t_terbaik / 1024
+    nx := 0
+    ny := 1024
+    nz := 0
+    dasar_r := 220
+    dasar_g := 220
+    dasar_b := 220
+    kalau (kena_bidang == 1) {
+        sel_x := rt3_bagi_lantai(hx, 1024)
+        sel_z := rt3_bagi_lantai(hz, 1024)
+        kalau ((sel_x + sel_z) % 2 == 0) {
+            dasar_r = 245
+            dasar_g = 200
+            dasar_b = 90
+        } kalau tidak {
+            dasar_r = 90
+            dasar_g = 70
+            dasar_b = 60
+        }
+    } kalau tidak {
+        radius := rt3_bola_radius(bola_terbaik)
+        nx = (hx - rt3_bola_pusat(bola_terbaik, 0)) * 1024 / radius
+        ny = (hy - rt3_bola_pusat(bola_terbaik, 1)) * 1024 / radius
+        nz = (hz - rt3_bola_pusat(bola_terbaik, 2)) * 1024 / radius
+        dasar_r = rt3_bola_warna(bola_terbaik, 0)
+        dasar_g = rt3_bola_warna(bola_terbaik, 1)
+        dasar_b = rt3_bola_warna(bola_terbaik, 2)
+    }
+    lx := 512
+    ly := 819
+    lz := 256
+    difus := rt3_dot(nx, ny, nz, lx, ly, lz) / 1048576
+    kalau (difus < 0) {
+        difus = 0
+    }
+    sox := hx + nx * 8 / 1024
+    soy := hy + ny * 8 / 1024
+    soz := hz + nz * 8 / 1024
+    kalau (rt3_terhalang(sox, soy, soz, lx, ly, lz, bola_terbaik) == 1) {
+        difus = difus / 4
+    }
+    terang := 90 + difus * 165 / 1024
+    r2 := dasar_r * terang / 255
+    g2 := dasar_g * terang / 255
+    b2 := dasar_b * terang / 255
+    kalau (dalam > 0 dan kena_bidang == 0) {
+        d_dot_n := rt3_dot(dx, dy, dz, nx, ny, nz) / 1048576
+        rx := dx - 2 * d_dot_n * nx / 1024
+        ry := dy - 2 * d_dot_n * ny / 1024
+        rz := dz - 2 * d_dot_n * nz / 1024
+        kotak2 := mem::alok(24)
+        kalau (kotak2 == 0) {
+            balik 0 - 1
+        }
+        rr := rt3_warna_sinar(sox, soy, soz, rx, ry, rz, dalam - 1, kotak2)
+        pantul_r := mem::baca_u64(kotak2, 0)
+        pantul_g := mem::baca_u64(kotak2, 8)
+        pantul_b := mem::baca_u64(kotak2, 16)
+        bb := mem::bebas(kotak2, 24)
+        r2 = r2 * 3 / 4 + pantul_r / 4
+        g2 = g2 * 3 / 4 + pantul_g / 4
+        b2 = b2 * 3 / 4 + pantul_b / 4
+    }
+    w3 := mem::tulis_u64(kotak, 0, rt3_klem(r2, 0, 255))
+    w4 := mem::tulis_u64(kotak, 8, rt3_klem(g2, 0, 255))
+    w5 := mem::tulis_u64(kotak, 16, rt3_klem(b2, 0, 255))
+    balik 0
+}
+f rt3_bagi_lantai(a: angka, b: angka) hasil angka {
+    q := a / b
+    kalau (a % b != 0 dan a < 0) {
+        q = q - 1
+    }
+    balik q
+}
+f rt3_render_ppm(lebar: angka, tinggi: angka, pantulan: angka) hasil teks {
+    kalau (lebar <= 0 atau tinggi <= 0 atau lebar > 4096 atau tinggi > 4096) {
+        balik ""
+    }
+    p := pd3_buat(lebar * tinggi * 3 + 64)
+    kalau (p == 0) {
+        balik ""
+    }
+    kepala := "P6\n" + rt3_angka_teks(lebar) + " " + rt3_angka_teks(tinggi) + "\n255\n"
+    r0 := pd3_tambah_teks(p, gadai baca kepala)
+    kotak := mem::alok(24)
+    kalau (kotak == 0) {
+        b := pd3_bebas(p)
+        balik ""
+    }
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            dx := (2 * x - lebar) * 1024 / tinggi
+            dy := (tinggi - 2 * y) * 1024 / tinggi
+            dz := 0 - 1536
+            r := rt3_warna_sinar(0, 0, 0, dx, dy, dz, pantulan, kotak)
+            r1 := pd3_tambah_byte(p, mem::baca_u64(kotak, 0))
+            r2 := pd3_tambah_byte(p, mem::baca_u64(kotak, 8))
+            r3 := pd3_tambah_byte(p, mem::baca_u64(kotak, 16))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    bk := mem::bebas(kotak, 24)
+    out := pd3_jadi_teks(p)
+    bb := pd3_bebas(p)
+    balik out
+}
+f rt3_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    p := pd3_buat(24)
+    kalau (p == 0) {
+        balik "0"
+    }
+    x := v
+    rev := pd3_buat(24)
+    selama (x > 0) {
+        r := pd3_tambah_byte(rev, 48 + x % 10)
+        x = x / 10
+    }
+    i := pd3_panjang(rev) - 1
+    selama (i >= 0) {
+        r2 := pd3_tambah_byte(p, pd3_byte_di(rev, i))
+        i = i - 1
+    }
+    out := pd3_jadi_teks(p)
+    bb := pd3_bebas(p)
+    bb2 := pd3_bebas(rev)
+    balik out
+}
+f rt3_cek(gadai baca s: teks) hasil angka {
+    h := 1469598103934665603
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, teks::byte_di(gadai baca s, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik h
+}
