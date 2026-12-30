@@ -1,9 +1,0 @@
-# contoh/uji_vue27_0_0_0_40_sistem
-
-Kumpulan contoh program Vue Lang untuk pembelajaran dan pengujian.
-
-Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
-
-## Berkas
-
-- `uji_vue27_0_0_0_40_sistem.vu`
