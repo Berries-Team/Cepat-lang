@@ -1,0 +1,735 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 4 bagian A render 3D native PBR bayangan saring LOD
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Semua jarak dan arah memakai milli satuan 1000 per satu satuan dunia
+// Kamera di titik nol sumbu x dan jarak kamera pada sumbu z positif
+// memandang ke z negatif bidang pandang tegak tan setengah sudut 600
+// Adegan grid instance kolom kali baris jarak antar pusat 2500 milli
+// lapisan kedalaman deterministik i kali 37 modulo 16 kali 1500 milli
+// Rumus posisi kelas dan kepala hasil sama dengan jalur WASM situs
+// beda hanya sudut native milli radian dan WASM float radian
+//
+// Bendera saring adalah bitmask
+//   1 frustum   buang instance di luar bidang pandang kamera
+//   2 oklusi    buang yang jauh di belakang sel kedalaman terdepan
+//   4 lod       tingkat detail dari jarak dan buang lewat jauh
+//   8 bayangan  hitung pelempar bayangan di dalam jangkauan cahaya
+// Kelas instance 0 1 2 adalah LOD terlihat 3 frustum 4 oklusi 5 jauh
+// Kepala hasil u32 terlihat lod0 lod1 lod2 pelempar buang frustum
+// buang oklusi buang jauh segitiga lalu rekaman 16 byte per terlihat
+// terkelompok LOD0 lalu LOD1 lalu LOD2 isi sudut indeks lod bayangan
+// Segitiga LOD0 kubus 12 LOD1 oktahedron 8 LOD2 papan kamera 2
+// Smart On Demand lintasan oklusi hanya bila bit oklusi aktif dan
+// grid hanya mengunjungi pita baris kolom yang mungkin terlihat
+
+f r3_jepit(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) {
+        balik lo
+    }
+    kalau (v > hi) {
+        balik hi
+    }
+    balik v
+}
+
+f r3_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f r3_akar(v: angka) hasil angka {
+    kalau (v <= 0) {
+        balik 0
+    }
+    x := v
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+
+// Hasil kali titik dua arah milli hasil milli 1000 berarti sejajar
+f r3_dot_milli(ax: angka, ay: angka, az: angka, bx: angka, by: angka, bz: angka) hasil angka {
+    balik (ax * bx + ay * by + az * bz) / 1000
+}
+
+// Satu komponen arah ternormalisasi milli sumbu 0 1 2
+// Vektor nol ditolak hasil nol pada semua sumbu
+f r3_norm_komponen(x: angka, y: angka, z: angka, sumbu: angka) hasil angka {
+    panjang := r3_akar(x * x + y * y + z * z)
+    kalau (panjang == 0) {
+        balik 0
+    }
+    kalau (sumbu == 0) {
+        balik x * 1000 / panjang
+    }
+    kalau (sumbu == 1) {
+        balik y * 1000 / panjang
+    }
+    balik z * 1000 / panjang
+}
+
+f r3_baris(jumlah: angka, kolom: angka) hasil angka {
+    kalau (jumlah < 1 atau kolom < 1) {
+        balik 0
+    }
+    balik (jumlah + kolom - 1) / kolom
+}
+
+// Posisi pusat instance grid milli sumbu 0 1 2
+f r3_posisi(i: angka, kolom: angka, baris: angka, sumbu: angka) hasil angka {
+    kalau (i < 0 atau kolom < 1 atau baris < 1) {
+        balik 0
+    }
+    kol := i % kolom
+    bar := i / kolom
+    kalau (sumbu == 0) {
+        balik (kol * 2 - (kolom - 1)) * 1250
+    }
+    kalau (sumbu == 1) {
+        balik ((baris - 1) - bar * 2) * 1250
+    }
+    balik 0 - ((i * 37) % 16) * 1500
+}
+
+f r3_sudut_milli(t: angka, i: angka) hasil angka {
+    tmod := t % 628300
+    kalau (tmod < 0) {
+        tmod = 0
+    }
+    balik ((i * 137) % 6283 + tmod * (50 + ((i * 29) % 100)) / 100) % 6283
+}
+
+f r3_segitiga_lod(lod: angka) hasil angka {
+    kalau (lod == 0) {
+        balik 12
+    }
+    kalau (lod == 1) {
+        balik 8
+    }
+    kalau (lod == 2) {
+        balik 2
+    }
+    balik 0
+}
+
+// Tingkat dari kedalaman kamera dz milli hasil 3 berarti lewat jauh
+f r3_lod_dari_jarak(dz: angka, dekat: angka, sedang: angka, jauh: angka) hasil angka {
+    kalau (dz <= dekat) {
+        balik 0
+    }
+    kalau (dz <= sedang) {
+        balik 1
+    }
+    kalau (dz <= jauh) {
+        balik 2
+    }
+    balik 3
+}
+
+f r3_konfig_ajaib() hasil angka {
+    balik 135792468
+}
+
+// Buat konfig saring tervalidasi Perify native hasil nol bila ditolak
+// Bidang u64 t jumlah kolom jarak aspek bendera dekat sedang jauh
+// ukuran jangkauan margin semua jarak milli aspek dan margin milli
+f r3_konfig_buat(t: angka, jumlah: angka, kolom: angka, jarak: angka, aspek: angka, bendera: angka, dekat: angka, sedang: angka, jauh: angka, ukuran: angka, jangkauan: angka, margin: angka) hasil angka {
+    kalau (t < 0 atau jumlah < 1 atau jumlah > 100000) {
+        balik 0
+    }
+    kalau (kolom < 1 atau kolom > jumlah) {
+        balik 0
+    }
+    kalau (jarak < 1000 atau jarak > 1000000) {
+        balik 0
+    }
+    kalau (aspek < 250 atau aspek > 4000) {
+        balik 0
+    }
+    kalau (bendera < 0 atau bendera > 15) {
+        balik 0
+    }
+    kalau (dekat < 1 atau sedang <= dekat atau jauh <= sedang atau jauh > 2000000) {
+        balik 0
+    }
+    kalau (ukuran < 100 atau ukuran > 100000) {
+        balik 0
+    }
+    kalau (jangkauan < 0 atau jangkauan > 2000000) {
+        balik 0
+    }
+    kalau (margin < 0 atau margin > 500) {
+        balik 0
+    }
+    k := mem::alok(128)
+    kalau (k == 0) {
+        balik 0
+    }
+    w0 := mem::tulis_u64(k, 0, r3_konfig_ajaib())
+    w1 := mem::tulis_u64(k, 8, t)
+    w2 := mem::tulis_u64(k, 16, jumlah)
+    w3 := mem::tulis_u64(k, 24, kolom)
+    w4 := mem::tulis_u64(k, 32, jarak)
+    w5 := mem::tulis_u64(k, 40, aspek)
+    w6 := mem::tulis_u64(k, 48, bendera)
+    w7 := mem::tulis_u64(k, 56, dekat)
+    w8 := mem::tulis_u64(k, 64, sedang)
+    w9 := mem::tulis_u64(k, 72, jauh)
+    w10 := mem::tulis_u64(k, 80, ukuran)
+    w11 := mem::tulis_u64(k, 88, jangkauan)
+    w12 := mem::tulis_u64(k, 96, margin)
+    balik k
+}
+
+f r3_konfig_sah(k: angka) hasil angka {
+    kalau (k == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(k, 0) != r3_konfig_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f r3_konfig_bebas(k: angka) hasil angka {
+    kalau (r3_konfig_sah(k) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(k, 0, 0)
+    balik mem::bebas(k, 128)
+}
+
+f r3_bidang(k: angka, geser: angka) hasil angka {
+    balik mem::baca_u64(k, geser)
+}
+
+// Kelas satu instance sebelum oklusi dari posisi milli
+f r3_kelas_satu(k: angka, x: angka, y: angka, z: angka) hasil angka {
+    jarak := r3_bidang(k, 32)
+    aspek := r3_bidang(k, 40)
+    bendera := r3_bidang(k, 48)
+    ukuran := r3_bidang(k, 80)
+    margin := r3_bidang(k, 96)
+    dz := jarak - z
+    radius := ukuran * 3 / 4
+    kalau (bit::and(bendera, 1) != 0) {
+        kalau (dz + radius < 500) {
+            balik 3
+        }
+        setengah_tinggi := dz * 3 / 5
+        batas_y := setengah_tinggi + radius + setengah_tinggi * margin / 1000
+        kalau (r3_mutlak(y) > batas_y) {
+            balik 3
+        }
+        setengah_lebar := setengah_tinggi * aspek / 1000
+        batas_x := setengah_lebar + radius + setengah_lebar * margin / 1000
+        kalau (r3_mutlak(x) > batas_x) {
+            balik 3
+        }
+    }
+    kalau (bit::and(bendera, 4) != 0) {
+        lod := r3_lod_dari_jarak(dz, r3_bidang(k, 56), r3_bidang(k, 64), r3_bidang(k, 72))
+        kalau (lod == 3) {
+            balik 5
+        }
+        balik lod
+    }
+    balik 0
+}
+
+// Indeks sel kedalaman 64 kali 36 hasil minus satu di luar frustum
+// Hanya dipanggil sesudah kelas terlihat dan frustum aktif
+f r3_sel(k: angka, x: angka, y: angka, z: angka) hasil angka {
+    dz := r3_bidang(k, 32) - z
+    kalau (dz < 500) {
+        balik 0 - 1
+    }
+    setengah_tinggi := dz * 3 / 5
+    setengah_lebar := setengah_tinggi * r3_bidang(k, 40) / 1000
+    kalau (setengah_tinggi < 36 atau setengah_lebar < 64) {
+        balik 0 - 1
+    }
+    kol := (x + setengah_lebar) * 32 / setengah_lebar
+    bar := (setengah_tinggi - y) * 18 / setengah_tinggi
+    kol = r3_jepit(kol, 0, 63)
+    bar = r3_jepit(bar, 0, 35)
+    balik bar * 64 + kol
+}
+
+f r3_pelempar(k: angka, kelas: angka, x: angka, y: angka) hasil angka {
+    kalau (bit::and(r3_bidang(k, 48), 8) == 0) {
+        balik 0
+    }
+    kalau (kelas > 1) {
+        balik 0
+    }
+    jangkauan := r3_bidang(k, 88)
+    kalau (jangkauan > 0 dan (r3_mutlak(x) > jangkauan atau r3_mutlak(y) > jangkauan)) {
+        balik 0
+    }
+    balik 1
+}
+
+f r3_tulis_kepala(keluar: angka, lod0: angka, lod1: angka, lod2: angka, pelempar: angka, buang_frustum: angka, buang_oklusi: angka, buang_jauh: angka) hasil angka {
+    terlihat := lod0 + lod1 + lod2
+    segitiga := lod0 * 12 + lod1 * 8 + lod2 * 2
+    w0 := mem::tulis_u32(keluar, 0, terlihat)
+    w1 := mem::tulis_u32(keluar, 4, lod0)
+    w2 := mem::tulis_u32(keluar, 8, lod1)
+    w3 := mem::tulis_u32(keluar, 12, lod2)
+    w4 := mem::tulis_u32(keluar, 16, pelempar)
+    w5 := mem::tulis_u32(keluar, 20, buang_frustum)
+    w6 := mem::tulis_u32(keluar, 24, buang_oklusi)
+    w7 := mem::tulis_u32(keluar, 28, buang_jauh)
+    w8 := mem::tulis_u32(keluar, 32, segitiga)
+    w9 := mem::tulis_u32(keluar, 36, 64)
+    balik terlihat
+}
+
+f r3_baca_kepala(keluar: angka, bidang: angka) hasil angka {
+    kalau (keluar == 0 atau bidang < 0 atau bidang > 9) {
+        balik 0 - 1
+    }
+    balik mem::baca_u32(keluar, bidang * 4)
+}
+
+f r3_tulis_rekaman(keluar: angka, urut: angka, sudut: angka, i: angka, lod: angka, bayangan: angka) hasil angka {
+    dasar := keluar + 64 + urut * 16
+    w0 := mem::tulis_u32(dasar, 0, sudut)
+    w1 := mem::tulis_u32(dasar, 4, i)
+    w2 := mem::tulis_u32(dasar, 8, lod)
+    w3 := mem::tulis_u32(dasar, 12, bayangan)
+    balik 1
+}
+
+f r3_baca_rekaman(keluar: angka, urut: angka, bidang: angka) hasil angka {
+    kalau (keluar == 0 atau urut < 0 atau bidang < 0 atau bidang > 3) {
+        balik 0 - 1
+    }
+    balik mem::baca_u32(keluar + 64 + urut * 16, bidang * 4)
+}
+
+// Batas kolom pita grid yang mungkin terlihat dari batas x milli
+// Hasil lewat bidang 0 kolom awal 1 kolom akhir inklusif
+f r3_pita_kolom(kolom: angka, batas_x: angka, bidang: angka) hasil angka {
+    // x kol sama dengan dua kol kurang kolom kurang satu kali 1250
+    // syarat mutlak x tidak lebih batas_x diselesaikan bilangan bulat
+    tengah := (kolom - 1) * 1250
+    awal := 0
+    akhir := kolom - 1
+    // kol awal terkecil dengan x lebih sama minus batas
+    pembilang_awal := tengah - batas_x
+    kalau (pembilang_awal > 0) {
+        awal = (pembilang_awal + 2499) / 2500
+    }
+    pembilang_akhir := tengah + batas_x
+    akhir = pembilang_akhir / 2500
+    awal = r3_jepit(awal, 0, kolom)
+    akhir = r3_jepit(akhir, 0 - 1, kolom - 1)
+    kalau (bidang == 0) {
+        balik awal
+    }
+    balik akhir
+}
+
+// Saring adegan grid hasil jumlah terlihat atau minus satu ditolak
+// kelas boleh nol keluar wajib sel wajib hanya bila oklusi aktif
+// Kelas di luar pita tidak ditulis pemanggil mengisi awal bila perlu
+f r3_saring_grid(k: angka, kelas: angka, keluar: angka, sel: angka) hasil angka {
+    kalau (r3_konfig_sah(k) == 0 atau keluar == 0) {
+        balik 0 - 1
+    }
+    jumlah := r3_bidang(k, 16)
+    kolom := r3_bidang(k, 24)
+    jarak := r3_bidang(k, 32)
+    aspek := r3_bidang(k, 40)
+    bendera := r3_bidang(k, 48)
+    ukuran := r3_bidang(k, 80)
+    margin := r3_bidang(k, 96)
+    oklusi := 0
+    kalau (bit::and(bendera, 3) == 3) {
+        oklusi = 1
+    }
+    kalau (oklusi == 1 dan (sel == 0 atau kelas == 0)) {
+        balik 0 - 1
+    }
+    baris := r3_baris(jumlah, kolom)
+    radius := ukuran * 3 / 4
+    // Pita memakai kedalaman terbesar lapisan agar tidak membuang sah
+    dz_maks := jarak + 22500
+    setengah_tinggi_maks := dz_maks * 3 / 5
+    batas_y := setengah_tinggi_maks + radius + setengah_tinggi_maks * margin / 1000
+    setengah_lebar_maks := setengah_tinggi_maks * aspek / 1000
+    batas_x := setengah_lebar_maks + radius + setengah_lebar_maks * margin / 1000
+    kol_awal := 0
+    kol_akhir := kolom - 1
+    kalau (bit::and(bendera, 1) != 0) {
+        kol_awal = r3_pita_kolom(kolom, batas_x, 0)
+        kol_akhir = r3_pita_kolom(kolom, batas_x, 1)
+    }
+    kalau (oklusi == 1) {
+        s := 0
+        selama (s < 2304) {
+            w := mem::tulis_u32(sel, s * 4, 2000000000)
+            s = s + 1
+        }
+    }
+    lod0 := 0
+    lod1 := 0
+    lod2 := 0
+    buang_frustum := 0
+    buang_jauh := 0
+    pita := 0
+    bar := 0
+    selama (bar < baris) {
+        y := ((baris - 1) - bar * 2) * 1250
+        kalau (bit::and(bendera, 1) == 0 atau r3_mutlak(y) <= batas_y) {
+            kol := kol_awal
+            selama (kol <= kol_akhir) {
+                i := bar * kolom + kol
+                kalau (i < jumlah) {
+                    pita = pita + 1
+                    x := (kol * 2 - (kolom - 1)) * 1250
+                    z := 0 - ((i * 37) % 16) * 1500
+                    kelas_i := r3_kelas_satu(k, x, y, z)
+                    kalau (kelas != 0) {
+                        w := mem::tulis_u8(kelas, i, kelas_i)
+                    }
+                    kalau (kelas_i == 0) {
+                        lod0 = lod0 + 1
+                    }
+                    kalau (kelas_i == 1) {
+                        lod1 = lod1 + 1
+                    }
+                    kalau (kelas_i == 2) {
+                        lod2 = lod2 + 1
+                    }
+                    kalau (kelas_i == 3) {
+                        buang_frustum = buang_frustum + 1
+                    }
+                    kalau (kelas_i == 5) {
+                        buang_jauh = buang_jauh + 1
+                    }
+                    kalau (oklusi == 1 dan kelas_i <= 2) {
+                        indeks_sel := r3_sel(k, x, y, z)
+                        kalau (indeks_sel >= 0) {
+                            dz := jarak - z
+                            lama := mem::baca_u32(sel, indeks_sel * 4)
+                            kalau (dz < lama) {
+                                w2 := mem::tulis_u32(sel, indeks_sel * 4, dz)
+                            }
+                        }
+                    }
+                }
+                kol = kol + 1
+            }
+        }
+        bar = bar + 1
+    }
+    buang_frustum = buang_frustum + (jumlah - pita)
+    buang_oklusi := 0
+    kalau (oklusi == 1) {
+        bar2 := 0
+        selama (bar2 < baris) {
+            y2 := ((baris - 1) - bar2 * 2) * 1250
+            kalau (r3_mutlak(y2) <= batas_y) {
+                kol2 := kol_awal
+                selama (kol2 <= kol_akhir) {
+                    i2 := bar2 * kolom + kol2
+                    kalau (i2 < jumlah) {
+                        kelas2 := mem::baca_u8(kelas, i2)
+                        kalau (kelas2 == 1 atau kelas2 == 2) {
+                            x2 := (kol2 * 2 - (kolom - 1)) * 1250
+                            z2 := 0 - ((i2 * 37) % 16) * 1500
+                            dz2 := jarak - z2
+                            indeks_sel2 := r3_sel(k, x2, y2, z2)
+                            kalau (indeks_sel2 >= 0) {
+                                terdepan := mem::baca_u32(sel, indeks_sel2 * 4)
+                                setengah2 := dz2 * 3 / 5
+                                kalau (dz2 > terdepan + 6000 dan radius * 36 >= setengah2) {
+                                    w3 := mem::tulis_u8(kelas, i2, 4)
+                                    buang_oklusi = buang_oklusi + 1
+                                    kalau (kelas2 == 1) {
+                                        lod1 = lod1 - 1
+                                    }
+                                    kalau (kelas2 == 2) {
+                                        lod2 = lod2 - 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    kol2 = kol2 + 1
+                }
+            }
+            bar2 = bar2 + 1
+        }
+    }
+    // Lintasan kemas terkelompok LOD kursor tiap tingkat terpisah
+    kursor0 := 0
+    kursor1 := lod0
+    kursor2 := lod0 + lod1
+    pelempar := 0
+    t := r3_bidang(k, 8)
+    bar3 := 0
+    selama (bar3 < baris) {
+        y3 := ((baris - 1) - bar3 * 2) * 1250
+        kalau (bit::and(bendera, 1) == 0 atau r3_mutlak(y3) <= batas_y) {
+            kol3 := kol_awal
+            selama (kol3 <= kol_akhir) {
+                i3 := bar3 * kolom + kol3
+                kalau (i3 < jumlah) {
+                    kelas3 := 0
+                    kalau (kelas != 0) {
+                        kelas3 = mem::baca_u8(kelas, i3)
+                    }
+                    kalau (kelas == 0) {
+                        x3a := (kol3 * 2 - (kolom - 1)) * 1250
+                        z3a := 0 - ((i3 * 37) % 16) * 1500
+                        kelas3 = r3_kelas_satu(k, x3a, y3, z3a)
+                    }
+                    kalau (kelas3 <= 2) {
+                        x3 := (kol3 * 2 - (kolom - 1)) * 1250
+                        bayang := r3_pelempar(k, kelas3, x3, y3)
+                        pelempar = pelempar + bayang
+                        urut := kursor0
+                        kalau (kelas3 == 0) {
+                            kursor0 = kursor0 + 1
+                        }
+                        kalau (kelas3 == 1) {
+                            urut = kursor1
+                            kursor1 = kursor1 + 1
+                        }
+                        kalau (kelas3 == 2) {
+                            urut = kursor2
+                            kursor2 = kursor2 + 1
+                        }
+                        tulis := r3_tulis_rekaman(keluar, urut, r3_sudut_milli(t, i3), i3, kelas3, bayang)
+                    }
+                }
+                kol3 = kol3 + 1
+            }
+        }
+        bar3 = bar3 + 1
+    }
+    balik r3_tulis_kepala(keluar, lod0, lod1, lod2, pelempar, buang_frustum, buang_oklusi, buang_jauh)
+}
+
+// Saring posisi umum i32 x y z milli per instance urut jumlah
+// Jalur ini menyentuh semua instance kelas wajib agar oklusi sah
+f r3_saring_posisi(k: angka, posisi: angka, kelas: angka, keluar: angka, sel: angka) hasil angka {
+    kalau (r3_konfig_sah(k) == 0 atau posisi == 0 atau kelas == 0 atau keluar == 0) {
+        balik 0 - 1
+    }
+    jumlah := r3_bidang(k, 16)
+    jarak := r3_bidang(k, 32)
+    bendera := r3_bidang(k, 48)
+    ukuran := r3_bidang(k, 80)
+    oklusi := 0
+    kalau (bit::and(bendera, 3) == 3) {
+        oklusi = 1
+    }
+    kalau (oklusi == 1 dan sel == 0) {
+        balik 0 - 1
+    }
+    kalau (oklusi == 1) {
+        s := 0
+        selama (s < 2304) {
+            w := mem::tulis_u32(sel, s * 4, 2000000000)
+            s = s + 1
+        }
+    }
+    lod0 := 0
+    lod1 := 0
+    lod2 := 0
+    buang_frustum := 0
+    buang_jauh := 0
+    i := 0
+    selama (i < jumlah) {
+        x := r3_baca_i32(posisi, i * 3)
+        y := r3_baca_i32(posisi, i * 3 + 1)
+        z := r3_baca_i32(posisi, i * 3 + 2)
+        kelas_i := r3_kelas_satu(k, x, y, z)
+        w2 := mem::tulis_u8(kelas, i, kelas_i)
+        kalau (kelas_i == 0) {
+            lod0 = lod0 + 1
+        }
+        kalau (kelas_i == 1) {
+            lod1 = lod1 + 1
+        }
+        kalau (kelas_i == 2) {
+            lod2 = lod2 + 1
+        }
+        kalau (kelas_i == 3) {
+            buang_frustum = buang_frustum + 1
+        }
+        kalau (kelas_i == 5) {
+            buang_jauh = buang_jauh + 1
+        }
+        kalau (oklusi == 1 dan kelas_i <= 2) {
+            indeks_sel := r3_sel(k, x, y, z)
+            kalau (indeks_sel >= 0) {
+                dz := jarak - z
+                lama := mem::baca_u32(sel, indeks_sel * 4)
+                kalau (dz < lama) {
+                    w3 := mem::tulis_u32(sel, indeks_sel * 4, dz)
+                }
+            }
+        }
+        i = i + 1
+    }
+    buang_oklusi := 0
+    radius := ukuran * 3 / 4
+    kalau (oklusi == 1) {
+        j := 0
+        selama (j < jumlah) {
+            kelas_j := mem::baca_u8(kelas, j)
+            kalau (kelas_j == 1 atau kelas_j == 2) {
+                x2 := r3_baca_i32(posisi, j * 3)
+                y2 := r3_baca_i32(posisi, j * 3 + 1)
+                z2 := r3_baca_i32(posisi, j * 3 + 2)
+                dz2 := jarak - z2
+                indeks_sel2 := r3_sel(k, x2, y2, z2)
+                kalau (indeks_sel2 >= 0) {
+                    terdepan := mem::baca_u32(sel, indeks_sel2 * 4)
+                    kalau (dz2 > terdepan + 6000 dan radius * 36 >= dz2 * 3 / 5) {
+                        w4 := mem::tulis_u8(kelas, j, 4)
+                        buang_oklusi = buang_oklusi + 1
+                        kalau (kelas_j == 1) {
+                            lod1 = lod1 - 1
+                        }
+                        kalau (kelas_j == 2) {
+                            lod2 = lod2 - 1
+                        }
+                    }
+                }
+            }
+            j = j + 1
+        }
+    }
+    kursor0 := 0
+    kursor1 := lod0
+    kursor2 := lod0 + lod1
+    pelempar := 0
+    t := r3_bidang(k, 8)
+    m := 0
+    selama (m < jumlah) {
+        kelas_m := mem::baca_u8(kelas, m)
+        kalau (kelas_m <= 2) {
+            xm := r3_baca_i32(posisi, m * 3)
+            ym := r3_baca_i32(posisi, m * 3 + 1)
+            bayang := r3_pelempar(k, kelas_m, xm, ym)
+            pelempar = pelempar + bayang
+            urut := kursor0
+            kalau (kelas_m == 0) {
+                kursor0 = kursor0 + 1
+            }
+            kalau (kelas_m == 1) {
+                urut = kursor1
+                kursor1 = kursor1 + 1
+            }
+            kalau (kelas_m == 2) {
+                urut = kursor2
+                kursor2 = kursor2 + 1
+            }
+            tulis := r3_tulis_rekaman(keluar, urut, r3_sudut_milli(t, m), m, kelas_m, bayang)
+        }
+        m = m + 1
+    }
+    balik r3_tulis_kepala(keluar, lod0, lod1, lod2, pelempar, buang_frustum, buang_oklusi, buang_jauh)
+}
+
+f r3_baca_i32(ptr: angka, indeks: angka) hasil angka {
+    v := mem::baca_u32(ptr, indeks * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+// PBR Cook Torrance GGX satu kanal hasil 0 sampai 255 sesudah
+// pemetaan nada Reinhard sederhana semua dot dan sifat milli
+// dasar dan cahaya kanal 0 sampai 255 kuat milli terlihat bayangan
+// milli lingkungan milli untuk cahaya sekitar tanpa arah
+f r3_pbr_kanal(ndotl: angka, ndotv: angka, ndoth: angka, vdoth: angka, kasar: angka, logam: angka, dasar: angka, cahaya: angka, kuat: angka, terlihat_bayangan: angka, lingkungan: angka) hasil angka {
+    l := r3_jepit(ndotl, 0, 1000)
+    v := r3_jepit(ndotv, 0, 1000)
+    h := r3_jepit(ndoth, 0, 1000)
+    vh := r3_jepit(vdoth, 0, 1000)
+    kasar2 := r3_jepit(kasar, 40, 1000)
+    logam2 := r3_jepit(logam, 0, 1000)
+    dasar_milli := r3_jepit(dasar, 0, 255) * 1000 / 255
+    cahaya_milli := r3_jepit(cahaya, 0, 255) * 1000 / 255
+    // Distribusi GGX alpha kasar kuadrat skala sejuta agar permukaan
+    // halus tidak hilang oleh pembulatan milli alpha2 skala sejuta
+    alpha6 := kasar2 * kasar2
+    alpha2_6 := alpha6 * alpha6 / 1000000
+    penyebut := h * h / 1000 * (alpha2_6 / 1000 - 1000) / 1000 + 1000
+    kalau (penyebut < 1) {
+        penyebut = 1
+    }
+    distribusi := alpha2_6 * 1000000 / (3142 * penyebut * penyebut)
+    distribusi = r3_jepit(distribusi, 0, 20000)
+    // Geometri Schlick GGX cahaya langsung k alpha bagi dua
+    kk := alpha6 / 2000
+    g_l := l * 1000 / (l * (1000 - kk) / 1000 + kk)
+    g_v := v * 1000 / (v * (1000 - kk) / 1000 + kk)
+    geometri := r3_jepit(g_l, 0, 1000) * r3_jepit(g_v, 0, 1000) / 1000
+    // Fresnel Schlick F0 dielektrik 40 milli logam warna dasar
+    f0 := 40 + (dasar_milli - 40) * logam2 / 1000
+    sisa := 1000 - vh
+    sisa2 := sisa * sisa / 1000
+    sisa5 := sisa2 * sisa2 / 1000 * sisa / 1000
+    fresnel := f0 + (1000 - f0) * sisa5 / 1000
+    spekular := distribusi * geometri / 1000 * fresnel / 1000
+    penyebut_spek := 4 * r3_jepit(v, 1, 1000) * r3_jepit(l, 1, 1000) / 1000
+    spekular = spekular * 1000 / penyebut_spek
+    kd := (1000 - fresnel) * (1000 - logam2) / 1000
+    difus := kd * dasar_milli / 1000 * 1000 / 3142
+    langsung := (difus + spekular) * cahaya_milli / 1000
+    langsung = langsung * r3_jepit(kuat, 0, 8000) / 1000
+    langsung = langsung * l / 1000
+    langsung = langsung * r3_jepit(terlihat_bayangan, 0, 1000) / 1000
+    sekitar := dasar_milli * r3_jepit(lingkungan, 0, 1000) / 1000
+    total := langsung + sekitar
+    nada := total * 1000 / (total + 1000)
+    balik r3_jepit(nada * 255 / 1000, 0, 255)
+}
+
+// Keterlihatan bayangan PCF milli peta kedalaman u32 jarak cahaya
+// u dan v milli 0 sampai 1000 dalam milli bias milli radius tap
+// Di luar peta hasil terlihat penuh peta tidak sah hasil minus satu
+f r3_bayangan_terlihat(peta: angka, ukuran: angka, u: angka, v: angka, dalam: angka, bias: angka, radius: angka) hasil angka {
+    kalau (peta == 0 atau ukuran < 16 atau ukuran > 4096) {
+        balik 0 - 1
+    }
+    kalau (u < 0 atau u > 1000 atau v < 0 atau v > 1000) {
+        balik 1000
+    }
+    r := r3_jepit(radius, 0, 4)
+    pusat_x := u * (ukuran - 1) / 1000
+    pusat_y := v * (ukuran - 1) / 1000
+    terlihat := 0
+    total := 0
+    dy := 0 - r
+    selama (dy <= r) {
+        dx := 0 - r
+        selama (dx <= r) {
+            x := r3_jepit(pusat_x + dx, 0, ukuran - 1)
+            y := r3_jepit(pusat_y + dy, 0, ukuran - 1)
+            sampel := mem::baca_u32(peta, (y * ukuran + x) * 4)
+            kalau (dalam <= sampel + bias) {
+                terlihat = terlihat + 1
+            }
+            total = total + 1
+            dx = dx + 1
+        }
+        dy = dy + 1
+    }
+    balik terlihat * 1000 / total
+}

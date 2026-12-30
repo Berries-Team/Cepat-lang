@@ -1,0 +1,122 @@
+// Benchmark Cherry fase 4A render3d native 100 ribu instance
+// Adegan grid kolom 250 kamera jarak 60 satuan aspek 1600 milli
+// Tanpa adalah model batch lama tulis sudut semua instance
+// Dengan adalah saring grid frustum LOD dan oklusi native
+// Posisi umum menyentuh semua instance tanpa pita grid
+// Keluaran label lalu nilai mikrodetik per iterasi dan kepala
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan <sistem>
+masukan "../../stdlib/cherry/render3d.vu"
+
+f ukur_tanpa(penyangga: angka) hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    selama (berlalu < 300) {
+        i := 0
+        selama (i < 100000) {
+            w := mem::tulis_u32(penyangga, i * 4, r3_sudut_milli(1000, i))
+            i = i + 1
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("iterasi_tanpa")
+    arus::baris(iterasi)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_saring(k: angka, kelas: angka, keluar: angka, sel: angka) hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    terlihat := 0
+    selama (berlalu < 300) {
+        terlihat = r3_saring_grid(k, kelas, keluar, sel)
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("iterasi_saring")
+    arus::baris(iterasi)
+    arus::baris("terlihat")
+    arus::baris(terlihat)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_posisi(k: angka, posisi: angka, kelas: angka, keluar: angka, sel: angka) hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    terlihat := 0
+    selama (berlalu < 300) {
+        terlihat = r3_saring_posisi(k, posisi, kelas, keluar, sel)
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("iterasi_posisi")
+    arus::baris(iterasi)
+    arus::baris("terlihat_posisi")
+    arus::baris(terlihat)
+    balik berlalu * 1000 / iterasi
+}
+
+f cetak_kepala(keluar: angka) hasil nol {
+    arus::baris("kepala_terlihat_lod0_lod1_lod2_pelempar_buangf_buango_buangj_segitiga")
+    i := 0
+    selama (i < 9) {
+        arus::baris(r3_baca_kepala(keluar, i))
+        i = i + 1
+    }
+}
+
+fu() hasil angka {
+    kelas := mem::alok(100000)
+    keluar := mem::alok(64 + 100000 * 16)
+    sel := mem::alok(2304 * 4)
+    penyangga := mem::alok(100000 * 4)
+    posisi := mem::alok(100000 * 12)
+    i := 0
+    selama (i < 100000) {
+        w0 := mem::tulis_u32(posisi, i * 12, r3_posisi(i, 250, 400, 0))
+        w1 := mem::tulis_u32(posisi, i * 12 + 4, r3_posisi(i, 250, 400, 1))
+        w2 := mem::tulis_u32(posisi, i * 12 + 8, r3_posisi(i, 250, 400, 2))
+        i = i + 1
+    }
+    arus::baris("tanpa_batch_sudut_100k_us")
+    arus::baris(ukur_tanpa(penyangga))
+    arus::baris("tanpa_terlihat_segitiga_upload_byte")
+    arus::baris(100000)
+    arus::baris(1200000)
+    arus::baris(400000)
+
+    k13 := r3_konfig_buat(1000, 100000, 250, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 0)
+    arus::baris("saring_frustum_lod_bayang_us")
+    arus::baris(ukur_saring(k13, kelas, keluar, sel))
+    cetak_kepala(keluar)
+    bebas13 := r3_konfig_bebas(k13)
+
+    k15 := r3_konfig_buat(1000, 100000, 250, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    arus::baris("saring_frustum_oklusi_lod_bayang_us")
+    arus::baris(ukur_saring(k15, kelas, keluar, sel))
+    cetak_kepala(keluar)
+    arus::baris("saring_posisi_umum_oklusi_us")
+    arus::baris(ukur_posisi(k15, posisi, kelas, keluar, sel))
+    cetak_kepala(keluar)
+    bebas15 := r3_konfig_bebas(k15)
+
+    // Kamera jauh melihat hampir semua pita besar LOD jauh membuang
+    k_jauh := r3_konfig_buat(1000, 100000, 250, 400000, 1600, 15, 30000, 70000, 900000, 2000, 120000, 0)
+    arus::baris("saring_kamera_jauh_us")
+    arus::baris(ukur_saring(k_jauh, kelas, keluar, sel))
+    cetak_kepala(keluar)
+    bebas_jauh := r3_konfig_bebas(k_jauh)
+
+    bebas_kelas := mem::bebas(kelas, 100000)
+    bebas_keluar := mem::bebas(keluar, 64 + 100000 * 16)
+    bebas_sel := mem::bebas(sel, 2304 * 4)
+    bebas_penyangga := mem::bebas(penyangga, 100000 * 4)
+    bebas_posisi := mem::bebas(posisi, 100000 * 12)
+    balik 0
+}

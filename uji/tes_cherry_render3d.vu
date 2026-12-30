@@ -1,0 +1,163 @@
+// Uji Cherry fase 4A render3d PBR bayangan frustum oklusi LOD native
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan "../stdlib/cherry/render3d.vu"
+
+f cek(nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f cek_rentang(nama: teks, dapat: angka, lo: angka, hi: angka) hasil angka {
+    kalau (dapat < lo atau dapat > hi) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+fu() hasil angka {
+    gagal := 0
+    // Posisi grid dan LOD dasar
+    gagal = gagal + cek("baris grid", r3_baris(100000, 250), 400)
+    gagal = gagal + cek("posisi x awal", r3_posisi(0, 250, 400, 0), 0 - 311250)
+    gagal = gagal + cek("posisi y awal", r3_posisi(0, 250, 400, 1), 498750)
+    gagal = gagal + cek("posisi z lapisan", r3_posisi(1, 250, 400, 2), 0 - 7500)
+    gagal = gagal + cek("lod dekat", r3_lod_dari_jarak(30000, 30000, 70000, 160000), 0)
+    gagal = gagal + cek("lod sedang", r3_lod_dari_jarak(30001, 30000, 70000, 160000), 1)
+    gagal = gagal + cek("lod jauh", r3_lod_dari_jarak(160000, 30000, 70000, 160000), 2)
+    gagal = gagal + cek("lod lewat jauh", r3_lod_dari_jarak(160001, 30000, 70000, 160000), 3)
+    gagal = gagal + cek("segitiga lod", r3_segitiga_lod(0) + r3_segitiga_lod(1) + r3_segitiga_lod(2), 22)
+    gagal = gagal + cek("dot sejajar", r3_dot_milli(0, 0, 1000, 0, 0, 1000), 1000)
+    gagal = gagal + cek_rentang("normalisasi", r3_norm_komponen(300, 400, 0, 0), 595, 605)
+    gagal = gagal + cek("normalisasi nol", r3_norm_komponen(0, 0, 0, 1), 0)
+
+    // Konfig Perify native menolak di luar batas
+    gagal = gagal + cek("konfig jumlah nol ditolak", r3_konfig_buat(0, 0, 1, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0), 0)
+    gagal = gagal + cek("konfig lod urut ditolak", r3_konfig_buat(0, 100, 10, 60000, 1600, 15, 70000, 30000, 160000, 2000, 120000, 0), 0)
+    gagal = gagal + cek("konfig bendera ditolak", r3_konfig_buat(0, 100, 10, 60000, 1600, 16, 30000, 70000, 160000, 2000, 120000, 0), 0)
+
+    // Tanpa saring semua terlihat LOD0 segitiga penuh
+    kelas := mem::alok(100000)
+    keluar := mem::alok(64 + 100000 * 16)
+    sel := mem::alok(2304 * 4)
+    k_tanpa := r3_konfig_buat(1000, 100000, 250, 60000, 1600, 0, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat_tanpa := r3_saring_grid(k_tanpa, kelas, keluar, sel)
+    gagal = gagal + cek("tanpa saring terlihat semua", terlihat_tanpa, 100000)
+    gagal = gagal + cek("tanpa saring segitiga", r3_baca_kepala(keluar, 8), 1200000)
+    gagal = gagal + cek("tanpa saring lod0", r3_baca_kepala(keluar, 1), 100000)
+    bebas_k1 := r3_konfig_bebas(k_tanpa)
+
+    // Frustum tambah LOD tambah bayangan kamera 60 satuan
+    k := r3_konfig_buat(1000, 100000, 250, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat := r3_saring_grid(k, kelas, keluar, sel)
+    arus::baris("terlihat frustum lod")
+    arus::baris(terlihat)
+    arus::baris("lod0 lod1 lod2 pelempar segitiga")
+    arus::baris(r3_baca_kepala(keluar, 1))
+    arus::baris(r3_baca_kepala(keluar, 2))
+    arus::baris(r3_baca_kepala(keluar, 3))
+    arus::baris(r3_baca_kepala(keluar, 4))
+    arus::baris(r3_baca_kepala(keluar, 8))
+    gagal = gagal + cek_rentang("frustum membuang mayoritas", terlihat, 100, 20000)
+    gagal = gagal + cek("jumlah kelas sama terlihat", r3_baca_kepala(keluar, 1) + r3_baca_kepala(keluar, 2) + r3_baca_kepala(keluar, 3), terlihat)
+    gagal = gagal + cek("terlihat tambah buang sama jumlah", terlihat + r3_baca_kepala(keluar, 5) + r3_baca_kepala(keluar, 6) + r3_baca_kepala(keluar, 7), 100000)
+    gagal = gagal + cek_rentang("segitiga turun besar", r3_baca_kepala(keluar, 8), 100, 100000)
+    // Rekaman terkelompok LOD tidak menurun
+    urut_sah := 1
+    lod_lalu := 0
+    r := 0
+    selama (r < terlihat) {
+        lod_r := r3_baca_rekaman(keluar, r, 2)
+        kalau (lod_r < lod_lalu atau lod_r > 2) {
+            urut_sah = 0
+        }
+        lod_lalu = lod_r
+        r = r + 1
+    }
+    gagal = gagal + cek("rekaman terkelompok lod", urut_sah, 1)
+    bebas_k2 := r3_konfig_bebas(k)
+
+    // Oklusi hanya menambah buangan tidak menambah terlihat
+    k_ok := r3_konfig_buat(1000, 100000, 250, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat_ok := r3_saring_grid(k_ok, kelas, keluar, sel)
+    arus::baris("terlihat oklusi buang oklusi")
+    arus::baris(terlihat_ok)
+    arus::baris(r3_baca_kepala(keluar, 6))
+    gagal = gagal + cek_rentang("oklusi tidak menambah terlihat", terlihat_ok, 1, terlihat)
+    gagal = gagal + cek("oklusi jumlah utuh", terlihat_ok + r3_baca_kepala(keluar, 5) + r3_baca_kepala(keluar, 6) + r3_baca_kepala(keluar, 7), 100000)
+    bebas_k3 := r3_konfig_bebas(k_ok)
+
+    // Posisi umum satu di tengah satu di luar satu lewat jauh
+    posisi := mem::alok(3 * 12)
+    w0 := mem::tulis_u32(posisi, 0, 0)
+    w1 := mem::tulis_u32(posisi, 4, 0)
+    w2 := mem::tulis_u32(posisi, 8, 0)
+    w3 := mem::tulis_u32(posisi, 12, 500000)
+    w4 := mem::tulis_u32(posisi, 16, 0)
+    w5 := mem::tulis_u32(posisi, 20, 0)
+    w6 := mem::tulis_u32(posisi, 24, 0)
+    w7 := mem::tulis_u32(posisi, 28, 0)
+    w8 := mem::tulis_u32(posisi, 32, 0 - 200000)
+    k_pos := r3_konfig_buat(0, 3, 3, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat_pos := r3_saring_posisi(k_pos, posisi, kelas, keluar, sel)
+    gagal = gagal + cek("posisi umum terlihat satu", terlihat_pos, 1)
+    gagal = gagal + cek("posisi umum frustum satu", r3_baca_kepala(keluar, 5), 1)
+    gagal = gagal + cek("posisi umum jauh satu", r3_baca_kepala(keluar, 7), 1)
+    gagal = gagal + cek("posisi umum indeks tengah", r3_baca_rekaman(keluar, 0, 1), 0)
+    bebas_k4 := r3_konfig_bebas(k_pos)
+    bebas_pos := mem::bebas(posisi, 36)
+
+    // PBR terang lawan bayangan penuh dan kasar lawan halus
+    terang := r3_pbr_kanal(1000, 1000, 1000, 1000, 350, 100, 200, 255, 3000, 1000, 80)
+    gelap := r3_pbr_kanal(1000, 1000, 1000, 1000, 350, 100, 200, 255, 3000, 0, 80)
+    halus := r3_pbr_kanal(700, 700, 1000, 700, 80, 900, 220, 255, 3000, 1000, 0)
+    kasar := r3_pbr_kanal(700, 700, 1000, 700, 900, 900, 220, 255, 3000, 1000, 0)
+    logam := r3_pbr_kanal(1000, 1000, 500, 500, 400, 1000, 200, 255, 3000, 1000, 0)
+    arus::baris("pbr terang gelap halus kasar logam")
+    arus::baris(terang)
+    arus::baris(gelap)
+    arus::baris(halus)
+    arus::baris(kasar)
+    arus::baris(logam)
+    gagal = gagal + cek_rentang("pbr terang", terang, 100, 255)
+    gagal = gagal + cek_rentang("pbr bayangan hanya sekitar", gelap, 1, 80)
+    gagal = gagal + cek_rentang("pbr halus puncak spekular", halus, kasar + 1, 255)
+    gagal = gagal + cek_rentang("pbr logam sah", logam, 1, 255)
+    gagal = gagal + cek("pbr cahaya belakang gelap", r3_pbr_kanal(0, 1000, 0, 0, 350, 0, 200, 255, 3000, 1000, 0), 0)
+
+    // Bayangan PCF peta separuh dekat separuh jauh
+    peta := mem::alok(64 * 64 * 4)
+    i := 0
+    selama (i < 64 * 64) {
+        x := i % 64
+        dalam := 90000
+        kalau (x < 32) {
+            dalam = 10000
+        }
+        w := mem::tulis_u32(peta, i * 4, dalam)
+        i = i + 1
+    }
+    gagal = gagal + cek("pcf di belakang pelempar", r3_bayangan_terlihat(peta, 64, 250, 500, 50000, 100, 1), 0)
+    gagal = gagal + cek("pcf terang", r3_bayangan_terlihat(peta, 64, 750, 500, 50000, 100, 1), 1000)
+    gagal = gagal + cek_rentang("pcf tepi sebagian", r3_bayangan_terlihat(peta, 64, 500, 500, 50000, 100, 2), 1, 999)
+    gagal = gagal + cek("pcf luar peta terang", r3_bayangan_terlihat(peta, 64, 1200, 500, 50000, 100, 1), 1000)
+    gagal = gagal + cek("pcf peta tidak sah", r3_bayangan_terlihat(0, 64, 500, 500, 50000, 100, 1), 0 - 1)
+    bebas_peta := mem::bebas(peta, 64 * 64 * 4)
+
+    bebas_kelas := mem::bebas(kelas, 100000)
+    bebas_keluar := mem::bebas(keluar, 64 + 100000 * 16)
+    bebas_sel := mem::bebas(sel, 2304 * 4)
+    arus::baris("gagal total")
+    arus::baris(gagal)
+    balik gagal
+}

@@ -1,0 +1,981 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 4 fisika rigid body sederhana native Vue
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Semua posisi kecepatan dan ukuran memakai milli satuan tetap
+// kecepatan milli per detik gravitasi milli per detik kuadrat
+// Bentuk bola radius sama semua sumbu dan kotak AABB setengah
+// ukuran per sumbu pantul dan gesek permille massa milli kilogram
+// massa nol atau negatif berarti statis tidak bergerak
+// Smart On Demand tabel hash ruang hanya dibuat saat langkah
+// pertama yang butuh tabrak pasangan dan tidur melewati integrasi
+// Broadphase hash sel seragam ukuran sel dua kali ukuran badan
+// terbesar jadi pasangan yang bersentuhan selalu di sel tetangga
+//
+// Kepala 256 byte lalu enam belas kolom i32 SoA per kapasitas
+// Kolom 0 x 1 y 2 z 3 vx 4 vy 5 vz 6 ukuran x 7 ukuran y
+// 8 ukuran z 9 bentuk 10 pantul 11 gesek 12 massa terbalik
+// 13 keadaan 14 berikut hash 15 cadangan
+// Keadaan 0 mati 1 aktif 2 tidur
+
+f fisika_ajaib() hasil angka {
+    balik 202612304
+}
+
+f fisika_sah(dunia: angka) hasil angka {
+    kalau (dunia == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(dunia, 0) != fisika_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f fisika_kapasitas(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 8)
+}
+
+f fisika_jumlah(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 16)
+}
+
+f fisika_tabrak_terakhir(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 128)
+}
+
+f fisika_tabrak_total(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 136)
+}
+
+f fisika_waktu_ms(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 120)
+}
+
+f fisika_kolom(dunia: angka, kolom: angka) hasil angka {
+    balik dunia + 256 + kolom * mem::baca_u64(dunia, 8) * 4
+}
+
+f fisika_baca(dunia: angka, kolom: angka, i: angka) hasil angka {
+    v := mem::baca_u32(fisika_kolom(dunia, kolom), i * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f fisika_tulis(dunia: angka, kolom: angka, i: angka, nilai: angka) hasil angka {
+    balik mem::tulis_u32(fisika_kolom(dunia, kolom), i * 4, nilai)
+}
+
+f fisika_buat(kapasitas: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > 1000000) {
+        balik 0
+    }
+    total := 256 + 16 * kapasitas * 4
+    dunia := mem::alok(total)
+    kalau (dunia == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < total / 8) {
+        w := mem::tulis_u64(dunia, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(dunia, 0, fisika_ajaib())
+    w1 := mem::tulis_u64(dunia, 8, kapasitas)
+    // Gravitasi bumi bawaan sumbu y ke atas lantai y nol aktif
+    w2 := mem::tulis_u64(dunia, 24, 0 - 9810)
+    w3 := mem::tulis_u64(dunia, 40, 1)
+    w4 := mem::tulis_u64(dunia, 48, 0)
+    w5 := mem::tulis_u64(dunia, 96, 500)
+    w6 := mem::tulis_u64(dunia, 104, 100)
+    balik dunia
+}
+
+f fisika_hancur(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    kepala := mem::baca_u64(dunia, 160)
+    ember := mem::baca_u64(dunia, 152)
+    kalau (kepala != 0 dan ember > 0) {
+        b := mem::bebas(kepala, ember * 8)
+    }
+    kapasitas := mem::baca_u64(dunia, 8)
+    w := mem::tulis_u64(dunia, 0, 0)
+    balik mem::bebas(dunia, 256 + 16 * kapasitas * 4)
+}
+
+f fisika_atur_gravitasi(dunia: angka, gy: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau gy < 0 - 10000000 atau gy > 10000000) {
+        balik 0 - 1
+    }
+    balik mem::tulis_u64(dunia, 24, gy)
+}
+
+f fisika_atur_lantai(dunia: angka, y: angka, aktif: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(dunia, 48, y)
+    balik mem::tulis_u64(dunia, 40, aktif)
+}
+
+f fisika_atur_dinding(dunia: angka, min_x: angka, maks_x: angka, min_z: angka, maks_z: angka, maks_y: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau maks_x <= min_x atau maks_z <= min_z) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(dunia, 56, 1)
+    w1 := mem::tulis_u64(dunia, 64, min_x)
+    w2 := mem::tulis_u64(dunia, 72, maks_x)
+    w3 := mem::tulis_u64(dunia, 80, min_z)
+    w4 := mem::tulis_u64(dunia, 88, maks_z)
+    balik mem::tulis_u64(dunia, 176, maks_y)
+}
+
+f fisika_atur_redaman(dunia: angka, permille_per_detik: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau permille_per_detik < 0 atau permille_per_detik > 1000) {
+        balik 0 - 1
+    }
+    balik mem::tulis_u64(dunia, 112, permille_per_detik)
+}
+
+f fisika_jepit_permille(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0
+    }
+    kalau (v > 1000) {
+        balik 1000
+    }
+    balik v
+}
+
+f fisika_tambah(dunia: angka, bentuk: angka, x: angka, y: angka, z: angka, ux: angka, uy: angka, uz: angka, massa_milli: angka, pantul: angka, gesek: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau ux <= 0 atau uy <= 0 atau uz <= 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    kalau (jumlah >= mem::baca_u64(dunia, 8)) {
+        balik 0 - 1
+    }
+    i := jumlah
+    inv := 0
+    kalau (massa_milli > 0) {
+        inv = 1000000 / massa_milli
+        kalau (inv < 1) {
+            inv = 1
+        }
+        kalau (inv > 100000) {
+            inv = 100000
+        }
+    }
+    a := fisika_tulis(dunia, 0, i, x)
+    b := fisika_tulis(dunia, 1, i, y)
+    c := fisika_tulis(dunia, 2, i, z)
+    d := fisika_tulis(dunia, 3, i, 0)
+    e := fisika_tulis(dunia, 4, i, 0)
+    f := fisika_tulis(dunia, 5, i, 0)
+    g := fisika_tulis(dunia, 6, i, ux)
+    h := fisika_tulis(dunia, 7, i, uy)
+    j := fisika_tulis(dunia, 8, i, uz)
+    k := fisika_tulis(dunia, 9, i, bentuk)
+    l := fisika_tulis(dunia, 10, i, fisika_jepit_permille(pantul))
+    m := fisika_tulis(dunia, 11, i, fisika_jepit_permille(gesek))
+    n := fisika_tulis(dunia, 12, i, inv)
+    o := fisika_tulis(dunia, 13, i, 1)
+    terbesar := ux
+    kalau (uy > terbesar) {
+        terbesar = uy
+    }
+    kalau (uz > terbesar) {
+        terbesar = uz
+    }
+    kalau (terbesar > mem::baca_u64(dunia, 144)) {
+        w := mem::tulis_u64(dunia, 144, terbesar)
+    }
+    w2 := mem::tulis_u64(dunia, 16, jumlah + 1)
+    balik i
+}
+
+f fisika_tambah_bola(dunia: angka, x: angka, y: angka, z: angka, radius: angka, massa_milli: angka, pantul: angka, gesek: angka) hasil angka {
+    balik fisika_tambah(dunia, 0, x, y, z, radius, radius, radius, massa_milli, pantul, gesek)
+}
+
+f fisika_tambah_kotak(dunia: angka, x: angka, y: angka, z: angka, hx: angka, hy: angka, hz: angka, massa_milli: angka, pantul: angka, gesek: angka) hasil angka {
+    balik fisika_tambah(dunia, 1, x, y, z, hx, hy, hz, massa_milli, pantul, gesek)
+}
+
+f fisika_indeks_sah(dunia: angka, i: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau i < 0 atau i >= mem::baca_u64(dunia, 16)) {
+        balik 0
+    }
+    balik 1
+}
+
+f fisika_atur_kecepatan(dunia: angka, i: angka, vx: angka, vy: angka, vz: angka) hasil angka {
+    kalau (fisika_indeks_sah(dunia, i) == 0) {
+        balik 0 - 1
+    }
+    a := fisika_tulis(dunia, 3, i, vx)
+    b := fisika_tulis(dunia, 4, i, vy)
+    c := fisika_tulis(dunia, 5, i, vz)
+    d := fisika_tulis(dunia, 13, i, 1)
+    balik 1
+}
+
+f fisika_atur_posisi(dunia: angka, i: angka, x: angka, y: angka, z: angka) hasil angka {
+    kalau (fisika_indeks_sah(dunia, i) == 0) {
+        balik 0 - 1
+    }
+    a := fisika_tulis(dunia, 0, i, x)
+    b := fisika_tulis(dunia, 1, i, y)
+    c := fisika_tulis(dunia, 2, i, z)
+    d := fisika_tulis(dunia, 13, i, 1)
+    balik 1
+}
+
+// Ambil field kolom langsung 0 x 1 y 2 z 3 vx 4 vy 5 vz
+// 6 ukuran x 9 bentuk 10 pantul 12 massa terbalik 13 keadaan
+f fisika_ambil(dunia: angka, i: angka, field: angka) hasil angka {
+    kalau (fisika_indeks_sah(dunia, i) == 0 atau field < 0 atau field > 13) {
+        balik 0
+    }
+    balik fisika_baca(dunia, field, i)
+}
+
+f fisika_dorong(dunia: angka, i: angka, impuls_x: angka, impuls_y: angka, impuls_z: angka) hasil angka {
+    kalau (fisika_indeks_sah(dunia, i) == 0) {
+        balik 0 - 1
+    }
+    inv := fisika_baca(dunia, 12, i)
+    kalau (inv == 0) {
+        balik 0
+    }
+    a := fisika_tulis(dunia, 3, i, fisika_baca(dunia, 3, i) + impuls_x * inv / 1000)
+    b := fisika_tulis(dunia, 4, i, fisika_baca(dunia, 4, i) + impuls_y * inv / 1000)
+    c := fisika_tulis(dunia, 5, i, fisika_baca(dunia, 5, i) + impuls_z * inv / 1000)
+    d := fisika_tulis(dunia, 13, i, 1)
+    balik 1
+}
+
+f fisika_akar(v: angka) hasil angka {
+    kalau (v <= 0) {
+        balik 0
+    }
+    x := v
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+
+f fisika_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+// Bagi lantai untuk koordinat sel negatif pembagi wajib positif
+f fisika_bagi_lantai(v: angka, pembagi: angka) hasil angka {
+    kalau (v >= 0) {
+        balik v / pembagi
+    }
+    balik 0 - ((0 - v + pembagi - 1) / pembagi)
+}
+
+f fisika_hash_sel(cx: angka, cy: angka, cz: angka, topeng: angka) hasil angka {
+    h := bit::xor(bit::xor(cx * 73856093, cy * 19349663), cz * 83492791)
+    balik bit::and(h, topeng)
+}
+
+// Impuls dan koreksi posisi sepanjang normal permille dari a ke b
+// pen adalah kedalaman tumpang tindih milli hasil 1 bila kontak
+f fisika_i32_ptr(ptr: angka, i: angka) hasil angka {
+    v := mem::baca_u32(ptr, i * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+// Impuls dan koreksi posisi sepanjang normal permille dari a ke b
+// pen adalah kedalaman tumpang tindih milli hasil 1 bila kontak
+// Jalur panas memakai ptr kolom langsung tanpa baca berulang
+f fisika_impuls(dunia: angka, a: angka, b: angka, nx: angka, ny: angka, nz: angka, pen: angka) hasil angka {
+    ptr_x := fisika_kolom(dunia, 0)
+    ptr_y := fisika_kolom(dunia, 1)
+    ptr_z := fisika_kolom(dunia, 2)
+    ptr_vx := fisika_kolom(dunia, 3)
+    ptr_vy := fisika_kolom(dunia, 4)
+    ptr_vz := fisika_kolom(dunia, 5)
+    ptr_pantul := fisika_kolom(dunia, 10)
+    ptr_gesek := fisika_kolom(dunia, 11)
+    ptr_inv := fisika_kolom(dunia, 12)
+    ptr_keadaan := fisika_kolom(dunia, 13)
+    inv_a := fisika_i32_ptr(ptr_inv, a)
+    inv_b := fisika_i32_ptr(ptr_inv, b)
+    jumlah_inv := inv_a + inv_b
+    kalau (jumlah_inv == 0 atau pen <= 0) {
+        balik 0
+    }
+    ax := fisika_i32_ptr(ptr_x, a)
+    ay := fisika_i32_ptr(ptr_y, a)
+    az := fisika_i32_ptr(ptr_z, a)
+    bx := fisika_i32_ptr(ptr_x, b)
+    by := fisika_i32_ptr(ptr_y, b)
+    bz := fisika_i32_ptr(ptr_z, b)
+    avx := fisika_i32_ptr(ptr_vx, a)
+    avy := fisika_i32_ptr(ptr_vy, a)
+    avz := fisika_i32_ptr(ptr_vz, a)
+    bvx := fisika_i32_ptr(ptr_vx, b)
+    bvy := fisika_i32_ptr(ptr_vy, b)
+    bvz := fisika_i32_ptr(ptr_vz, b)
+    koreksi := pen - 1
+    kalau (koreksi < 0) {
+        koreksi = 0
+    }
+    gerak_a := koreksi * inv_a / jumlah_inv
+    gerak_b := koreksi * inv_b / jumlah_inv
+    ax = ax - nx * gerak_a / 1000
+    ay = ay - ny * gerak_a / 1000
+    az = az - nz * gerak_a / 1000
+    bx = bx + nx * gerak_b / 1000
+    by = by + ny * gerak_b / 1000
+    bz = bz + nz * gerak_b / 1000
+    rvx := bvx - avx
+    rvy := bvy - avy
+    rvz := bvz - avz
+    vn := (rvx * nx + rvy * ny + rvz * nz) / 1000
+    kalau (vn < 0) {
+        pantul := fisika_i32_ptr(ptr_pantul, a)
+        pantul_b := fisika_i32_ptr(ptr_pantul, b)
+        kalau (pantul_b < pantul) {
+            pantul = pantul_b
+        }
+        kalau (vn > 0 - 200) {
+            pantul = 0
+        }
+        faktor_a := (1000 + pantul) * inv_a / jumlah_inv
+        faktor_b := (1000 + pantul) * inv_b / jumlah_inv
+        dvn_a := vn * faktor_a / 1000
+        dvn_b := vn * faktor_b / 1000
+        avx = avx + nx * dvn_a / 1000
+        avy = avy + ny * dvn_a / 1000
+        avz = avz + nz * dvn_a / 1000
+        bvx = bvx - nx * dvn_b / 1000
+        bvy = bvy - ny * dvn_b / 1000
+        bvz = bvz - nz * dvn_b / 1000
+        gesek := (fisika_i32_ptr(ptr_gesek, a) + fisika_i32_ptr(ptr_gesek, b)) / 2
+        kalau (gesek > 0) {
+            rvx2 := bvx - avx
+            rvy2 := bvy - avy
+            rvz2 := bvz - avz
+            vn2 := (rvx2 * nx + rvy2 * ny + rvz2 * nz) / 1000
+            tx := rvx2 - vn2 * nx / 1000
+            ty := rvy2 - vn2 * ny / 1000
+            tz := rvz2 - vn2 * nz / 1000
+            ga := gesek * inv_a / jumlah_inv
+            gb := gesek * inv_b / jumlah_inv
+            avx = avx + tx * ga / 1000
+            avy = avy + ty * ga / 1000
+            avz = avz + tz * ga / 1000
+            bvx = bvx - tx * gb / 1000
+            bvy = bvy - ty * gb / 1000
+            bvz = bvz - tz * gb / 1000
+        }
+    }
+    w0 := mem::tulis_u32(ptr_x, a * 4, ax)
+    w1 := mem::tulis_u32(ptr_y, a * 4, ay)
+    w2 := mem::tulis_u32(ptr_z, a * 4, az)
+    w3 := mem::tulis_u32(ptr_vx, a * 4, avx)
+    w4 := mem::tulis_u32(ptr_vy, a * 4, avy)
+    w5 := mem::tulis_u32(ptr_vz, a * 4, avz)
+    w6 := mem::tulis_u32(ptr_x, b * 4, bx)
+    w7 := mem::tulis_u32(ptr_y, b * 4, by)
+    w8 := mem::tulis_u32(ptr_z, b * 4, bz)
+    w9 := mem::tulis_u32(ptr_vx, b * 4, bvx)
+    w10 := mem::tulis_u32(ptr_vy, b * 4, bvy)
+    w11 := mem::tulis_u32(ptr_vz, b * 4, bvz)
+    kalau (inv_a > 0) {
+        s0 := mem::tulis_u32(ptr_keadaan, a * 4, 1)
+    }
+    kalau (inv_b > 0) {
+        s1 := mem::tulis_u32(ptr_keadaan, b * 4, 1)
+    }
+    balik 1
+}
+
+// Sempit pasangan hasil 1 bila kontak terselesaikan
+f fisika_tabrak_pasangan(dunia: angka, a: angka, b: angka) hasil angka {
+    ptr_x := fisika_kolom(dunia, 0)
+    ptr_y := fisika_kolom(dunia, 1)
+    ptr_z := fisika_kolom(dunia, 2)
+    ptr_ux := fisika_kolom(dunia, 6)
+    ptr_uy := fisika_kolom(dunia, 7)
+    ptr_uz := fisika_kolom(dunia, 8)
+    ptr_bentuk := fisika_kolom(dunia, 9)
+    bentuk_a := fisika_i32_ptr(ptr_bentuk, a)
+    bentuk_b := fisika_i32_ptr(ptr_bentuk, b)
+    ax := fisika_i32_ptr(ptr_x, a)
+    ay := fisika_i32_ptr(ptr_y, a)
+    az := fisika_i32_ptr(ptr_z, a)
+    bx := fisika_i32_ptr(ptr_x, b)
+    by := fisika_i32_ptr(ptr_y, b)
+    bz := fisika_i32_ptr(ptr_z, b)
+    kalau (bentuk_a == 0 dan bentuk_b == 0) {
+        dx := bx - ax
+        dy := by - ay
+        dz := bz - az
+        r := fisika_i32_ptr(ptr_ux, a) + fisika_i32_ptr(ptr_ux, b)
+        jarak2 := dx * dx + dy * dy + dz * dz
+        kalau (jarak2 >= r * r) {
+            balik 0
+        }
+        jarak := fisika_akar(jarak2)
+        kalau (jarak == 0) {
+            balik fisika_impuls(dunia, a, b, 0, 1000, 0, r)
+        }
+        balik fisika_impuls(dunia, a, b, dx * 1000 / jarak, dy * 1000 / jarak, dz * 1000 / jarak, r - jarak)
+    }
+    kalau (bentuk_a == 1 dan bentuk_b == 1) {
+        dx := bx - ax
+        dy := by - ay
+        dz := bz - az
+        tumpang_x := fisika_i32_ptr(ptr_ux, a) + fisika_i32_ptr(ptr_ux, b) - fisika_mutlak(dx)
+        tumpang_y := fisika_i32_ptr(ptr_uy, a) + fisika_i32_ptr(ptr_uy, b) - fisika_mutlak(dy)
+        tumpang_z := fisika_i32_ptr(ptr_uz, a) + fisika_i32_ptr(ptr_uz, b) - fisika_mutlak(dz)
+        kalau (tumpang_x <= 0 atau tumpang_y <= 0 atau tumpang_z <= 0) {
+            balik 0
+        }
+        kalau (tumpang_x <= tumpang_y dan tumpang_x <= tumpang_z) {
+            tanda := 1000
+            kalau (dx < 0) {
+                tanda = 0 - 1000
+            }
+            balik fisika_impuls(dunia, a, b, tanda, 0, 0, tumpang_x)
+        }
+        kalau (tumpang_y <= tumpang_z) {
+            tanda2 := 1000
+            kalau (dy < 0) {
+                tanda2 = 0 - 1000
+            }
+            balik fisika_impuls(dunia, a, b, 0, tanda2, 0, tumpang_y)
+        }
+        tanda3 := 1000
+        kalau (dz < 0) {
+            tanda3 = 0 - 1000
+        }
+        balik fisika_impuls(dunia, a, b, 0, 0, tanda3, tumpang_z)
+    }
+    bola := a
+    kotak := b
+    balik_tanda := 0 - 1
+    kalau (bentuk_a == 1) {
+        bola = b
+        kotak = a
+        balik_tanda = 1
+    }
+    cx := fisika_i32_ptr(ptr_x, bola)
+    cy := fisika_i32_ptr(ptr_y, bola)
+    cz := fisika_i32_ptr(ptr_z, bola)
+    kx := fisika_i32_ptr(ptr_x, kotak)
+    ky := fisika_i32_ptr(ptr_y, kotak)
+    kz := fisika_i32_ptr(ptr_z, kotak)
+    hx := fisika_i32_ptr(ptr_ux, kotak)
+    hy := fisika_i32_ptr(ptr_uy, kotak)
+    hz := fisika_i32_ptr(ptr_uz, kotak)
+    dekat_x := cx
+    kalau (dekat_x < kx - hx) {
+        dekat_x = kx - hx
+    }
+    kalau (dekat_x > kx + hx) {
+        dekat_x = kx + hx
+    }
+    dekat_y := cy
+    kalau (dekat_y < ky - hy) {
+        dekat_y = ky - hy
+    }
+    kalau (dekat_y > ky + hy) {
+        dekat_y = ky + hy
+    }
+    dekat_z := cz
+    kalau (dekat_z < kz - hz) {
+        dekat_z = kz - hz
+    }
+    kalau (dekat_z > kz + hz) {
+        dekat_z = kz + hz
+    }
+    dx2 := cx - dekat_x
+    dy2 := cy - dekat_y
+    dz2 := cz - dekat_z
+    r2 := fisika_i32_ptr(ptr_ux, bola)
+    jarak2b := dx2 * dx2 + dy2 * dy2 + dz2 * dz2
+    kalau (jarak2b > 0) {
+        kalau (jarak2b >= r2 * r2) {
+            balik 0
+        }
+        jarakb := fisika_akar(jarak2b)
+        nx := dx2 * 1000 / jarakb * balik_tanda
+        ny := dy2 * 1000 / jarakb * balik_tanda
+        nz := dz2 * 1000 / jarakb * balik_tanda
+        balik fisika_impuls(dunia, a, b, nx, ny, nz, r2 - jarakb)
+    }
+    keluar_x := hx - fisika_mutlak(cx - kx)
+    keluar_y := hy - fisika_mutlak(cy - ky)
+    keluar_z := hz - fisika_mutlak(cz - kz)
+    kalau (keluar_x <= keluar_y dan keluar_x <= keluar_z) {
+        tanda4 := 1000
+        kalau (cx < kx) {
+            tanda4 = 0 - 1000
+        }
+        balik fisika_impuls(dunia, a, b, tanda4 * balik_tanda, 0, 0, keluar_x + r2)
+    }
+    kalau (keluar_y <= keluar_z) {
+        tanda5 := 1000
+        kalau (cy < ky) {
+            tanda5 = 0 - 1000
+        }
+        balik fisika_impuls(dunia, a, b, 0, tanda5 * balik_tanda, 0, keluar_y + r2)
+    }
+    tanda6 := 1000
+    kalau (cz < kz) {
+        tanda6 = 0 - 1000
+    }
+    balik fisika_impuls(dunia, a, b, 0, 0, tanda6 * balik_tanda, keluar_z + r2)
+}
+
+f fisika_siapkan_hash(dunia: angka) hasil angka {
+    kalau (mem::baca_u64(dunia, 160) != 0) {
+        balik 1
+    }
+    kapasitas := mem::baca_u64(dunia, 8)
+    ember := 1024
+    selama (ember < kapasitas * 2 dan ember < 262144) {
+        ember = ember * 2
+    }
+    kepala := mem::alok(ember * 8)
+    kalau (kepala == 0) {
+        balik 0
+    }
+    w0 := mem::tulis_u64(dunia, 152, ember)
+    w1 := mem::tulis_u64(dunia, 160, kepala)
+    balik 1
+}
+
+// Satu sublangkah integrasi semimplisit lalu lantai dinding
+// lalu tabrak pasangan hash hasil jumlah kontak
+f fisika_sublangkah(dunia: angka, dt: angka) hasil angka {
+    jumlah := mem::baca_u64(dunia, 16)
+    gravitasi := mem::baca_u64(dunia, 24)
+    kalau (gravitasi >= 9223372036854775807 - 10000000) {
+        gravitasi = gravitasi - 18446744073709551616
+    }
+    lantai_aktif := mem::baca_u64(dunia, 40)
+    lantai_y := mem::baca_u64(dunia, 48)
+    kalau (lantai_y >= 9223372036854775807 - 100000000) {
+        lantai_y = lantai_y - 18446744073709551616
+    }
+    dinding_aktif := mem::baca_u64(dunia, 56)
+    redaman := mem::baca_u64(dunia, 112)
+    ptr_x := fisika_kolom(dunia, 0)
+    ptr_y := fisika_kolom(dunia, 1)
+    ptr_z := fisika_kolom(dunia, 2)
+    ptr_vx := fisika_kolom(dunia, 3)
+    ptr_vy := fisika_kolom(dunia, 4)
+    ptr_vz := fisika_kolom(dunia, 5)
+    ptr_ux := fisika_kolom(dunia, 6)
+    ptr_uy := fisika_kolom(dunia, 7)
+    ptr_uz := fisika_kolom(dunia, 8)
+    ptr_pantul := fisika_kolom(dunia, 10)
+    ptr_gesek := fisika_kolom(dunia, 11)
+    ptr_inv := fisika_kolom(dunia, 12)
+    ptr_keadaan := fisika_kolom(dunia, 13)
+    kontak := 0
+    i := 0
+    selama (i < jumlah) {
+        geser := i * 4
+        inv := mem::baca_u32(ptr_inv, geser)
+        keadaan := mem::baca_u32(ptr_keadaan, geser)
+        kalau (inv > 0 dan keadaan == 1) {
+            x := mem::baca_u32(ptr_x, geser)
+            kalau (x >= 2147483648) {
+                x = x - 4294967296
+            }
+            y := mem::baca_u32(ptr_y, geser)
+            kalau (y >= 2147483648) {
+                y = y - 4294967296
+            }
+            z := mem::baca_u32(ptr_z, geser)
+            kalau (z >= 2147483648) {
+                z = z - 4294967296
+            }
+            vx := mem::baca_u32(ptr_vx, geser)
+            kalau (vx >= 2147483648) {
+                vx = vx - 4294967296
+            }
+            vy := mem::baca_u32(ptr_vy, geser)
+            kalau (vy >= 2147483648) {
+                vy = vy - 4294967296
+            }
+            vz := mem::baca_u32(ptr_vz, geser)
+            kalau (vz >= 2147483648) {
+                vz = vz - 4294967296
+            }
+            vy = vy + gravitasi * dt / 1000
+            kalau (redaman > 0) {
+                faktor := 1000 - redaman * dt / 1000
+                kalau (faktor < 0) {
+                    faktor = 0
+                }
+                vx = vx * faktor / 1000
+                vy = vy * faktor / 1000
+                vz = vz * faktor / 1000
+            }
+            x = x + vx * dt / 1000
+            y = y + vy * dt / 1000
+            z = z + vz * dt / 1000
+            ux := mem::baca_u32(ptr_ux, geser)
+            uy := mem::baca_u32(ptr_uy, geser)
+            uz := mem::baca_u32(ptr_uz, geser)
+            pantul := mem::baca_u32(ptr_pantul, geser)
+            gesek := mem::baca_u32(ptr_gesek, geser)
+            kalau (lantai_aktif == 1 dan y - uy < lantai_y) {
+                y = lantai_y + uy
+                kontak = kontak + 1
+                kalau (vy < 0) {
+                    vy = 0 - vy * pantul / 1000
+                    kalau (vy < 250) {
+                        vy = 0
+                    }
+                }
+                faktor_gesek := 1000 - gesek * dt / 16
+                kalau (faktor_gesek < 0) {
+                    faktor_gesek = 0
+                }
+                vx = vx * faktor_gesek / 1000
+                vz = vz * faktor_gesek / 1000
+                kalau (vy == 0 dan fisika_mutlak(vx) < 30 dan fisika_mutlak(vz) < 30) {
+                    vx = 0
+                    vz = 0
+                    wkeadaan := mem::tulis_u32(ptr_keadaan, geser, 2)
+                }
+            }
+            kalau (dinding_aktif == 1) {
+                min_x := mem::baca_u64(dunia, 64)
+                maks_x := mem::baca_u64(dunia, 72)
+                min_z := mem::baca_u64(dunia, 80)
+                maks_z := mem::baca_u64(dunia, 88)
+                maks_y := mem::baca_u64(dunia, 176)
+                kalau (x - ux < min_x) {
+                    x = min_x + ux
+                    kontak = kontak + 1
+                    kalau (vx < 0) {
+                        vx = 0 - vx * pantul / 1000
+                    }
+                }
+                kalau (x + ux > maks_x) {
+                    x = maks_x - ux
+                    kontak = kontak + 1
+                    kalau (vx > 0) {
+                        vx = 0 - vx * pantul / 1000
+                    }
+                }
+                kalau (z - uz < min_z) {
+                    z = min_z + uz
+                    kontak = kontak + 1
+                    kalau (vz < 0) {
+                        vz = 0 - vz * pantul / 1000
+                    }
+                }
+                kalau (z + uz > maks_z) {
+                    z = maks_z - uz
+                    kontak = kontak + 1
+                    kalau (vz > 0) {
+                        vz = 0 - vz * pantul / 1000
+                    }
+                }
+                kalau (maks_y > 0 dan y + uy > maks_y) {
+                    y = maks_y - uy
+                    kontak = kontak + 1
+                    kalau (vy > 0) {
+                        vy = 0 - vy * pantul / 1000
+                    }
+                }
+            }
+            w0 := mem::tulis_u32(ptr_x, geser, x)
+            w1 := mem::tulis_u32(ptr_y, geser, y)
+            w2 := mem::tulis_u32(ptr_z, geser, z)
+            w3 := mem::tulis_u32(ptr_vx, geser, vx)
+            w4 := mem::tulis_u32(ptr_vy, geser, vy)
+            w5 := mem::tulis_u32(ptr_vz, geser, vz)
+        }
+        i = i + 1
+    }
+    kalau (jumlah < 2) {
+        balik kontak
+    }
+    kalau (fisika_siapkan_hash(dunia) == 0) {
+        balik kontak
+    }
+    ember := mem::baca_u64(dunia, 152)
+    kepala := mem::baca_u64(dunia, 160)
+    terpakai := kepala + ember * 4
+    topeng := ember - 1
+    sel := mem::baca_u64(dunia, 144) * 2
+    kalau (sel < 1000) {
+        sel = 1000
+    }
+    ptr_berikut := fisika_kolom(dunia, 14)
+    ptr_ukuran := fisika_kolom(dunia, 6)
+    ptr_keadaan2 := fisika_kolom(dunia, 13)
+    // Bersihkan hanya ember terpakai langkah sebelumnya
+    // langkah pertama bersihkan semua sekali
+    kalau (mem::baca_u64(dunia, 192) == 0) {
+        e := 0
+        selama (e < ember) {
+            w := mem::tulis_u32(kepala, e * 4, 0 - 1)
+            e = e + 1
+        }
+        w9 := mem::tulis_u64(dunia, 192, 1)
+    } kalau tidak {
+        jumlah_terpakai := mem::baca_u64(dunia, 184)
+        e := 0
+        selama (e < jumlah_terpakai) {
+            ember_lama := mem::baca_u32(terpakai, e * 4)
+            w := mem::tulis_u32(kepala, ember_lama * 4, 0 - 1)
+            e = e + 1
+        }
+    }
+    ptr_sel := fisika_kolom(dunia, 15)
+    jumlah_terpakai2 := 0
+    i = 0
+    selama (i < jumlah) {
+        px := fisika_i32_ptr(ptr_x, i)
+        py := fisika_i32_ptr(ptr_y, i)
+        pz := fisika_i32_ptr(ptr_z, i)
+        cx := px / sel
+        kalau (px < 0) {
+            cx = 0 - ((0 - px + sel - 1) / sel)
+        }
+        cy := py / sel
+        kalau (py < 0) {
+            cy = 0 - ((0 - py + sel - 1) / sel)
+        }
+        cz := pz / sel
+        kalau (pz < 0) {
+            cz = 0 - ((0 - pz + sel - 1) / sel)
+        }
+        wsel := mem::tulis_u32(ptr_sel, i * 4, (cx + 512) + (cy + 512) * 1024 + (cz + 512) * 1048576)
+        ember_i := bit::and(bit::xor(bit::xor(cx * 73856093, cy * 19349663), cz * 83492791), topeng)
+        lama := fisika_i32_ptr(kepala, ember_i)
+        kalau (lama < 0) {
+            w2 := mem::tulis_u32(terpakai, jumlah_terpakai2 * 4, ember_i)
+            jumlah_terpakai2 = jumlah_terpakai2 + 1
+        }
+        w0 := mem::tulis_u32(ptr_berikut, i * 4, lama)
+        w1 := mem::tulis_u32(kepala, ember_i * 4, i)
+        i = i + 1
+    }
+    w8 := mem::tulis_u64(dunia, 184, jumlah_terpakai2)
+    i = 0
+    selama (i < jumlah) {
+        a_keadaan := fisika_i32_ptr(ptr_keadaan2, i)
+        kalau (a_keadaan == 1) {
+            ax := fisika_i32_ptr(ptr_x, i)
+            ay := fisika_i32_ptr(ptr_y, i)
+            az := fisika_i32_ptr(ptr_z, i)
+            au := fisika_i32_ptr(ptr_ukuran, i)
+            sel_terkemas := mem::baca_u32(ptr_sel, i * 4)
+            cx := sel_terkemas % 1024 - 512
+            cy := sel_terkemas / 1024 % 1024 - 512
+            cz := sel_terkemas / 1048576 - 512
+            hx := cx * 73856093
+            hy := cy * 19349663
+            hz := cz * 83492791
+            dx := 0 - 1
+            selama (dx <= 1) {
+                dy := 0 - 1
+                selama (dy <= 1) {
+                    dz := 0 - 1
+                    selama (dz <= 1) {
+                        ember_i := bit::and(bit::xor(bit::xor(hx + dx * 73856093, hy + dy * 19349663), hz + dz * 83492791), topeng)
+                        j := mem::baca_u32(kepala, ember_i * 4)
+                        kalau (j >= 2147483648) {
+                            j = j - 4294967296
+                        }
+                        selama (j >= 0) {
+                            b_keadaan := fisika_i32_ptr(ptr_keadaan2, j)
+                            kalau (j > i atau b_keadaan != 1) {
+                                bu := fisika_i32_ptr(ptr_ukuran, j)
+                                batas := au + bu
+                                selisih_x := fisika_i32_ptr(ptr_x, j) - ax
+                                kalau (selisih_x < 0) {
+                                    selisih_x = 0 - selisih_x
+                                }
+                                kalau (selisih_x < batas) {
+                                    selisih_y := fisika_i32_ptr(ptr_y, j) - ay
+                                    kalau (selisih_y < 0) {
+                                        selisih_y = 0 - selisih_y
+                                    }
+                                    kalau (selisih_y < batas) {
+                                        selisih_z := fisika_i32_ptr(ptr_z, j) - az
+                                        kalau (selisih_z < 0) {
+                                            selisih_z = 0 - selisih_z
+                                        }
+                                        kalau (selisih_z < batas dan j != i) {
+                                            kontak = kontak + fisika_tabrak_pasangan(dunia, i, j)
+                                            ax = fisika_i32_ptr(ptr_x, i)
+                                            ay = fisika_i32_ptr(ptr_y, i)
+                                            az = fisika_i32_ptr(ptr_z, i)
+                                        }
+                                    }
+                                }
+                            }
+                            j = mem::baca_u32(ptr_berikut, j * 4)
+                            kalau (j >= 2147483648) {
+                                j = j - 4294967296
+                            }
+                        }
+                        dz = dz + 1
+                    }
+                    dy = dy + 1
+                }
+                dx = dx + 1
+            }
+        }
+        i = i + 1
+    }
+    balik kontak
+}
+
+// Langkah dt milidetik dijepit 0 sampai 250 sublangkah maks
+// sekitar 16 milidetik agar tabrak cepat tidak menembus
+f fisika_langkah(dunia: angka, dt_ms: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    dt := dt_ms
+    kalau (dt < 0) {
+        dt = 0
+    }
+    kalau (dt > 250) {
+        dt = 250
+    }
+    kalau (dt == 0) {
+        balik 0
+    }
+    sub := (dt + 15) / 16
+    dt_sub := dt / sub
+    sisa := dt - dt_sub * sub
+    kontak := 0
+    s := 0
+    selama (s < sub) {
+        dt_ini := dt_sub
+        kalau (s < sisa) {
+            dt_ini = dt_ini + 1
+        }
+        kontak = kontak + fisika_sublangkah(dunia, dt_ini)
+        s = s + 1
+    }
+    w0 := mem::tulis_u64(dunia, 120, mem::baca_u64(dunia, 120) + dt)
+    w1 := mem::tulis_u64(dunia, 128, kontak)
+    w2 := mem::tulis_u64(dunia, 136, mem::baca_u64(dunia, 136) + kontak)
+    balik kontak
+}
+
+f fisika_acak(gadai ubah keadaan: angka) hasil angka {
+    keadaan = bit::and(keadaan * 1103515245 + 12345, 2147483647)
+    balik keadaan
+}
+
+// Spawn banyak deterministik kisi berjitter selang tiga ukuran
+// agar awal tidak tumpang tindih bergantian bola dan kotak
+f fisika_tambah_banyak(dunia: angka, jumlah: angka, benih: angka, lebar: angka, tinggi: angka, kedalaman: angka, ukuran: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau jumlah < 0 atau lebar <= 0 atau tinggi <= 0 atau kedalaman <= 0 atau ukuran <= 0) {
+        balik 0 - 1
+    }
+    keadaan := benih
+    kalau (keadaan <= 0) {
+        keadaan = 42
+    }
+    selang := ukuran * 3
+    per_baris := lebar / selang
+    kalau (per_baris < 1) {
+        per_baris = 1
+    }
+    per_lapis := kedalaman / selang
+    kalau (per_lapis < 1) {
+        per_lapis = 1
+    }
+    dibuat := 0
+    i := 0
+    selama (i < jumlah) {
+        kolom := i % per_baris
+        lapis := (i / per_baris) % per_lapis
+        tingkat := i / (per_baris * per_lapis)
+        r1 := fisika_acak(gadai ubah keadaan)
+        r2 := fisika_acak(gadai ubah keadaan)
+        r3 := fisika_acak(gadai ubah keadaan)
+        x := ukuran + kolom * selang + r1 % ukuran
+        z := ukuran + lapis * selang + r2 % ukuran - kedalaman / 2
+        y := ukuran + tingkat * selang + r3 % (tinggi / 4 + 1)
+        idx := 0 - 1
+        kalau (i % 2 == 0) {
+            idx = fisika_tambah_bola(dunia, x, y, z, ukuran, 1000, 600, 100)
+        } kalau tidak {
+            idx = fisika_tambah_kotak(dunia, x, y, z, ukuran, ukuran, ukuran, 1000, 600, 100)
+        }
+        kalau (idx < 0) {
+            balik dibuat
+        }
+        vx := r1 % 2000 - 1000
+        vz := r2 % 2000 - 1000
+        a := fisika_atur_kecepatan(dunia, idx, vx, 0, vz)
+        dibuat = dibuat + 1
+        i = i + 1
+    }
+    balik dibuat
+}
+
+// Kemas batch delapan i32 per badan x y z ukuran bentuk vx vy vz
+f fisika_kemas(dunia: angka, penyangga: angka, maks: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0 atau penyangga == 0 atau maks <= 0) {
+        balik 0
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    kalau (jumlah > maks) {
+        jumlah = maks
+    }
+    i := 0
+    selama (i < jumlah) {
+        dasar := penyangga + i * 32
+        w0 := mem::tulis_u32(dasar, 0, fisika_baca(dunia, 0, i))
+        w1 := mem::tulis_u32(dasar, 4, fisika_baca(dunia, 1, i))
+        w2 := mem::tulis_u32(dasar, 8, fisika_baca(dunia, 2, i))
+        w3 := mem::tulis_u32(dasar, 12, fisika_baca(dunia, 6, i))
+        w4 := mem::tulis_u32(dasar, 16, fisika_baca(dunia, 9, i))
+        w5 := mem::tulis_u32(dasar, 20, fisika_baca(dunia, 3, i))
+        w6 := mem::tulis_u32(dasar, 24, fisika_baca(dunia, 4, i))
+        w7 := mem::tulis_u32(dasar, 28, fisika_baca(dunia, 5, i))
+        i = i + 1
+    }
+    balik jumlah
+}

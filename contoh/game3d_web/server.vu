@@ -1,0 +1,116 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Backend situs contoh game web Cherry fase 2 berkas host hasil
+// generate dibaca sekali saat mulai lalu disimpan cache memori dan
+// dilayani dengan tipe isi benar ETag dan Cache-Control index html
+// no-cache agar host baru langsung terlihat utama wasm immutable
+// satu hari karena namanya tetap dan ETag menjaga revalidasi sesudah
+// itu API sehat dan skor dilayani proses native yang sama
+// Jalankan dari folder ini br jalankan server.vu port maks_layani
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan <berkas>
+masukan <sistem>
+masukan "../../stdlib/situs/situs.vu"
+
+f angka_dari_teks(gadai baca s: teks, bawaan: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n == 0 atau n > 6) {
+        balik bawaan
+    }
+    v := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 48 atau b > 57) {
+            balik bawaan
+        }
+        v = v * 10 + (b - 48)
+        i = i + 1
+    }
+    balik v
+}
+
+fu() hasil angka {
+    port := 18091
+    maks := 100
+    folder := "hasil-web"
+    kalau (sistem::arg_jumlah() > 1) {
+        port = angka_dari_teks(sistem::arg_ambil(1), port)
+    }
+    kalau (sistem::arg_jumlah() > 2) {
+        maks = angka_dari_teks(sistem::arg_ambil(2), maks)
+    }
+    kalau (sistem::arg_jumlah() > 3) {
+        folder = sistem::arg_ambil(3)
+    }
+    html := berkas::baca(folder + "/index.html")
+    wasm := berkas::baca(folder + "/utama.wasm")
+    // Fase 3 akar hasil-web kosong index html host hasil generate
+    // tidak disimpan di pohon jadi salinan segar hanya punya wasm
+    // Server menolak berisik per berkas dan memeriksa magic wasm
+    // agar tidak melayani halaman kosong atau wasm rusak diam diam
+    kalau (teks::panjang(gadai baca html) == 0) {
+        arus::baris("GALAT server: " + folder + "/index.html kosong atau tidak ada bangkitkan dulu wasm-situs utama.vu hasil-web/utama.wasm hasil-web/index.html lalu periksa-web.vu")
+        balik 1
+    }
+    kalau (teks::panjang(gadai baca wasm) < 8) {
+        arus::baris("GALAT server: " + folder + "/utama.wasm kosong atau terlalu kecil bangkitkan dulu dari utama.vu")
+        balik 1
+    }
+    kalau (teks::byte_di(gadai baca wasm, 0) != 0 atau teks::byte_di(gadai baca wasm, 1) != 97 atau teks::byte_di(gadai baca wasm, 2) != 115 atau teks::byte_di(gadai baca wasm, 3) != 109) {
+        arus::baris("GALAT server: magic wasm bukan 0061736d berkas rusak atau bukan wasm")
+        balik 1
+    }
+    etag_html := situs_etag(gadai baca html)
+    etag_wasm := situs_etag(gadai baca wasm)
+    s := situs_buat()
+    kalau (s == 0) {
+        arus::baris("eror: situs_buat gagal")
+        balik 1
+    }
+    r_beranda := situs_rute_ambil(s, "/")
+    r_index := situs_rute_ambil(s, "/index.html")
+    r_wasm := situs_rute_ambil(s, "/utama.wasm")
+    r_sehat := situs_rute_ambil(s, "/api/sehat")
+    r_skor := situs_rute_ambil(s, "/api/skor")
+    srv := situs_dengar(s, port)
+    kalau (srv < 0) {
+        arus::baris("eror: gagal dengar port " + http_angka_teks(port))
+        balik 1
+    }
+    arus::baris("GAME_WEB_HIDUP:" + http_angka_teks(port) + " html=" + http_angka_teks(teks::panjang(gadai baca html)) + " wasm=" + http_angka_teks(teks::panjang(gadai baca wasm)))
+    arus::kuras()
+    layani := 0
+    idle := 0
+    selama (layani < maks dan idle < 40) {
+        req := situs_terima(s, 500)
+        kalau (teks::panjang(gadai baca req) == 0) {
+            idle = idle + 1
+        } kalau tidak {
+            idle = 0
+            layani = layani + 1
+            metode := situs_metode(gadai baca req)
+            jalur := situs_jalur(gadai baca req)
+            arus::baris("REQ " + metode + " " + jalur)
+            id := situs_rute_cocok(s, gadai baca metode, gadai baca jalur)
+            kalau (id == r_beranda atau id == r_index) {
+                k := situs_kirim_statis(s, gadai baca req, "/index.html", gadai baca html, gadai baca etag_html, 0)
+            } kalau tidak { kalau (id == r_wasm) {
+                k2 := situs_kirim_statis(s, gadai baca req, "/utama.wasm", gadai baca wasm, gadai baca etag_wasm, 86400)
+            } kalau tidak { kalau (id == r_sehat) {
+                k3 := situs_kirim_json(s, 200, situs_json_satu("status", "hidup"))
+            } kalau tidak { kalau (id == r_skor) {
+                k4 := situs_kirim_teks(s, 200, "Skor tertinggi server: 100 (contoh backend situs)")
+            } kalau tidak {
+                k5 := situs_kirim_json(s, 404, situs_json_satu("eror", "rute tidak ditemukan"))
+            } } } }
+        }
+    }
+    b := situs_bebas(s)
+    arus::baris("GAME_WEB_SELESAI layani=" + http_angka_teks(layani))
+    balik 0
+}

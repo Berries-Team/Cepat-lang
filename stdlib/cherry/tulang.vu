@@ -1,0 +1,722 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 4 animasi tulang dan skinning CPU native Vue
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Posisi milli satuan sudut milli radian bobot permille
+// Matriks dunia dan kulit 3x4 skala rotasi 10000 translasi milli
+// Keyframe per sendi translasi lokal dan rotasi Euler xyz
+// interpolasi linear antar kunci atau langkah bila mode langkah
+// Smart On Demand penyangga verteks dibuat saat verteks pertama
+// dan langkah tanpa perubahan waktu tidak menghitung ulang kulit
+//
+// Kepala 256 byte lalu sendi induk dan offset lokal lalu kunci
+// lalu matriks invers ikat dunia kulit per sendi
+// Verteks SoA terpisah alokasi malas empat belas kolom i32
+// ikat x y z hasil x y z sendi0 sampai 3 bobot0 sampai 3
+// Bobot dinormalkan jumlahnya 1000 saat verteks ditambah
+
+f tulang_ajaib() hasil angka {
+    balik 202612305
+}
+
+f tulang_sah(dunia: angka) hasil angka {
+    kalau (dunia == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(dunia, 0) != tulang_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f tulang_jumlah_sendi(dunia: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 16)
+}
+
+f tulang_jumlah_verteks(dunia: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 32)
+}
+
+f tulang_waktu_ms(dunia: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 56)
+}
+
+// Tata letak daerah sendi sesudah kepala 256
+// induk maks i32 offset lokal 3 maks kunci 6 maks maks_bingkai
+// waktu kunci maks_bingkai matriks 36 maks
+f tulang_dasar_induk(dunia: angka) hasil angka {
+    balik dunia + 256
+}
+
+f tulang_dasar_offset(dunia: angka) hasil angka {
+    balik tulang_dasar_induk(dunia) + mem::baca_u64(dunia, 8) * 4
+}
+
+f tulang_dasar_kunci(dunia: angka) hasil angka {
+    balik tulang_dasar_offset(dunia) + mem::baca_u64(dunia, 8) * 12
+}
+
+f tulang_dasar_waktu_kunci(dunia: angka) hasil angka {
+    balik tulang_dasar_kunci(dunia) + mem::baca_u64(dunia, 8) * mem::baca_u64(dunia, 40) * 24
+}
+
+f tulang_dasar_matriks(dunia: angka) hasil angka {
+    balik tulang_dasar_waktu_kunci(dunia) + mem::baca_u64(dunia, 40) * 4
+}
+
+f tulang_total(dunia: angka) hasil angka {
+    balik tulang_dasar_matriks(dunia) - dunia + mem::baca_u64(dunia, 8) * 144
+}
+
+f tulang_baca_i32(ptr: angka, indeks: angka) hasil angka {
+    v := mem::baca_u32(ptr, indeks * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f tulang_tulis_i32(ptr: angka, indeks: angka, nilai: angka) hasil angka {
+    balik mem::tulis_u32(ptr, indeks * 4, nilai)
+}
+
+f tulang_buat(maks_sendi: angka, maks_verteks: angka, maks_bingkai: angka) hasil angka {
+    kalau (maks_sendi < 1 atau maks_sendi > 1024 atau maks_verteks < 1 atau maks_verteks > 1000000 atau maks_bingkai < 1 atau maks_bingkai > 256) {
+        balik 0
+    }
+    total := 256 + maks_sendi * 4 + maks_sendi * 12 + maks_sendi * maks_bingkai * 24 + maks_bingkai * 4 + maks_sendi * 144
+    dunia := mem::alok(total)
+    kalau (dunia == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < total / 8) {
+        w := mem::tulis_u64(dunia, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(dunia, 0, tulang_ajaib())
+    w1 := mem::tulis_u64(dunia, 8, maks_sendi)
+    w2 := mem::tulis_u64(dunia, 24, maks_verteks)
+    w3 := mem::tulis_u64(dunia, 40, maks_bingkai)
+    w4 := mem::tulis_u64(dunia, 48, 1000)
+    w5 := mem::tulis_u64(dunia, 64, 1)
+    w6 := mem::tulis_u64(dunia, 72, 1)
+    balik dunia
+}
+
+f tulang_hancur(dunia: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    ptr_verteks := mem::baca_u64(dunia, 80)
+    kalau (ptr_verteks != 0) {
+        b := mem::bebas(ptr_verteks, mem::baca_u64(dunia, 24) * 56)
+    }
+    total := tulang_total(dunia)
+    w := mem::tulis_u64(dunia, 0, 0)
+    balik mem::bebas(dunia, total)
+}
+
+f tulang_atur_durasi(dunia: angka, durasi_ms: angka, putar: angka, mode_langkah: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau durasi_ms < 1 atau durasi_ms > 3600000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(dunia, 48, durasi_ms)
+    w1 := mem::tulis_u64(dunia, 64, putar)
+    w2 := mem::tulis_u64(dunia, 88, mode_langkah)
+    w3 := mem::tulis_u64(dunia, 72, 1)
+    balik 1
+}
+
+// Tambah sendi induk harus sudah ada atau minus satu akar
+// Kunci semua bingkai diisi pose ikat translasi lokal rotasi nol
+f tulang_sendi_tambah(dunia: angka, induk: angka, x: angka, y: angka, z: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    kalau (jumlah >= mem::baca_u64(dunia, 8) atau induk < 0 - 1 atau induk >= jumlah) {
+        balik 0 - 1
+    }
+    i := jumlah
+    a := tulang_tulis_i32(tulang_dasar_induk(dunia), i, induk)
+    b := tulang_tulis_i32(tulang_dasar_offset(dunia), i * 3, x)
+    c := tulang_tulis_i32(tulang_dasar_offset(dunia), i * 3 + 1, y)
+    d := tulang_tulis_i32(tulang_dasar_offset(dunia), i * 3 + 2, z)
+    maks_bingkai := mem::baca_u64(dunia, 40)
+    k := 0
+    selama (k < maks_bingkai) {
+        dasar := (i * maks_bingkai + k) * 6
+        e0 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar, x)
+        e1 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 1, y)
+        e2 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 2, z)
+        e3 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 3, 0)
+        e4 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 4, 0)
+        e5 := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 5, 0)
+        k = k + 1
+    }
+    w := mem::tulis_u64(dunia, 16, jumlah + 1)
+    w2 := mem::tulis_u64(dunia, 72, 1)
+    balik i
+}
+
+f tulang_bingkai_atur(dunia: angka, bingkai: angka, waktu_ms: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau bingkai < 0 atau bingkai >= mem::baca_u64(dunia, 40) atau waktu_ms < 0) {
+        balik 0 - 1
+    }
+    kalau (bingkai > 0) {
+        sebelum := tulang_baca_i32(tulang_dasar_waktu_kunci(dunia), bingkai - 1)
+        kalau (waktu_ms < sebelum) {
+            balik 0 - 1
+        }
+    }
+    a := tulang_tulis_i32(tulang_dasar_waktu_kunci(dunia), bingkai, waktu_ms)
+    w := mem::tulis_u64(dunia, 72, 1)
+    balik 1
+}
+
+// Kunci translasi lokal milli rotasi Euler milli radian
+f tulang_kunci_atur(dunia: angka, sendi: angka, bingkai: angka, tx: angka, ty: angka, tz: angka, rx: angka, ry: angka, rz: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau sendi < 0 atau sendi >= mem::baca_u64(dunia, 16) atau bingkai < 0 atau bingkai >= mem::baca_u64(dunia, 40)) {
+        balik 0 - 1
+    }
+    dasar := (sendi * mem::baca_u64(dunia, 40) + bingkai) * 6
+    a := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar, tx)
+    b := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 1, ty)
+    c := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 2, tz)
+    d := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 3, rx)
+    e := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 4, ry)
+    f := tulang_tulis_i32(tulang_dasar_kunci(dunia), dasar + 5, rz)
+    w := mem::tulis_u64(dunia, 72, 1)
+    balik 1
+}
+
+f tulang_siapkan_verteks(dunia: angka) hasil angka {
+    kalau (mem::baca_u64(dunia, 80) != 0) {
+        balik 1
+    }
+    ptr := mem::alok(mem::baca_u64(dunia, 24) * 56)
+    kalau (ptr == 0) {
+        balik 0
+    }
+    w := mem::tulis_u64(dunia, 80, ptr)
+    balik 1
+}
+
+f tulang_kolom_verteks(dunia: angka, kolom: angka) hasil angka {
+    balik mem::baca_u64(dunia, 80) + kolom * mem::baca_u64(dunia, 24) * 4
+}
+
+// Verteks ikat dengan empat pengaruh bobot permille
+// sendi negatif berarti pengaruh kosong bobot diabaikan
+f tulang_verteks_tambah4(dunia: angka, x: angka, y: angka, z: angka, s0: angka, w0: angka, s1: angka, w1: angka, s2: angka, w2: angka, s3: angka, w3: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(dunia, 32)
+    kalau (jumlah >= mem::baca_u64(dunia, 24)) {
+        balik 0 - 1
+    }
+    jumlah_sendi := mem::baca_u64(dunia, 16)
+    kalau (s0 < 0 atau s0 >= jumlah_sendi) {
+        balik 0 - 1
+    }
+    kalau ((s1 >= jumlah_sendi) atau (s2 >= jumlah_sendi) atau (s3 >= jumlah_sendi)) {
+        balik 0 - 1
+    }
+    total_bobot := 0
+    kalau (w0 > 0) {
+        total_bobot = total_bobot + w0
+    }
+    kalau (s1 >= 0 dan w1 > 0) {
+        total_bobot = total_bobot + w1
+    }
+    kalau (s2 >= 0 dan w2 > 0) {
+        total_bobot = total_bobot + w2
+    }
+    kalau (s3 >= 0 dan w3 > 0) {
+        total_bobot = total_bobot + w3
+    }
+    kalau (total_bobot <= 0) {
+        balik 0 - 1
+    }
+    kalau (tulang_siapkan_verteks(dunia) == 0) {
+        balik 0 - 1
+    }
+    i := jumlah
+    a0 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 0), i, x)
+    a1 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 1), i, y)
+    a2 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 2), i, z)
+    a3 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 3), i, x)
+    a4 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 4), i, y)
+    a5 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 5), i, z)
+    b0 := 0
+    b1 := 0
+    b2 := 0
+    b3 := 0
+    kalau (w0 > 0) {
+        b0 = w0 * 1000 / total_bobot
+    }
+    kalau (s1 >= 0 dan w1 > 0) {
+        b1 = w1 * 1000 / total_bobot
+    }
+    kalau (s2 >= 0 dan w2 > 0) {
+        b2 = w2 * 1000 / total_bobot
+    }
+    kalau (s3 >= 0 dan w3 > 0) {
+        b3 = w3 * 1000 / total_bobot
+    }
+    // Sisa pembulatan masuk pengaruh terbesar pertama
+    b0 = b0 + 1000 - b0 - b1 - b2 - b3
+    c0 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 6), i, s0)
+    c1 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 7), i, s1)
+    c2 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 8), i, s2)
+    c3 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 9), i, s3)
+    d0 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 10), i, b0)
+    d1 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 11), i, b1)
+    d2 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 12), i, b2)
+    d3 := tulang_tulis_i32(tulang_kolom_verteks(dunia, 13), i, b3)
+    w := mem::tulis_u64(dunia, 32, jumlah + 1)
+    w2 := mem::tulis_u64(dunia, 72, 1)
+    balik i
+}
+
+f tulang_verteks_tambah(dunia: angka, x: angka, y: angka, z: angka, s0: angka, w0: angka, s1: angka, w1: angka) hasil angka {
+    balik tulang_verteks_tambah4(dunia, x, y, z, s0, w0, s1, w1, 0 - 1, 0, 0 - 1, 0)
+}
+
+// Sinus milli radian hasil skala 10000 Taylor sesudah reduksi
+f tulang_sin(sudut_milli: angka) hasil angka {
+    x := sudut_milli % 6283
+    kalau (x > 3142) {
+        x = x - 6283
+    }
+    kalau (x < 0 - 3142) {
+        x = x + 6283
+    }
+    // Lipat ke rentang minus sampai plus pi per dua agar
+    // Taylor akurat sin pi minus x sama sin x
+    kalau (x > 1571) {
+        x = 3142 - x
+    }
+    kalau (x < 0 - 1571) {
+        x = 0 - 3142 - x
+    }
+    // x skala milli radian suku Taylor skala 10000
+    x2 := x * x / 1000
+    suku := x * 10
+    hasil := suku
+    suku = suku * x2 / 1000 / 6
+    hasil = hasil - suku
+    suku = suku * x2 / 1000 / 20
+    hasil = hasil + suku
+    suku = suku * x2 / 1000 / 42
+    hasil = hasil - suku
+    kalau (hasil > 10000) {
+        hasil = 10000
+    }
+    kalau (hasil < 0 - 10000) {
+        hasil = 0 - 10000
+    }
+    balik hasil
+}
+
+f tulang_cos(sudut_milli: angka) hasil angka {
+    balik tulang_sin(sudut_milli + 1571)
+}
+
+// Matriks per sendi 36 i32 invers ikat 0..11 dunia 12..23
+// kulit 24..35 susunan baris m00 m01 m02 tx m10.. tz
+f tulang_matriks_ptr(dunia: angka, sendi: angka, jenis: angka) hasil angka {
+    balik tulang_dasar_matriks(dunia) + (sendi * 36 + jenis * 12) * 4
+}
+
+f tulang_matriks_atur_identitas(ptr: angka, tx: angka, ty: angka, tz: angka) hasil angka {
+    i := 0
+    selama (i < 12) {
+        a := tulang_tulis_i32(ptr, i, 0)
+        i = i + 1
+    }
+    a0 := tulang_tulis_i32(ptr, 0, 10000)
+    a1 := tulang_tulis_i32(ptr, 5, 10000)
+    a2 := tulang_tulis_i32(ptr, 10, 10000)
+    a3 := tulang_tulis_i32(ptr, 3, tx)
+    a4 := tulang_tulis_i32(ptr, 7, ty)
+    a5 := tulang_tulis_i32(ptr, 11, tz)
+    balik 1
+}
+
+// Hasil sama a kali b matriks afine 3x4 skala rotasi 10000
+f tulang_matriks_kali(hasil: angka, a: angka, b: angka) hasil angka {
+    baris := 0
+    selama (baris < 3) {
+        kolom := 0
+        selama (kolom < 3) {
+            nilai := (tulang_baca_i32(a, baris * 4) * tulang_baca_i32(b, kolom) + tulang_baca_i32(a, baris * 4 + 1) * tulang_baca_i32(b, 4 + kolom) + tulang_baca_i32(a, baris * 4 + 2) * tulang_baca_i32(b, 8 + kolom)) / 10000
+            w := tulang_tulis_i32(hasil, baris * 4 + kolom, nilai)
+            kolom = kolom + 1
+        }
+        tx := (tulang_baca_i32(a, baris * 4) * tulang_baca_i32(b, 3) + tulang_baca_i32(a, baris * 4 + 1) * tulang_baca_i32(b, 7) + tulang_baca_i32(a, baris * 4 + 2) * tulang_baca_i32(b, 11)) / 10000 + tulang_baca_i32(a, baris * 4 + 3)
+        w2 := tulang_tulis_i32(hasil, baris * 4 + 3, tx)
+        baris = baris + 1
+    }
+    balik 1
+}
+
+// Matriks lokal dari translasi dan Euler rz kali ry kali rx
+f tulang_matriks_lokal(ptr: angka, tx: angka, ty: angka, tz: angka, rx: angka, ry: angka, rz: angka) hasil angka {
+    sx := tulang_sin(rx)
+    cx := tulang_cos(rx)
+    sy := tulang_sin(ry)
+    cy := tulang_cos(ry)
+    sz := tulang_sin(rz)
+    cz := tulang_cos(rz)
+    a0 := tulang_tulis_i32(ptr, 0, cz * cy / 10000)
+    a1 := tulang_tulis_i32(ptr, 1, (cz * sy / 10000) * sx / 10000 - sz * cx / 10000)
+    a2 := tulang_tulis_i32(ptr, 2, (cz * sy / 10000) * cx / 10000 + sz * sx / 10000)
+    a3 := tulang_tulis_i32(ptr, 3, tx)
+    a4 := tulang_tulis_i32(ptr, 4, sz * cy / 10000)
+    a5 := tulang_tulis_i32(ptr, 5, (sz * sy / 10000) * sx / 10000 + cz * cx / 10000)
+    a6 := tulang_tulis_i32(ptr, 6, (sz * sy / 10000) * cx / 10000 - cz * sx / 10000)
+    a7 := tulang_tulis_i32(ptr, 7, ty)
+    a8 := tulang_tulis_i32(ptr, 8, 0 - sy)
+    a9 := tulang_tulis_i32(ptr, 9, cy * sx / 10000)
+    a10 := tulang_tulis_i32(ptr, 10, cy * cx / 10000)
+    a11 := tulang_tulis_i32(ptr, 11, tz)
+    balik 1
+}
+
+// Ikat pose awal hitung invers ikat rigid tiap sendi
+f tulang_ikat(dunia: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau mem::baca_u64(dunia, 16) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    i := 0
+    selama (i < jumlah) {
+        induk := tulang_baca_i32(tulang_dasar_induk(dunia), i)
+        x := tulang_baca_i32(tulang_dasar_offset(dunia), i * 3)
+        y := tulang_baca_i32(tulang_dasar_offset(dunia), i * 3 + 1)
+        z := tulang_baca_i32(tulang_dasar_offset(dunia), i * 3 + 2)
+        lokal := tulang_matriks_ptr(dunia, i, 1)
+        a := tulang_matriks_atur_identitas(lokal, x, y, z)
+        kalau (induk >= 0) {
+            // Dunia ikat disimpan sementara di daerah kulit
+            sementara := tulang_matriks_ptr(dunia, i, 2)
+            b := tulang_matriks_kali(sementara, tulang_matriks_ptr(dunia, induk, 1), lokal)
+            // Salin sementara ke dunia ikat daerah dunia
+            j := 0
+            selama (j < 12) {
+                c := tulang_tulis_i32(lokal, j, tulang_baca_i32(sementara, j))
+                j = j + 1
+            }
+        }
+        // Invers rigid rotasi transpos translasi minus Rt kali t
+        invers := tulang_matriks_ptr(dunia, i, 0)
+        baris := 0
+        selama (baris < 3) {
+            kolom := 0
+            selama (kolom < 3) {
+                w := tulang_tulis_i32(invers, baris * 4 + kolom, tulang_baca_i32(lokal, kolom * 4 + baris))
+                kolom = kolom + 1
+            }
+            baris = baris + 1
+        }
+        tx := tulang_baca_i32(lokal, 3)
+        ty := tulang_baca_i32(lokal, 7)
+        tz := tulang_baca_i32(lokal, 11)
+        w0 := tulang_tulis_i32(invers, 3, 0 - (tulang_baca_i32(invers, 0) * tx + tulang_baca_i32(invers, 1) * ty + tulang_baca_i32(invers, 2) * tz) / 10000)
+        w1 := tulang_tulis_i32(invers, 7, 0 - (tulang_baca_i32(invers, 4) * tx + tulang_baca_i32(invers, 5) * ty + tulang_baca_i32(invers, 6) * tz) / 10000)
+        w2 := tulang_tulis_i32(invers, 11, 0 - (tulang_baca_i32(invers, 8) * tx + tulang_baca_i32(invers, 9) * ty + tulang_baca_i32(invers, 10) * tz) / 10000)
+        i = i + 1
+    }
+    w := mem::tulis_u64(dunia, 96, 1)
+    w2 := mem::tulis_u64(dunia, 72, 1)
+    balik jumlah
+}
+
+// Sampel kunci satu sendi pada waktu hasil enam nilai ditulis
+// ke penyangga lokal pemanggil lewat enam slot memori dunia
+// kepala 104..152 dipakai sementara tidak aman konkurensi
+f tulang_sampel_kunci(dunia: angka, sendi: angka, waktu: angka) hasil angka {
+    maks_bingkai := mem::baca_u64(dunia, 40)
+    k0 := 0
+    k1 := 0
+    alfa := 0
+    kalau (maks_bingkai > 1) {
+        k := 0
+        selama (k + 1 < maks_bingkai) {
+            t0 := tulang_baca_i32(tulang_dasar_waktu_kunci(dunia), k)
+            t1 := tulang_baca_i32(tulang_dasar_waktu_kunci(dunia), k + 1)
+            kalau (waktu >= t0 dan waktu <= t1) {
+                k0 = k
+                k1 = k + 1
+                kalau (t1 > t0) {
+                    alfa = (waktu - t0) * 1000 / (t1 - t0)
+                }
+                k = maks_bingkai
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (waktu > tulang_baca_i32(tulang_dasar_waktu_kunci(dunia), maks_bingkai - 1)) {
+            k0 = maks_bingkai - 1
+            k1 = maks_bingkai - 1
+            alfa = 0
+        }
+    }
+    kalau (mem::baca_u64(dunia, 88) == 1) {
+        alfa = 0
+        k1 = k0
+    }
+    komponen := 0
+    selama (komponen < 6) {
+        v0 := tulang_baca_i32(tulang_dasar_kunci(dunia), (sendi * maks_bingkai + k0) * 6 + komponen)
+        v1 := tulang_baca_i32(tulang_dasar_kunci(dunia), (sendi * maks_bingkai + k1) * 6 + komponen)
+        nilai := v0 + (v1 - v0) * alfa / 1000
+        w := mem::tulis_u64(dunia, 104 + komponen * 8, nilai)
+        komponen = komponen + 1
+    }
+    balik alfa
+}
+
+f tulang_baca_sampel(dunia: angka, komponen: angka) hasil angka {
+    v := mem::baca_u64(dunia, 104 + komponen * 8)
+    kalau (v >= 4611686018427387904) {
+        balik v - 18446744073709551616
+    }
+    balik v
+}
+
+// Hitung FK dan kulit lalu skinning semua verteks
+f tulang_hitung(dunia: angka) hasil angka {
+    kalau (mem::baca_u64(dunia, 96) == 0) {
+        a := tulang_ikat(dunia)
+        kalau (a < 0) {
+            balik 0
+        }
+    }
+    waktu := mem::baca_u64(dunia, 56)
+    jumlah_sendi := mem::baca_u64(dunia, 16)
+    i := 0
+    selama (i < jumlah_sendi) {
+        alfa := tulang_sampel_kunci(dunia, i, waktu)
+        lokal := tulang_matriks_ptr(dunia, i, 2)
+        b := tulang_matriks_lokal(lokal, tulang_baca_sampel(dunia, 0), tulang_baca_sampel(dunia, 1), tulang_baca_sampel(dunia, 2), tulang_baca_sampel(dunia, 3), tulang_baca_sampel(dunia, 4), tulang_baca_sampel(dunia, 5))
+        induk := tulang_baca_i32(tulang_dasar_induk(dunia), i)
+        dunia_ptr := tulang_matriks_ptr(dunia, i, 1)
+        kalau (induk < 0) {
+            j := 0
+            selama (j < 12) {
+                c := tulang_tulis_i32(dunia_ptr, j, tulang_baca_i32(lokal, j))
+                j = j + 1
+            }
+        } kalau tidak {
+            c := tulang_matriks_kali(dunia_ptr, tulang_matriks_ptr(dunia, induk, 1), lokal)
+        }
+        i = i + 1
+    }
+    // Kulit sama dunia kali invers ikat lokal sudah tidak perlu
+    i = 0
+    selama (i < jumlah_sendi) {
+        kulit := tulang_matriks_ptr(dunia, i, 2)
+        c := tulang_matriks_kali(kulit, tulang_matriks_ptr(dunia, i, 1), tulang_matriks_ptr(dunia, i, 0))
+        i = i + 1
+    }
+    jumlah_verteks := mem::baca_u64(dunia, 32)
+    kalau (jumlah_verteks == 0) {
+        w := mem::tulis_u64(dunia, 72, 0)
+        balik 0
+    }
+    ptr_x := tulang_kolom_verteks(dunia, 0)
+    ptr_y := tulang_kolom_verteks(dunia, 1)
+    ptr_z := tulang_kolom_verteks(dunia, 2)
+    ptr_hx := tulang_kolom_verteks(dunia, 3)
+    ptr_hy := tulang_kolom_verteks(dunia, 4)
+    ptr_hz := tulang_kolom_verteks(dunia, 5)
+    v := 0
+    selama (v < jumlah_verteks) {
+        x := tulang_baca_i32(ptr_x, v)
+        y := tulang_baca_i32(ptr_y, v)
+        z := tulang_baca_i32(ptr_z, v)
+        hasil_x := 0
+        hasil_y := 0
+        hasil_z := 0
+        pengaruh := 0
+        selama (pengaruh < 4) {
+            sendi := tulang_baca_i32(tulang_kolom_verteks(dunia, 6 + pengaruh), v)
+            bobot := tulang_bobot_verteks(dunia, v, pengaruh)
+            kalau (sendi >= 0 dan bobot > 0) {
+                m := tulang_matriks_ptr(dunia, sendi, 2)
+                px := (tulang_baca_i32(m, 0) * x + tulang_baca_i32(m, 1) * y + tulang_baca_i32(m, 2) * z) / 10000 + tulang_baca_i32(m, 3)
+                py := (tulang_baca_i32(m, 4) * x + tulang_baca_i32(m, 5) * y + tulang_baca_i32(m, 6) * z) / 10000 + tulang_baca_i32(m, 7)
+                pz := (tulang_baca_i32(m, 8) * x + tulang_baca_i32(m, 9) * y + tulang_baca_i32(m, 10) * z) / 10000 + tulang_baca_i32(m, 11)
+                hasil_x = hasil_x + px * bobot / 1000
+                hasil_y = hasil_y + py * bobot / 1000
+                hasil_z = hasil_z + pz * bobot / 1000
+            }
+            pengaruh = pengaruh + 1
+        }
+        w0 := tulang_tulis_i32(ptr_hx, v, hasil_x)
+        w1 := tulang_tulis_i32(ptr_hy, v, hasil_y)
+        w2 := tulang_tulis_i32(ptr_hz, v, hasil_z)
+        v = v + 1
+    }
+    w := mem::tulis_u64(dunia, 72, 0)
+    balik jumlah_verteks
+}
+
+// Bobot disimpan kolom 10 sampai 13 alokasi empat belas kolom
+f tulang_bobot_verteks(dunia: angka, v: angka, pengaruh: angka) hasil angka {
+    balik tulang_baca_i32(tulang_kolom_verteks(dunia, 10 + pengaruh), v)
+}
+
+// Langkah waktu putar atau jepit hasil verteks diproses
+// nol bila waktu tidak berubah dan tidak kotor on demand
+f tulang_langkah(dunia: angka, dt_ms: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau dt_ms < 0) {
+        balik 0
+    }
+    durasi := mem::baca_u64(dunia, 48)
+    waktu := mem::baca_u64(dunia, 56) + dt_ms
+    kalau (mem::baca_u64(dunia, 64) == 1) {
+        waktu = waktu % durasi
+    } kalau tidak {
+        kalau (waktu > durasi) {
+            waktu = durasi
+        }
+    }
+    berubah := waktu != mem::baca_u64(dunia, 56)
+    w := mem::tulis_u64(dunia, 56, waktu)
+    kalau (berubah == 0 dan mem::baca_u64(dunia, 72) == 0) {
+        balik 0
+    }
+    balik tulang_hitung(dunia)
+}
+
+f tulang_sampel(dunia: angka, waktu_ms: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau waktu_ms < 0) {
+        balik 0
+    }
+    durasi := mem::baca_u64(dunia, 48)
+    waktu := waktu_ms
+    kalau (mem::baca_u64(dunia, 64) == 1) {
+        waktu = waktu % durasi
+    } kalau tidak {
+        kalau (waktu > durasi) {
+            waktu = durasi
+        }
+    }
+    w := mem::tulis_u64(dunia, 56, waktu)
+    w2 := mem::tulis_u64(dunia, 72, 1)
+    balik tulang_hitung(dunia)
+}
+
+f tulang_ambil_verteks(dunia: angka, v: angka, sumbu: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau v < 0 atau v >= mem::baca_u64(dunia, 32) atau sumbu < 0 atau sumbu > 2) {
+        balik 0
+    }
+    balik tulang_baca_i32(tulang_kolom_verteks(dunia, 3 + sumbu), v)
+}
+
+f tulang_ambil_sendi_dunia(dunia: angka, sendi: angka, sumbu: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau sendi < 0 atau sendi >= mem::baca_u64(dunia, 16) atau sumbu < 0 atau sumbu > 2) {
+        balik 0
+    }
+    balik tulang_baca_i32(tulang_matriks_ptr(dunia, sendi, 1), sumbu * 4 + 3)
+}
+
+// Rantai prosedural untuk contoh dan benchmark sendi sepanjang
+// x kunci empat bingkai gelombang rotasi z verteks tabung
+f tulang_tambah_banyak(dunia: angka, jumlah_sendi: angka, jumlah_verteks: angka, durasi_ms: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau jumlah_sendi < 1 atau jumlah_verteks < 0) {
+        balik 0 - 1
+    }
+    d := tulang_atur_durasi(dunia, durasi_ms, 1, 0)
+    i := 0
+    selama (i < jumlah_sendi) {
+        induk := i - 1
+        x := 1000
+        kalau (i == 0) {
+            x = 0
+        }
+        idx := tulang_sendi_tambah(dunia, induk, x, 0, 0)
+        kalau (idx < 0) {
+            balik 0 - 1
+        }
+        i = i + 1
+    }
+    maks_bingkai := mem::baca_u64(dunia, 40)
+    k := 0
+    selama (k < maks_bingkai) {
+        waktu := durasi_ms * k / maks_bingkai
+        a := tulang_bingkai_atur(dunia, k, waktu)
+        k = k + 1
+    }
+    i = 0
+    selama (i < jumlah_sendi) {
+        k = 0
+        selama (k < maks_bingkai) {
+            sudut := tulang_sin(k * 6283 / maks_bingkai + i * 400) * 60 / 10000
+            x := 1000
+            kalau (i == 0) {
+                x = 0
+            }
+            a := tulang_kunci_atur(dunia, i, k, x, 0, 0, 0, 0, sudut)
+            k = k + 1
+        }
+        i = i + 1
+    }
+    ikat := tulang_ikat(dunia)
+    v := 0
+    selama (v < jumlah_verteks) {
+        // Verteks tersebar sepanjang rantai bobot dua sendi
+        posisi := v * (jumlah_sendi - 1) * 1000 / (jumlah_verteks + 1)
+        sendi := posisi / 1000
+        kalau (sendi >= jumlah_sendi - 1) {
+            sendi = jumlah_sendi - 2
+        }
+        kalau (sendi < 0) {
+            sendi = 0
+        }
+        pecahan := posisi % 1000
+        sudut_tabung := v * 6283 / 16
+        y := tulang_cos(sudut_tabung) * 300 / 10000
+        z := tulang_sin(sudut_tabung) * 300 / 10000
+        idx2 := tulang_verteks_tambah(dunia, posisi, y, z, sendi, 1000 - pecahan, sendi + 1, pecahan)
+        kalau (idx2 < 0) {
+            balik v
+        }
+        v = v + 1
+    }
+    balik jumlah_verteks
+}
+
+// Kemas batch empat i32 per verteks hasil x y z bobot0
+f tulang_kemas(dunia: angka, penyangga: angka, maks: angka) hasil angka {
+    kalau (tulang_sah(dunia) == 0 atau penyangga == 0 atau maks <= 0) {
+        balik 0
+    }
+    jumlah := mem::baca_u64(dunia, 32)
+    kalau (jumlah > maks) {
+        jumlah = maks
+    }
+    i := 0
+    selama (i < jumlah) {
+        dasar := penyangga + i * 16
+        w0 := mem::tulis_u32(dasar, 0, tulang_ambil_verteks(dunia, i, 0))
+        w1 := mem::tulis_u32(dasar, 4, tulang_ambil_verteks(dunia, i, 1))
+        w2 := mem::tulis_u32(dasar, 8, tulang_ambil_verteks(dunia, i, 2))
+        w3 := mem::tulis_u32(dasar, 12, tulang_bobot_verteks(dunia, i, 0))
+        i = i + 1
+    }
+    balik jumlah
+}
