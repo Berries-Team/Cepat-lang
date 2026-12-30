@@ -258,6 +258,18 @@ fu() hasil angka {
 }
 ```
 
+<p align="center">
+  <img src="assets/cherry-sinar-fase5.svg" alt="Ray tracing Cherry Engine fase 5: bola dan kubus warna-warni di atas lantai kotak-kotak ungu" width="100%">
+</p>
+
+<p align="center">
+  <i>Pajangan Cherry fase 5 🍒✨ Ray tracing adaptif <code>cherry::sinar</code>:
+  bola difus, logam, dan kaca dengan bayangan dan pantulan di atas lantai
+  kotak-kotak ungu. Jujur apa adanya: ini hasil render CPU WASM ray
+  tracing, bukan tangkapan layar browser — uji browser hidup WebGPU/WebGL2
+  dan HP asli masih langkah berikutnya.</i>
+</p>
+
 Yang sudah hidup di Cherry fase 2:
 
 - Adegan, kamera orbit, bahan kaca, cahaya, impor model OBJ dan GLB
@@ -270,7 +282,8 @@ Yang sudah hidup di Cherry fase 2:
 
 Roadmap-nya 8 fase, dan setiap fase punya gerbang benchmark: kalau lambat,
 ulang optimasi sampai lulus. Fase tidak ditutup sebelum angkanya membuktikan.
-Ray tracing di web juga masuk rencana lewat modul `cherry::sinar`.
+Ray tracing adaptif di web sudah hidup di fase 5 lewat modul
+`cherry::sinar` — pajangannya ada di atas. 👆
 
 ## Modul `situs`: website full Vue 🌐
 

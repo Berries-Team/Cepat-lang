@@ -26,3 +26,6 @@ dirender GitHub langsung:
 - `berries-pixel.svg` — keranjang Berries pixel.
 - `situs-pixel.svg` — jendela browser situs pixel.
 - `pemisah-pixel.svg` — pemisah warna-warni pixel.
+- `cherry-sinar-fase5.svg` — pajangan ray tracing Cherry Engine fase 5,
+  ditrace dari hasil render CPU WASM ray tracing ke SVG teks, dipasang
+  di bagian Cherry Engine README utama.
