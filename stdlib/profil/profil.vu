@@ -1,0 +1,234 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// profil — profiling + jejak tumpukan bersimbol (Cherry fase 0, bagian C)
+//
+// Permukaan API yang dituju: profil::mulai / profil::masuk("nama") /
+// profil::keluar / profil::jejak / profil::ekspor. Batas jujur fase 0:
+// ruang nama `profil::` belum didaftarkan compiler 3.2.3, jadi fungsi di
+// sini memakai awalan `profil_` dan dimuat dengan masukan berkas.
+// Instrumentasi manual per fungsi (masuk/keluar) — belum ada hook
+// compiler otomatis, dan belum ada sampling CPU/GPU. Yang nyata:
+// tumpukan panggilan bersimbol nama fungsi, waktu per bingkai dari
+// sistem::waktu_ms, hitungan panggilan + total waktu per simbol,
+// dan ekspor teks yang bisa ditempel ke laporan.
+//
+// Pemanggil wajib: masukan <arus> <teks> <mem> <sistem> sebelum berkas ini.
+//
+// Tata letak pegangan (16384 byte, 0 GC):
+//   +0 ajaib, +8 kedalaman, +16 mulai_ms, +24 total masuk
+//   1024.. bingkai aktif: 64 slot x 96 byte (nama 64, mulai +64, pj +72)
+//   8192.. statistik simbol: 64 slot x 96 byte (nama 64, panggilan +64,
+//          total_ms +72, pj +80)
+
+f profil_ajaib() hasil angka {
+    balik 1347175506
+}
+
+f profil_mulai() hasil angka {
+    p := mem::alok(16384)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 16384) {
+        w := mem::tulis_u8(p, i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(p, 0, profil_ajaib())
+    w1 := mem::tulis_u64(p, 16, sistem::waktu_ms())
+    balik p
+}
+
+f profil_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != profil_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f profil_berhenti(p: angka) hasil angka {
+    kalau (profil_sah(p) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, 16384)
+}
+
+f profil_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    neg := 0
+    x := v
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    rev := ""
+    selama (x > 0) {
+        rev = rev + teks::dari_byte(48 + x % 10)
+        x = x / 10
+    }
+    out := ""
+    kalau (neg == 1) {
+        out = "-"
+    }
+    i := teks::panjang(gadai baca rev) - 1
+    selama (i >= 0) {
+        out = out + teks::dari_byte(teks::byte_di(gadai baca rev, i) + 0)
+        i = i - 1
+    }
+    balik out
+}
+
+f profil_baca_nama(p: angka, awal: angka, pj: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < pj) {
+        out = out + teks::dari_byte(mem::baca_u8(p, awal + i) + 0)
+        i = i + 1
+    }
+    balik out
+}
+
+f profil_tulis_nama(p: angka, awal: angka, gadai baca nama: teks) hasil angka {
+    n := teks::panjang(gadai baca nama)
+    kalau (n > 63) {
+        n = 63
+    }
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(p, awal + i, teks::byte_di(gadai baca nama, i))
+        i = i + 1
+    }
+    balik n
+}
+
+f profil_masuk(p: angka, gadai baca simbol: teks) hasil angka {
+    kalau (profil_sah(p) == 0) {
+        balik 0 - 1
+    }
+    dalam := mem::baca_u64(p, 8)
+    kalau (dalam >= 64) {
+        balik 0 - 1
+    }
+    slot := 1024 + dalam * 96
+    pj := profil_tulis_nama(p, slot, gadai baca simbol)
+    w0 := mem::tulis_u64(p, slot + 64, sistem::waktu_ms())
+    w1 := mem::tulis_u64(p, slot + 72, pj)
+    w2 := mem::tulis_u64(p, 8, dalam + 1)
+    w3 := mem::tulis_u64(p, 24, mem::baca_u64(p, 24) + 1)
+    balik dalam
+}
+
+f profil_catat_stat(p: angka, gadai baca simbol: teks, durasi_ms: angka) hasil angka {
+    i := 0
+    kosong := 0 - 1
+    selama (i < 64) {
+        slot := 8192 + i * 96
+        pj := mem::baca_u64(p, slot + 80)
+        kalau (pj == 0) {
+            kalau (kosong < 0) {
+                kosong = i
+            }
+        } kalau tidak {
+            nama := profil_baca_nama(p, slot, pj)
+            kalau (nama == simbol) {
+                w0 := mem::tulis_u64(p, slot + 64, mem::baca_u64(p, slot + 64) + 1)
+                w1 := mem::tulis_u64(p, slot + 72, mem::baca_u64(p, slot + 72) + durasi_ms)
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    kalau (kosong < 0) {
+        balik 0 - 1
+    }
+    slot2 := 8192 + kosong * 96
+    pj2 := profil_tulis_nama(p, slot2, gadai baca simbol)
+    w2 := mem::tulis_u64(p, slot2 + 64, 1)
+    w3 := mem::tulis_u64(p, slot2 + 72, durasi_ms)
+    w4 := mem::tulis_u64(p, slot2 + 80, pj2)
+    balik 0
+}
+
+// Keluar dari bingkai teratas; balik durasi ms bingkai itu, -1 bila kosong.
+f profil_keluar(p: angka) hasil angka {
+    kalau (profil_sah(p) == 0) {
+        balik 0 - 1
+    }
+    dalam := mem::baca_u64(p, 8)
+    kalau (dalam <= 0) {
+        balik 0 - 1
+    }
+    slot := 1024 + (dalam - 1) * 96
+    pj := mem::baca_u64(p, slot + 72)
+    nama := profil_baca_nama(p, slot, pj)
+    durasi := sistem::waktu_ms() - mem::baca_u64(p, slot + 64)
+    kalau (durasi < 0) {
+        durasi = 0
+    }
+    c := profil_catat_stat(p, gadai baca nama, durasi)
+    w := mem::tulis_u64(p, 8, dalam - 1)
+    balik durasi
+}
+
+f profil_kedalaman(p: angka) hasil angka {
+    kalau (profil_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 8)
+}
+
+// Jejak tumpukan bersimbol saat ini, dari bingkai terluar ke terdalam:
+//   #0 fu (3 ms)
+//   #1 tangani_api (3 ms)
+f profil_jejak(p: angka) hasil teks {
+    kalau (profil_sah(p) == 0) {
+        balik ""
+    }
+    dalam := mem::baca_u64(p, 8)
+    sekarang := sistem::waktu_ms()
+    out := ""
+    i := 0
+    selama (i < dalam) {
+        slot := 1024 + i * 96
+        pj := mem::baca_u64(p, slot + 72)
+        nama := profil_baca_nama(p, slot, pj)
+        umur := sekarang - mem::baca_u64(p, slot + 64)
+        kalau (umur < 0) {
+            umur = 0
+        }
+        out = out + "#" + profil_angka_teks(i) + " " + nama
+        out = out + " (" + profil_angka_teks(umur) + " ms)"
+        kalau (i + 1 < dalam) {
+            out = out + teks::dari_byte(10)
+        }
+        i = i + 1
+    }
+    balik out
+}
+
+// Ekspor statistik per simbol: nama, jumlah panggilan, total ms.
+f profil_ekspor(p: angka) hasil teks {
+    kalau (profil_sah(p) == 0) {
+        balik ""
+    }
+    out := "profil: total_masuk=" + profil_angka_teks(mem::baca_u64(p, 24))
+    out = out + " jalan_ms=" + profil_angka_teks(sistem::waktu_ms() - mem::baca_u64(p, 16))
+    i := 0
+    selama (i < 64) {
+        slot := 8192 + i * 96
+        pj := mem::baca_u64(p, slot + 80)
+        kalau (pj > 0) {
+            nama := profil_baca_nama(p, slot, pj)
+            out = out + teks::dari_byte(10) + nama
+            out = out + " panggilan=" + profil_angka_teks(mem::baca_u64(p, slot + 64))
+            out = out + " total_ms=" + profil_angka_teks(mem::baca_u64(p, slot + 72))
+        }
+        i = i + 1
+    }
+    balik out
+}
