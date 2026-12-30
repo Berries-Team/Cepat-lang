@@ -1,0 +1,1817 @@
+// Berry Cair 3.2.0 - renderer CPU kaca cair Vue-Lang murni
+// Framebuffer RGBA, tangkap latar, kabur resolusi turun (kotak dua
+// putaran, aproksimasi dual-Kawase bilangan bulat), SDF persegi bulat
+// pil dan lingkaran, saturasi, tint adaptif, pembiasan tepi, rim
+// specular kiri-atas, bayangan lembut, teks bitmap 5x7, ikon vektor.
+// Semua hitungan bilangan bulat titik tetap, tanpa float, tanpa GPU.
+// Warna dikemas r*65536+g*256+b. Alfa 0..256. Jarak SDF skala 8.
+masukan <mem>
+masukan <teks>
+masukan <bit>
+masukan <berkas>
+
+f bc_klem(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) { balik lo }
+    kalau (v > hi) { balik hi }
+    balik v
+}
+f bc_mutlak(v: angka) hasil angka {
+    kalau (v < 0) { balik 0 - v }
+    balik v
+}
+f bc_akar(v: angka) hasil angka {
+    kalau (v <= 0) { balik 0 }
+    // tebakan awal dari panjang bit agar Newton cukup 4-5 putaran
+    t := v
+    bit := 0
+    selama (t > 1) {
+        t = t / 2
+        bit = bit + 1
+    }
+    x := bit::geser_kiri(1, bit / 2 + 1)
+    y := (x + v / x) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+f bc_warna(r: angka, g: angka, b: angka) hasil angka {
+    balik bc_klem(r, 0, 255) * 65536 + bc_klem(g, 0, 255) * 256 + bc_klem(b, 0, 255)
+}
+f bc_r(w: angka) hasil angka { balik w / 65536 }
+f bc_g(w: angka) hasil angka { balik (w / 256) % 256 }
+f bc_b(w: angka) hasil angka { balik w % 256 }
+f bc_campur(a: angka, b: angka, t: angka) hasil angka {
+    tt := bc_klem(t, 0, 256)
+    r := bc_r(a) + (bc_r(b) - bc_r(a)) * tt / 256
+    g := bc_g(a) + (bc_g(b) - bc_g(a)) * tt / 256
+    bb := bc_b(a) + (bc_b(b) - bc_b(a)) * tt / 256
+    balik bc_warna(r, g, bb)
+}
+f bc_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) { balik "0" }
+    s := ""
+    x := v
+    neg := 0
+    kalau (x < 0) { neg = 1
+        x = 0 - x }
+    selama (x > 0) {
+        s = teks::dari_byte(48 + x % 10) + s
+        x = x / 10
+    }
+    kalau (neg == 1) { s = "-" + s }
+    balik s
+}
+
+// Kepala kanvas 64 byte: lebar, tinggi, fb, kabur, kabur_lebar,
+// kabur_tinggi, faktor_turun, sementara
+f bc_buat(lebar: angka, tinggi: angka, faktor: angka) hasil angka {
+    kalau (lebar < 8 atau tinggi < 8 atau lebar > 2048 atau tinggi > 2048) { balik 0 }
+    f := bc_klem(faktor, 1, 8)
+    kepala := mem::alok(64)
+    kalau (kepala == 0) { balik 0 }
+    fb := mem::alok(lebar * tinggi * 4)
+    kw := (lebar + f - 1) / f
+    kh := (tinggi + f - 1) / f
+    kabur := mem::alok(kw * kh * 4)
+    sem := mem::alok(kw * kh * 4)
+    kalau (fb == 0 atau kabur == 0 atau sem == 0) { balik 0 }
+    w0 := mem::tulis_u64(kepala, 0, lebar)
+    w1 := mem::tulis_u64(kepala, 8, tinggi)
+    w2 := mem::tulis_u64(kepala, 16, fb)
+    w3 := mem::tulis_u64(kepala, 24, kabur)
+    w4 := mem::tulis_u64(kepala, 32, kw)
+    w5 := mem::tulis_u64(kepala, 40, kh)
+    w6 := mem::tulis_u64(kepala, 48, f)
+    w7 := mem::tulis_u64(kepala, 56, sem)
+    balik kepala
+}
+f bc_bebas(k: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    b0 := mem::bebas(mem::baca_u64(k, 16), lebar * tinggi * 4)
+    b1 := mem::bebas(mem::baca_u64(k, 24), kw * kh * 4)
+    b2 := mem::bebas(mem::baca_u64(k, 56), kw * kh * 4)
+    b3 := mem::bebas(k, 64)
+    balik 0
+}
+f bc_lebar(k: angka) hasil angka { balik mem::baca_u64(k, 0) }
+f bc_tinggi(k: angka) hasil angka { balik mem::baca_u64(k, 8) }
+
+// Tulis titik campuran alfa di atas framebuffer RGBA
+f bc_titik(k: angka, x: angka, y: angka, warna: angka, alfa: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    kalau (x < 0 atau y < 0 atau x >= lebar atau y >= tinggi atau alfa <= 0) { balik 0 }
+    fb := mem::baca_u64(k, 16)
+    off := (y * lebar + x) * 4
+    kalau (alfa >= 256) {
+        w0 := mem::tulis_u8(fb, off, bc_r(warna))
+        w1 := mem::tulis_u8(fb, off + 1, bc_g(warna))
+        w2 := mem::tulis_u8(fb, off + 2, bc_b(warna))
+        w3 := mem::tulis_u8(fb, off + 3, 255)
+        balik 1
+    }
+    ia := 256 - alfa
+    nr := (bc_r(warna) * alfa + mem::baca_u8(fb, off) * ia) / 256
+    ng := (bc_g(warna) * alfa + mem::baca_u8(fb, off + 1) * ia) / 256
+    nb := (bc_b(warna) * alfa + mem::baca_u8(fb, off + 2) * ia) / 256
+    w4 := mem::tulis_u8(fb, off, nr)
+    w5 := mem::tulis_u8(fb, off + 1, ng)
+    w6 := mem::tulis_u8(fb, off + 2, nb)
+    w7 := mem::tulis_u8(fb, off + 3, 255)
+    balik 1
+}
+f bc_ambil(k: angka, x: angka, y: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    xx := bc_klem(x, 0, lebar - 1)
+    yy := bc_klem(y, 0, tinggi - 1)
+    fb := mem::baca_u64(k, 16)
+    off := (yy * lebar + xx) * 4
+    balik bc_warna(mem::baca_u8(fb, off), mem::baca_u8(fb, off + 1), mem::baca_u8(fb, off + 2))
+}
+
+// Latar foto-sintetis: gradien tiga perhentian + sapuan diagonal + butir
+
+// Latar foto-sintetis: gradien tiga perhentian + sapuan diagonal + butir
+// Jalur panas ditulis langsung ke framebuffer tanpa panggilan per titik
+f bc_latar(k: angka, atas: angka, tengah: angka, bawah: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    y := 0
+    selama (y < tinggi) {
+        dasar := atas
+        kalau (y * 2 < tinggi) {
+            dasar = bc_campur(atas, tengah, y * 512 / tinggi)
+        } kalau tidak {
+            dasar = bc_campur(tengah, bawah, (y * 2 - tinggi) * 256 / tinggi)
+        }
+        dr := bc_r(dasar)
+        dg := bc_g(dasar)
+        db := bc_b(dasar)
+        x := 0
+        selama (x < lebar) {
+            t := (x * 96 + (tinggi - y) * 64) / (lebar + tinggi)
+            h := bit::xor(x * 374761393, y * 668265263)
+            h = bit::xor(h, bit::geser_kanan(h, 13))
+            butir := (bit::and(h, 7)) - 3
+            off := (y * lebar + x) * 4
+            w0 := mem::tulis_u8(fb, off, bc_klem(dr + (255 - dr) * t / 256 + butir, 0, 255))
+            w1 := mem::tulis_u8(fb, off + 1, bc_klem(dg + (255 - dg) * t / 256 + butir, 0, 255))
+            w2 := mem::tulis_u8(fb, off + 2, bc_klem(db + (255 - db) * t / 256 + butir, 0, 255))
+            w3 := mem::tulis_u8(fb, off + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+
+// Gumpal cahaya lembut ala foto dinding: jatuh kuadratik, tanpa akar
+f bc_gumpal(k: angka, cx: angka, cy: angka, radius: angka, warna: angka, kekuatan: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := bc_r(warna)
+    wg := bc_g(warna)
+    wb := bc_b(warna)
+    r2 := radius * radius
+    y0 := bc_klem(cy - radius, 0, tinggi - 1)
+    y1 := bc_klem(cy + radius, 0, tinggi)
+    x0 := bc_klem(cx - radius, 0, lebar - 1)
+    x1 := bc_klem(cx + radius, 0, lebar)
+    y := y0
+    selama (y < y1) {
+        dy := y - cy
+        x := x0
+        selama (x < x1) {
+            dx := x - cx
+            d2 := dx * dx + dy * dy
+            kalau (d2 < r2) {
+                t := 256 - d2 * 256 / r2
+                alfa := kekuatan * t * t / 65536
+                kalau (alfa > 0) {
+                    off := (y * lebar + x) * 4
+                    ia := 256 - alfa
+                    w0 := mem::tulis_u8(fb, off, (wr * alfa + mem::baca_u8(fb, off) * ia) / 256)
+                    w1 := mem::tulis_u8(fb, off + 1, (wg * alfa + mem::baca_u8(fb, off + 1) * ia) / 256)
+                    w2 := mem::tulis_u8(fb, off + 2, (wb * alfa + mem::baca_u8(fb, off + 2) * ia) / 256)
+                }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+
+// Pita cahaya diagonal lembut, hanya kolom yang tersentuh pita
+f bc_pita(k: angka, geser: angka, lebar_pita: angka, warna: angka, kekuatan: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := bc_r(warna)
+    wg := bc_g(warna)
+    wb := bc_b(warna)
+    y := 0
+    selama (y < tinggi) {
+        x := bc_klem(geser - y - lebar_pita, 0, lebar)
+        x1 := bc_klem(geser - y + lebar_pita, 0, lebar)
+        selama (x < x1) {
+            d := bc_mutlak(x + y - geser)
+            t := 256 - d * 256 / lebar_pita
+            alfa := kekuatan * t * t / 65536
+            kalau (alfa > 0) {
+                off := (y * lebar + x) * 4
+                ia := 256 - alfa
+                w0 := mem::tulis_u8(fb, off, (wr * alfa + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (wg * alfa + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (wb * alfa + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+f bc_kabur_satu(k: angka, mendatar: angka) hasil angka {
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    src := mem::baca_u64(k, 24)
+    dst := mem::baca_u64(k, 56)
+    radius := 5
+    y := 0
+    selama (y < kh) {
+        x := 0
+        selama (x < kw) {
+            sr := 0
+            sg := 0
+            sb := 0
+            n := 0
+            i := 0 - radius
+            selama (i <= radius) {
+                sx := x
+                sy := y
+                kalau (mendatar == 1) { sx = bc_klem(x + i, 0, kw - 1) }
+                kalau (mendatar == 0) { sy = bc_klem(y + i, 0, kh - 1) }
+                off := (sy * kw + sx) * 4
+                sr = sr + mem::baca_u8(src, off)
+                sg = sg + mem::baca_u8(src, off + 1)
+                sb = sb + mem::baca_u8(src, off + 2)
+                n = n + 1
+                i = i + 1
+            }
+            off2 := (y * kw + x) * 4
+            w0 := mem::tulis_u8(dst, off2, sr / n)
+            w1 := mem::tulis_u8(dst, off2 + 1, sg / n)
+            w2 := mem::tulis_u8(dst, off2 + 2, sb / n)
+            w3 := mem::tulis_u8(dst, off2 + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    // tukar peran kabur dan sementara
+    w4 := mem::tulis_u64(k, 24, dst)
+    w5 := mem::tulis_u64(k, 56, src)
+    balik 1
+}
+
+f bc_tangkap(k: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    kabur := mem::baca_u64(k, 24)
+    y := 0
+    selama (y < kh) {
+        x := 0
+        selama (x < kw) {
+            sr := 0
+            sg := 0
+            sb := 0
+            n := 0
+            j := 0
+            selama (j < f) {
+                yy := bc_klem(y * f + j, 0, tinggi - 1)
+                i := 0
+                selama (i < f) {
+                    xx := bc_klem(x * f + i, 0, lebar - 1)
+                    off := (yy * lebar + xx) * 4
+                    sr = sr + mem::baca_u8(fb, off)
+                    sg = sg + mem::baca_u8(fb, off + 1)
+                    sb = sb + mem::baca_u8(fb, off + 2)
+                    n = n + 1
+                    i = i + 1
+                }
+                j = j + 1
+            }
+            off2 := (y * kw + x) * 4
+            w0 := mem::tulis_u8(kabur, off2, sr / n)
+            w1 := mem::tulis_u8(kabur, off2 + 1, sg / n)
+            w2 := mem::tulis_u8(kabur, off2 + 2, sb / n)
+            w3 := mem::tulis_u8(kabur, off2 + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    a := bc_kabur_satu(k, 1)
+    b := bc_kabur_satu(k, 0)
+    c := bc_kabur_satu(k, 1)
+    d := bc_kabur_satu(k, 0)
+    balik 1
+}
+
+f bc_sampel_kabur(k: angka, x: angka, y: angka) hasil angka {
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    kabur := mem::baca_u64(k, 24)
+    sx := bc_klem((x * 256 + 128) / f - 128, 0, (kw - 1) * 256)
+    sy := bc_klem((y * 256 + 128) / f - 128, 0, (kh - 1) * 256)
+    x0 := sx / 256
+    y0 := sy / 256
+    tx := sx % 256
+    ty := sy % 256
+    x1 := bc_klem(x0 + 1, 0, kw - 1)
+    y1 := bc_klem(y0 + 1, 0, kh - 1)
+    o00 := (y0 * kw + x0) * 4
+    o10 := (y0 * kw + x1) * 4
+    o01 := (y1 * kw + x0) * 4
+    o11 := (y1 * kw + x1) * 4
+    r_atas := mem::baca_u8(kabur, o00) * (256 - tx) + mem::baca_u8(kabur, o10) * tx
+    r_bawah := mem::baca_u8(kabur, o01) * (256 - tx) + mem::baca_u8(kabur, o11) * tx
+    r := (r_atas * (256 - ty) + r_bawah * ty) / 65536
+    g_atas := mem::baca_u8(kabur, o00 + 1) * (256 - tx) + mem::baca_u8(kabur, o10 + 1) * tx
+    g_bawah := mem::baca_u8(kabur, o01 + 1) * (256 - tx) + mem::baca_u8(kabur, o11 + 1) * tx
+    g := (g_atas * (256 - ty) + g_bawah * ty) / 65536
+    b_atas := mem::baca_u8(kabur, o00 + 2) * (256 - tx) + mem::baca_u8(kabur, o10 + 2) * tx
+    b_bawah := mem::baca_u8(kabur, o01 + 2) * (256 - tx) + mem::baca_u8(kabur, o11 + 2) * tx
+    b := (b_atas * (256 - ty) + b_bawah * ty) / 65536
+    balik bc_warna(r, g, b)
+}
+
+// SDF persegi bulat skala 8. Kotak hasil: jarak, gradien x, gradien y
+// gradien skala 256 menunjuk keluar bentuk
+f bc_sdf(x: angka, y: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, kotak: angka) hasil angka {
+    r := rad
+    maks := w / 2
+    kalau (h / 2 < maks) { maks = h / 2 }
+    kalau (r > maks) { r = maks }
+    kalau (r < 0) { r = 0 }
+    px := (2 * x + 1) * 4 - (2 * x0 + w) * 4
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    hx := w * 4 - r * 8
+    hy := h * 4 - r * 8
+    ix := bc_klem(px, 0 - hx, hx)
+    iy := bc_klem(py, 0 - hy, hy)
+    vx := px - ix
+    vy := py - iy
+    luar := bc_akar(vx * vx + vy * vy)
+    qx := bc_mutlak(px) - hx
+    qy := bc_mutlak(py) - hy
+    dalam := qx
+    kalau (qy > dalam) { dalam = qy }
+    kalau (dalam > 0) { dalam = 0 }
+    jarak := luar + dalam - r * 8
+    gx := 0
+    gy := 0
+    kalau (luar > 0) {
+        gx = vx * 256 / luar
+        gy = vy * 256 / luar
+    } kalau tidak {
+        kalau (qx > qy) {
+            gx = 256
+            kalau (px < 0) { gx = 0 - 256 }
+        } kalau tidak {
+            gy = 256
+            kalau (py < 0) { gy = 0 - 256 }
+        }
+    }
+    w0 := mem::tulis_u64(kotak, 0, jarak)
+    w1 := mem::tulis_u64(kotak, 8, gx)
+    w2 := mem::tulis_u64(kotak, 16, gy)
+    balik jarak
+}
+f bc_liputan(jarak8: angka) hasil angka {
+    balik bc_klem(128 - jarak8 * 16, 0, 256)
+}
+// Jarak SDF saja tanpa gradien, untuk bayangan dan bentuk padat
+f bc_sdf_jarak(x: angka, y: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka) hasil angka {
+    r := rad
+    maks := w / 2
+    kalau (h / 2 < maks) { maks = h / 2 }
+    kalau (r > maks) { r = maks }
+    kalau (r < 0) { r = 0 }
+    px := (2 * x + 1) * 4 - (2 * x0 + w) * 4
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    qx := bc_mutlak(px) - (w * 4 - r * 8)
+    qy := bc_mutlak(py) - (h * 4 - r * 8)
+    ax := qx
+    kalau (ax < 0) { ax = 0 }
+    ay := qy
+    kalau (ay < 0) { ay = 0 }
+    luar := bc_akar(ax * ax + ay * ay)
+    dalam := qx
+    kalau (qy > dalam) { dalam = qy }
+    kalau (dalam > 0) { dalam = 0 }
+    balik luar + dalam - r * 8
+}
+
+// Bayangan lembut: SDF sama, jatuh kuadratik sejauh 26 piksel
+
+// Bayangan lembut: SDF sama, jatuh kuadratik sejauh 26 piksel
+f bc_bayangan(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, alfa: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    yy0 := bc_klem(y0 - 28, 0, tinggi)
+    yy1 := bc_klem(y0 + h + 28, 0, tinggi)
+    xx0 := bc_klem(x0 - 28, 0, lebar)
+    xx1 := bc_klem(x0 + w + 28, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        x := xx0
+        selama (x < xx1) {
+            dalam := x - x0
+            kalau (x0 + w - x < dalam) { dalam = x0 + w - x }
+            kalau (y - y0 < dalam) { dalam = y - y0 }
+            kalau (y0 + h - y < dalam) { dalam = y0 + h - y }
+            d := 0 - 208
+            kalau (dalam <= 28 atau dalam * 3 <= rad) { d = bc_sdf_jarak(x, y, x0, y0, w, h, rad) }
+            t := bc_klem(256 - d * 256 / 208, 0, 256)
+            a := alfa * t * t / 65536
+            kalau (a > 0) {
+                off := (y * lebar + x) * 4
+                ia := 256 - a
+                w0 := mem::tulis_u8(fb, off, (8 * a + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (10 * a + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (24 * a + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+// Bentuk kaca cair: latar kabur tersaturasi, tint adaptif terhadap
+// terang latar, pembiasan sampel dekat tepi, kilau atas, rim cahaya
+// kiri-atas dengan pantulan redup kanan-bawah. Wajib bc_tangkap dulu.
+// Sampel bilinier dan campuran ditulis langsung (jalur terpanas).
+f bc_kaca(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, tint: angka, tint_alfa: angka, bias: angka) hasil angka {
+    kotak := mem::alok(24)
+    kalau (kotak == 0) { balik 0 }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    kabur := mem::baca_u64(k, 24)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    tr := bc_r(tint)
+    tg := bc_g(tint)
+    tb := bc_b(tint)
+    yy0 := bc_klem(y0 - 2, 0, tinggi)
+    yy1 := bc_klem(y0 + h + 2, 0, tinggi)
+    xx0 := bc_klem(x0 - 2, 0, lebar)
+    xx1 := bc_klem(x0 + w + 2, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        x := xx0
+        selama (x < xx1) {
+            dalam := x - x0
+            kalau (x0 + w - x < dalam) { dalam = x0 + w - x }
+            kalau (y - y0 < dalam) { dalam = y - y0 }
+            kalau (y0 + h - y < dalam) { dalam = y0 + h - y }
+            d := 0 - 200
+            gx := 0
+            gy := 0
+            kalau (dalam <= 20 atau dalam * 3 <= rad) {
+                d = bc_sdf(x, y, x0, y0, w, h, rad, kotak)
+                gx = mem::baca_u64(kotak, 8)
+                gy = mem::baca_u64(kotak, 16)
+            }
+            lip := bc_klem(128 - d * 16, 0, 256)
+            kalau (lip > 0) {
+                geser := 0
+                kalau (d > 0 - 144) {
+                    t := 144 - bc_mutlak(d)
+                    geser = bias * t * t / 20736
+                }
+                sx := x - gx * geser / 256
+                sy := y - gy * geser / 256
+                bx := bc_klem((sx * 256 + 128) / f - 128, 0, (kw - 1) * 256)
+                by := bc_klem((sy * 256 + 128) / f - 128, 0, (kh - 1) * 256)
+                bx0 := bx / 256
+                by0 := by / 256
+                tx := bx % 256
+                ty := by % 256
+                bx1 := bc_klem(bx0 + 1, 0, kw - 1)
+                by1 := bc_klem(by0 + 1, 0, kh - 1)
+                o00 := (by0 * kw + bx0) * 4
+                o10 := (by0 * kw + bx1) * 4
+                o01 := (by1 * kw + bx0) * 4
+                o11 := (by1 * kw + bx1) * 4
+                r_atas := mem::baca_u8(kabur, o00) * (256 - tx) + mem::baca_u8(kabur, o10) * tx
+                r_bawah := mem::baca_u8(kabur, o01) * (256 - tx) + mem::baca_u8(kabur, o11) * tx
+                r := (r_atas * (256 - ty) + r_bawah * ty) / 65536
+                g_atas := mem::baca_u8(kabur, o00 + 1) * (256 - tx) + mem::baca_u8(kabur, o10 + 1) * tx
+                g_bawah := mem::baca_u8(kabur, o01 + 1) * (256 - tx) + mem::baca_u8(kabur, o11 + 1) * tx
+                g := (g_atas * (256 - ty) + g_bawah * ty) / 65536
+                b_atas := mem::baca_u8(kabur, o00 + 2) * (256 - tx) + mem::baca_u8(kabur, o10 + 2) * tx
+                b_bawah := mem::baca_u8(kabur, o01 + 2) * (256 - tx) + mem::baca_u8(kabur, o11 + 2) * tx
+                b := (b_atas * (256 - ty) + b_bawah * ty) / 65536
+                abu := (r * 77 + g * 150 + b * 29) / 256
+                r = bc_klem(abu + (r - abu) * 345 / 256, 0, 255)
+                g = bc_klem(abu + (g - abu) * 345 / 256, 0, 255)
+                b = bc_klem(abu + (b - abu) * 345 / 256, 0, 255)
+                r = bc_klem(r * 109 / 100 + 8, 0, 255)
+                g = bc_klem(g * 109 / 100 + 8, 0, 255)
+                b = bc_klem(b * 109 / 100 + 10, 0, 255)
+                ta := bc_klem(tint_alfa + (150 - abu) / 3, 6, 170)
+                r = r + (tr - r) * ta / 256
+                g = g + (tg - g) * ta / 256
+                b = b + (tb - b) * ta / 256
+                off := (y * lebar + x) * 4
+                ia := 256 - lip
+                w0 := mem::tulis_u8(fb, off, (r * lip + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (g * lip + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (b * lip + mem::baca_u8(fb, off + 2) * ia) / 256)
+                // kilau atas dan rim specular digabung satu campuran putih
+                a_putih := 0
+                dy := y - y0
+                kalau (dy >= 0 dan dy * 2 < h) {
+                    kilau := (h / 2 - dy) * 44 / (h / 2 + 1)
+                    a_putih = kilau * kilau / 44
+                }
+                kalau (d > 0 - 22) {
+                    pita := bc_klem((d + 22) * 256 / 22, 0, 256)
+                    cahaya := (0 - gx - gy) / 2
+                    terang := bc_klem(96 + cahaya * 170 / 256, 20, 255)
+                    a_putih = a_putih + terang * pita / 256
+                }
+                a_putih = bc_klem(a_putih, 0, 256) * lip / 256
+                // di atas latar sangat terang rim putih hilang, jadi
+                // tepi digelapkan abu kebiruan agar kaca tetap terbaca
+                kalau (abu > 185 dan d > 0 - 22) {
+                    pita2 := bc_klem((d + 22) * 256 / 22, 0, 256)
+                    a_gelap := pita2 * 96 / 256 * lip / 256
+                    ig := 256 - a_gelap
+                    w6 := mem::tulis_u8(fb, off, (92 * a_gelap + mem::baca_u8(fb, off) * ig) / 256)
+                    w7 := mem::tulis_u8(fb, off + 1, (98 * a_gelap + mem::baca_u8(fb, off + 1) * ig) / 256)
+                    w8 := mem::tulis_u8(fb, off + 2, (114 * a_gelap + mem::baca_u8(fb, off + 2) * ig) / 256)
+                    a_putih = a_putih / 3
+                }
+                kalau (a_putih > 0) {
+                    ip := 256 - a_putih
+                    w3 := mem::tulis_u8(fb, off, (255 * a_putih + mem::baca_u8(fb, off) * ip) / 256)
+                    w4 := mem::tulis_u8(fb, off + 1, (255 * a_putih + mem::baca_u8(fb, off + 1) * ip) / 256)
+                    w5 := mem::tulis_u8(fb, off + 2, (255 * a_putih + mem::baca_u8(fb, off + 2) * ip) / 256)
+                }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    bb := mem::bebas(kotak, 24)
+    balik 1
+}
+
+// Bentuk padat persegi bulat / pil / lingkaran dengan anti-alias SDF
+
+// Bentuk padat persegi bulat / pil / lingkaran dengan anti-alias SDF
+f bc_isi_bulat(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, warna: angka, alfa: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := bc_r(warna)
+    wg := bc_g(warna)
+    wb := bc_b(warna)
+    yy0 := bc_klem(y0 - 2, 0, tinggi)
+    yy1 := bc_klem(y0 + h + 2, 0, tinggi)
+    xx0 := bc_klem(x0 - 2, 0, lebar)
+    xx1 := bc_klem(x0 + w + 2, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        x := xx0
+        selama (x < xx1) {
+            dalam := x - x0
+            kalau (x0 + w - x < dalam) { dalam = x0 + w - x }
+            kalau (y - y0 < dalam) { dalam = y - y0 }
+            kalau (y0 + h - y < dalam) { dalam = y0 + h - y }
+            d := 0 - 16
+            aman := 0
+            kalau (dalam > 3 dan x >= x0 + rad dan x <= x0 + w - rad) { aman = 1 }
+            kalau (dalam > 3 dan y >= y0 + rad dan y <= y0 + h - rad) { aman = 1 }
+            kalau (aman == 0) { d = bc_sdf_jarak(x, y, x0, y0, w, h, rad) }
+            lip := bc_liputan(d)
+            a := alfa * lip / 256
+            kalau (a > 0) {
+                off := (y * lebar + x) * 4
+                ia := 256 - a
+                w0 := mem::tulis_u8(fb, off, (wr * a + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (wg * a + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (wb * a + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+f bc_lingkaran(k: angka, cx: angka, cy: angka, r: angka, warna: angka, alfa: angka) hasil angka {
+    balik bc_isi_bulat(k, cx - r, cy - r, r * 2, r * 2, r, warna, alfa)
+}
+// Cincin dan busur: sisi 0 penuh, 1 paruh atas, 2 paruh bawah
+f bc_busur(k: angka, cx: angka, cy: angka, r: angka, tebal: angka, warna: angka, alfa: angka, sisi: angka) hasil angka {
+    batas := r + tebal
+    y := cy - batas
+    selama (y <= cy + batas) {
+        x := cx - batas
+        selama (x <= cx + batas) {
+            tampil := 1
+            kalau (sisi == 1 dan y > cy) { tampil = 0 }
+            kalau (sisi == 2 dan y < cy) { tampil = 0 }
+            kalau (tampil == 1) {
+                dx := x - cx
+                dy := y - cy
+                jarak := bc_akar(dx * dx + dy * dy)
+                d := bc_mutlak(jarak - r) * 8 - tebal * 4
+                lip := bc_liputan(d)
+                kalau (lip > 0) {
+                    t := bc_titik(k, x, y, warna, alfa * lip / 256)
+                }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+f bc_cincin(k: angka, cx: angka, cy: angka, r: angka, tebal: angka, warna: angka, alfa: angka) hasil angka {
+    balik bc_busur(k, cx, cy, r, tebal, warna, alfa, 0)
+}
+// Garis tebal berujung bulat: jarak titik ke ruas garis
+f bc_garis(k: angka, x0: angka, y0: angka, x1: angka, y1: angka, tebal: angka, warna: angka, alfa: angka) hasil angka {
+    minx := x0
+    kalau (x1 < minx) { minx = x1 }
+    maksx := x0
+    kalau (x1 > maksx) { maksx = x1 }
+    miny := y0
+    kalau (y1 < miny) { miny = y1 }
+    maksy := y0
+    kalau (y1 > maksy) { maksy = y1 }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := bc_r(warna)
+    wg := bc_g(warna)
+    wb := bc_b(warna)
+    vx := (x1 - x0) * 256
+    vy := (y1 - y0) * 256
+    vv := vx * vx + vy * vy
+    kalau (vv == 0) { vv = 1 }
+    y := miny - tebal - 2
+    selama (y <= maksy + tebal + 2) {
+        x := minx - tebal - 2
+        selama (x <= maksx + tebal + 2) {
+            px := (x - x0) * 256
+            py := (y - y0) * 256
+            t := bc_klem((px * vx + py * vy) * 256 / vv, 0, 256)
+            qx := vx * t / 256
+            qy := vy * t / 256
+            dx := px - qx
+            dy := py - qy
+            jarak := bc_akar(dx * dx + dy * dy)
+            d := jarak / 32 - tebal * 4
+            lip := bc_liputan(d)
+            a := alfa * lip / 256
+            kalau (a > 0 dan x >= 0 dan y >= 0 dan x < lebar dan y < tinggi) {
+                off := (y * lebar + x) * 4
+                ia := 256 - a
+                w0 := mem::tulis_u8(fb, off, (wr * a + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (wg * a + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (wb * a + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+// Segitiga isi: tanda tiga setengah bidang
+f bc_sisi(ax: angka, ay: angka, bx: angka, by: angka, px: angka, py: angka) hasil angka {
+    balik (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+}
+f bc_segitiga(k: angka, x0: angka, y0: angka, x1: angka, y1: angka, x2: angka, y2: angka, warna: angka, alfa: angka) hasil angka {
+    minx := x0
+    kalau (x1 < minx) { minx = x1 }
+    kalau (x2 < minx) { minx = x2 }
+    maksx := x0
+    kalau (x1 > maksx) { maksx = x1 }
+    kalau (x2 > maksx) { maksx = x2 }
+    miny := y0
+    kalau (y1 < miny) { miny = y1 }
+    kalau (y2 < miny) { miny = y2 }
+    maksy := y0
+    kalau (y1 > maksy) { maksy = y1 }
+    kalau (y2 > maksy) { maksy = y2 }
+    y := miny
+    selama (y <= maksy) {
+        x := minx
+        selama (x <= maksx) {
+            s0 := bc_sisi(x0, y0, x1, y1, x, y)
+            s1 := bc_sisi(x1, y1, x2, y2, x, y)
+            s2 := bc_sisi(x2, y2, x0, y0, x, y)
+            dalam := 0
+            kalau (s0 >= 0 dan s1 >= 0 dan s2 >= 0) { dalam = 1 }
+            kalau (s0 <= 0 dan s1 <= 0 dan s2 <= 0) { dalam = 1 }
+            kalau (dalam == 1) {
+                t := bc_titik(k, x, y, warna, alfa)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+// Bulan sabit: lingkaran besar dikurangi lingkaran geser
+f bc_bulan(k: angka, cx: angka, cy: angka, r: angka, warna: angka, alfa: angka) hasil angka {
+    y := cy - r - 2
+    selama (y <= cy + r + 2) {
+        x := cx - r - 2
+        selama (x <= cx + r + 2) {
+            dx := x - cx
+            dy := y - cy
+            d1 := bc_akar(dx * dx + dy * dy) - r
+            ex := x - (cx + r / 2)
+            ey := y - (cy - r / 4)
+            d2 := bc_akar(ex * ex + ey * ey) - r * 4 / 5
+            d := d1
+            kalau (0 - d2 > d) { d = 0 - d2 }
+            lip := bc_liputan(d * 8)
+            kalau (lip > 0) {
+                t := bc_titik(k, x, y, warna, alfa * lip / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+// Font bitmap 5x7 gambar sendiri: tiap glif dikemas 35 bit
+// baris 0 di bit tertinggi, kolom 0 di bit tertinggi tiap baris
+f bc_glif(kode: angka) hasil angka {
+    kalau (kode == 65) { balik 15621670449 }
+    kalau (kode == 66) { balik 32801506878 }
+    kalau (kode == 67) { balik 15620129326 }
+    kalau (kode == 68) { balik 30687151708 }
+    kalau (kode == 69) { balik 33840644639 }
+    kalau (kode == 70) { balik 33840644624 }
+    kalau (kode == 71) { balik 15620359727 }
+    kalau (kode == 72) { balik 18842895921 }
+    kalau (kode == 73) { balik 15170932878 }
+    kalau (kode == 74) { balik 7585466956 }
+    kalau (kode == 75) { balik 18879369809 }
+    kalau (kode == 76) { balik 17734058527 }
+    kalau (kode == 77) { balik 19182306865 }
+    kalau (kode == 78) { balik 19115132465 }
+    kalau (kode == 79) { balik 15621211694 }
+    kalau (kode == 80) { balik 32801505808 }
+    kalau (kode == 81) { balik 15621215821 }
+    kalau (kode == 82) { balik 32801509969 }
+    kalau (kode == 83) { balik 16660235326 }
+    kalau (kode == 84) { balik 33424543876 }
+    kalau (kode == 85) { balik 18842437166 }
+    kalau (kode == 86) { balik 18842436932 }
+    kalau (kode == 87) { balik 18842572458 }
+    kalau (kode == 88) { balik 18593485137 }
+    kalau (kode == 89) { balik 18593484932 }
+    kalau (kode == 90) { balik 33321787935 }
+    kalau (kode == 48) { balik 15623448110 }
+    kalau (kode == 49) { balik 4701950094 }
+    kalau (kode == 50) { balik 15604064799 }
+    kalau (kode == 51) { balik 33357366830 }
+    kalau (kode == 52) { balik 2359917634 }
+    kalau (kode == 53) { balik 33854359086 }
+    kalau (kode == 54) { balik 6728664622 }
+    kalau (kode == 55) { balik 33321787656 }
+    kalau (kode == 56) { balik 15621113390 }
+    kalau (kode == 57) { balik 15621129292 }
+    kalau (kode == 32) { balik 0 }
+    kalau (kode == 58) { balik 138416256 }
+    kalau (kode == 46) { balik 198 }
+    kalau (kode == 44) { balik 6280 }
+    kalau (kode == 37) { balik 27718197619 }
+    kalau (kode == 45) { balik 458752 }
+    kalau (kode == 43) { balik 138875008 }
+    kalau (kode == 47) { balik 1143087376 }
+    kalau (kode == 39) { balik 4437573632 }
+    kalau (kode == 33) { balik 4433514500 }
+    kalau (kode == 63) { balik 15604060164 }
+    kalau (kode == 40) { balik 2290360450 }
+    kalau (kode == 41) { balik 8726317192 }
+    kalau (kode == 38) { balik 13510137421 }
+    balik 0
+}
+
+f bc_lebar_teks(gadai baca s: teks, skala: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n == 0) { balik 0 }
+    balik n * 6 * skala - skala
+}
+// Teks bitmap: huruf kecil dinaikkan, bayangan halus opsional lewat alfa
+f bc_teks(k: angka, x0: angka, y0: angka, skala: angka, warna: angka, alfa: angka, gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        kode := teks::byte_di(gadai baca s, i)
+        kalau (kode >= 97 dan kode <= 122) { kode = kode - 32 }
+        glif := bc_glif(kode)
+        baris := 0
+        selama (baris < 7) {
+            kolom := 0
+            selama (kolom < 5) {
+                bit_ke := 34 - (baris * 5 + kolom)
+                nyala := bit::and(bit::geser_kanan(glif, bit_ke), 1)
+                kalau (nyala == 1) {
+                    j := 0
+                    selama (j < skala) {
+                        m := 0
+                        selama (m < skala) {
+                            t := bc_titik(k, x0 + i * 6 * skala + kolom * skala + m, y0 + baris * skala + j, warna, alfa)
+                            m = m + 1
+                        }
+                        j = j + 1
+                    }
+                }
+                kolom = kolom + 1
+            }
+            baris = baris + 1
+        }
+        i = i + 1
+    }
+    balik 1
+}
+f bc_teks_tengah(k: angka, cx: angka, y0: angka, skala: angka, warna: angka, alfa: angka, gadai baca s: teks) hasil angka {
+    w := bc_lebar_teks(gadai baca s, skala)
+    balik bc_teks(k, cx - w / 2, y0, skala, warna, alfa, gadai baca s)
+}
+
+// Ikon vektor sederhana. Jenis: 1 cari, 2 putar, 3 jeda, 4 hati,
+// 5 kembali, 6 telepon, 7 kamera, 8 mik, 9 rumah, 10 orang,
+// 11 musik, 12 wifi, 13 pesawat, 14 bulan, 15 bluetooth, 16 senter,
+// 17 lanjut, 18 sebelumnya, 19 centang, 20 matahari
+f bc_ikon(k: angka, jenis: angka, cx: angka, cy: angka, s: angka, warna: angka, alfa: angka) hasil angka {
+    tebal := s / 5
+    kalau (tebal < 2) { tebal = 2 }
+    kalau (jenis == 1) {
+        a := bc_cincin(k, cx - s / 4, cy - s / 4, s * 3 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx + s / 5, cy + s / 5, cx + s * 4 / 5, cy + s * 4 / 5, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 2) {
+        balik bc_segitiga(k, cx - s / 2, cy - s * 2 / 3, cx - s / 2, cy + s * 2 / 3, cx + s * 3 / 4, cy, warna, alfa)
+    }
+    kalau (jenis == 3) {
+        a := bc_isi_bulat(k, cx - s * 3 / 5, cy - s * 2 / 3, tebal + 2, s * 4 / 3, 3, warna, alfa)
+        b := bc_isi_bulat(k, cx + s * 3 / 5 - tebal - 2, cy - s * 2 / 3, tebal + 2, s * 4 / 3, 3, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 4) {
+        a := bc_lingkaran(k, cx - s * 2 / 5, cy - s / 4, s * 9 / 20, warna, alfa)
+        b := bc_lingkaran(k, cx + s * 2 / 5, cy - s / 4, s * 9 / 20, warna, alfa)
+        c := bc_segitiga(k, cx - s * 4 / 5, cy - s / 8, cx + s * 4 / 5, cy - s / 8, cx, cy + s * 9 / 10, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 5) {
+        a := bc_garis(k, cx + s / 3, cy - s * 3 / 4, cx - s / 3, cy, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx - s / 3, cy, cx + s / 3, cy + s * 3 / 4, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 6) {
+        // gagang telepon: pita lengkung membuka ke kanan-atas,
+        // dua ujung membulat di kiri-atas dan kanan-bawah
+        y := cy - s - 2
+        selama (y <= cy + s + 2) {
+            x := cx - s - 2
+            selama (x <= cx + s + 2) {
+                dx := x - cx
+                dy := y - cy
+                jarak := bc_akar(dx * dx + dy * dy)
+                d := bc_mutlak(jarak - s * 2 / 3) - s / 4
+                // buang sektor kanan-atas agar lengkung terbuka
+                kalau (dx - dy > s / 3) { d = 99 }
+                // ujung gagang
+                ex := x - (cx - s * 3 / 5)
+                ey := y - (cy - s * 3 / 5)
+                d1 := bc_akar(ex * ex + ey * ey) - s * 2 / 5
+                kalau (d1 < d) { d = d1 }
+                fx := x - (cx + s * 3 / 5)
+                fy := y - (cy + s * 3 / 5)
+                d2 := bc_akar(fx * fx + fy * fy) - s * 2 / 5
+                kalau (d2 < d) { d = d2 }
+                lip := bc_liputan(d * 8)
+                kalau (lip > 0) {
+                    t := bc_titik(k, x, y, warna, alfa * lip / 256)
+                }
+                x = x + 1
+            }
+            y = y + 1
+        }
+        balik 1
+    }
+    kalau (jenis == 7) {
+        a := bc_isi_bulat(k, cx - s / 3, cy - s * 4 / 5, s * 2 / 3, s / 3, 3, warna, alfa)
+        b := bc_isi_bulat(k, cx - s * 9 / 10, cy - s / 2, s * 9 / 5, s * 6 / 5, 6, warna, alfa)
+        c := bc_cincin(k, cx, cy + s / 10, s * 2 / 5, tebal, bc_warna(20, 24, 40), alfa)
+        d := bc_lingkaran(k, cx + s * 3 / 5, cy - s / 4, 2, bc_warna(20, 24, 40), alfa)
+        balik 1
+    }
+    kalau (jenis == 8) {
+        a := bc_isi_bulat(k, cx - s / 3, cy - s * 9 / 10, s * 2 / 3, s * 6 / 5, s / 3, warna, alfa)
+        b := bc_busur(k, cx, cy - s / 10, s * 3 / 5, tebal, warna, alfa, 2)
+        c := bc_garis(k, cx, cy + s / 2, cx, cy + s * 4 / 5, tebal, warna, alfa)
+        d := bc_garis(k, cx - s / 3, cy + s * 4 / 5, cx + s / 3, cy + s * 4 / 5, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 9) {
+        a := bc_garis(k, cx - s * 4 / 5, cy - s / 10, cx, cy - s * 4 / 5, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx, cy - s * 4 / 5, cx + s * 4 / 5, cy - s / 10, tebal + 1, warna, alfa)
+        c := bc_garis(k, cx - s * 3 / 5, cy - s / 5, cx - s * 3 / 5, cy + s * 3 / 4, tebal, warna, alfa)
+        d := bc_garis(k, cx + s * 3 / 5, cy - s / 5, cx + s * 3 / 5, cy + s * 3 / 4, tebal, warna, alfa)
+        e := bc_garis(k, cx - s * 3 / 5, cy + s * 3 / 4, cx + s * 3 / 5, cy + s * 3 / 4, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 10) {
+        a := bc_cincin(k, cx, cy - s / 3, s * 2 / 5, tebal, warna, alfa)
+        b := bc_busur(k, cx, cy + s * 9 / 10, s * 3 / 4, tebal, warna, alfa, 1)
+        balik 1
+    }
+    kalau (jenis == 11) {
+        a := bc_garis(k, cx + s / 5, cy - s * 4 / 5, cx + s / 5, cy + s / 2, tebal, warna, alfa)
+        b := bc_garis(k, cx + s * 4 / 5, cy - s * 3 / 5, cx + s * 4 / 5, cy + s * 3 / 4, tebal, warna, alfa)
+        c := bc_garis(k, cx + s / 5, cy - s * 4 / 5, cx + s * 4 / 5, cy - s * 3 / 5, tebal + 2, warna, alfa)
+        d := bc_lingkaran(k, cx - s / 10, cy + s / 2, s / 3, warna, alfa)
+        e := bc_lingkaran(k, cx + s / 2, cy + s * 3 / 4, s / 3, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 12) {
+        a := bc_busur(k, cx, cy + s / 2, s * 9 / 10, tebal, warna, alfa, 1)
+        b := bc_busur(k, cx, cy + s / 2, s * 3 / 5, tebal, warna, alfa, 1)
+        c := bc_busur(k, cx, cy + s / 2, s / 3, tebal, warna, alfa, 1)
+        d := bc_lingkaran(k, cx, cy + s / 2, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 13) {
+        a := bc_segitiga(k, cx + s * 9 / 10, cy - s * 9 / 10, cx - s * 4 / 5, cy + s / 5, cx - s / 5, cy + s / 4, warna, alfa)
+        b := bc_segitiga(k, cx + s * 9 / 10, cy - s * 9 / 10, cx - s / 5, cy + s / 4, cx + s / 10, cy + s * 4 / 5, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 14) {
+        balik bc_bulan(k, cx, cy, s * 4 / 5, warna, alfa)
+    }
+    kalau (jenis == 15) {
+        a := bc_garis(k, cx, cy - s * 4 / 5, cx, cy + s * 4 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx, cy - s * 4 / 5, cx + s * 3 / 5, cy - s / 5, tebal, warna, alfa)
+        c := bc_garis(k, cx + s * 3 / 5, cy - s / 5, cx - s * 2 / 5, cy + s / 2, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 2 / 5, cy - s / 2, cx + s * 3 / 5, cy + s / 5, tebal, warna, alfa)
+        e := bc_garis(k, cx + s * 3 / 5, cy + s / 5, cx, cy + s * 4 / 5, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 16) {
+        a := bc_isi_bulat(k, cx - s * 2 / 5, cy - s * 3 / 5, s * 4 / 5, s * 2 / 5, 4, warna, alfa)
+        b := bc_isi_bulat(k, cx - s / 4, cy - s / 5, s / 2, s, 5, warna, alfa)
+        c := bc_garis(k, cx, cy - s, cx, cy - s * 4 / 5, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 3 / 4, cy - s * 9 / 10, cx - s / 2, cy - s * 7 / 10, tebal, warna, alfa)
+        e := bc_garis(k, cx + s * 3 / 4, cy - s * 9 / 10, cx + s / 2, cy - s * 7 / 10, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 17) {
+        a := bc_segitiga(k, cx - s * 3 / 5, cy - s * 2 / 3, cx - s * 3 / 5, cy + s * 2 / 3, cx + s / 4, cy, warna, alfa)
+        b := bc_isi_bulat(k, cx + s * 2 / 5, cy - s * 2 / 3, tebal + 1, s * 4 / 3, 2, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 18) {
+        a := bc_segitiga(k, cx + s * 3 / 5, cy - s * 2 / 3, cx + s * 3 / 5, cy + s * 2 / 3, cx - s / 4, cy, warna, alfa)
+        b := bc_isi_bulat(k, cx - s * 2 / 5 - tebal - 1, cy - s * 2 / 3, tebal + 1, s * 4 / 3, 2, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 19) {
+        a := bc_garis(k, cx - s * 3 / 5, cy, cx - s / 5, cy + s * 2 / 5, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx - s / 5, cy + s * 2 / 5, cx + s * 3 / 5, cy - s * 2 / 5, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 20) {
+        a := bc_lingkaran(k, cx, cy, s * 2 / 5, warna, alfa)
+        b := bc_garis(k, cx, cy - s * 9 / 10, cx, cy - s * 3 / 5, tebal, warna, alfa)
+        c := bc_garis(k, cx, cy + s * 3 / 5, cx, cy + s * 9 / 10, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 9 / 10, cy, cx - s * 3 / 5, cy, tebal, warna, alfa)
+        e := bc_garis(k, cx + s * 3 / 5, cy, cx + s * 9 / 10, cy, tebal, warna, alfa)
+        balik 1
+    }
+    // 21 video, 22 tambah, 23 titik tiga, 24 kalender, 25 tautan,
+    // 26 obat, 27 ranjang, 28 kisi, 29 daftar, 30 pewaktu,
+    // 31 baterai, 32 kunci, 33 cermin layar, 34 langkah, 35 gelombang,
+    // 36 panah kanan, 37 rekam, 38 daun
+    kalau (jenis == 21) {
+        a := bc_isi_bulat(k, cx - s * 9 / 10, cy - s * 3 / 5, s * 6 / 5, s * 6 / 5, 6, warna, alfa)
+        b := bc_segitiga(k, cx + s * 3 / 10, cy - s / 5, cx + s * 9 / 10, cy - s * 3 / 5, cx + s * 9 / 10, cy + s * 3 / 5, warna, alfa)
+        c := bc_segitiga(k, cx + s * 3 / 10, cy + s / 5, cx + s * 9 / 10, cy + s * 3 / 5, cx + s * 3 / 10, cy - s / 5, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 22) {
+        a := bc_garis(k, cx, cy - s * 3 / 4, cx, cy + s * 3 / 4, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx - s * 3 / 4, cy, cx + s * 3 / 4, cy, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 23) {
+        a := bc_lingkaran(k, cx - s * 3 / 5, cy, tebal, warna, alfa)
+        b := bc_lingkaran(k, cx, cy, tebal, warna, alfa)
+        c := bc_lingkaran(k, cx + s * 3 / 5, cy, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 24) {
+        a := bc_garis(k, cx - s * 4 / 5, cy - s * 3 / 5, cx + s * 4 / 5, cy - s * 3 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx + s * 4 / 5, cy - s * 3 / 5, cx + s * 4 / 5, cy + s * 4 / 5, tebal, warna, alfa)
+        c := bc_garis(k, cx + s * 4 / 5, cy + s * 4 / 5, cx - s * 4 / 5, cy + s * 4 / 5, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 4 / 5, cy + s * 4 / 5, cx - s * 4 / 5, cy - s * 3 / 5, tebal, warna, alfa)
+        e := bc_garis(k, cx - s * 4 / 5, cy - s / 5, cx + s * 4 / 5, cy - s / 5, tebal, warna, alfa)
+        f2 := bc_lingkaran(k, cx - s / 3, cy + s / 4, 2, warna, alfa)
+        g := bc_lingkaran(k, cx, cy + s / 4, 2, warna, alfa)
+        h := bc_lingkaran(k, cx + s / 3, cy + s / 4, 2, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 25) {
+        a := bc_busur(k, cx - s / 4, cy + s / 4, s * 2 / 5, tebal, warna, alfa, 0)
+        b := bc_busur(k, cx + s / 4, cy - s / 4, s * 2 / 5, tebal, warna, alfa, 0)
+        c := bc_garis(k, cx - s / 3, cy + s / 3, cx + s / 3, cy - s / 3, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 26) {
+        a := bc_garis(k, cx - s * 2 / 5, cy + s * 2 / 5, cx + s * 2 / 5, cy - s * 2 / 5, s * 4 / 5, warna, alfa)
+        b := bc_garis(k, cx, cy, cx + s * 2 / 5, cy - s * 2 / 5, s * 4 / 5, bc_warna(120, 230, 190), alfa)
+        balik 1
+    }
+    kalau (jenis == 27) {
+        a := bc_garis(k, cx - s * 4 / 5, cy - s * 2 / 5, cx - s * 4 / 5, cy + s * 3 / 5, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx - s * 4 / 5, cy + s / 5, cx + s * 4 / 5, cy + s / 5, tebal + 1, warna, alfa)
+        c := bc_garis(k, cx + s * 4 / 5, cy - s / 10, cx + s * 4 / 5, cy + s * 3 / 5, tebal + 1, warna, alfa)
+        d := bc_lingkaran(k, cx - s * 2 / 5, cy - s / 10, s / 5, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 28) {
+        a := bc_isi_bulat(k, cx - s * 3 / 4, cy - s * 3 / 4, s * 3 / 5, s * 3 / 5, 4, warna, alfa)
+        b := bc_isi_bulat(k, cx + s / 6, cy - s * 3 / 4, s * 3 / 5, s * 3 / 5, 4, warna, alfa)
+        c := bc_isi_bulat(k, cx - s * 3 / 4, cy + s / 6, s * 3 / 5, s * 3 / 5, 4, warna, alfa)
+        d := bc_isi_bulat(k, cx + s / 6, cy + s / 6, s * 3 / 5, s * 3 / 5, 4, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 29) {
+        a := bc_garis(k, cx - s * 3 / 5, cy - s * 3 / 5, cx + s * 3 / 5, cy - s * 3 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx - s * 3 / 5, cy, cx + s * 3 / 5, cy, tebal, warna, alfa)
+        c := bc_garis(k, cx - s * 3 / 5, cy + s * 3 / 5, cx + s * 3 / 5, cy + s * 3 / 5, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 30) {
+        a := bc_cincin(k, cx, cy + s / 6, s * 3 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx, cy + s / 6, cx, cy - s / 4, tebal, warna, alfa)
+        c := bc_garis(k, cx - s / 3, cy - s * 4 / 5, cx + s / 3, cy - s * 4 / 5, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 31) {
+        a := bc_isi_bulat(k, cx - s * 4 / 5, cy - s * 2 / 5, s * 7 / 5, s * 4 / 5, 5, warna, alfa)
+        b := bc_isi_bulat(k, cx - s * 3 / 5, cy - s / 5, s * 3 / 5, s * 2 / 5, 3, bc_warna(24, 26, 36), alfa)
+        c := bc_isi_bulat(k, cx + s * 3 / 5, cy - s / 6, s / 5, s / 3, 2, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 32) {
+        a := bc_isi_bulat(k, cx - s * 2 / 5, cy - s / 10, s * 4 / 5, s * 3 / 5, 5, warna, alfa)
+        b := bc_busur(k, cx, cy - s / 10, s * 2 / 5, tebal, warna, alfa, 1)
+        c := bc_lingkaran(k, cx, cy + s / 5, tebal, bc_warna(24, 26, 36), alfa)
+        balik 1
+    }
+    kalau (jenis == 33) {
+        a := bc_isi_bulat(k, cx - s * 4 / 5, cy - s * 4 / 5, s * 6 / 5, s * 6 / 5, 5, warna, 110)
+        b := bc_isi_bulat(k, cx - s * 2 / 5, cy - s * 2 / 5, s * 6 / 5, s * 6 / 5, 5, warna, alfa)
+        c := bc_isi_bulat(k, cx - s / 5, cy - s / 5, s * 4 / 5, s * 4 / 5, 4, bc_warna(24, 26, 36), alfa)
+        balik 1
+    }
+    kalau (jenis == 34) {
+        a := bc_lingkaran(k, cx + s / 3, cy - s * 3 / 4, s / 4, warna, alfa)
+        b := bc_garis(k, cx + s / 4, cy - s * 2 / 5, cx - s / 4, cy, tebal + 1, warna, alfa)
+        c := bc_garis(k, cx - s / 4, cy, cx + s / 3, cy + s / 3, tebal + 1, warna, alfa)
+        d := bc_garis(k, cx + s / 3, cy + s / 3, cx + s / 5, cy + s * 4 / 5, tebal + 1, warna, alfa)
+        e := bc_garis(k, cx - s / 4, cy, cx - s * 3 / 5, cy + s * 2 / 5, tebal + 1, warna, alfa)
+        f2 := bc_garis(k, cx + s / 4, cy - s * 2 / 5, cx + s * 3 / 4, cy - s / 6, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 35) {
+        i := 0 - 2
+        selama (i <= 2) {
+            h := s * (3 + bc_mutlak(i)) / 5
+            kalau (i == 0) { h = s * 4 / 5 }
+            a := bc_garis(k, cx + i * s / 3, cy - h / 2, cx + i * s / 3, cy + h / 2, tebal, warna, alfa)
+            i = i + 1
+        }
+        balik 1
+    }
+    kalau (jenis == 36) {
+        a := bc_garis(k, cx - s / 3, cy - s * 3 / 4, cx + s / 3, cy, tebal + 1, warna, alfa)
+        b := bc_garis(k, cx + s / 3, cy, cx - s / 3, cy + s * 3 / 4, tebal + 1, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 37) {
+        a := bc_cincin(k, cx, cy, s * 3 / 5, tebal, warna, alfa)
+        b := bc_lingkaran(k, cx, cy, s / 4, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 38) {
+        a := bc_bulan(k, cx, cy, s * 4 / 5, warna, alfa)
+        b := bc_garis(k, cx - s / 2, cy + s * 3 / 4, cx + s / 2, cy - s / 2, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 39) {
+        a := bc_garis(k, cx - s * 4 / 5, cy - s / 2, cx + s * 4 / 5, cy - s / 2, tebal, warna, alfa)
+        b := bc_garis(k, cx + s * 4 / 5, cy - s / 2, cx + s * 4 / 5, cy + s * 3 / 5, tebal, warna, alfa)
+        c := bc_garis(k, cx + s * 4 / 5, cy + s * 3 / 5, cx - s * 4 / 5, cy + s * 3 / 5, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 4 / 5, cy + s * 3 / 5, cx - s * 4 / 5, cy - s / 2, tebal, warna, alfa)
+        e := bc_cincin(k, cx, cy + s / 20, s * 2 / 5, tebal, warna, alfa)
+        balik 1
+    }
+    kalau (jenis == 40) {
+        a := bc_garis(k, cx - s * 9 / 10, cy - s * 3 / 5, cx + s / 5, cy - s * 3 / 5, tebal, warna, alfa)
+        b := bc_garis(k, cx + s / 5, cy - s * 3 / 5, cx + s / 5, cy + s * 3 / 5, tebal, warna, alfa)
+        c := bc_garis(k, cx + s / 5, cy + s * 3 / 5, cx - s * 9 / 10, cy + s * 3 / 5, tebal, warna, alfa)
+        d := bc_garis(k, cx - s * 9 / 10, cy + s * 3 / 5, cx - s * 9 / 10, cy - s * 3 / 5, tebal, warna, alfa)
+        e := bc_garis(k, cx + s / 5, cy - s / 5, cx + s * 9 / 10, cy - s * 3 / 5, tebal, warna, alfa)
+        f2 := bc_garis(k, cx + s * 9 / 10, cy - s * 3 / 5, cx + s * 9 / 10, cy + s * 3 / 5, tebal, warna, alfa)
+        g := bc_garis(k, cx + s * 9 / 10, cy + s * 3 / 5, cx + s / 5, cy + s / 5, tebal, warna, alfa)
+        balik 1
+    }
+    balik 0
+}
+
+// Simpan framebuffer sebagai PPM biner P6
+f bc_simpan_ppm(k: angka, gadai baca jalur: teks) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    isi := "P6\n" + bc_angka_teks(lebar) + " " + bc_angka_teks(tinggi) + "\n255\n"
+    i := 0
+    n := lebar * tinggi
+    selama (i < n) {
+        isi = isi + teks::dari_byte(mem::baca_u8(fb, i * 4))
+        isi = isi + teks::dari_byte(mem::baca_u8(fb, i * 4 + 1))
+        isi = isi + teks::dari_byte(mem::baca_u8(fb, i * 4 + 2))
+        i = i + 1
+    }
+    balik berkas::tulis(gadai baca jalur, gadai baca isi)
+}
+
+// ===== Teks vektor goresan gambar sendiri (Vue Sans goresan) =====
+// Tiap glif: ruas garis pada kisi x 0..6, y 0..9, dikemas 4 digit
+// per ruas x1 y1 x2 y2. Ujung bulat dari bc_garis. Huruf kecil
+// digambar sebagai kapital kecil (tinggi 7/9) agar tetap terbaca.
+f bc_glif_vektor(kode: angka) hasil teks {
+    kalau (kode == 65) { balik "093030691656" }
+    kalau (kode == 66) { balik "00090040405252444404446666595909" }
+    kalau (kode == 67) { balik "613030121205051818393968" }
+    kalau (kode == 68) { balik "000900404062626767494909" }
+    kalau (kode == 69) { balik "6000000909690444" }
+    kalau (kode == 70) { balik "600000090444" }
+    kalau (kode == 71) { balik "61303012120505181839396969656535" }
+    kalau (kode == 72) { balik "000960690464" }
+    kalau (kode == 73) { balik "303910501959" }
+    kalau (kode == 74) { balik "6067674949181806" }
+    kalau (kode == 75) { balik "000960051469" }
+    kalau (kode == 76) { balik "00090969" }
+    kalau (kode == 77) { balik "0900003434606069" }
+    kalau (kode == 78) { balik "090000696960" }
+    kalau (kode == 79) { balik "20404062626767494929290707020220" }
+    kalau (kode == 80) { balik "09000040406262545404" }
+    kalau (kode == 81) { balik "204040626267674949292907070202204669" }
+    kalau (kode == 82) { balik "090000404062625454043469" }
+    kalau (kode == 83) { balik "613030111103032424555567674949191908" }
+    kalau (kode == 84) { balik "00603039" }
+    kalau (kode == 85) { balik "00070729294949676760" }
+    kalau (kode == 86) { balik "00393960" }
+    kalau (kode == 87) { balik "0019193434595960" }
+    kalau (kode == 88) { balik "00696009" }
+    kalau (kode == 89) { balik "003434603439" }
+    kalau (kode == 90) { balik "006060090969" }
+    kalau (kode == 48) { balik "20404052525757494929291717121220" }
+    kalau (kode == 49) { balik "213030391959" }
+    kalau (kode == 50) { balik "12303051516363090969" }
+    kalau (kode == 51) { balik "1140406262444466665959182444" }
+    kalau (kode == 52) { balik "500606665059" }
+    kalau (kode == 53) { balik "600000040444446666595908" }
+    kalau (kode == 54) { balik "6130301313060618183939585866665454242406" }
+    kalau (kode == 55) { balik "00606029" }
+    kalau (kode == 56) { balik "204040525244442424121220244444666659591919060624" }
+    kalau (kode == 57) { balik "0839395656636351513030111103031515454563" }
+    kalau (kode == 58) { balik "33333636" }
+    kalau (kode == 46) { balik "3939" }
+    kalau (kode == 44) { balik "3829" }
+    kalau (kode == 37) { balik "6009112121232303030101114666666868484846" }
+    kalau (kode == 45) { balik "0565" }
+    kalau (kode == 43) { balik "32380565" }
+    kalau (kode == 47) { balik "0960" }
+    kalau (kode == 39) { balik "3022" }
+    kalau (kode == 33) { balik "30363939" }
+    kalau (kode == 63) { balik "12303051516363363939" }
+    kalau (kode == 40) { balik "412222272748" }
+    kalau (kode == 41) { balik "214242474728" }
+    balik ""
+}
+f bc_glif_kecil(kode: angka) hasil teks {
+    kalau (kode == 97) { balik "5433331414060618183939585359" }
+    kalau (kode == 98) { balik "000905343455556767595909" }
+    kalau (kode == 99) { balik "643333141406061818393968" }
+    kalau (kode == 100) { balik "606965343415150707191969" }
+    kalau (kode == 101) { balik "06666654543333141406061818393968" }
+    kalau (kode == 102) { balik "5130302222290444" }
+    kalau (kode == 103) { balik "533232131305051717373756525858393918" }
+    kalau (kode == 104) { balik "0009053333545459" }
+    kalau (kode == 105) { balik "33393030" }
+    kalau (kode == 106) { balik "5358583939185050" }
+    kalau (kode == 107) { balik "000953061559" }
+    kalau (kode == 108) { balik "20282839" }
+    kalau (kode == 109) { balik "0309052323343439355353646469" }
+    kalau (kode == 110) { balik "0309053333545459" }
+    kalau (kode == 111) { balik "23434365656767494929290707050523" }
+    kalau (kode == 112) { balik "030904333354546666575707" }
+    kalau (kode == 113) { balik "636964333314140606171767" }
+    kalau (kode == 114) { balik "030905333354" }
+    kalau (kode == 115) { balik "6433331414151557575858393908" }
+    kalau (kode == 116) { balik "313838591454" }
+    kalau (kode == 117) { balik "03070729294949575359" }
+    kalau (kode == 118) { balik "03393963" }
+    kalau (kode == 119) { balik "0319193535595963" }
+    kalau (kode == 120) { balik "03696309" }
+    kalau (kode == 121) { balik "0336366336292909" }
+    kalau (kode == 122) { balik "036363090969" }
+    balik ""
+}
+f bc_maju_teks(kode: angka, tinggi: angka) hasil angka {
+    kalau (kode == 32 atau kode == 46 atau kode == 44 atau kode == 58 atau kode == 39 atau kode == 33) {
+        balik tinggi * 4 / 11
+    }
+    kalau (kode == 105 atau kode == 106 atau kode == 108 atau kode == 73) {
+        balik tinggi * 5 / 11
+    }
+    balik tinggi * 17 / 22
+}
+f bc_lebar_halus(gadai baca s: teks, tinggi: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    total := 0
+    i := 0
+    selama (i < n) {
+        total = total + bc_maju_teks(teks::byte_di(gadai baca s, i), tinggi)
+        i = i + 1
+    }
+    kalau (total > tinggi / 11) { total = total - tinggi / 11 }
+    balik total
+}
+// tinggi = tinggi kapital piksel, tebal = diameter goresan piksel
+f bc_teks_halus(k: angka, x0: angka, y0: angka, tinggi: angka, tebal: angka, warna: angka, alfa: angka, gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kursor := x0
+    i := 0
+    selama (i < n) {
+        kode := teks::byte_di(gadai baca s, i)
+        ruas := bc_glif_vektor(kode)
+        kalau (kode >= 97 dan kode <= 122) {
+            ruas = bc_glif_kecil(kode)
+        }
+        m := teks::panjang(gadai baca ruas)
+        j := 0
+        selama (j + 3 < m) {
+            gx1 := teks::byte_di(gadai baca ruas, j) - 48
+            gy1 := teks::byte_di(gadai baca ruas, j + 1) - 48
+            gx2 := teks::byte_di(gadai baca ruas, j + 2) - 48
+            gy2 := teks::byte_di(gadai baca ruas, j + 3) - 48
+            px1 := kursor + gx1 * tinggi / 9
+            px2 := kursor + gx2 * tinggi / 9
+            kode_asli := teks::byte_di(gadai baca s, i)
+            kalau (kode_asli == 105 atau kode_asli == 108 atau kode_asli == 73 atau kode_asli == 46 atau kode_asli == 58) {
+                px1 = px1 - tinggi / 9
+                px2 = px2 - tinggi / 9
+            }
+            kalau (kode_asli == 106) {
+                px1 = px1 - tinggi / 6
+                px2 = px2 - tinggi / 6
+            }
+            py1 := y0 + gy1 * tinggi / 9
+            py2 := y0 + gy2 * tinggi / 9
+            a := bc_garis(k, px1, py1, px2, py2, tebal, warna, alfa)
+            j = j + 4
+        }
+        kursor = kursor + bc_maju_teks(teks::byte_di(gadai baca s, i), tinggi)
+        i = i + 1
+    }
+    balik 1
+}
+f bc_teks_halus_tengah(k: angka, cx: angka, y0: angka, tinggi: angka, tebal: angka, warna: angka, alfa: angka, gadai baca s: teks) hasil angka {
+    w := bc_lebar_halus(gadai baca s, tinggi)
+    balik bc_teks_halus(k, cx - w / 2, y0, tinggi, tebal, warna, alfa, gadai baca s)
+}
+f bc_teks_halus_kanan(k: angka, x_kanan: angka, y0: angka, tinggi: angka, tebal: angka, warna: angka, alfa: angka, gadai baca s: teks) hasil angka {
+    w := bc_lebar_halus(gadai baca s, tinggi)
+    balik bc_teks_halus(k, x_kanan - w, y0, tinggi, tebal, warna, alfa, gadai baca s)
+}
+
+// ===== Komponen Berry Cair =====
+// terang=1: kaca di atas latar terang, teks gelap. terang=0 sebaliknya.
+// Varian material: 0 jernih, 1 biasa, 2 tebal, 3 padat (aksesibilitas).
+// Semua komponen kaca mengandaikan bc_tangkap sudah dipanggil untuk
+// lapisan latar di bawahnya; panggil lagi sebelum lapisan melayang
+// berikutnya (menu/dialog/mini player di atas konten).
+f bc_warna_teks(terang: angka) hasil angka {
+    kalau (terang == 1) { balik bc_warna(17, 17, 20) }
+    balik bc_warna(245, 245, 247)
+}
+f bc_warna_redup(terang: angka) hasil angka {
+    kalau (terang == 1) { balik bc_warna(94, 94, 102) }
+    balik bc_warna(190, 190, 200)
+}
+f bc_kaca_varian(k: angka, x: angka, y: angka, w: angka, h: angka, r: angka, terang: angka, varian: angka) hasil angka {
+    kalau (varian == 3) {
+        warna := bc_warna(28, 28, 34)
+        kalau (terang == 1) { warna = bc_warna(255, 255, 255) }
+        balik bc_isi_bulat(k, x, y, w, h, r, warna, 256)
+    }
+    tint := bc_warna(26, 26, 34)
+    alfa := 54
+    bias := 14
+    kalau (terang == 1) { tint = bc_warna(255, 255, 255)
+        alfa = 34 }
+    kalau (varian == 0) {
+        bias = 18
+        alfa = 10
+        kalau (terang == 0) { alfa = 36 }
+    }
+    kalau (varian == 2) {
+        bias = 9
+        alfa = 58
+        kalau (terang == 0) { alfa = 104 }
+    }
+    balik bc_kaca(k, x, y, w, h, r, tint, alfa, bias)
+}
+f bc_kartu_kaca(k: angka, x: angka, y: angka, w: angka, h: angka, r: angka, terang: angka, varian: angka) hasil angka {
+    a := bc_bayangan(k, x, y + 8, w, h, r, 92)
+    balik bc_kaca_varian(k, x, y, w, h, r, terang, varian)
+}
+f bc_tombol_kaca(k: angka, cx: angka, cy: angka, r: angka, jenis: angka, warna_ikon: angka, terang: angka) hasil angka {
+    a := bc_bayangan(k, cx - r, cy - r + 6, r * 2, r * 2, r, 96)
+    b := bc_kaca_varian(k, cx - r, cy - r, r * 2, r * 2, r, terang, 1)
+    balik bc_ikon(k, jenis, cx, cy, r * 11 / 20, warna_ikon, 256)
+}
+f bc_tombol_cari(k: angka, cx: angka, cy: angka, r: angka, terang: angka) hasil angka {
+    balik bc_tombol_kaca(k, cx, cy, r, 1, bc_warna_teks(terang), terang)
+}
+f bc_tombol_pil(k: angka, x: angka, y: angka, w: angka, h: angka, warna: angka, warna_teks: angka, jenis: angka, gadai baca label: teks) hasil angka {
+    a := bc_bayangan(k, x, y + 6, w, h, h / 2, 92)
+    b := bc_isi_bulat(k, x, y, w, h, h / 2, warna, 256)
+    c := bc_isi_bulat(k, x + 3, y + 2, w - 6, h / 2, h / 4, bc_warna(255, 255, 255), 34)
+    geser := 0
+    kalau (jenis > 0) {
+        d := bc_ikon(k, jenis, x + w / 2 - bc_lebar_halus(gadai baca label, 17) / 2 - 16, y + h / 2, 11, warna_teks, 256)
+        geser = 14
+    }
+    balik bc_teks_halus_tengah(k, x + w / 2 + geser, y + h / 2 - 9, 17, 3, warna_teks, 256, gadai baca label)
+}
+
+// Bilah tab pil kaca. jenis_tab 0 umum (4), 1 musik (3), 2 kesehatan (3)
+f bc_tab_pil(k: angka, x: angka, y: angka, w: angka, aktif: angka, terang: angka, jenis_tab: angka) hasil angka {
+    jumlah := 4
+    kalau (jenis_tab > 0) { jumlah = 3 }
+    a := bc_bayangan(k, x, y + 8, w, 64, 32, 110)
+    b := bc_kaca_varian(k, x, y, w, 64, 32, terang, 1)
+    lebar_item := w / jumlah
+    i := 0
+    selama (i < jumlah) {
+        cx := x + lebar_item * i + lebar_item / 2
+        jenis := 9
+        label := "Beranda"
+        kalau (jenis_tab == 0 dan i == 1) { jenis = 11
+            label = "Musik" }
+        kalau (jenis_tab == 0 dan i == 2) { jenis = 4
+            label = "Suka" }
+        kalau (jenis_tab == 0 dan i == 3) { jenis = 10
+            label = "Profil" }
+        kalau (jenis_tab == 1 dan i == 0) { jenis = 2
+            label = "Dengar" }
+        kalau (jenis_tab == 1 dan i == 1) { jenis = 29
+            label = "Pustaka" }
+        kalau (jenis_tab == 1 dan i == 2) { jenis = 35
+            label = "Radio" }
+        kalau (jenis_tab == 2 dan i == 0) { jenis = 4
+            label = "Wawasan" }
+        kalau (jenis_tab == 2 dan i == 1) { jenis = 38
+            label = "Umur" }
+        kalau (jenis_tab == 2 dan i == 2) { jenis = 28
+            label = "Jelajah" }
+        warna := bc_warna_redup(terang)
+        kalau (i == aktif) {
+            warna = bc_warna_teks(terang)
+            pil_warna := bc_warna(255, 255, 255)
+            pil_alfa := 66
+            kalau (terang == 1) { pil_warna = bc_warna(17, 17, 20)
+                pil_alfa = 34 }
+            c := bc_isi_bulat(k, x + lebar_item * i + 4, y + 4, lebar_item - 8, 56, 28, pil_warna, pil_alfa)
+        }
+        d := bc_ikon(k, jenis, cx, y + 23, 12, warna, 256)
+        e := bc_teks_halus_tengah(k, cx, y + 40, 11, 2, warna, 256, gadai baca label)
+        i = i + 1
+    }
+    balik 1
+}
+
+// Bilah atas kapsul: kembali, judul pil tengah, titik tiga
+f bc_bilah_atas(k: angka, x: angka, y: angka, w: angka, terang: angka, gadai baca judul: teks) hasil angka {
+    a := bc_tombol_kaca(k, x + 24, y + 24, 24, 5, bc_warna_teks(terang), terang)
+    b := bc_kartu_kaca(k, x + 60, y, w - 120, 48, 24, terang, 1)
+    c := bc_teks_halus_tengah(k, x + w / 2, y + 14, 18, 3, bc_warna_teks(terang), 256, gadai baca judul)
+    d := bc_tombol_kaca(k, x + w - 24, y + 24, 24, 23, bc_warna_teks(terang), terang)
+    balik 1
+}
+f bc_avatar(k: angka, cx: angka, cy: angka, r: angka) hasil angka {
+    a := bc_lingkaran(k, cx, cy, r, bc_warna(244, 194, 154), 256)
+    b := bc_busur(k, cx, cy - r / 5, r * 4 / 5, r * 2 / 5, bc_warna(92, 58, 40), 256, 1)
+    c := bc_lingkaran(k, cx - r / 3, cy, 2, bc_warna(40, 32, 28), 256)
+    d := bc_lingkaran(k, cx + r / 3, cy, 2, bc_warna(40, 32, 28), 256)
+    e := bc_busur(k, cx, cy + r / 6, r / 3, 2, bc_warna(160, 84, 70), 256, 2)
+    balik 1
+}
+// Kepala chat tiga kapsul terpisah seperti referensi
+f bc_kepala_chat(k: angka, x: angka, y: angka, w: angka, terang: angka, gadai baca nama: teks, gadai baca status: teks) hasil angka {
+    a := bc_tombol_kaca(k, x + 24, y + 24, 24, 5, bc_warna_teks(terang), terang)
+    b := bc_kartu_kaca(k, x + 58, y, 158, 48, 24, terang, 1)
+    c := bc_avatar(k, x + 84, y + 24, 18)
+    d := bc_teks_halus(k, x + 110, y + 8, 17, 3, bc_warna_teks(terang), 256, gadai baca nama)
+    e := bc_teks_halus(k, x + 110, y + 29, 11, 2, bc_warna_redup(terang), 256, gadai baca status)
+    f2 := bc_kartu_kaca(k, x + w - 108, y, 108, 48, 24, terang, 1)
+    g := bc_ikon(k, 40, x + w - 78, y + 24, 14, bc_warna_teks(terang), 256)
+    h := bc_ikon(k, 6, x + w - 32, y + 24, 13, bc_warna_teks(terang), 256)
+    balik 1
+}
+
+// Menu kaca tebal empat baris, tumbuh dari sudut pemicu kanan atas
+f bc_menu(k: angka, x: angka, y: angka, w: angka, terang: angka) hasil angka {
+    a := bc_bayangan(k, x, y + 10, w, 216, 28, 120)
+    b := bc_kaca_varian(k, x, y, w, 216, 28, terang, 2)
+    i := 0
+    selama (i < 4) {
+        jenis := 6
+        label := "Panggilan suara"
+        kalau (i == 1) { jenis = 40
+            label = "Panggilan video" }
+        kalau (i == 2) { jenis = 25
+            label = "Kirim tautan" }
+        kalau (i == 3) { jenis = 24
+            label = "Jadwalkan" }
+        ry := y + 12 + i * 52
+        kalau (i == 2) {
+            p := bc_isi_bulat(k, x + 20, ry - 8, w - 40, 1, 0, bc_warna_teks(terang), 52)
+        }
+        c := bc_ikon(k, jenis, x + 34, ry + 20, 13, bc_warna_teks(terang), 256)
+        d := bc_teks_halus(k, x + 62, ry + 11, 16, 2, bc_warna_teks(terang), 256, gadai baca label)
+        i = i + 1
+    }
+    balik 1
+}
+
+// Dialog kaca tebal dua tombol
+f bc_dialog(k: angka, x: angka, y: angka, w: angka, terang: angka, gadai baca judul: teks, gadai baca isi: teks, gadai baca kiri: teks, gadai baca kanan: teks) hasil angka {
+    a := bc_bayangan(k, x, y + 12, w, 158, 32, 130)
+    b := bc_kaca_varian(k, x, y, w, 158, 32, terang, 2)
+    c := bc_teks_halus_tengah(k, x + w / 2, y + 22, 20, 3, bc_warna_teks(terang), 256, gadai baca judul)
+    d := bc_teks_halus_tengah(k, x + w / 2, y + 52, 14, 2, bc_warna_redup(terang), 256, gadai baca isi)
+    e := bc_tombol_pil(k, x + 20, y + 92, w / 2 - 28, 46, bc_warna(120, 120, 132), bc_warna(255, 255, 255), 0, gadai baca kiri)
+    f2 := bc_tombol_pil(k, x + w / 2 + 8, y + 92, w / 2 - 28, 46, bc_warna(91, 69, 214), bc_warna(255, 255, 255), 19, gadai baca kanan)
+    balik 1
+}
+
+// Gelembung chat padat (bukan kaca), ekor kecil di bawah
+f bc_gelembung(k: angka, x: angka, y: angka, w: angka, h: angka, kanan: angka, warna: angka, warna_teks: angka, gadai baca isi: teks, gadai baca jam: teks) hasil angka {
+    a := bc_bayangan(k, x, y + 5, w, h, 22, 52)
+    b := bc_isi_bulat(k, x, y, w, h, 22, warna, 256)
+    kalau (kanan == 1) {
+        c := bc_segitiga(k, x + w - 18, y + h - 14, x + w + 7, y + h - 2, x + w - 30, y + h - 2, warna, 256)
+    } kalau tidak {
+        c2 := bc_segitiga(k, x + 18, y + h - 14, x - 7, y + h - 2, x + 30, y + h - 2, warna, 256)
+    }
+    d := bc_teks_halus(k, x + 18, y + 13, 18, 2, warna_teks, 256, gadai baca isi)
+    e := bc_teks_halus_kanan(k, x + w - 14, y + h - 20, 11, 2, warna_teks, 150, gadai baca jam)
+    balik 1
+}
+
+// Kolom ketik: tambah, kapsul pesan, kamera, mik ungu padat
+f bc_kolom_ketik(k: angka, x: angka, y: angka, w: angka, terang: angka) hasil angka {
+    a := bc_tombol_kaca(k, x + 24, y + 24, 24, 22, bc_warna_teks(terang), terang)
+    lebar_isi := w - 168
+    b := bc_kartu_kaca(k, x + 58, y, lebar_isi, 48, 24, terang, 1)
+    c := bc_teks_halus(k, x + 78, y + 14, 17, 2, bc_warna_redup(terang), 200, "Pesan")
+    d := bc_cincin(k, x + 58 + lebar_isi - 26, y + 24, 9, 2, bc_warna_redup(terang), 220)
+    e := bc_tombol_kaca(k, x + w - 82, y + 24, 24, 39, bc_warna_teks(terang), terang)
+    f2 := bc_bayangan(k, x + w - 48, y + 6, 48, 48, 24, 100)
+    g := bc_lingkaran(k, x + w - 24, y + 24, 24, bc_warna(109, 84, 230), 256)
+    h := bc_ikon(k, 8, x + w - 24, y + 24, 13, bc_warna(255, 255, 255), 256)
+    balik 1
+}
+
+// Cakram pelangi digambar sendiri per piksel
+f bc_cakram(k: angka, cx: angka, cy: angka, r: angka) hasil angka {
+    y := cy - r
+    selama (y <= cy + r) {
+        x := cx - r
+        selama (x <= cx + r) {
+            dx := x - cx
+            dy := y - cy
+            d := bc_akar(dx * dx + dy * dy)
+            kalau (d <= r dan d > r / 5) {
+                rr := bc_klem(195 + dx * 55 / r - dy * 22 / r, 90, 255)
+                gg := bc_klem(195 + dy * 55 / r + dx * 18 / r, 90, 255)
+                bb := bc_klem(225 - dx * 38 / r - dy * 38 / r, 90, 255)
+                t := bc_titik(k, x, y, bc_warna(rr, gg, bb), 215)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    a := bc_lingkaran(k, cx, cy, r / 5, bc_warna(245, 245, 248), 256)
+    b := bc_cincin(k, cx, cy, r / 5, 2, bc_warna(160, 160, 175), 200)
+    balik 1
+}
+// Sampul album lengkung konsentris + cakram mengintip kanan
+f bc_sampul(k: angka, x: angka, y: angka, w: angka, h: angka, dasar: angka, lengkung: angka, gadai baca judul: teks) hasil angka {
+    a := bc_bayangan(k, x, y + 10, w, h, 26, 96)
+    b := bc_cakram(k, x + w - 6, y + h / 2, h * 2 / 5)
+    c := bc_isi_bulat(k, x, y, w, h, 26, dasar, 256)
+    d := bc_isi_bulat(k, x + 4, y + 4, w - 8, h / 3, 22, bc_warna(255, 255, 255), 52)
+    i := 0
+    selama (i < 4) {
+        rr := w * 2 / 5 - i * w / 11
+        tebal := w / 13
+        kalau (tebal < 5) { tebal = 5 }
+        e := bc_busur(k, x + w / 2, y + h * 3 / 4, rr, tebal, lengkung, 256 - i * 36, 1)
+        f2 := bc_garis(k, x + w / 2 - rr, y + h * 3 / 4, x + w / 2 - rr, y + h - 38, tebal, lengkung, 256 - i * 36)
+        g := bc_garis(k, x + w / 2 + rr, y + h * 3 / 4, x + w / 2 + rr, y + h - 38, tebal, lengkung, 256 - i * 36)
+        i = i + 1
+    }
+    pintu := bc_isi_bulat(k, x + w / 2 - w / 18, y + h - 38 - h / 6, w / 9, h / 6 + 6, w / 18, bc_warna(255, 255, 255), 130)
+    h2 := bc_teks_halus(k, x + 16, y + 14, 13, 2, bc_warna(30, 34, 60), 220, "VUE")
+    j := bc_teks_halus(k, x + 16, y + h - 28, 13, 3, bc_warna(30, 34, 60), 235, gadai baca judul)
+    balik 1
+}
+// Mini player kaca di atas bilah tab
+f bc_mini_player(k: angka, x: angka, y: angka, w: angka, terang: angka, gadai baca judul: teks, gadai baca artis: teks) hasil angka {
+    a := bc_bayangan(k, x, y + 8, w, 58, 29, 110)
+    b := bc_kaca_varian(k, x, y, w, 58, 29, terang, 1)
+    c := bc_cakram(k, x + 32, y + 29, 21)
+    d := bc_teks_halus(k, x + 64, y + 10, 17, 3, bc_warna_teks(terang), 256, gadai baca judul)
+    e := bc_teks_halus(k, x + 64, y + 33, 12, 2, bc_warna_redup(terang), 256, gadai baca artis)
+    f2 := bc_ikon(k, 3, x + w - 76, y + 29, 14, bc_warna_teks(terang), 256)
+    g := bc_ikon(k, 17, x + w - 34, y + 29, 15, bc_warna_teks(terang), 256)
+    balik 1
+}
+// Pemutar gelombang: batang deterministik, aktif berwarna
+f bc_gelombang(k: angka, x: angka, y: angka, w: angka, h: angka, progres: angka, warna_aktif: angka, warna_diam: angka) hasil angka {
+    jumlah := w / 7
+    i := 0
+    selama (i < jumlah) {
+        v := (i * 37) % 23 + (i * 13) % 11
+        bh := h / 5 + v * h / 42
+        kalau (bh > h) { bh = h }
+        warna := warna_diam
+        kalau (i * 256 / jumlah < progres) { warna = warna_aktif }
+        a := bc_isi_bulat(k, x + i * 7, y + (h - bh) / 2, 3, bh, 1, warna, 256)
+        i = i + 1
+    }
+    b := bc_bayangan(k, x + w * progres / 256 - 10, y + h / 2 - 4, 20, 20, 10, 80)
+    c := bc_lingkaran(k, x + w * progres / 256, y + h / 2, 10, bc_warna(255, 255, 255), 256)
+    balik 1
+}
+f bc_penggeser_datar(k: angka, x: angka, y: angka, w: angka, isi: angka, warna: angka, terang: angka) hasil angka {
+    a := bc_isi_bulat(k, x, y, w, 8, 4, bc_warna_redup(terang), 90)
+    b := bc_isi_bulat(k, x, y, w * isi / 256, 8, 4, warna, 256)
+    c := bc_bayangan(k, x + w * isi / 256 - 12, y - 6, 24, 24, 12, 80)
+    d := bc_lingkaran(k, x + w * isi / 256, y + 4, 12, bc_warna(255, 255, 255), 256)
+    balik 1
+}
+// Penggeser tegak kapsul: isian putih padat dari bawah, tepi rata
+f bc_penggeser_tegak(k: angka, x: angka, y: angka, w: angka, h: angka, isi: angka, jenis: angka, warna_ikon: angka) hasil angka {
+    a := bc_bayangan(k, x, y + 8, w, h, w / 2, 100)
+    b := bc_kaca_varian(k, x, y, w, h, w / 2, 0, 1)
+    batas := y + h - h * isi / 256
+    yy := y
+    selama (yy < y + h) {
+        xx := x
+        selama (xx < x + w) {
+            kalau (yy >= batas) {
+                d := bc_sdf_jarak(xx, yy, x, y, w, h, w / 2)
+                lip := bc_liputan(d)
+                kalau (lip > 0) {
+                    t := bc_titik(k, xx, yy, bc_warna(250, 250, 252), lip)
+                }
+            }
+            xx = xx + 1
+        }
+        yy = yy + 1
+    }
+    balik bc_ikon(k, jenis, x + w / 2, y + h - 30, 15, warna_ikon, 256)
+}
+// Sakelar panel: aktif putih padat ikon berwarna, diam kaca gelap
+f bc_sakelar_lingkaran(k: angka, cx: angka, cy: angka, r: angka, jenis: angka, aktif: angka, warna_ikon: angka, gadai baca label: teks) hasil angka {
+    a := bc_bayangan(k, cx - r, cy - r + 7, r * 2, r * 2, r, 104)
+    kalau (aktif == 1) {
+        b := bc_lingkaran(k, cx, cy, r, bc_warna(250, 250, 252), 256)
+        c := bc_ikon(k, jenis, cx, cy, r * 11 / 20, warna_ikon, 256)
+    } kalau tidak {
+        b2 := bc_kaca_varian(k, cx - r, cy - r, r * 2, r * 2, r, 0, 1)
+        c2 := bc_ikon(k, jenis, cx, cy, r * 11 / 20, bc_warna(245, 245, 247), 256)
+    }
+    kalau (teks::panjang(gadai baca label) > 0) {
+        d := bc_teks_halus_tengah(k, cx, cy + r + 7, 11, 2, bc_warna(245, 245, 247), 225, gadai baca label)
+    }
+    balik 1
+}
+// Timer skala oranye panel hitam padat
+f bc_timer_skala(k: angka, x: angka, y: angka, w: angka, h: angka, menit: angka) hasil angka {
+    a := bc_bayangan(k, x, y + 12, w, h, 36, 130)
+    b := bc_isi_bulat(k, x, y, w, h, 36, bc_warna(5, 5, 7), 256)
+    oranye := bc_warna(255, 149, 40)
+    i := 0
+    selama (i <= 30) {
+        tx := x + 28 + i * (w - 56) / 30
+        jauh := bc_mutlak(i - menit)
+        alfa := 256 - jauh * 26
+        kalau (alfa < 36) { alfa = 36 }
+        th := 34
+        kalau (i % 5 == 0 dan i > 0 dan i < 30) { th = 44
+            n := bc_teks_halus_tengah(k, tx, y + 16, 15, 2, oranye, alfa, gadai baca bc_angka_teks(i)) }
+        c := bc_isi_bulat(k, tx - 1, y + 42, 3, th, 1, oranye, alfa)
+        i = i + 1
+    }
+    mx := x + 28 + menit * (w - 56) / 30
+    d := bc_segitiga(k, mx - 8, y + 98, mx + 8, y + 98, mx, y + 86, oranye, 256)
+    e := bc_isi_bulat(k, x + 24, y + h - 58, 132, 42, 21, bc_warna(52, 32, 14), 256)
+    f2 := bc_teks_halus_tengah(k, x + 90, y + h - 46, 17, 3, oranye, 256, "Mulai")
+    jam := bc_angka_teks(menit) + ":00"
+    g := bc_teks_halus_kanan(k, x + w - 26, y + h - 62, 46, 3, oranye, 256, gadai baca jam)
+    balik 1
+}
+// Kartu kesehatan padat gelap: 0 langkah, 1 tidur, 2 jantung
+f bc_kartu_kesehatan(k: angka, x: angka, y: angka, w: angka, h: angka, jenis: angka, warna_aksen: angka, gadai baca judul: teks, gadai baca nilai: teks, gadai baca satuan: teks, gadai baca jam: teks) hasil angka {
+    a := bc_isi_bulat(k, x, y, w, h, 26, bc_warna(26, 26, 31), 256)
+    ikon := 34
+    kalau (jenis == 1) { ikon = 27 }
+    kalau (jenis == 2) { ikon = 4 }
+    b := bc_ikon(k, ikon, x + 34, y + 30, 13, warna_aksen, 256)
+    c := bc_teks_halus(k, x + 56, y + 20, 17, 3, warna_aksen, 256, gadai baca judul)
+    d := bc_teks_halus_kanan(k, x + w - 40, y + 21, 14, 2, bc_warna(166, 166, 176), 256, gadai baca jam)
+    e := bc_ikon(k, 36, x + w - 24, y + 29, 8, bc_warna(166, 166, 176), 256)
+    f2 := bc_teks_halus(k, x + 24, y + h - 52, 36, 4, bc_warna(245, 245, 247), 256, gadai baca nilai)
+    gx := x + 32 + bc_lebar_halus(gadai baca nilai, 36)
+    g := bc_teks_halus(k, gx, y + h - 34, 15, 2, bc_warna(166, 166, 176), 256, gadai baca satuan)
+    kalau (jenis == 0) {
+        i := 0
+        selama (i < 8) {
+            bh := 18 + (i * 17) % 34
+            warna := bc_warna(84, 84, 92)
+            kalau (i == 7) { warna = warna_aksen }
+            bar := bc_isi_bulat(k, x + w - 104 + i * 11, y + h - 28 - bh, 7, bh, 3, warna, 256)
+            i = i + 1
+        }
+    }
+    kalau (jenis == 1) {
+        i2 := 0
+        selama (i2 < 12) {
+            bh2 := 12 + (i2 * 23) % 40
+            warna2 := bc_warna(96, 140, 255)
+            kalau (i2 % 3 == 0) { warna2 = bc_warna(255, 120, 90) }
+            kalau (i2 % 3 == 1) { warna2 = bc_warna(150, 110, 255) }
+            bar2 := bc_isi_bulat(k, x + w - 110 + i2 * 8, y + h - 28 - bh2, 5, bh2, 2, warna2, 256)
+            i2 = i2 + 1
+        }
+    }
+    kalau (jenis == 2) {
+        ex := x + w - 150
+        ey := y + h - 44
+        s0 := bc_garis(k, ex, ey, ex + 26, ey, 3, warna_aksen, 256)
+        s1 := bc_garis(k, ex + 26, ey, ex + 38, ey - 26, 3, warna_aksen, 256)
+        s2 := bc_garis(k, ex + 38, ey - 26, ex + 50, ey + 16, 3, warna_aksen, 256)
+        s3 := bc_garis(k, ex + 50, ey + 16, ex + 60, ey, 3, warna_aksen, 256)
+        s4 := bc_garis(k, ex + 60, ey, ex + 92, ey, 3, warna_aksen, 256)
+        s5 := bc_garis(k, ex + 92, ey, ex + 102, ey - 18, 3, warna_aksen, 256)
+        s6 := bc_garis(k, ex + 102, ey - 18, ex + 112, ey, 3, warna_aksen, 256)
+        s7 := bc_garis(k, ex + 112, ey, ex + 132, ey, 3, warna_aksen, 256)
+    }
+    balik 1
+}
+
+// ===== Encoder PNG asli .vu: zlib blok tersimpan, CRC32, Adler32 =====
+f bc_u32be(v: angka) hasil teks {
+    balik teks::dari_byte(bit::and(bit::geser_kanan(v, 24), 255)) + teks::dari_byte(bit::and(bit::geser_kanan(v, 16), 255)) + teks::dari_byte(bit::and(bit::geser_kanan(v, 8), 255)) + teks::dari_byte(bit::and(v, 255))
+}
+f bc_crc32(gadai baca s: teks) hasil angka {
+    crc := 4294967295
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        crc = bit::xor(crc, teks::byte_di(gadai baca s, i))
+        j := 0
+        selama (j < 8) {
+            kalau (bit::and(crc, 1) == 1) {
+                crc = bit::xor(bit::geser_kanan(crc, 1), 3988292384)
+            } kalau tidak {
+                crc = bit::geser_kanan(crc, 1)
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    balik bit::xor(crc, 4294967295)
+}
+f bc_potongan_png(gadai baca jenis: teks, gadai baca data: teks) hasil teks {
+    isi := gadai baca jenis + gadai baca data
+    balik bc_u32be(teks::panjang(gadai baca data)) + isi + bc_u32be(bc_crc32(gadai baca isi))
+}
+// Simpan framebuffer sebagai PNG RGB 8-bit tanpa kompresi deflate
+// (blok tersimpan zlib): berkas lebih besar, piksel persis sama.
+f bc_simpan_png(k: angka, gadai baca jalur: teks) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    mentah := ""
+    y := 0
+    selama (y < tinggi) {
+        baris := teks::dari_byte(0)
+        x := 0
+        selama (x < lebar) {
+            off := (y * lebar + x) * 4
+            baris = baris + teks::dari_byte(mem::baca_u8(fb, off))
+            baris = baris + teks::dari_byte(mem::baca_u8(fb, off + 1))
+            baris = baris + teks::dari_byte(mem::baca_u8(fb, off + 2))
+            x = x + 1
+        }
+        mentah = mentah + baris
+        y = y + 1
+    }
+    total := teks::panjang(gadai baca mentah)
+    // Adler32 atas data mentah
+    aa := 1
+    bb := 0
+    i := 0
+    selama (i < total) {
+        aa = aa + teks::byte_di(gadai baca mentah, i)
+        bb = bb + aa
+        i = i + 1
+        kalau (i % 4096 == 0) {
+            aa = aa % 65521
+            bb = bb % 65521
+        }
+    }
+    aa = aa % 65521
+    bb = bb % 65521
+    adler := bb * 65536 + aa
+    // zlib: kepala 0x78 0x01, blok tersimpan maks 65535 byte
+    z := teks::dari_byte(120) + teks::dari_byte(1)
+    pos := 0
+    selama (pos < total) {
+        sisa := total - pos
+        ambil := sisa
+        kalau (ambil > 65535) { ambil = 65535 }
+        akhir := 0
+        kalau (pos + ambil >= total) { akhir = 1 }
+        z = z + teks::dari_byte(akhir)
+        z = z + teks::dari_byte(bit::and(ambil, 255))
+        z = z + teks::dari_byte(bit::and(bit::geser_kanan(ambil, 8), 255))
+        nlen := 65535 - ambil
+        z = z + teks::dari_byte(bit::and(nlen, 255))
+        z = z + teks::dari_byte(bit::and(bit::geser_kanan(nlen, 8), 255))
+        j := 0
+        selama (j < ambil) {
+            z = z + teks::dari_byte(teks::byte_di(gadai baca mentah, pos + j))
+            j = j + 1
+        }
+        pos = pos + ambil
+    }
+    z = z + bc_u32be(adler)
+    kepala := bc_u32be(lebar) + bc_u32be(tinggi) + teks::dari_byte(8) + teks::dari_byte(2) + teks::dari_byte(0) + teks::dari_byte(0) + teks::dari_byte(0)
+    tanda := teks::dari_byte(137) + "PNG" + teks::dari_byte(13) + teks::dari_byte(10) + teks::dari_byte(26) + teks::dari_byte(10)
+    isi := tanda + bc_potongan_png("IHDR", gadai baca kepala) + bc_potongan_png("IDAT", gadai baca z) + bc_potongan_png("IEND", "")
+    balik berkas::tulis(gadai baca jalur, gadai baca isi)
+}
