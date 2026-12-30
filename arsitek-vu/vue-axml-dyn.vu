@@ -30,14 +30,75 @@ f u32le(v: angka) hasil teks {
     balik out
 }
 
+f utf8_ke_titik(gadai baca s: teks, i: angka) hasil angka {
+    // Hasil titik kode * 8 + jumlah byte, atau 0xFFFD*8+1 bila tidak sah.
+    n := teks::panjang(gadai baca s)
+    b0 := teks::byte_di(gadai baca s, i)
+    kalau (b0 < 128) {
+        balik b0 * 8 + 1
+    }
+    kalau (b0 >= 194 dan b0 <= 223 dan i + 1 < n) {
+        b1 := teks::byte_di(gadai baca s, i + 1)
+        kalau (b1 >= 128 dan b1 <= 191) {
+            titik := (b0 - 192) * 64 + b1 - 128
+            kalau (titik >= 128) {
+                balik titik * 8 + 2
+            }
+        }
+    }
+    kalau (b0 >= 224 dan b0 <= 239 dan i + 2 < n) {
+        b1 := teks::byte_di(gadai baca s, i + 1)
+        b2 := teks::byte_di(gadai baca s, i + 2)
+        kalau (b1 >= 128 dan b1 <= 191 dan b2 >= 128 dan b2 <= 191) {
+            titik := (b0 - 224) * 4096 + (b1 - 128) * 64 + b2 - 128
+            kalau (titik >= 2048 dan (titik < 55296 atau titik > 57343)) {
+                balik titik * 8 + 3
+            }
+        }
+    }
+    kalau (b0 >= 240 dan b0 <= 244 dan i + 3 < n) {
+        b1 := teks::byte_di(gadai baca s, i + 1)
+        b2 := teks::byte_di(gadai baca s, i + 2)
+        b3 := teks::byte_di(gadai baca s, i + 3)
+        kalau (b1 >= 128 dan b1 <= 191 dan b2 >= 128 dan b2 <= 191 dan b3 >= 128 dan b3 <= 191) {
+            titik := (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + b3 - 128
+            kalau (titik >= 65536 dan titik <= 1114111) {
+                balik titik * 8 + 4
+            }
+        }
+    }
+    balik 65533 * 8 + 1
+}
+
 f enc_str_u16(gadai baca s: teks) hasil teks {
     n := teks::panjang(gadai baca s)
-    out := u16le(n)
+    jumlah_unit := 0
     i := 0
     selama (i < n) {
-        c := teks::byte_di(gadai baca s, i)
-        out = out + u16le(c)
-        i = i + 1
+        gabung := utf8_ke_titik(gadai baca s, i)
+        titik := gabung / 8
+        langkah := gabung % 8
+        kalau (titik >= 65536) {
+            jumlah_unit = jumlah_unit + 2
+        } kalau tidak {
+            jumlah_unit = jumlah_unit + 1
+        }
+        i = i + langkah
+    }
+    out := u16le(jumlah_unit)
+    i = 0
+    selama (i < n) {
+        gabung := utf8_ke_titik(gadai baca s, i)
+        titik := gabung / 8
+        langkah := gabung % 8
+        kalau (titik >= 65536) {
+            sisa := titik - 65536
+            out = out + u16le(55296 + sisa / 1024)
+            out = out + u16le(56320 + sisa % 1024)
+        } kalau tidak {
+            out = out + u16le(titik)
+        }
+        i = i + langkah
     }
     out = out + u16le(0)
     balik out
@@ -116,8 +177,12 @@ f str_ke_num(gadai baca s: teks, def_v: angka) hasil angka {
     i := 0
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
-        kalau (b >= 48 dan b <= 57) {
-            r = r * 10 + (b - 48)
+        kalau (b < 48 atau b > 57) {
+            balik def_v
+        }
+        r = r * 10 + (b - 48)
+        kalau (r > 1000000000) {
+            balik def_v
         }
         i = i + 1
     }
@@ -125,6 +190,16 @@ f str_ke_num(gadai baca s: teks, def_v: angka) hasil angka {
         balik def_v
     }
     balik r
+}
+
+f str_ke_bool(gadai baca s: teks, def_v: angka) hasil angka {
+    kalau (s == "true" atau s == "1" atau s == "ya") {
+        balik 4294967295
+    }
+    kalau (s == "false" atau s == "0" atau s == "tidak") {
+        balik 0
+    }
+    balik def_v
 }
 
 f bangun_attr(ns: angka, nm: angka, raw_i: angka, tipe: angka, data: angka) hasil teks {
@@ -178,13 +253,15 @@ f tambah_str(gadai baca sdata: teks, gadai baca item: teks) hasil teks {
 }
 
 fu() hasil angka {
-    pkg := "com.viana.vdk2.fase6.id3"
-    lbl := "VDK2 Touch"
-    ver_nm := "2.0.7"
-    ver_cd := 207
-    min_sd := 24
+    pkg := "com.berries.vueapp"
+    lbl := "Vue-Lang"
+    ver_nm := "1.0.0"
+    ver_cd := 1
+    min_sd := 26
     tgt_sd := 34
 
+    has_code := 0
+    extract_libs := 0
     ada := sistem::ada_berkas("android/manifest/app.conf")
     kalau (ada == 1) {
         conf := berkas::baca("android/manifest/app.conf")
@@ -192,11 +269,15 @@ fu() hasil angka {
         lbl = ambil_nilai_conf(gadai baca conf, "label", gadai baca lbl)
         ver_nm = ambil_nilai_conf(gadai baca conf, "version_name", gadai baca ver_nm)
         vc_s := ambil_nilai_conf(gadai baca conf, "version_code", "1")
-        ms_s := ambil_nilai_conf(gadai baca conf, "min_sdk", "24")
+        ms_s := ambil_nilai_conf(gadai baca conf, "min_sdk", "26")
         ts_s := ambil_nilai_conf(gadai baca conf, "target_sdk", "34")
         ver_cd = str_ke_num(gadai baca vc_s, 1)
-        min_sd = str_ke_num(gadai baca ms_s, 24)
+        min_sd = str_ke_num(gadai baca ms_s, 26)
         tgt_sd = str_ke_num(gadai baca ts_s, 34)
+        hc_s := ambil_nilai_conf(gadai baca conf, "has_code", "false")
+        ex_s := ambil_nilai_conf(gadai baca conf, "extract_native_libs", "false")
+        has_code = str_ke_bool(gadai baca hc_s, 0)
+        extract_libs = str_ke_bool(gadai baca ex_s, 0)
     }
 
     offs := ""
@@ -233,6 +314,9 @@ fu() hasil angka {
     cur = teks::panjang(gadai baca sdata)
     offs = offs + u32le(cur)
     sdata = tambah_str(gadai baca sdata, "extractNativeLibs")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "configChanges")
     cur = teks::panjang(gadai baca sdata)
     offs = offs + u32le(cur)
     sdata = tambah_str(gadai baca sdata, "android")
@@ -299,12 +383,12 @@ fu() hasil angka {
     }
 
     sdl = teks::panjang(gadai baca sdata)
-    s_start := 144
+    s_start := 148
     sp_size := s_start + sdl
     sp := u16le(1)
     sp = sp + u16le(28)
     sp = sp + u32le(sp_size)
-    sp = sp + u32le(29)
+    sp = sp + u32le(30)
     sp = sp + u32le(0)
     sp = sp + u32le(0)
     sp = sp + u32le(s_start)
@@ -314,7 +398,7 @@ fu() hasil angka {
 
     rm := u16le(384)
     rm = rm + u16le(8)
-    rm = rm + u32le(48)
+    rm = rm + u32le(52)
     rm = rm + u32le(16842753)
     rm = rm + u32le(16842755)
     rm = rm + u32le(16842764)
@@ -325,16 +409,17 @@ fu() hasil angka {
     rm = rm + u32le(16843292)
     rm = rm + u32le(16843376)
     rm = rm + u32le(16844010)
+    rm = rm + u32le(16842783)
 
     neg := 4294967295
-    a_ns := 11
+    a_ns := 12
 
     ns_s := u16le(256)
     ns_s = ns_s + u16le(16)
     ns_s = ns_s + u32le(24)
     ns_s = ns_s + u32le(2)
     ns_s = ns_s + u32le(neg)
-    ns_s = ns_s + u32le(10)
+    ns_s = ns_s + u32le(11)
     ns_s = ns_s + u32le(a_ns)
 
     ns_e := u16le(257)
@@ -342,44 +427,45 @@ fu() hasil angka {
     ns_e = ns_e + u32le(24)
     ns_e = ns_e + u32le(13)
     ns_e = ns_e + u32le(neg)
-    ns_e = ns_e + u32le(10)
+    ns_e = ns_e + u32le(11)
     ns_e = ns_e + u32le(a_ns)
 
     at_m := bangun_attr(a_ns, 6, neg, 16, ver_cd)
-    at_m = at_m + bangun_attr(a_ns, 7, 15, 3, 15)
-    at_m = at_m + bangun_attr(neg, 13, 14, 3, 14)
-    el_m := bangun_start(2, 12, 3, gadai baca at_m)
+    at_m = at_m + bangun_attr(a_ns, 7, 16, 3, 16)
+    at_m = at_m + bangun_attr(neg, 14, 15, 3, 15)
+    el_m := bangun_start(2, 13, 3, gadai baca at_m)
 
     at_u := bangun_attr(a_ns, 5, neg, 16, min_sd)
     at_u = at_u + bangun_attr(a_ns, 8, neg, 16, tgt_sd)
-    el_u := bangun_start(3, 16, 2, gadai baca at_u)
-    el_u = el_u + bangun_end(3, 16)
+    el_u := bangun_start(3, 17, 2, gadai baca at_u)
+    el_u = el_u + bangun_end(3, 17)
 
-    at_ap := bangun_attr(a_ns, 0, 18, 3, 18)
-    at_ap = at_ap + bangun_attr(a_ns, 2, neg, 18, 0)
-    at_ap = at_ap + bangun_attr(a_ns, 9, neg, 18, 0)
-    el_ap := bangun_start(4, 17, 3, gadai baca at_ap)
+    at_ap := bangun_attr(a_ns, 0, 19, 3, 19)
+    at_ap = at_ap + bangun_attr(a_ns, 2, neg, 18, has_code)
+    at_ap = at_ap + bangun_attr(a_ns, 9, neg, 18, extract_libs)
+    el_ap := bangun_start(4, 18, 3, gadai baca at_ap)
 
-    at_ac := bangun_attr(a_ns, 1, 20, 3, 20)
+    at_ac := bangun_attr(a_ns, 1, 21, 3, 21)
     at_ac = at_ac + bangun_attr(a_ns, 3, neg, 18, neg)
-    el_ac := bangun_start(5, 19, 2, gadai baca at_ac)
+    at_ac = at_ac + bangun_attr(a_ns, 10, neg, 16, 16288)
+    el_ac := bangun_start(5, 20, 3, gadai baca at_ac)
 
-    at_md := bangun_attr(a_ns, 1, 22, 3, 22)
-    at_md = at_md + bangun_attr(a_ns, 4, 23, 3, 23)
-    el_md := bangun_start(6, 21, 2, gadai baca at_md)
-    el_md = el_md + bangun_end(6, 21)
+    at_md := bangun_attr(a_ns, 1, 23, 3, 23)
+    at_md = at_md + bangun_attr(a_ns, 4, 24, 3, 24)
+    el_md := bangun_start(6, 22, 2, gadai baca at_md)
+    el_md = el_md + bangun_end(6, 22)
 
     empty := ""
-    el_if := bangun_start(7, 24, 0, gadai baca empty)
-    at_act := bangun_attr(a_ns, 1, 26, 3, 26)
-    el_act := bangun_start(8, 25, 1, gadai baca at_act)
-    el_act = el_act + bangun_end(8, 25)
-    at_cat := bangun_attr(a_ns, 1, 28, 3, 28)
-    el_cat := bangun_start(9, 27, 1, gadai baca at_cat)
-    el_cat = el_cat + bangun_end(9, 27)
+    el_if := bangun_start(7, 25, 0, gadai baca empty)
+    at_act := bangun_attr(a_ns, 1, 27, 3, 27)
+    el_act := bangun_start(8, 26, 1, gadai baca at_act)
+    el_act = el_act + bangun_end(8, 26)
+    at_cat := bangun_attr(a_ns, 1, 29, 3, 29)
+    el_cat := bangun_start(9, 28, 1, gadai baca at_cat)
+    el_cat = el_cat + bangun_end(9, 28)
     el_if = el_if + el_act
     el_if = el_if + el_cat
-    el_if = el_if + bangun_end(10, 24)
+    el_if = el_if + bangun_end(10, 25)
 
     body := sp + rm
     body = body + ns_s
@@ -389,9 +475,9 @@ fu() hasil angka {
     body = body + el_ac
     body = body + el_md
     body = body + el_if
-    body = body + bangun_end(11, 19)
-    body = body + bangun_end(12, 17)
-    body = body + bangun_end(13, 12)
+    body = body + bangun_end(11, 20)
+    body = body + bangun_end(12, 18)
+    body = body + bangun_end(13, 13)
     body = body + ns_e
 
     blen := teks::panjang(gadai baca body)
