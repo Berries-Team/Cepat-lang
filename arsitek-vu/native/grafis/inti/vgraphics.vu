@@ -1,0 +1,314 @@
+// Vue Lang - Copyright 2026 Viana Studio
+// Kontrak terpadu VGraphics lintas backend untuk VDK 2.1
+// Konstanta backend 1 CPU 2 GLES 3 Vulkan 0 Otomatis
+// Status siklus 0 mati 1 siap 2 jeda 3 hilang
+
+// Offset blok konteks VGraphics ukuran 160 byte
+// 0 backend diminta
+// 8 backend aktif
+// 16 mode fallback 1 aman ke CPU 0 tolak jujur
+// 24 status siklus
+// 32 lebar layar
+// 40 tinggi layar
+// 48 flag surface ada 1 atau tidak 0
+// 56 flag frame sedang berjalan
+// 64 jumlah frame selesai
+// 72 jumlah draw_rect pada frame aktif atau total
+// 80 status kapabilitas CPU
+// 88 status kapabilitas GLES
+// 96 pointer framebuffer CPU
+// 104 ukuran framebuffer CPU dalam byte
+// 112 pointer state EGL atau GLES
+// 120 kode status terakhir 0 sukses
+// 128 flag context lost
+// 136 jumlah pemulihan konteks
+// 144 warna clear terakhir
+// 152 jumlah pembersihan memori
+
+f vg_buat_konteks(backend_minta: angka, boleh_fallback: angka) hasil angka {
+    kalau (backend_minta < 0 atau backend_minta > 3) {
+        balik 0
+    }
+    kalau (boleh_fallback != 0) {
+        boleh_fallback = 1
+    }
+    ptr := mem::alok(160)
+    kalau (ptr == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 160) {
+        z := 0
+        _t := mem::tulis_u64(ptr, i, z)
+        i = i + 8
+    }
+    _t1 := mem::tulis_u64(ptr, 0, backend_minta)
+    _t2 := mem::tulis_u64(ptr, 16, boleh_fallback)
+    cpu_ok := 1
+    _t3 := mem::tulis_u64(ptr, 80, cpu_ok)
+    balik ptr
+}
+
+f vg_baca(ctx: angka, off: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik 0
+    }
+    kalau (off < 0 atau off > 152 atau off % 8 != 0) {
+        balik 0
+    }
+    kalau (off == 96 atau off == 104 atau off == 112) {
+        balik 0
+    }
+    hsl := mem::baca_u64(ctx, off)
+    balik hsl
+}
+
+f vg_tulis(ctx: angka, off: angka, val: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    kalau (off < 0 atau off > 152 atau off % 8 != 0) {
+        balik -1
+    }
+    kalau (off == 96 atau off == 104 atau off == 112) {
+        balik -1
+    }
+    _t := mem::tulis_u64(ctx, off, val)
+    balik 0
+}
+
+f vg_set_kapabilitas(ctx: angka, cpu_ok: angka, gles_ok: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    _t1 := mem::tulis_u64(ctx, 80, cpu_ok)
+    _t2 := mem::tulis_u64(ctx, 88, gles_ok)
+    balik 0
+}
+
+f vg_pilih_backend(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    minta := mem::baca_u64(ctx, 0)
+    boleh_fb := mem::baca_u64(ctx, 16)
+    cpu_ok := mem::baca_u64(ctx, 80)
+    gles_ok := mem::baca_u64(ctx, 88)
+    aktif := 0
+    err := 0
+    kalau (minta == 1) {
+        kalau (cpu_ok == 1) {
+            aktif = 1
+        }
+        kalau (cpu_ok != 1) {
+            err = -2
+        }
+    }
+    kalau (minta == 2) {
+        kalau (gles_ok == 1) {
+            aktif = 2
+        }
+        kalau (gles_ok != 1) {
+            kalau (boleh_fb == 1) {
+                aktif = 1
+            }
+            kalau (boleh_fb != 1) {
+                err = -3
+            }
+        }
+    }
+    kalau (minta == 0) {
+        kalau (gles_ok == 1) {
+            aktif = 2
+        }
+        kalau (gles_ok != 1) {
+            aktif = 1
+        }
+    }
+    kalau (minta == 3) {
+        kalau (boleh_fb == 1) {
+            aktif = 1
+        }
+        kalau (boleh_fb != 1) {
+            err = -4
+        }
+    }
+    kalau (err != 0) {
+        _te := mem::tulis_u64(ctx, 120, err)
+        balik err
+    }
+    _ta := mem::tulis_u64(ctx, 8, aktif)
+    st := 1
+    _ts := mem::tulis_u64(ctx, 24, st)
+    ok := 0
+    _to := mem::tulis_u64(ctx, 120, ok)
+    balik aktif
+}
+
+f vg_validasi_ukuran(lebar: angka, tinggi: angka) hasil angka {
+    kalau (lebar <= 0) {
+        balik -10
+    }
+    kalau (tinggi <= 0) {
+        balik -10
+    }
+    kalau (lebar > 4096) {
+        balik -11
+    }
+    kalau (tinggi > 4096) {
+        balik -11
+    }
+    kalau (lebar * tinggi > 4194304) {
+        balik -11
+    }
+    balik 0
+}
+
+f vg_cek_siap_gambar(ctx: angka) hasil angka {
+    kalau (ctx <= 0) {
+        balik -1
+    }
+    st := mem::baca_u64(ctx, 24)
+    ada_sfc := mem::baca_u64(ctx, 48)
+    lost := mem::baca_u64(ctx, 128)
+    kalau (st != 1) {
+        balik -20
+    }
+    kalau (ada_sfc != 1) {
+        balik -21
+    }
+    kalau (lost == 1) {
+        balik -22
+    }
+    lebar_c := mem::baca_u64(ctx, 32)
+    tinggi_c := mem::baca_u64(ctx, 40)
+    kalau (vg_validasi_ukuran(lebar_c, tinggi_c) != 0) {
+        balik -24
+    }
+    aktif_c := mem::baca_u64(ctx, 8)
+    // Bagian G: cek framebuffer dulu hanya jalan bila aktif == 1.
+    // vg_tulis boleh mengubah lebar, tinggi, dan aktif, sehingga
+    // konteks aktif 0 dengan ukuran membengkak lolos cek lalu
+    // vg_cpu_clear menulis jauh melewati framebuffer dan segfault
+    // lewat rq_eksekusi_cpu. Perbaikan awalnya membuat cek generik
+    // ini khusus CPU sehingga konteks GLES sah ikut ditolak.
+    // Sekarang validasi per backend: CPU wajib framebuffer yang
+    // ukurannya persis menampung lebar kali tinggi, GLES wajib
+    // state EGL terpasang, backend lain ditolak fail-closed.
+    // Jalur tulis CPU memakai vg_cek_siap_cpu yang lebih ketat.
+    kalau (aktif_c == 2) {
+        egl_c := mem::baca_u64(ctx, 112)
+        kalau (egl_c <= 0) {
+            balik -25
+        }
+        balik 0
+    }
+    kalau (aktif_c != 1) {
+        balik -25
+    }
+    fb_c := mem::baca_u64(ctx, 96)
+    fb_sz_c := mem::baca_u64(ctx, 104)
+    perlu_c := lebar_c * tinggi_c * 4
+    kalau (fb_c <= 0 atau fb_sz_c < perlu_c atau fb_sz_c > perlu_c + 8) {
+        balik -25
+    }
+    balik 0
+}
+
+// Cek khusus jalur framebuffer CPU. Konteks GLES yang sah untuk
+// vg_mulai_frame tetap ditolak di sini agar vg_cpu_clear dan
+// vg_cpu_draw_rect tidak menulis lewat pointer framebuffer yang
+// tidak ada, termasuk bila aktif diubah lewat vg_tulis.
+f vg_cek_siap_cpu(ctx: angka) hasil angka {
+    cek := vg_cek_siap_gambar(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    kalau (mem::baca_u64(ctx, 8) != 1) {
+        balik -25
+    }
+    balik 0
+}
+
+f vg_pause(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    st := mem::baca_u64(ctx, 24)
+    kalau (st == 0) {
+        balik -20
+    }
+    baru := 2
+    _t := mem::tulis_u64(ctx, 24, baru)
+    balik 0
+}
+
+f vg_resume(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    st := mem::baca_u64(ctx, 24)
+    kalau (st == 0) {
+        balik -20
+    }
+    baru := 1
+    _t := mem::tulis_u64(ctx, 24, baru)
+    balik 0
+}
+
+f vg_mulai_frame(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    cek := vg_cek_siap_gambar(ctx)
+    kalau (cek != 0) {
+        _te := mem::tulis_u64(ctx, 120, cek)
+        balik cek
+    }
+    aktif := 1
+    _t := mem::tulis_u64(ctx, 56, aktif)
+    balik 0
+}
+
+f vg_present(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    sedang := mem::baca_u64(ctx, 56)
+    kalau (sedang != 1) {
+        err := -23
+        _te := mem::tulis_u64(ctx, 120, err)
+        balik err
+    }
+    nol := 0
+    _t1 := mem::tulis_u64(ctx, 56, nol)
+    jml := mem::baca_u64(ctx, 64)
+    jml = jml + 1
+    _t2 := mem::tulis_u64(ctx, 64, jml)
+    balik 0
+}
+
+f vg_hancur_konteks(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik 0
+    }
+    fb := mem::baca_u64(ctx, 96)
+    fb_sz := mem::baca_u64(ctx, 104)
+    egl := mem::baca_u64(ctx, 112)
+    nol_z := 0
+    _z1 := mem::tulis_u64(ctx, 96, nol_z)
+    _z2 := mem::tulis_u64(ctx, 104, nol_z)
+    _z3 := mem::tulis_u64(ctx, 112, nol_z)
+    _z4 := mem::tulis_u64(ctx, 24, nol_z)
+    _z5 := mem::tulis_u64(ctx, 48, nol_z)
+    kalau (fb != 0 dan fb_sz > 0 dan fb_sz <= 16777216) {
+        _tb := mem::bebas(fb, fb_sz)
+    }
+    kalau (egl != 0) {
+        sz_egl := 128
+        _te := mem::bebas(egl, sz_egl)
+    }
+    sz := 160
+    _tc := mem::bebas(ctx, sz)
+    balik 0
+}

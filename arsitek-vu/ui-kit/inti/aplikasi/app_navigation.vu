@@ -1,0 +1,1242 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+
+f _vdk_nav_focus_only(wgt: angka, wid: angka) hasil angka {
+    _cf := _vdk_wgt_clear_all_focus(wgt)
+    rv := vdk_widget_focus(wgt, wid)
+    balik rv
+}
+
+f _vdk_nav_valid(nav: angka) hasil angka {
+    kalau (nav == 0) {
+        balik 0
+    }
+    mg := mem::baca_u64(nav, 0)
+    kalau (mg != 1448302408) {
+        balik 0
+    }
+    ms_v := mem::baca_u64(nav, 24)
+    top_v := mem::baca_u64(nav, 32)
+    kalau (ms_v < 2 atau ms_v > 64 atau top_v < 0 atau top_v > ms_v) {
+        balik 0
+    }
+    total_harap := 128 + ms_v * 48 + ms_v * 64 + 448 + 1024 + 1280
+    kalau (mem::baca_u64(nav, 120) != total_harap) {
+        balik 0
+    }
+    balik 1
+}
+
+f vdk_nav_last_error(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 1
+    }
+    rv := mem::baca_u64(nav, 40)
+    balik rv
+}
+
+f _vdk_nav_route_off(nav: angka, idx: angka) hasil angka {
+    rv := 128 + idx * 48
+    balik rv
+}
+
+f _vdk_nav_stack_off(nav: angka, idx: angka) hasil angka {
+    ms := mem::baca_u64(nav, 24)
+    base := 128 + ms * 48
+    rv := base + idx * 64
+    balik rv
+}
+
+f _vdk_nav_ovl_off(nav: angka, idx: angka) hasil angka {
+    ms := mem::baca_u64(nav, 24)
+    base := 128 + ms * 48
+    base2 := base + ms * 64
+    rv := base2 + idx * 56
+    balik rv
+}
+
+f _vdk_nav_form_off(nav: angka, idx: angka) hasil angka {
+    ms := mem::baca_u64(nav, 24)
+    base := 128 + ms * 48
+    base2 := base + ms * 64
+    base3 := base2 + 8 * 56
+    rv := base3 + idx * 64
+    balik rv
+}
+
+f _vdk_nav_a11y_off(nav: angka, idx: angka) hasil angka {
+    ms := mem::baca_u64(nav, 24)
+    base := 128 + ms * 48
+    base2 := base + ms * 64
+    base3 := base2 + 8 * 56
+    base4 := base3 + 16 * 64
+    rv := base4 + idx * 40
+    balik rv
+}
+
+f vdk_nav_init(app: angka, wgt_mgr: angka, max_screens: angka) hasil angka {
+    kalau (app == 0) {
+        balik 0
+    }
+    kalau (wgt_mgr == 0) {
+        balik 0
+    }
+    kalau (max_screens < 2) {
+        balik 0
+    }
+    kalau (max_screens > 64) {
+        balik 0
+    }
+    sz_routes := max_screens * 48
+    sz_stack := max_screens * 64
+    sz_ovl := 8 * 56
+    sz_form := 16 * 64
+    sz_a11y := 32 * 40
+    total := 128 + sz_routes
+    total = total + sz_stack
+    total = total + sz_ovl
+    total = total + sz_form
+    total = total + sz_a11y
+    ptr := mem::alok(total)
+    kalau (ptr == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < total) {
+        _z := mem::tulis_u64(ptr, i, 0)
+        i = i + 8
+    }
+    _w0 := mem::tulis_u64(ptr, 0, 1448302408)
+    _w1 := mem::tulis_u64(ptr, 8, app)
+    _w2 := mem::tulis_u64(ptr, 16, wgt_mgr)
+    _w3 := mem::tulis_u64(ptr, 24, max_screens)
+    _w4 := mem::tulis_u64(ptr, 32, 0)
+    _w5 := mem::tulis_u64(ptr, 40, 0)
+    _w6 := mem::tulis_u64(ptr, 120, total)
+    balik ptr
+}
+
+f vdk_nav_destroy(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    total := mem::baca_u64(nav, 120)
+    _w := mem::tulis_u64(nav, 0, 0)
+    _f := mem::bebas(nav, total)
+    balik 1
+}
+
+f _vdk_nav_find_route(nav: angka, route_id: angka) hasil angka {
+    ms := mem::baca_u64(nav, 24)
+    i := 0
+    selama (i < ms) {
+        off := _vdk_nav_route_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_0 := off + 8
+        rid := mem::baca_u64(nav, _o_rd_0)
+        kalau (act == 1) {
+            kalau (rid == route_id) {
+                balik off
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f vdk_nav_register_route(nav: angka, route_id: angka, root_wid: angka, state_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (route_id <= 0) {
+        _e := _vdk_nav_set_err(nav, 2)
+        balik 0
+    }
+    ex := _vdk_nav_find_route(nav, route_id)
+    kalau (ex != 0) {
+        _e := _vdk_nav_set_err(nav, 3)
+        balik 0
+    }
+    ms := mem::baca_u64(nav, 24)
+    i := 0
+    selama (i < ms) {
+        off := _vdk_nav_route_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        kalau (act == 0) {
+            _a0 := mem::tulis_u64(nav, off, 1)
+            _o_wr_1 := off + 8
+            _a1 := mem::tulis_u64(nav, _o_wr_1, route_id)
+            _o_wr_2 := off + 16
+            _a2 := mem::tulis_u64(nav, _o_wr_2, root_wid)
+            _o_wr_3 := off + 24
+            _a3 := mem::tulis_u64(nav, _o_wr_3, state_id)
+            _o_wr_4 := off + 32
+            _a4 := mem::tulis_u64(nav, _o_wr_4, 0)
+            _o_wr_5 := off + 40
+            _a5 := mem::tulis_u64(nav, _o_wr_5, 0)
+            _e := _vdk_nav_set_err(nav, 0)
+            balik 1
+        }
+        i = i + 1
+    }
+    _e := _vdk_nav_set_err(nav, 4)
+    balik 0
+}
+
+f vdk_nav_route_exists(nav: angka, route_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    off := _vdk_nav_find_route(nav, route_id)
+    kalau (off == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f vdk_nav_depth(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    rv := mem::baca_u64(nav, 32)
+    balik rv
+}
+
+f vdk_nav_history_count(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    rv := mem::baca_u64(nav, 96)
+    balik rv
+}
+
+f vdk_nav_current_route(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    rv := mem::baca_u64(nav, off)
+    balik rv
+}
+
+f vdk_nav_current_lifecycle(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    _o_rd_6 := off + 16
+    rv := mem::baca_u64(nav, _o_rd_6)
+    balik rv
+}
+
+f vdk_nav_current_param_a(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    _o_rd_7 := off + 24
+    rv := mem::baca_u64(nav, _o_rd_7)
+    balik rv
+}
+
+f vdk_nav_current_param_b(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    _o_rd_8 := off + 32
+    rv := mem::baca_u64(nav, _o_rd_8)
+    balik rv
+}
+
+f vdk_nav_save_current_state(nav: angka, val: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    wgt := mem::baca_u64(nav, 16)
+    fw := vdk_widget_focused_id(wgt)
+    _o_wr_9 := off + 48
+    _w0 := mem::tulis_u64(nav, _o_wr_9, val)
+    _o_wr_10 := off + 56
+    _w1 := mem::tulis_u64(nav, _o_wr_10, fw)
+    balik 1
+}
+
+f vdk_nav_saved_state(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        balik 0
+    }
+    idx := top - 1
+    off := _vdk_nav_stack_off(nav, idx)
+    _o_rd_11 := off + 48
+    rv := mem::baca_u64(nav, _o_rd_11)
+    balik rv
+}
+
+f vdk_nav_transition_start(nav: angka, kind: angka, steps: angka, from_rid: angka, to_rid: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (kind <= 0) {
+        _a := mem::tulis_u64(nav, 48, 0)
+        _b := mem::tulis_u64(nav, 56, 100)
+        _c := mem::tulis_u64(nav, 64, 0)
+        _d := mem::tulis_u64(nav, 72, 0)
+        balik 1
+    }
+    st := steps
+    kalau (st < 1) {
+        st = 1
+    }
+    _w0 := mem::tulis_u64(nav, 48, kind)
+    _w1 := mem::tulis_u64(nav, 56, 0)
+    _w2 := mem::tulis_u64(nav, 64, 1)
+    _w3 := mem::tulis_u64(nav, 72, st)
+    _w4 := mem::tulis_u64(nav, 80, from_rid)
+    _w5 := mem::tulis_u64(nav, 88, to_rid)
+    balik 1
+}
+
+f vdk_nav_transition_step(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    act := mem::baca_u64(nav, 64)
+    kalau (act == 0) {
+        balik 0
+    }
+    left := mem::baca_u64(nav, 72)
+    prog := mem::baca_u64(nav, 56)
+    kalau (left <= 1) {
+        _w0 := mem::tulis_u64(nav, 56, 100)
+        _w1 := mem::tulis_u64(nav, 64, 0)
+        _w2 := mem::tulis_u64(nav, 72, 0)
+        balik 100
+    }
+    rem := 100 - prog
+    delta := rem / left
+    kalau (delta < 1) {
+        delta = 1
+    }
+    nprog := prog + delta
+    nleft := left - 1
+    _w3 := mem::tulis_u64(nav, 56, nprog)
+    _w4 := mem::tulis_u64(nav, 72, nleft)
+    balik nprog
+}
+
+f vdk_nav_transition_cancel(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    _w0 := mem::tulis_u64(nav, 56, 100)
+    _w1 := mem::tulis_u64(nav, 64, 0)
+    _w2 := mem::tulis_u64(nav, 72, 0)
+    _w3 := mem::tulis_u64(nav, 80, 0)
+    _w4 := mem::tulis_u64(nav, 88, 0)
+    balik 1
+}
+
+f vdk_nav_transition_active(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    rv := mem::baca_u64(nav, 64)
+    balik rv
+}
+
+f vdk_nav_transition_progress(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    rv := mem::baca_u64(nav, 56)
+    balik rv
+}
+
+f _vdk_nav_find_top_overlay(nav: angka) hasil angka {
+    best_off := 0
+    best_z := 0
+    i := 0
+    selama (i < 8) {
+        off := _vdk_nav_ovl_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        kalau (act == 1) {
+            _o_rd_28 := off + 32
+            zo := mem::baca_u64(nav, _o_rd_28)
+            kalau (best_off == 0) {
+                best_off = off
+                best_z = zo
+            }
+            kalau (zo >= best_z) {
+                best_off = off
+                best_z = zo
+            }
+        }
+        i = i + 1
+    }
+    balik best_off
+}
+
+f _vdk_nav_modal_terkunci(nav: angka) hasil angka {
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff == 0) {
+        balik 0
+    }
+    o_ml := toff + 40
+    kalau (mem::baca_u64(nav, o_ml) == 1) {
+        balik 1
+    }
+    balik 0
+}
+
+f _vdk_nav_set_err(nav: angka, kode: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    _w := mem::tulis_u64(nav, 40, kode)
+    balik kode
+}
+
+f vdk_nav_push(nav: angka, route_id: angka, param_a: angka, param_b: angka, trans_kind: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
+    roff := _vdk_nav_find_route(nav, route_id)
+    kalau (roff == 0) {
+        _e := _vdk_nav_set_err(nav, 5)
+        balik 0
+    }
+    top := mem::baca_u64(nav, 32)
+    ms := mem::baca_u64(nav, 24)
+    kalau (top >= ms) {
+        _e := _vdk_nav_set_err(nav, 6)
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    prev_rid := 0
+    kalau (top > 0) {
+        pidx := top - 1
+        poff := _vdk_nav_stack_off(nav, pidx)
+        prev_rid = mem::baca_u64(nav, poff)
+        kalau (prev_rid == route_id) {
+            _o_rd_12 := poff + 24
+            pa := mem::baca_u64(nav, _o_rd_12)
+            _o_rd_13 := poff + 32
+            pb := mem::baca_u64(nav, _o_rd_13)
+            kalau (pa == param_a) {
+                kalau (pb == param_b) {
+                    _e := _vdk_nav_set_err(nav, 7)
+                    balik 0
+                }
+            }
+        }
+        _o_rd_14 := poff + 8
+        prev_wid := mem::baca_u64(nav, _o_rd_14)
+        pfw := vdk_widget_focused_id(wgt)
+        _o_wr_15 := poff + 16
+        _p0 := mem::tulis_u64(nav, _o_wr_15, 4)
+        _o_wr_16 := poff + 56
+        _p1 := mem::tulis_u64(nav, _o_wr_16, pfw)
+        kalau (prev_wid != 0) {
+            _hv := vdk_widget_set_visible(wgt, prev_wid, 0)
+            _he := vdk_widget_set_enabled(wgt, prev_wid, 0)
+        }
+    }
+    _o_rd_17 := roff + 16
+    rwid := mem::baca_u64(nav, _o_rd_17)
+    _o_rd_18 := roff + 24
+    rsid := mem::baca_u64(nav, _o_rd_18)
+    _o_rd_19 := roff + 40
+    rcnt := mem::baca_u64(nav, _o_rd_19)
+    nrcnt := rcnt + 1
+    _o_wr_20 := roff + 40
+    _rc := mem::tulis_u64(nav, _o_wr_20, nrcnt)
+    soff := _vdk_nav_stack_off(nav, top)
+    _s0 := mem::tulis_u64(nav, soff, route_id)
+    _o_wr_21 := soff + 8
+    _s1 := mem::tulis_u64(nav, _o_wr_21, rwid)
+    _o_wr_22 := soff + 16
+    _s2 := mem::tulis_u64(nav, _o_wr_22, 3)
+    _o_wr_23 := soff + 24
+    _s3 := mem::tulis_u64(nav, _o_wr_23, param_a)
+    _o_wr_24 := soff + 32
+    _s4 := mem::tulis_u64(nav, _o_wr_24, param_b)
+    _o_wr_25 := soff + 40
+    _s5 := mem::tulis_u64(nav, _o_wr_25, rsid)
+    _o_wr_26 := soff + 48
+    _s6 := mem::tulis_u64(nav, _o_wr_26, 0)
+    _o_wr_27 := soff + 56
+    _s7 := mem::tulis_u64(nav, _o_wr_27, 0)
+    kalau (rwid != 0) {
+        _sv := vdk_widget_set_visible(wgt, rwid, 1)
+        _se := vdk_widget_set_enabled(wgt, rwid, 1)
+    }
+    ntop := top + 1
+    _nt := mem::tulis_u64(nav, 32, ntop)
+    hcnt := mem::baca_u64(nav, 96)
+    nhcnt := hcnt + 1
+    _nh := mem::tulis_u64(nav, 96, nhcnt)
+    _tr := vdk_nav_transition_start(nav, trans_kind, 4, prev_rid, route_id)
+    _e := _vdk_nav_set_err(nav, 0)
+    balik 1
+}
+
+f vdk_nav_overlay_open(nav: angka, ovl_id: angka, kind: angka, wid: angka, z_order: angka, modal_lock: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (ovl_id <= 0) {
+        balik 0
+    }
+    kalau (modal_lock != 0 dan modal_lock != 1) {
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    kalau (wid != 0 dan vdk_widget_exists(wgt, wid) == 0) {
+        balik 0
+    }
+    di := 0
+    selama (di < 8) {
+        doff := _vdk_nav_ovl_off(nav, di)
+        kalau (mem::baca_u64(nav, doff) == 1 dan mem::baca_u64(nav, doff + 8) == ovl_id) {
+            balik 0
+        }
+        di = di + 1
+    }
+    i := 0
+    selama (i < 8) {
+        off := _vdk_nav_ovl_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        kalau (act == 0) {
+            cur_top := mem::baca_u64(nav, 104)
+            kalau (cur_top == 0) {
+                fw := vdk_widget_focused_id(wgt)
+                _sf := mem::tulis_u64(nav, 112, fw)
+            }
+            _o0 := mem::tulis_u64(nav, off, 1)
+            _o_wr_29 := off + 8
+            _o1 := mem::tulis_u64(nav, _o_wr_29, ovl_id)
+            _o_wr_30 := off + 16
+            _o2 := mem::tulis_u64(nav, _o_wr_30, kind)
+            _o_wr_31 := off + 24
+            _o3 := mem::tulis_u64(nav, _o_wr_31, wid)
+            _o_wr_32 := off + 32
+            _o4 := mem::tulis_u64(nav, _o_wr_32, z_order)
+            _o_wr_33 := off + 40
+            _o5 := mem::tulis_u64(nav, _o_wr_33, modal_lock)
+            _o_wr_34 := off + 48
+            _o6 := mem::tulis_u64(nav, _o_wr_34, 0)
+            kalau (wid != 0) {
+                _sv := vdk_widget_set_visible(wgt, wid, 1)
+                _se := vdk_widget_set_enabled(wgt, wid, 1)
+                kalau (modal_lock == 1) {
+                    _fc := _vdk_nav_focus_only(wgt, wid)
+                }
+            }
+            toff := _vdk_nav_find_top_overlay(nav)
+            kalau (toff != 0) {
+                _o_rd_35 := toff + 8
+                tid := mem::baca_u64(nav, _o_rd_35)
+                _at := mem::tulis_u64(nav, 104, tid)
+            }
+            balik 1
+        }
+        i = i + 1
+    }
+    _e := _vdk_nav_set_err(nav, 8)
+    balik 0
+}
+
+f _vdk_nav_overlay_dismiss_idx(nav: angka, off: angka, reason: angka) hasil angka {
+    wgt := mem::baca_u64(nav, 16)
+    _o_rd_36 := off + 24
+    wid := mem::baca_u64(nav, _o_rd_36)
+    kalau (wid != 0) {
+        _hv := vdk_widget_set_visible(wgt, wid, 0)
+        _he := vdk_widget_set_enabled(wgt, wid, 0)
+    }
+    _c0 := mem::tulis_u64(nav, off, 0)
+    _o_wr_37 := off + 48
+    _c1 := mem::tulis_u64(nav, _o_wr_37, reason)
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff == 0) {
+        _at := mem::tulis_u64(nav, 104, 0)
+        sf := mem::baca_u64(nav, 112)
+        kalau (sf != 0) {
+            _rf := _vdk_nav_focus_only(wgt, sf)
+        }
+        _csf := mem::tulis_u64(nav, 112, 0)
+        balik 1
+    }
+    _o_rd_38 := toff + 8
+    tid := mem::baca_u64(nav, _o_rd_38)
+    _at := mem::tulis_u64(nav, 104, tid)
+    balik 1
+}
+
+f vdk_nav_overlay_dismiss(nav: angka, ovl_id: angka, reason: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 8) {
+        off := _vdk_nav_ovl_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_39 := off + 8
+        oid := mem::baca_u64(nav, _o_rd_39)
+        kalau (act == 1) {
+            kalau (oid == ovl_id) {
+                rv := _vdk_nav_overlay_dismiss_idx(nav, off, reason)
+                balik rv
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f vdk_nav_overlay_top_id(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    rv := mem::baca_u64(nav, 104)
+    balik rv
+}
+
+f vdk_nav_input_allowed(nav: angka, target_wid: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff == 0) {
+        balik 1
+    }
+    _o_rd_40 := toff + 40
+    mlock := mem::baca_u64(nav, _o_rd_40)
+    kalau (mlock == 0) {
+        balik 1
+    }
+    _o_rd_41 := toff + 24
+    owid := mem::baca_u64(nav, _o_rd_41)
+    kalau (target_wid == owid) {
+        balik 1
+    }
+    wgt := mem::baca_u64(nav, 16)
+    cur := vdk_widget_parent(wgt, target_wid)
+    guard := 0
+    selama (cur != 0) {
+        kalau (cur == owid) {
+            balik 1
+        }
+        kalau (guard > 64) {
+            balik 0
+        }
+        cur = vdk_widget_parent(wgt, cur)
+        guard = guard + 1
+    }
+    balik 0
+}
+
+f vdk_nav_outside_click(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff == 0) {
+        balik 0
+    }
+    _o_rd_42 := toff + 40
+    mlock := mem::baca_u64(nav, _o_rd_42)
+    kalau (mlock == 1) {
+        balik 0
+    }
+    rv := _vdk_nav_overlay_dismiss_idx(nav, toff, 3)
+    balik rv
+}
+
+f vdk_nav_pop(nav: angka, trans_kind: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
+    _tc := vdk_nav_transition_cancel(nav)
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 1) {
+        _e := _vdk_nav_set_err(nav, 9)
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    cidx := top - 1
+    coff := _vdk_nav_stack_off(nav, cidx)
+    crid := mem::baca_u64(nav, coff)
+    _o_rd_43 := coff + 8
+    cwid := mem::baca_u64(nav, _o_rd_43)
+    _o_wr_44 := coff + 16
+    _cl := mem::tulis_u64(nav, _o_wr_44, 6)
+    _cz := mem::tulis_u64(nav, coff, 0)
+    kalau (cwid != 0) {
+        _hv := vdk_widget_set_visible(wgt, cwid, 0)
+        _he := vdk_widget_set_enabled(wgt, cwid, 0)
+    }
+    ntop := top - 1
+    _nt := mem::tulis_u64(nav, 32, ntop)
+    nidx := ntop - 1
+    noff := _vdk_nav_stack_off(nav, nidx)
+    nrid := mem::baca_u64(nav, noff)
+    _o_rd_45 := noff + 8
+    nwid := mem::baca_u64(nav, _o_rd_45)
+    _o_rd_46 := noff + 56
+    nfw := mem::baca_u64(nav, _o_rd_46)
+    _o_wr_47 := noff + 16
+    _nl := mem::tulis_u64(nav, _o_wr_47, 3)
+    kalau (nwid != 0) {
+        _sv := vdk_widget_set_visible(wgt, nwid, 1)
+        _se := vdk_widget_set_enabled(wgt, nwid, 1)
+    }
+    kalau (nfw != 0) {
+        _rf := _vdk_nav_focus_only(wgt, nfw)
+    }
+    hcnt := mem::baca_u64(nav, 96)
+    nhcnt := hcnt + 1
+    _nh := mem::tulis_u64(nav, 96, nhcnt)
+    _tr := vdk_nav_transition_start(nav, trans_kind, 4, crid, nrid)
+    _e := _vdk_nav_set_err(nav, 0)
+    balik 1
+}
+
+f vdk_nav_back(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    toff := _vdk_nav_find_top_overlay(nav)
+    kalau (toff != 0) {
+        rv := _vdk_nav_overlay_dismiss_idx(nav, toff, 2)
+        balik rv
+    }
+    rv2 := vdk_nav_pop(nav, 0)
+    balik rv2
+}
+
+f vdk_nav_replace(nav: angka, route_id: angka, param_a: angka, param_b: angka, trans_kind: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
+    roff := _vdk_nav_find_route(nav, route_id)
+    kalau (roff == 0) {
+        _e := _vdk_nav_set_err(nav, 5)
+        balik 0
+    }
+    _tc := vdk_nav_transition_cancel(nav)
+    top := mem::baca_u64(nav, 32)
+    kalau (top <= 0) {
+        rv := vdk_nav_push(nav, route_id, param_a, param_b, trans_kind)
+        balik rv
+    }
+    wgt := mem::baca_u64(nav, 16)
+    cidx := top - 1
+    coff := _vdk_nav_stack_off(nav, cidx)
+    crid := mem::baca_u64(nav, coff)
+    _o_rd_48 := coff + 8
+    cwid := mem::baca_u64(nav, _o_rd_48)
+    kalau (cwid != 0) {
+        _hv := vdk_widget_set_visible(wgt, cwid, 0)
+        _he := vdk_widget_set_enabled(wgt, cwid, 0)
+    }
+    _o_rd_49 := roff + 16
+    rwid := mem::baca_u64(nav, _o_rd_49)
+    _o_rd_50 := roff + 24
+    rsid := mem::baca_u64(nav, _o_rd_50)
+    _s0 := mem::tulis_u64(nav, coff, route_id)
+    _o_wr_51 := coff + 8
+    _s1 := mem::tulis_u64(nav, _o_wr_51, rwid)
+    _o_wr_52 := coff + 16
+    _s2 := mem::tulis_u64(nav, _o_wr_52, 3)
+    _o_wr_53 := coff + 24
+    _s3 := mem::tulis_u64(nav, _o_wr_53, param_a)
+    _o_wr_54 := coff + 32
+    _s4 := mem::tulis_u64(nav, _o_wr_54, param_b)
+    _o_wr_55 := coff + 40
+    _s5 := mem::tulis_u64(nav, _o_wr_55, rsid)
+    _o_wr_56 := coff + 48
+    _s6 := mem::tulis_u64(nav, _o_wr_56, 0)
+    _o_wr_57 := coff + 56
+    _s7 := mem::tulis_u64(nav, _o_wr_57, 0)
+    kalau (rwid != 0) {
+        _sv := vdk_widget_set_visible(wgt, rwid, 1)
+        _se := vdk_widget_set_enabled(wgt, rwid, 1)
+    }
+    hcnt := mem::baca_u64(nav, 96)
+    nhcnt := hcnt + 1
+    _nh := mem::tulis_u64(nav, 96, nhcnt)
+    _tr := vdk_nav_transition_start(nav, trans_kind, 4, crid, route_id)
+    _e := _vdk_nav_set_err(nav, 0)
+    balik 1
+}
+
+f vdk_nav_clear(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (_vdk_nav_modal_terkunci(nav) == 1) {
+        _e := _vdk_nav_set_err(nav, 10)
+        balik 0
+    }
+    _tc := vdk_nav_transition_cancel(nav)
+    wgt := mem::baca_u64(nav, 16)
+    top := mem::baca_u64(nav, 32)
+    i := 0
+    selama (i < top) {
+        off := _vdk_nav_stack_off(nav, i)
+        _o_rd_58 := off + 8
+        wid := mem::baca_u64(nav, _o_rd_58)
+        kalau (wid != 0) {
+            _hv := vdk_widget_set_visible(wgt, wid, 0)
+            _he := vdk_widget_set_enabled(wgt, wid, 0)
+        }
+        _z0 := mem::tulis_u64(nav, off, 0)
+        _o_wr_59 := off + 16
+        _z1 := mem::tulis_u64(nav, _o_wr_59, 6)
+        i = i + 1
+    }
+    _nt := mem::tulis_u64(nav, 32, 0)
+    j := 0
+    selama (j < 8) {
+        ooff := _vdk_nav_ovl_off(nav, j)
+        oact := mem::baca_u64(nav, ooff)
+        kalau (oact == 1) {
+            _od := _vdk_nav_overlay_dismiss_idx(nav, ooff, 1)
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
+f _vdk_nav_has_flag(flags: angka, bit: angka) hasil angka {
+    shifted := flags / bit
+    rem := shifted % 2
+    balik rem
+}
+
+f vdk_form_register_field(nav: angka, field_id: angka, form_id: angka, wid: angka, rules: angka, min_b: angka, max_b: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    kalau (field_id <= 0) {
+        balik 0
+    }
+    kalau (rules < 0 atau rules > 63) {
+        balik 0
+    }
+    wgt_fr := mem::baca_u64(nav, 16)
+    kalau (wid <= 0 atau vdk_widget_exists(wgt_fr, wid) == 0) {
+        balik 0
+    }
+    fi := 0
+    selama (fi < 16) {
+        foff := _vdk_nav_form_off(nav, fi)
+        kalau (mem::baca_u64(nav, foff) == 1 dan mem::baca_u64(nav, foff + 8) == field_id) {
+            balik 0
+        }
+        fi = fi + 1
+    }
+    i := 0
+    selama (i < 16) {
+        off := _vdk_nav_form_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        kalau (act == 0) {
+            _f0 := mem::tulis_u64(nav, off, 1)
+            _o_wr_60 := off + 8
+            _f1 := mem::tulis_u64(nav, _o_wr_60, field_id)
+            _o_wr_61 := off + 16
+            _f2 := mem::tulis_u64(nav, _o_wr_61, form_id)
+            _o_wr_62 := off + 24
+            _f3 := mem::tulis_u64(nav, _o_wr_62, wid)
+            _o_wr_63 := off + 32
+            _f4 := mem::tulis_u64(nav, _o_wr_63, rules)
+            _o_wr_64 := off + 40
+            _f5 := mem::tulis_u64(nav, _o_wr_64, min_b)
+            _o_wr_65 := off + 48
+            _f6 := mem::tulis_u64(nav, _o_wr_65, max_b)
+            _o_wr_66 := off + 56
+            _f7 := mem::tulis_u64(nav, _o_wr_66, 0)
+            balik 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f vdk_form_validate_field(nav: angka, field_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 9
+    }
+    wgt := mem::baca_u64(nav, 16)
+    i := 0
+    selama (i < 16) {
+        off := _vdk_nav_form_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_67 := off + 8
+        fid := mem::baca_u64(nav, _o_rd_67)
+        kalau (act == 1) {
+            kalau (fid == field_id) {
+                _o_rd_68 := off + 24
+                wid := mem::baca_u64(nav, _o_rd_68)
+                _o_rd_69 := off + 32
+                rules := mem::baca_u64(nav, _o_rd_69)
+                _o_rd_70 := off + 40
+                min_b := mem::baca_u64(nav, _o_rd_70)
+                _o_rd_71 := off + 48
+                max_b := mem::baca_u64(nav, _o_rd_71)
+                kind := vdk_widget_kind(wgt, wid)
+                kalau (kind == 0) {
+                    _o_wr_72a := off + 56
+                    _ec0 := mem::tulis_u64(nav, _o_wr_72a, 9)
+                    balik 9
+                }
+                tlen := vdk_widget_text_len(wgt, wid)
+                val := vdk_widget_get_value(wgt, wid)
+                r_req := _vdk_nav_has_flag(rules, 1)
+                kalau (r_req == 1) {
+                    kalau (kind == 14) {
+                        kalau (tlen <= 0) {
+                            _o_wr_72 := off + 56
+                            _ec := mem::tulis_u64(nav, _o_wr_72, 1)
+                            balik 1
+                        }
+                    }
+                    kalau (kind != 14) {
+                        kalau (val <= 0) {
+                            _o_wr_73 := off + 56
+                            _ec := mem::tulis_u64(nav, _o_wr_73, 1)
+                            balik 1
+                        }
+                    }
+                }
+                r_minl := _vdk_nav_has_flag(rules, 2)
+                kalau (r_minl == 1) {
+                    kalau (tlen < min_b) {
+                        _o_wr_74 := off + 56
+                        _ec := mem::tulis_u64(nav, _o_wr_74, 2)
+                        balik 2
+                    }
+                }
+                r_maxl := _vdk_nav_has_flag(rules, 4)
+                kalau (r_maxl == 1) {
+                    kalau (tlen > max_b) {
+                        _o_wr_75 := off + 56
+                        _ec := mem::tulis_u64(nav, _o_wr_75, 3)
+                        balik 3
+                    }
+                }
+                r_minv := _vdk_nav_has_flag(rules, 8)
+                kalau (r_minv == 1) {
+                    kalau (val < min_b) {
+                        _o_wr_76 := off + 56
+                        _ec := mem::tulis_u64(nav, _o_wr_76, 4)
+                        balik 4
+                    }
+                }
+                r_maxv := _vdk_nav_has_flag(rules, 16)
+                kalau (r_maxv == 1) {
+                    kalau (val > max_b) {
+                        _o_wr_77 := off + 56
+                        _ec := mem::tulis_u64(nav, _o_wr_77, 5)
+                        balik 5
+                    }
+                }
+                r_cust := _vdk_nav_has_flag(rules, 32)
+                kalau (r_cust == 1) {
+                    ev := val % 2
+                    kalau (ev != 0) {
+                        _o_wr_78 := off + 56
+                        _ec := mem::tulis_u64(nav, _o_wr_78, 6)
+                        balik 6
+                    }
+                }
+                _o_wr_79 := off + 56
+                _ok := mem::tulis_u64(nav, _o_wr_79, 0)
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    balik 9
+}
+
+f vdk_form_validate_all(nav: angka, form_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 1
+    }
+    errs := 0
+    i := 0
+    selama (i < 16) {
+        off := _vdk_nav_form_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_80 := off + 16
+        fmid := mem::baca_u64(nav, _o_rd_80)
+        kalau (act == 1) {
+            kalau (fmid == form_id) {
+                _o_rd_81 := off + 8
+                fid := mem::baca_u64(nav, _o_rd_81)
+                ec := vdk_form_validate_field(nav, fid)
+                kalau (ec != 0) {
+                    errs = errs + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik errs
+}
+
+f vdk_form_field_error(nav: angka, field_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 9
+    }
+    i := 0
+    selama (i < 16) {
+        off := _vdk_nav_form_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_82 := off + 8
+        fid := mem::baca_u64(nav, _o_rd_82)
+        kalau (act == 1) {
+            kalau (fid == field_id) {
+                _o_rd_83 := off + 56
+                rv := mem::baca_u64(nav, _o_rd_83)
+                balik rv
+            }
+        }
+        i = i + 1
+    }
+    balik 9
+}
+
+f vdk_form_reset(nav: angka, form_id: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    i := 0
+    selama (i < 16) {
+        off := _vdk_nav_form_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_84 := off + 16
+        fmid := mem::baca_u64(nav, _o_rd_84)
+        kalau (act == 1) {
+            kalau (fmid == form_id) {
+                _o_rd_85 := off + 24
+                wid := mem::baca_u64(nav, _o_rd_85)
+                kind := vdk_widget_kind(wgt, wid)
+                kalau (kind == 14) {
+                    _tc := vdk_widget_text_clear(wgt, wid)
+                }
+                kalau (kind != 14) {
+                    _tv := vdk_widget_set_value(wgt, wid, 0)
+                }
+                _o_wr_86 := off + 56
+                _ec := mem::tulis_u64(nav, _o_wr_86, 0)
+            }
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f vdk_a11y_set(nav: angka, wid: angka, role: angka, label_id: angka, focus_order: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    kalau (wid <= 0 atau vdk_widget_exists(wgt, wid) == 0) {
+        balik 0
+    }
+    kalau (role < 0 atau role > 64 atau focus_order < 0 atau focus_order > 100000) {
+        balik 0
+    }
+    _wl := vdk_widget_set_label_id(wgt, wid, label_id)
+    i := 0
+    selama (i < 32) {
+        off := _vdk_nav_a11y_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_87 := off + 8
+        w := mem::baca_u64(nav, _o_rd_87)
+        kalau (act == 1) {
+            kalau (w == wid) {
+                _o_wr_88 := off + 16
+                _u0 := mem::tulis_u64(nav, _o_wr_88, role)
+                _o_wr_89 := off + 24
+                _u1 := mem::tulis_u64(nav, _o_wr_89, label_id)
+                _o_wr_90 := off + 32
+                _u2 := mem::tulis_u64(nav, _o_wr_90, focus_order)
+                balik 1
+            }
+        }
+        i = i + 1
+    }
+    j := 0
+    selama (j < 32) {
+        off = _vdk_nav_a11y_off(nav, j)
+        act = mem::baca_u64(nav, off)
+        kalau (act == 0) {
+            _a0 := mem::tulis_u64(nav, off, 1)
+            _o_wr_91 := off + 8
+            _a1 := mem::tulis_u64(nav, _o_wr_91, wid)
+            _o_wr_92 := off + 16
+            _a2 := mem::tulis_u64(nav, _o_wr_92, role)
+            _o_wr_93 := off + 24
+            _a3 := mem::tulis_u64(nav, _o_wr_93, label_id)
+            _o_wr_94 := off + 32
+            _a4 := mem::tulis_u64(nav, _o_wr_94, focus_order)
+            balik 1
+        }
+        j = j + 1
+    }
+    balik 0
+}
+
+f vdk_a11y_role(nav: angka, wid: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        off := _vdk_nav_a11y_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_95 := off + 8
+        w := mem::baca_u64(nav, _o_rd_95)
+        kalau (act == 1) {
+            kalau (w == wid) {
+                _o_rd_96 := off + 16
+                rv := mem::baca_u64(nav, _o_rd_96)
+                balik rv
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f vdk_a11y_label_id(nav: angka, wid: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        off := _vdk_nav_a11y_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_97 := off + 8
+        w := mem::baca_u64(nav, _o_rd_97)
+        kalau (act == 1) {
+            kalau (w == wid) {
+                _o_rd_98 := off + 24
+                rv := mem::baca_u64(nav, _o_rd_98)
+                balik rv
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f vdk_a11y_focus_next(nav: angka) hasil angka {
+    kalau (_vdk_nav_valid(nav) == 0) {
+        balik 0
+    }
+    wgt := mem::baca_u64(nav, 16)
+    cur_fw := vdk_widget_focused_id(wgt)
+    cur_ord := 0
+    i := 0
+    selama (i < 32) {
+        off := _vdk_nav_a11y_off(nav, i)
+        act := mem::baca_u64(nav, off)
+        _o_rd_99 := off + 8
+        w := mem::baca_u64(nav, _o_rd_99)
+        kalau (act == 1) {
+            kalau (w == cur_fw) {
+                _o_rd_100 := off + 32
+                cur_ord = mem::baca_u64(nav, _o_rd_100)
+            }
+        }
+        i = i + 1
+    }
+    best_wid := 0
+    best_ord := 999999
+    first_wid := 0
+    first_ord := 999999
+    j := 0
+    selama (j < 32) {
+        off = _vdk_nav_a11y_off(nav, j)
+        act = mem::baca_u64(nav, off)
+        kalau (act == 1) {
+            _o_rd_101 := off + 8
+            w = mem::baca_u64(nav, _o_rd_101)
+            _o_rd_102 := off + 32
+            ord := mem::baca_u64(nav, _o_rd_102)
+            vis := vdk_widget_is_effectively_visible(wgt, w)
+            ena := vdk_widget_is_effectively_enabled(wgt, w)
+            kalau (vis == 1) {
+                kalau (ena == 1) {
+                    kalau (ord < first_ord) {
+                        first_ord = ord
+                        first_wid = w
+                    }
+                    kalau (ord > cur_ord) {
+                        kalau (ord < best_ord) {
+                            best_ord = ord
+                            best_wid = w
+                        }
+                    }
+                }
+            }
+        }
+        j = j + 1
+    }
+    target := best_wid
+    kalau (target == 0) {
+        target = first_wid
+    }
+    kalau (target != 0) {
+        _f := _vdk_nav_focus_only(wgt, target)
+    }
+    balik target
+}

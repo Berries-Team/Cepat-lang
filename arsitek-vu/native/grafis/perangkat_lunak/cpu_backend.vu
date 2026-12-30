@@ -1,0 +1,197 @@
+// Vue Lang - Copyright 2026 Viana Studio
+// Backend perangkat lunak CPU untuk VGraphics VDK 2.1
+// Format piksel RGBA8888 4 byte per piksel urutan 0xAABBGGRR
+// 100 persen murni Vue tanpa pustaka eksternal
+
+f vg_cpu_buat_surface(ctx: angka, lebar: angka, tinggi: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik -1
+    }
+    val := vg_validasi_ukuran(lebar, tinggi)
+    kalau (val != 0) {
+        _te := mem::tulis_u64(ctx, 120, val)
+        balik val
+    }
+    fb_lama := mem::baca_u64(ctx, 96)
+    sz_lama := mem::baca_u64(ctx, 104)
+    // Bulatkan ukuran ke kelipatan 8 byte agar aman untuk baca tulis u64
+    byte_mentah := lebar * tinggi * 4
+    sisa := byte_mentah % 8
+    byte_alok := byte_mentah
+    kalau (sisa != 0) {
+        byte_alok = byte_mentah + 8 - sisa
+    }
+    fb := mem::alok(byte_alok)
+    kalau (fb == 0 atau fb < 0) {
+        err := -30
+        _te2 := mem::tulis_u64(ctx, 120, err)
+        balik err
+    }
+    zi := 0
+    selama (zi < lebar * tinggi) {
+        nol_z := 0
+        _tz := mem::tulis_u32(fb, zi * 4, nol_z)
+        zi = zi + 1
+    }
+    _t1 := mem::tulis_u64(ctx, 32, lebar)
+    _t2 := mem::tulis_u64(ctx, 40, tinggi)
+    ada := 1
+    _t3 := mem::tulis_u64(ctx, 48, ada)
+    _t4 := mem::tulis_u64(ctx, 96, fb)
+    _t5 := mem::tulis_u64(ctx, 104, byte_alok)
+    aktif := 1
+    _t6 := mem::tulis_u64(ctx, 8, aktif)
+    st := 1
+    _t7 := mem::tulis_u64(ctx, 24, st)
+    kalau (fb_lama != 0 dan fb_lama != fb dan sz_lama > 0 dan sz_lama <= 16777216) {
+        _tb := mem::bebas(fb_lama, sz_lama)
+    }
+    balik 0
+}
+
+f vg_cpu_tulis_piksel(fb: angka, lebar: angka, x: angka, y: angka, warna: angka) hasil angka {
+    kalau (fb <= 0 atau lebar < 1 atau lebar > 4096) {
+        balik -1
+    }
+    kalau (x < 0 atau x >= lebar atau y < 0 atau y >= 4096) {
+        balik -1
+    }
+    off := (y * lebar + x) * 4
+    _t := mem::tulis_u32(fb, off, warna)
+    balik 0
+}
+
+f vg_cpu_baca_piksel(ctx: angka, x: angka, y: angka) hasil angka {
+    kalau (ctx <= 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(ctx, 8) != 1) {
+        balik 0
+    }
+    fb := mem::baca_u64(ctx, 96)
+    lebar := mem::baca_u64(ctx, 32)
+    tinggi := mem::baca_u64(ctx, 40)
+    kalau (fb <= 0) {
+        balik 0
+    }
+    // Ukuran framebuffer wajib menampung lebar kali tinggi agar
+    // ukuran yang diubah lewat vg_tulis tidak membaca keluar batas.
+    kalau (vg_validasi_ukuran(lebar, tinggi) != 0) {
+        balik 0
+    }
+    fb_sz := mem::baca_u64(ctx, 104)
+    kalau (fb_sz < lebar * tinggi * 4 atau fb_sz > lebar * tinggi * 4 + 8) {
+        balik 0
+    }
+    kalau (x < 0) {
+        balik 0
+    }
+    kalau (y < 0) {
+        balik 0
+    }
+    kalau (x >= lebar) {
+        balik 0
+    }
+    kalau (y >= tinggi) {
+        balik 0
+    }
+    off := (y * lebar + x) * 4
+    hsl := mem::baca_u32(fb, off)
+    balik hsl
+}
+
+f vg_cpu_clear(ctx: angka, warna: angka) hasil angka {
+    cek := vg_cek_siap_cpu(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    fb := mem::baca_u64(ctx, 96)
+    lebar := mem::baca_u64(ctx, 32)
+    tinggi := mem::baca_u64(ctx, 40)
+    total := lebar * tinggi
+    i := 0
+    selama (i < total) {
+        off := i * 4
+        _t := mem::tulis_u32(fb, off, warna)
+        i = i + 1
+    }
+    _tw := mem::tulis_u64(ctx, 144, warna)
+    balik 0
+}
+
+f vg_cpu_draw_rect(ctx: angka, x0: angka, y0: angka, rw: angka, rh: angka, warna: angka) hasil angka {
+    cek := vg_cek_siap_cpu(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    kalau (rw <= 0) {
+        balik 0
+    }
+    kalau (rh <= 0) {
+        balik 0
+    }
+    kalau (x0 < 0 - 4096 atau x0 > 8192 atau y0 < 0 - 4096 atau y0 > 8192) {
+        balik -1
+    }
+    kalau (rw > 8192 atau rh > 8192) {
+        balik -1
+    }
+    fb := mem::baca_u64(ctx, 96)
+    lebar := mem::baca_u64(ctx, 32)
+    tinggi := mem::baca_u64(ctx, 40)
+    xs := x0
+    ys := y0
+    xe := x0 + rw
+    ye := y0 + rh
+    kalau (xs < 0) {
+        xs = 0
+    }
+    kalau (ys < 0) {
+        ys = 0
+    }
+    kalau (xe > lebar) {
+        xe = lebar
+    }
+    kalau (ye > tinggi) {
+        ye = tinggi
+    }
+    y := ys
+    selama (y < ye) {
+        x := xs
+        selama (x < xe) {
+            off := (y * lebar + x) * 4
+            _t := mem::tulis_u32(fb, off, warna)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    jml := mem::baca_u64(ctx, 72)
+    jml = jml + 1
+    _tj := mem::tulis_u64(ctx, 72, jml)
+    balik 0
+}
+
+f vg_cpu_resize(ctx: angka, lebar_baru: angka, tinggi_baru: angka) hasil angka {
+    hsl := vg_cpu_buat_surface(ctx, lebar_baru, tinggi_baru)
+    balik hsl
+}
+
+f vg_cpu_tutup_surface(ctx: angka) hasil angka {
+    kalau (ctx == 0) {
+        balik 0
+    }
+    fb := mem::baca_u64(ctx, 96)
+    sz := mem::baca_u64(ctx, 104)
+    kalau (fb != 0) {
+        kalau (sz > 0) {
+            _tb := mem::bebas(fb, sz)
+        }
+    }
+    nol := 0
+    _t1 := mem::tulis_u64(ctx, 96, nol)
+    _t2 := mem::tulis_u64(ctx, 104, nol)
+    _t3 := mem::tulis_u64(ctx, 48, nol)
+    _t4 := mem::tulis_u64(ctx, 8, nol)
+    _t5 := mem::tulis_u64(ctx, 24, nol)
+    balik 0
+}

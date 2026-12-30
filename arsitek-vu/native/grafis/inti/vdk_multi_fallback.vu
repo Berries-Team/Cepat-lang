@@ -1,0 +1,204 @@
+// Vue Lang - Copyright 2026 Viana Studio
+// Rantai fallback multi-backend Vulkan ke OpenGL ES 2.0 ke CPU VDK 2.1 Phase L
+
+f vdk_mf_init() hasil angka {
+    p := mem::alok(128)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    v := 0
+    _t := 0
+    selama (i < 128) {
+        _t = mem::tulis_u64(p, i, v)
+        i = i + 8
+    }
+    // Offset 8 bitmask simbol Vulkan belum terverifikasi dari artefak nyata
+    v = 0
+    _t = mem::tulis_u64(p, 8, v)
+    // Offset 16 bitmask simbol EGL dan GLES belum terverifikasi dari artefak nyata
+    v = 0
+    _t = mem::tulis_u64(p, 16, v)
+    // Offset 40 CPU ANativeWindow selalu siap
+    v = 1
+    _t = mem::tulis_u64(p, 40, v)
+    // Offset 104 linker64 fisik belum terverifikasi dari artefak nyata
+    v = 0
+    _t = mem::tulis_u64(p, 104, v)
+    // Offset 112 draw call GPU fisik masih pending
+    v = 0
+    _t = mem::tulis_u64(p, 112, v)
+    balik p
+}
+
+f vdk_mf_set_surface(p: angka, w: angka, h: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    kalau (w <= 0 atau w > 4096) {
+        balik -10
+    }
+    kalau (h <= 0 atau h > 4096) {
+        balik -11
+    }
+    kalau (w * h > 4194304) {
+        balik -11
+    }
+    _t := mem::tulis_u64(p, 72, w)
+    _t = mem::tulis_u64(p, 80, h)
+    balik 0
+}
+
+f vdk_mf_set_pref(p: angka, mode: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    kalau (mode < 0) {
+        balik -12
+    }
+    kalau (mode > 3) {
+        balik -13
+    }
+    _t := mem::tulis_u64(p, 96, mode)
+    balik 0
+}
+
+f vdk_mf_set_clear_color(p: angka, rgba: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    _t := mem::tulis_u64(p, 64, rgba)
+    balik 0
+}
+
+f vdk_mf_simpan_hasil(p: angka, aktif: angka, fb: angka, alasan: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    _t := mem::tulis_u64(p, 0, aktif)
+    _t = mem::tulis_u64(p, 48, fb)
+    _t = mem::tulis_u64(p, 56, alasan)
+    balik aktif
+}
+
+f vdk_mf_probe_pilih(p: angka, vk_ok: angka, gles_ok: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    _t := mem::tulis_u64(p, 24, vk_ok)
+    _t = mem::tulis_u64(p, 32, gles_ok)
+    mode := mem::baca_u64(p, 96)
+    a := 1
+    f0 := 0
+    al := 0
+
+    // Mode 1 paksa CPU
+    kalau (mode == 1) {
+        a = 1
+        f0 = 0
+        al = 30
+        hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+        balik hsl
+    }
+
+    // Mode 2 prefer OpenGL ES 2.0 lalu fallback CPU
+    kalau (mode == 2) {
+        kalau (gles_ok == 1) {
+            a = 2
+            f0 = 0
+            al = 0
+            hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+            balik hsl
+        }
+        a = 1
+        f0 = 1
+        al = 20
+        hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+        balik hsl
+    }
+
+    // Mode 3 prefer Vulkan lalu fallback CPU
+    kalau (mode == 3) {
+        kalau (vk_ok == 1) {
+            a = 3
+            f0 = 0
+            al = 0
+            hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+            balik hsl
+        }
+        a = 1
+        f0 = 1
+        al = 10
+        hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+        balik hsl
+    }
+
+    // Mode 0 otomatis Vulkan ke OpenGL ES 2.0 ke CPU
+    kalau (vk_ok == 1) {
+        a = 3
+        f0 = 0
+        al = 0
+        hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+        balik hsl
+    }
+    kalau (gles_ok == 1) {
+        a = 2
+        f0 = 1
+        al = 10
+        hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+        balik hsl
+    }
+    a = 1
+    f0 = 2
+    al = 20
+    hsl := vdk_mf_simpan_hasil(p, a, f0, al)
+    balik hsl
+}
+
+f vdk_mf_step_frame(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik -1
+    }
+    aktif := mem::baca_u64(p, 0)
+    kalau (aktif <= 0) {
+        balik -20
+    }
+    w := mem::baca_u64(p, 72)
+    h := mem::baca_u64(p, 80)
+    kalau (w <= 0) {
+        balik -21
+    }
+    kalau (h <= 0) {
+        balik -22
+    }
+    fr := mem::baca_u64(p, 88)
+    fr = fr + 1
+    _t := mem::tulis_u64(p, 88, fr)
+    balik fr
+}
+
+f vdk_mf_status_jujur(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    lnk := mem::baca_u64(p, 104)
+    gpu := mem::baca_u64(p, 112)
+    kalau (lnk != 0) {
+        balik 0
+    }
+    kalau (gpu != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f vdk_mf_tutup(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    v := 1
+    _t := mem::tulis_u64(p, 120, v)
+    sz := 128
+    _b := mem::bebas(p, sz)
+    balik 0
+}

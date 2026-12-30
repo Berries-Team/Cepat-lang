@@ -1,0 +1,26 @@
+# assets
+
+Aset visual resmi Vue-Lang milik Viana Studio, dilisensikan bersama proyek
+di bawah Apache License 2.0 — lihat [`LICENSE`](../LICENSE) di root
+repositori. Copyright (C) 2026 Viana Studio.
+
+## Logo
+
+- `logo-vue.svg` — logo Vue pixel ungu dengan gugus berry, dipakai di
+  bagian pertama README.
+- `vue-logo.png` — logo Vue versi PNG.
+- `berries-logo.png` — logo Berries versi PNG.
+
+## Aset pixel SVG
+
+Semua digambar sendiri sebagai SVG teks, jadi bisa ikut ter-push dan
+dirender GitHub langsung:
+
+- `ledakan-berry.svg` — banner berry dan cherry pixel meledak di mana-mana.
+- `berry-pixel.svg` — berry ungu pixel.
+- `cherry-pixel.svg` — cherry merah muda pixel.
+- `berry-cair-pixel.svg` — kaca cair Berry Cair pixel.
+- `perify-pixel.svg` — perisai Perify pixel.
+- `berries-pixel.svg` — keranjang Berries pixel.
+- `situs-pixel.svg` — jendela browser situs pixel.
+- `pemisah-pixel.svg` — pemisah warna-warni pixel.
