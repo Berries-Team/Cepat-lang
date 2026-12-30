@@ -1,0 +1,200 @@
+// Benchmark Cherry fase 5A tier otomatis dan efek lanjutan CPU
+// Piksel 262144 setara 512 kali 512 satu kanal milli per iterasi
+// Tanpa efek adalah identitas jepit lawan pipa efek per masker
+// Kernel sama dengan host CPU dan WASM efek bukan ukur GPU
+// Keluaran label lalu mikrodetik per iterasi dan checksum
+masukan <arus>
+masukan <mem>
+masukan <sistem>
+masukan "../../stdlib/cherry/tier_otomatis.vu"
+masukan "../../stdlib/cherry/efek_lanjutan.vu"
+
+f ukur_piksel(masker: angka, label: teks) hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    checksum := 0
+    selama (berlalu < 300) {
+        i := 0
+        kalau (masker == 0) {
+            selama (i < 262144) {
+                dasar0 := (i * 37) % 3000
+                checksum = checksum + efek_piksel_kanal(0, dasar0, 0, 1000, 0, 0, 1000)
+                i = i + 1
+            }
+        } kalau tidak {
+            selama (i < 262144) {
+                dasar := (i * 37) % 3000
+                ibl := efek_ibl_iradiansi((i % 2000) - 1000, 800, 200, 1000)
+                bloom := efek_bloom_terang(dasar, 800, 200) * 600 / 1000
+                checksum = checksum + efek_piksel_kanal(masker, dasar, ibl, 700, bloom, 120, 1100)
+                i = i + 1
+            }
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris(label)
+    arus::baris(berlalu * 1000 / iterasi)
+    arus::baris("iterasi")
+    arus::baris(iterasi)
+    arus::baris("checksum")
+    arus::baris(checksum)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_taa() hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    checksum := 0
+    selama (berlalu < 300) {
+        i := 0
+        selama (i < 262144) {
+            sekarang := (i * 53) % 4000
+            checksum = checksum + efek_taa_campur(sekarang, sekarang + 300, 100, sekarang - 100, sekarang + 100)
+            i = i + 1
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("taa_campur_262k_us")
+    arus::baris(berlalu * 1000 / iterasi)
+    arus::baris("checksum")
+    arus::baris(checksum)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_ao() hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    checksum := 0
+    selama (berlalu < 300) {
+        i := 0
+        selama (i < 262144) {
+            total := 0
+            k := 0
+            selama (k < 12) {
+                total = total + efek_ao_sampel(800, 200 + ((i + k * 131) % 1000), 1500, 50)
+                k = k + 1
+            }
+            checksum = checksum + efek_ao_gabung(total, 12, 900)
+            i = i + 1
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("ao_12_sampel_262k_us")
+    arus::baris(berlalu * 1000 / iterasi)
+    arus::baris("checksum")
+    arus::baris(checksum)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_ssr() hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    checksum := 0
+    selama (berlalu < 300) {
+        i := 0
+        selama (i < 262144) {
+            langkah := 0
+            kena := 0
+            selama (langkah < 24 dan kena == 0) {
+                selisih := ((i + langkah * 977) % 3000) - 1500
+                kena = efek_ssr_kena(selisih, 800)
+                langkah = langkah + 1
+            }
+            checksum = checksum + efek_ssr_pudar(i % 1000, (i / 512) % 1000, 350, langkah * 2500, 60000) + kena
+            i = i + 1
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    arus::baris("ssr_24_langkah_262k_us")
+    arus::baris(berlalu * 1000 / iterasi)
+    arus::baris("checksum")
+    arus::baris(checksum)
+    balik berlalu * 1000 / iterasi
+}
+
+f ukur_tier() hasil angka {
+    p := tier_buat(2, 1, 8192, 2000, 8, 0, 1080, 16667)
+    // Catat satu juta bingkai ring tanpa alokasi
+    mulai := sistem::waktu_ms()
+    i := 0
+    selama (i < 1000000) {
+        w := tier_catat(p, 8000 + (i % 5000))
+        i = i + 1
+    }
+    berlalu_catat := sistem::waktu_ms() - mulai
+    arus::baris("tier_catat_1juta_ms")
+    arus::baris(berlalu_catat)
+    // Persentil query sesudah kotor lalu cache bersih
+    mulai2 := sistem::waktu_ms()
+    j := 0
+    jumlah_p := 0
+    selama (j < 10000) {
+        w2 := tier_catat(p, 9000)
+        jumlah_p = jumlah_p + tier_persentil(p, 95)
+        j = j + 1
+    }
+    arus::baris("tier_persentil_kotor_10rb_ms")
+    arus::baris(sistem::waktu_ms() - mulai2)
+    arus::baris("jumlah_p95")
+    arus::baris(jumlah_p)
+    // Switching simulasi jendela berat dan ringan bergantian
+    // Nilai tiap 30 bingkai jeda hysteresis ikut dihitung
+    mulai3 := sistem::waktu_ms()
+    bingkai := 0
+    jendela := 0
+    selama (jendela < 2000) {
+        beban := 6000
+        kalau ((jendela / 50) % 2 == 1) {
+            beban = 30000
+        }
+        k := 0
+        selama (k < 30) {
+            w3 := tier_catat(p, beban)
+            k = k + 1
+            bingkai = bingkai + 1
+        }
+        nilai := tier_nilai(p, 0)
+        jendela = jendela + 1
+    }
+    arus::baris("tier_switching_2000_jendela_ms")
+    arus::baris(sistem::waktu_ms() - mulai3)
+    arus::baris("bingkai_simulasi")
+    arus::baris(bingkai)
+    arus::baris("tier_akhir")
+    arus::baris(tier_sekarang(p))
+    arus::baris("perubahan_tier")
+    arus::baris(tier_perubahan(p))
+    arus::baris("perubahan_skala")
+    arus::baris(tier_perubahan_skala(p))
+    arus::baris("skala_akhir_permille")
+    arus::baris(tier_skala(p))
+    bebas := tier_bebas(p)
+    balik 0
+}
+
+fu() hasil angka {
+    arus::baris("piksel_per_iterasi")
+    arus::baris(262144)
+    tanpa := ukur_piksel(0, "tanpa_efek_262k_us")
+    hdr := ukur_piksel(2, "hdr_saja_262k_us")
+    ibl_hdr := ukur_piksel(3, "ibl_hdr_262k_us")
+    bloom_hdr := ukur_piksel(10, "bloom_hdr_262k_us")
+    semua := ukur_piksel(63, "semua_efek_pipa_262k_us")
+    taa := ukur_taa()
+    ao := ukur_ao()
+    ssr := ukur_ssr()
+    arus::baris("rasio_semua_lawan_tanpa_permille")
+    arus::baris(semua * 1000 / tanpa)
+    arus::baris("biaya_relativ_estimasi_semua_262k")
+    arus::baris(efek_biaya_masker(63, 262144, 1000))
+    tier := ukur_tier()
+    balik 0
+}

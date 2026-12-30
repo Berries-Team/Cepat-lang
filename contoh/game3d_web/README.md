@@ -27,11 +27,17 @@ bin/br-x86_64 jalankan cherry-fase0/b-wasm-situs/wasm-situs.vu \
 cd contoh/game3d_web
 ../../bin/br-x86_64 jalankan periksa-web.vu hasil-web
 ../../bin/br-x86_64 jalankan server.vu 18092 100
-# buka http://127.0.0.1:18092/?tahap=0 .. ?tahap=5
+# buka http://127.0.0.1:18092/?tahap=0 .. ?tahap=8
 ```
 
 Tahap: 0 clearColor, 1 segitiga, 2 kubus PBR, 3 instancing +
 culling/LOD, 4 tekstur/model + bayangan, 5 klik/seret/cubit +
-fisika/animasi/profiler (bawaan tanpa parameter). Hasil di div
-`#uji` + `window.__ujiBertahap`/`window.__ujiFase4`, galat merah
-di layar lewat div `#galat`. Lihat `LAPORAN-FASE4-D.md`.
+fisika/animasi/profiler (bawaan tanpa parameter), 6 tier
+otomatis + resolusi dinamis terlihat di lapisan, 7 efek
+bloom/HDR/AO/TAA/SSR toggle tombol lapisan, 8 sinar adaptif
+ray tracing (WebGPU compute atau fallback CPU berlabel jujur;
+fase 5D, demo khusus di `contoh/game_tier_cherry/`).
+`periksa-web.vu` kini 35 cek. Hasil di div `#uji` +
+`window.__ujiBertahap`/`window.__ujiFase4`/`window.__ujiFase5`,
+galat merah di layar lewat div `#galat`. Lihat
+`LAPORAN-FASE4-D.md` dan `../game_tier_cherry/LAPORAN-FASE5-D.md`.

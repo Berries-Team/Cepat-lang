@@ -1,0 +1,652 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 5 bagian A tier otomatis dan kualitas adaptif web
+// Pemanggil wajib masukan mem sebelum berkas ini
+// Ruang nama cherry belum didaftarkan compiler jadi fungsi memakai
+// awalan tier_ dan dimuat dengan masukan berkas seperti render3d
+//
+// Tier 0 lemah 1 menengah 2 kuat 3 ultra. Renderer 0 CPU 1 WebGL2
+// 2 WebGPU. Semua skala dan dpr milli permille 1000 berarti penuh
+// Memori perangkat MB nol berarti tidak diketahui host peramban
+// tidak selalu memberi deviceMemory jadi nol tidak dihukum berat
+// hanya tidak memberi bonus. SIMD nol atau satu dari uji host
+//
+// Smart On Demand. Pegangan hanya dibuat saat tier_buat dipanggil
+// Sampel bingkai masuk ring 256 tanpa alokasi. Persentil p50 p95
+// p99 hanya dihitung saat tier_persentil atau tier_nilai dipanggil
+// dan hasilnya disimpan di cache sampai sampel baru masuk. Tier
+// dan resolusi dinamis hanya berubah lewat tier_nilai yang memang
+// dimaksud dipanggil berkala bukan tiap piksel atau tiap objek
+//
+// Hysteresis dua lapis. Resolusi dinamis bergerak lebih dulu
+// turun 50 permille sesudah 3 jendela berat naik 25 sesudah 10
+// jendela ringan jeda 30 dan 60 bingkai. Tier bergerak lebih
+// lambat turun sesudah 3 jendela p95 lewat 115 persen target atau
+// p99 lewat 160 persen naik sesudah 8 jendela p95 di bawah 70
+// persen dan p99 di bawah 95 persen jeda 120 bingkai sesudah
+// berubah. Ambang naik dan turun berbeda jauh jadi tier tidak
+// berosilasi di sekitar satu titik beban. Termal 1 membatasi tier
+// paling tinggi 2 termal 2 paling tinggi 1 seketika
+//
+// Bendera efek bitmask sama dengan efek_lanjutan
+//   1 ibl   2 hdr   4 taa   8 bloom   16 ao   32 ssr
+// Preset lemah hanya hdr menengah tambah ibl dan bloom kuat
+// tambah taa dan ao ultra semua termasuk ssr. Gerbang capability
+// di tier_efek_boleh memangkas lagi menurut renderer nyata jadi
+// preset tidak pernah menjanjikan efek yang renderer tidak sanggup
+//
+// Pegangan 4096 byte nol GC. Kepala 0 sampai 511 ring sampel
+// 512 sampai 2559 cache urut 2560 sampai 4607 tetapi pegangan
+// dibulatkan alokasi 8192 agar ring dan cache tidak bertabrakan
+
+f tier_ajaib() hasil angka {
+    balik 1414745937
+}
+
+f tier_ukuran() hasil angka {
+    balik 8192
+}
+
+f tier_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != tier_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f tier_jepit(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) {
+        balik lo
+    }
+    kalau (v > hi) {
+        balik hi
+    }
+    balik v
+}
+
+// Skor kemampuan 0 sampai 100 dari sinyal host. WebGPU bobot
+// terbesar lalu inti memori SIMD dan dpr. Pointer kasar layar
+// kecil memangkas karena GPU ponsel biasanya berbagi termal
+f tier_skor(renderer: angka, simd: angka, mem_mb: angka, dpr_milli: angka, inti: angka, pointer_kasar: angka, layar_min: angka) hasil angka {
+    kalau (renderer < 0 atau renderer > 2) {
+        balik 0 - 1
+    }
+    kalau (simd < 0 atau simd > 1 atau mem_mb < 0 atau mem_mb > 1048576) {
+        balik 0 - 1
+    }
+    kalau (dpr_milli < 250 atau dpr_milli > 8000) {
+        balik 0 - 1
+    }
+    kalau (inti < 1 atau inti > 256 atau pointer_kasar < 0 atau pointer_kasar > 1) {
+        balik 0 - 1
+    }
+    kalau (layar_min < 0 atau layar_min > 100000) {
+        balik 0 - 1
+    }
+    skor := 0
+    kalau (renderer == 2) {
+        skor = skor + 34
+    }
+    kalau (renderer == 1) {
+        skor = skor + 20
+    }
+    kalau (simd == 1) {
+        skor = skor + 10
+    }
+    kalau (inti >= 4) {
+        skor = skor + 10
+    }
+    kalau (inti >= 8) {
+        skor = skor + 10
+    }
+    kalau (mem_mb >= 2048) {
+        skor = skor + 8
+    }
+    kalau (mem_mb >= 4096) {
+        skor = skor + 8
+    }
+    kalau (mem_mb >= 8192) {
+        skor = skor + 8
+    }
+    kalau (dpr_milli >= 1500) {
+        skor = skor + 6
+    }
+    kalau (dpr_milli >= 2000) {
+        skor = skor + 6
+    }
+    kalau (pointer_kasar == 1) {
+        skor = skor - 12
+    }
+    kalau (layar_min > 0 dan layar_min < 500) {
+        skor = skor - 8
+    }
+    balik tier_jepit(skor, 0, 100)
+}
+
+// Tier awal dari skor dengan plafon renderer. CPU paling tinggi
+// menengah karena post pass CPU mahal WebGL2 paling tinggi kuat
+// ultra wajib WebGPU. Plafon ini juga dipakai saat naik tier
+f tier_plafon(renderer: angka) hasil angka {
+    kalau (renderer == 2) {
+        balik 3
+    }
+    kalau (renderer == 1) {
+        balik 2
+    }
+    kalau (renderer == 0) {
+        balik 1
+    }
+    balik 0 - 1
+}
+
+f tier_awal(renderer: angka, simd: angka, mem_mb: angka, dpr_milli: angka, inti: angka, pointer_kasar: angka, layar_min: angka) hasil angka {
+    skor := tier_skor(renderer, simd, mem_mb, dpr_milli, inti, pointer_kasar, layar_min)
+    kalau (skor < 0) {
+        balik 0 - 1
+    }
+    tier := 0
+    kalau (skor >= 30) {
+        tier = 1
+    }
+    kalau (skor >= 55) {
+        tier = 2
+    }
+    kalau (skor >= 80) {
+        tier = 3
+    }
+    plafon := tier_plafon(renderer)
+    kalau (tier > plafon) {
+        tier = plafon
+    }
+    balik tier
+}
+
+// Preset per tier bidang 0 dpr maks milli 1 skala awal 2 skala
+// min 3 skala maks 4 fps target 5 maks gambar 6 ukuran bayangan
+// 7 masker efek 8 sampel ao 9 langkah ssr 10 radius bloom
+f tier_preset(tier: angka, bidang: angka) hasil angka {
+    kalau (tier < 0 atau tier > 3 atau bidang < 0 atau bidang > 10) {
+        balik 0 - 1
+    }
+    kalau (tier == 0) {
+        kalau (bidang == 0) { balik 1000 }
+        kalau (bidang == 1) { balik 600 }
+        kalau (bidang == 2) { balik 400 }
+        kalau (bidang == 3) { balik 750 }
+        kalau (bidang == 4) { balik 30 }
+        kalau (bidang == 5) { balik 2000 }
+        kalau (bidang == 6) { balik 512 }
+        kalau (bidang == 7) { balik 2 }
+        kalau (bidang == 8) { balik 0 }
+        kalau (bidang == 9) { balik 0 }
+        balik 0
+    }
+    kalau (tier == 1) {
+        kalau (bidang == 0) { balik 1250 }
+        kalau (bidang == 1) { balik 750 }
+        kalau (bidang == 2) { balik 500 }
+        kalau (bidang == 3) { balik 1000 }
+        kalau (bidang == 4) { balik 60 }
+        kalau (bidang == 5) { balik 5000 }
+        kalau (bidang == 6) { balik 1024 }
+        kalau (bidang == 7) { balik 11 }
+        kalau (bidang == 8) { balik 0 }
+        kalau (bidang == 9) { balik 0 }
+        balik 4
+    }
+    kalau (tier == 2) {
+        kalau (bidang == 0) { balik 1500 }
+        kalau (bidang == 1) { balik 900 }
+        kalau (bidang == 2) { balik 600 }
+        kalau (bidang == 3) { balik 1250 }
+        kalau (bidang == 4) { balik 60 }
+        kalau (bidang == 5) { balik 12000 }
+        kalau (bidang == 6) { balik 1024 }
+        kalau (bidang == 7) { balik 31 }
+        kalau (bidang == 8) { balik 12 }
+        kalau (bidang == 9) { balik 0 }
+        balik 6
+    }
+    kalau (bidang == 0) { balik 2000 }
+    kalau (bidang == 1) { balik 1000 }
+    kalau (bidang == 2) { balik 750 }
+    kalau (bidang == 3) { balik 1500 }
+    kalau (bidang == 4) { balik 60 }
+    kalau (bidang == 5) { balik 20000 }
+    kalau (bidang == 6) { balik 2048 }
+    kalau (bidang == 7) { balik 63 }
+    kalau (bidang == 8) { balik 16 }
+    kalau (bidang == 9) { balik 24 }
+    balik 8
+}
+
+f tier_nama(tier: angka) hasil teks {
+    kalau (tier == 0) {
+        balik "lemah"
+    }
+    kalau (tier == 1) {
+        balik "menengah"
+    }
+    kalau (tier == 2) {
+        balik "kuat"
+    }
+    kalau (tier == 3) {
+        balik "ultra"
+    }
+    balik "tidak dikenal"
+}
+
+// Gerbang capability satu efek. Hasil 1 boleh jalan 0 diturunkan
+// jujur bukan dipalsukan. Ibl hdr bloom boleh CPU karena analitik
+// dan per piksel murah. Taa dan ao wajib GPU karena butuh target
+// riwayat dan tekstur kedalaman. Ssr wajib WebGPU tier ultra atau
+// WebGL2 tier kuat ke atas dengan target float kata host memberi
+// renderer 1 hanya bila ekstensi float ada untuk jalur ssr
+f tier_efek_boleh(tier: angka, renderer: angka, bit_efek: angka) hasil angka {
+    kalau (tier < 0 atau tier > 3 atau renderer < 0 atau renderer > 2) {
+        balik 0 - 1
+    }
+    kalau (bit_efek != 1 dan bit_efek != 2 dan bit_efek != 4 dan bit_efek != 8 dan bit_efek != 16 dan bit_efek != 32) {
+        balik 0 - 1
+    }
+    masker := tier_preset(tier, 7)
+    // Uji bit disimpan dulu compiler salah menilai kurung bagi
+    // sisa banding dalam satu ungkapan terbukti uji fase 5A
+    ada_bit := (masker / bit_efek) % 2
+    kalau (ada_bit == 0) {
+        balik 0
+    }
+    kalau (bit_efek == 4 atau bit_efek == 16) {
+        kalau (renderer == 0) {
+            balik 0
+        }
+        balik 1
+    }
+    kalau (bit_efek == 32) {
+        kalau (renderer == 2 dan tier == 3) {
+            balik 1
+        }
+        kalau (renderer == 1 dan tier >= 2) {
+            balik 1
+        }
+        balik 0
+    }
+    balik 1
+}
+
+// Masker efektif sesudah preset dan capability sekaligus
+f tier_masker_efektif(tier: angka, renderer: angka, diminta: angka) hasil angka {
+    kalau (diminta < 0 atau diminta > 63) {
+        balik 0 - 1
+    }
+    hasil := 0
+    bit_efek := 1
+    selama (bit_efek <= 32) {
+        ada_bit := (diminta / bit_efek) % 2
+        kalau (ada_bit == 1 dan tier_efek_boleh(tier, renderer, bit_efek) == 1) {
+            hasil = hasil + bit_efek
+        }
+        bit_efek = bit_efek * 2
+    }
+    balik hasil
+}
+
+// Buat pegangan dari sinyal capability dan target bingkai
+// target_us 16667 untuk 60 fps 8333 untuk 120 fps
+// Bidang kepala u64 8 generasi 16 tier 24 renderer 32 skala
+// 40 target 48 jumlah sampel 56 indeks ring 64 kotor cache
+// 72 p50 80 p95 88 p99 96 jeda tier 104 naik tier 112 turun tier
+// 120 jeda skala 128 naik skala 136 turun skala 144 bingkai jalan
+// 152 perubahan tier 160 perubahan skala 168 skor 176 termal
+f tier_buat(renderer: angka, simd: angka, mem_mb: angka, dpr_milli: angka, inti: angka, pointer_kasar: angka, layar_min: angka, target_us: angka) hasil angka {
+    awal := tier_awal(renderer, simd, mem_mb, dpr_milli, inti, pointer_kasar, layar_min)
+    kalau (awal < 0 atau target_us < 1000 atau target_us > 100000) {
+        balik 0
+    }
+    p := mem::alok(8192)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 8192) {
+        w := mem::tulis_u64(p, i, 0)
+        i = i + 8
+    }
+    w0 := mem::tulis_u64(p, 0, tier_ajaib())
+    w1 := mem::tulis_u64(p, 8, 1)
+    w2 := mem::tulis_u64(p, 16, awal)
+    w3 := mem::tulis_u64(p, 24, renderer)
+    w4 := mem::tulis_u64(p, 32, tier_preset(awal, 1))
+    w5 := mem::tulis_u64(p, 40, target_us)
+    w6 := mem::tulis_u64(p, 168, tier_skor(renderer, simd, mem_mb, dpr_milli, inti, pointer_kasar, layar_min))
+    balik p
+}
+
+// Buat dengan tier dipaksa pemakai kualitas bukan otomatis
+// Plafon renderer tetap berlaku jadi ultra di CPU turun menengah
+f tier_buat_paksa(renderer: angka, tier_diminta: angka, target_us: angka) hasil angka {
+    kalau (tier_diminta < 0 atau tier_diminta > 3) {
+        balik 0
+    }
+    p := tier_buat(renderer, 0, 0, 1000, 4, 0, 0, target_us)
+    kalau (p == 0) {
+        balik 0
+    }
+    tier := tier_diminta
+    plafon := tier_plafon(renderer)
+    kalau (tier > plafon) {
+        tier = plafon
+    }
+    w0 := mem::tulis_u64(p, 16, tier)
+    w1 := mem::tulis_u64(p, 32, tier_preset(tier, 1))
+    balik p
+}
+
+f tier_bebas(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 8, mem::baca_u64(p, 8) + 1)
+    w1 := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, 8192)
+}
+
+f tier_sekarang(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 16)
+}
+
+f tier_renderer(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 24)
+}
+
+f tier_skala(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 32)
+}
+
+f tier_skor_pegang(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 168)
+}
+
+f tier_perubahan(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 152)
+}
+
+f tier_perubahan_skala(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 160)
+}
+
+// Renderer bisa turun di tengah jalan misal WebGPU hilang jadi
+// WebGL2 atau CPU. Tier dipangkas ke plafon baru seketika dan
+// skala dijepit ke preset tier baru. Naik renderer tidak menaikkan
+// tier seketika hysteresis frame yang memutuskan sesudahnya
+f tier_renderer_atur(p: angka, renderer: angka) hasil angka {
+    kalau (tier_sah(p) == 0 atau renderer < 0 atau renderer > 2) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 24, renderer)
+    tier := mem::baca_u64(p, 16)
+    plafon := tier_plafon(renderer)
+    kalau (tier > plafon) {
+        tier = plafon
+        w1 := mem::tulis_u64(p, 16, tier)
+        w2 := mem::tulis_u64(p, 96, 120)
+        w3 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+    }
+    skala := tier_jepit(mem::baca_u64(p, 32), tier_preset(tier, 2), tier_preset(tier, 3))
+    w4 := mem::tulis_u64(p, 32, skala)
+    balik tier
+}
+
+// Catat satu bingkai mikrodetik ke ring. O1 tanpa alokasi
+f tier_catat(p: angka, bingkai_us: angka) hasil angka {
+    kalau (tier_sah(p) == 0 atau bingkai_us < 0 atau bingkai_us > 10000000) {
+        balik 0 - 1
+    }
+    indeks := mem::baca_u64(p, 56)
+    w0 := mem::tulis_u64(p, 512 + indeks * 8, bingkai_us)
+    w1 := mem::tulis_u64(p, 56, (indeks + 1) % 256)
+    jumlah := mem::baca_u64(p, 48)
+    kalau (jumlah < 256) {
+        w2 := mem::tulis_u64(p, 48, jumlah + 1)
+    }
+    w3 := mem::tulis_u64(p, 64, 1)
+    w4 := mem::tulis_u64(p, 144, mem::baca_u64(p, 144) + 1)
+    balik 1
+}
+
+f tier_jumlah_sampel(p: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 48)
+}
+
+// Persentil dari cache. Urut sisip 256 sampel hanya saat kotor
+// persen 50 95 atau 99 hasil mikrodetik minus 1 belum ada sampel
+f tier_persentil(p: angka, persen: angka) hasil angka {
+    kalau (tier_sah(p) == 0) {
+        balik 0 - 1
+    }
+    kalau (persen != 50 dan persen != 95 dan persen != 99) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 48)
+    kalau (jumlah == 0) {
+        balik 0 - 1
+    }
+    kalau (mem::baca_u64(p, 64) == 1) {
+        i := 0
+        selama (i < jumlah) {
+            w := mem::tulis_u64(p, 2560 + i * 8, mem::baca_u64(p, 512 + i * 8))
+            i = i + 1
+        }
+        a := 1
+        selama (a < jumlah) {
+            nilai := mem::baca_u64(p, 2560 + a * 8)
+            b := a - 1
+            selama (b >= 0 dan mem::baca_u64(p, 2560 + b * 8) > nilai) {
+                w2 := mem::tulis_u64(p, 2560 + (b + 1) * 8, mem::baca_u64(p, 2560 + b * 8))
+                b = b - 1
+            }
+            w3 := mem::tulis_u64(p, 2560 + (b + 1) * 8, nilai)
+            a = a + 1
+        }
+        w50 := mem::tulis_u64(p, 72, mem::baca_u64(p, 2560 + (jumlah * 50 / 100) * 8))
+        idx95 := jumlah * 95 / 100
+        kalau (idx95 >= jumlah) {
+            idx95 = jumlah - 1
+        }
+        w95 := mem::tulis_u64(p, 80, mem::baca_u64(p, 2560 + idx95 * 8))
+        idx99 := jumlah * 99 / 100
+        kalau (idx99 >= jumlah) {
+            idx99 = jumlah - 1
+        }
+        w99 := mem::tulis_u64(p, 88, mem::baca_u64(p, 2560 + idx99 * 8))
+        w4 := mem::tulis_u64(p, 64, 0)
+    }
+    kalau (persen == 50) {
+        balik mem::baca_u64(p, 72)
+    }
+    kalau (persen == 95) {
+        balik mem::baca_u64(p, 80)
+    }
+    balik mem::baca_u64(p, 88)
+}
+
+// Nilai satu jendela frame termal 0 1 2. Panggil berkala misal
+// tiap 30 bingkai sesudah tier_catat. Balik tier sesudah nilai
+// Sampel kurang dari 30 jendela belum cukup kecuali termal atau
+// plafon renderer memaksa turun seketika
+f tier_nilai(p: angka, termal: angka) hasil angka {
+    kalau (tier_sah(p) == 0 atau termal < 0 atau termal > 2) {
+        balik 0 - 1
+    }
+    wtermal := mem::tulis_u64(p, 176, termal)
+    tier := mem::baca_u64(p, 16)
+    batas := tier_plafon(mem::baca_u64(p, 24))
+    kalau (termal == 1 dan batas > 2) {
+        batas = 2
+    }
+    kalau (termal == 2 dan batas > 1) {
+        batas = 1
+    }
+    kalau (tier > batas) {
+        tier = batas
+        w0 := mem::tulis_u64(p, 16, tier)
+        w1 := mem::tulis_u64(p, 96, 120)
+        w2 := mem::tulis_u64(p, 104, 0)
+        w3 := mem::tulis_u64(p, 112, 0)
+        w4 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+        w5 := mem::tulis_u64(p, 32, tier_jepit(mem::baca_u64(p, 32), tier_preset(tier, 2), tier_preset(tier, 3)))
+        balik tier
+    }
+    kalau (mem::baca_u64(p, 48) < 30) {
+        balik tier
+    }
+    target := mem::baca_u64(p, 40)
+    p95 := tier_persentil(p, 95)
+    p99 := tier_persentil(p, 99)
+    // Resolusi dinamis dulu lebih halus daripada ganti tier
+    jeda_skala := mem::baca_u64(p, 120)
+    kalau (jeda_skala > 0) {
+        w6 := mem::tulis_u64(p, 120, jeda_skala - 1)
+        w7 := mem::tulis_u64(p, 128, 0)
+        w8 := mem::tulis_u64(p, 136, 0)
+    } kalau tidak {
+        kalau (p95 * 100 > target * 105) {
+            turun_skala := mem::baca_u64(p, 136) + 1
+            w9 := mem::tulis_u64(p, 128, 0)
+            kalau (turun_skala >= 3 dan mem::baca_u64(p, 32) > tier_preset(tier, 2)) {
+                skala_baru := mem::baca_u64(p, 32) - 50
+                kalau (skala_baru < tier_preset(tier, 2)) {
+                    skala_baru = tier_preset(tier, 2)
+                }
+                w10 := mem::tulis_u64(p, 32, skala_baru)
+                w11 := mem::tulis_u64(p, 120, 30)
+                w12 := mem::tulis_u64(p, 136, 0)
+                w13 := mem::tulis_u64(p, 160, mem::baca_u64(p, 160) + 1)
+            } kalau tidak {
+                w14 := mem::tulis_u64(p, 136, turun_skala)
+            }
+        } kalau tidak {
+            kalau (p95 * 100 < target * 75) {
+                naik_skala := mem::baca_u64(p, 128) + 1
+                w15 := mem::tulis_u64(p, 136, 0)
+                kalau (naik_skala >= 10 dan mem::baca_u64(p, 32) < tier_preset(tier, 3)) {
+                    skala_naik := mem::baca_u64(p, 32) + 25
+                    kalau (skala_naik > tier_preset(tier, 3)) {
+                        skala_naik = tier_preset(tier, 3)
+                    }
+                    w16 := mem::tulis_u64(p, 32, skala_naik)
+                    w17 := mem::tulis_u64(p, 120, 60)
+                    w18 := mem::tulis_u64(p, 128, 0)
+                    w19 := mem::tulis_u64(p, 160, mem::baca_u64(p, 160) + 1)
+                } kalau tidak {
+                    w20 := mem::tulis_u64(p, 128, naik_skala)
+                }
+            } kalau tidak {
+                w21 := mem::tulis_u64(p, 128, 0)
+                w22 := mem::tulis_u64(p, 136, 0)
+            }
+        }
+    }
+    // Tier sesudahnya ambang jauh dan jeda panjang anti osilasi
+    jeda := mem::baca_u64(p, 96)
+    kalau (jeda > 0) {
+        w23 := mem::tulis_u64(p, 96, jeda - 1)
+        w24 := mem::tulis_u64(p, 104, 0)
+        w25 := mem::tulis_u64(p, 112, 0)
+        balik tier
+    }
+    kalau (tier > 0 dan (p95 * 100 > target * 115 atau p99 * 100 > target * 160)) {
+        turun := mem::baca_u64(p, 112) + 1
+        w26 := mem::tulis_u64(p, 104, 0)
+        kalau (turun >= 3) {
+            tier = tier - 1
+            w27 := mem::tulis_u64(p, 16, tier)
+            w28 := mem::tulis_u64(p, 96, 120)
+            w29 := mem::tulis_u64(p, 112, 0)
+            w30 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+            w31 := mem::tulis_u64(p, 32, tier_jepit(mem::baca_u64(p, 32), tier_preset(tier, 2), tier_preset(tier, 3)))
+            balik tier
+        }
+        w32 := mem::tulis_u64(p, 112, turun)
+        balik tier
+    }
+    kalau (tier < batas dan p95 * 100 < target * 70 dan p99 * 100 < target * 95) {
+        naik := mem::baca_u64(p, 104) + 1
+        w33 := mem::tulis_u64(p, 112, 0)
+        kalau (naik >= 8) {
+            tier = tier + 1
+            w34 := mem::tulis_u64(p, 16, tier)
+            w35 := mem::tulis_u64(p, 96, 120)
+            w36 := mem::tulis_u64(p, 104, 0)
+            w37 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+            w38 := mem::tulis_u64(p, 32, tier_jepit(mem::baca_u64(p, 32), tier_preset(tier, 2), tier_preset(tier, 3)))
+            balik tier
+        }
+        w39 := mem::tulis_u64(p, 104, naik)
+        balik tier
+    }
+    w40 := mem::tulis_u64(p, 104, 0)
+    w41 := mem::tulis_u64(p, 112, 0)
+    balik tier
+}
+
+// Ukuran render dari dasar skala tier dan dpr perangkat dijepit
+// preset bidang 0 lebar 1 tinggi hasil piksel minimal 160x120
+f tier_ukuran_render(p: angka, dasar_lebar: angka, dasar_tinggi: angka, dpr_milli: angka, bidang: angka) hasil angka {
+    kalau (tier_sah(p) == 0 atau dasar_lebar < 16 atau dasar_tinggi < 16) {
+        balik 0 - 1
+    }
+    kalau (dasar_lebar > 16384 atau dasar_tinggi > 16384 atau dpr_milli < 250 atau dpr_milli > 8000) {
+        balik 0 - 1
+    }
+    tier := mem::baca_u64(p, 16)
+    dpr_ef := dpr_milli
+    kalau (dpr_ef > tier_preset(tier, 0)) {
+        dpr_ef = tier_preset(tier, 0)
+    }
+    skala := mem::baca_u64(p, 32)
+    kalau (bidang == 0) {
+        lebar := dasar_lebar * skala * dpr_ef / 1000000
+        kalau (lebar < 160) {
+            lebar = 160
+        }
+        kalau (lebar > 3840) {
+            lebar = 3840
+        }
+        balik lebar
+    }
+    kalau (bidang == 1) {
+        tinggi := dasar_tinggi * skala * dpr_ef / 1000000
+        kalau (tinggi < 120) {
+            tinggi = 120
+        }
+        kalau (tinggi > 2160) {
+            tinggi = 2160
+        }
+        balik tinggi
+    }
+    balik 0 - 1
+}

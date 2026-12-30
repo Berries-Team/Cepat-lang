@@ -1,0 +1,234 @@
+// Uji Cherry fase 5B sinar BVH bayangan pantulan adaptif native
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan "../stdlib/cherry/sinar.vu"
+
+f cek(nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f cek_rentang(nama: teks, dapat: angka, lo: angka, hi: angka) hasil angka {
+    kalau (dapat < lo atau dapat > hi) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f cek_sum(buf: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, mem::baca_u8(buf, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik h
+}
+
+fu() hasil angka {
+    gagal := 0
+    // Tabel adaptif tier dan batas permintaan blok
+    gagal = gagal + cek("skala tier rendah", sinar_tier_skala(0), 400)
+    gagal = gagal + cek("skala tier ultra", sinar_tier_skala(3), 1000)
+    gagal = gagal + cek("sampel tier sedang", sinar_tier_sampel(1), 2)
+    gagal = gagal + cek("pantulan tier tinggi", sinar_tier_pantulan(2), 3)
+    gagal = gagal + cek("sampel efektif dibatasi tier", sinar_efektif_sampel(8, 1), 2)
+    gagal = gagal + cek("pantulan efektif dibatasi tier", sinar_efektif_pantulan(8, 0), 1)
+    gagal = gagal + cek("adaptif turun saat berat", sinar_adaptif_skala(3, 25, 1000), 900)
+    gagal = gagal + cek("adaptif naik saat ringan", sinar_adaptif_skala(3, 5, 900), 950)
+    gagal = gagal + cek("adaptif tahan tengah", sinar_adaptif_skala(3, 12, 900), 900)
+    gagal = gagal + cek("raster hp lemah tanpa gpu", sinar_pakai_raster(0, 0, 10), 1)
+    gagal = gagal + cek("sinar tier rendah ada gpu", sinar_pakai_raster(0, 1, 10), 0)
+    gagal = gagal + cek("raster ema sangat berat", sinar_pakai_raster(3, 1, 80), 1)
+    kotak := mem::alok(256)
+    resolusi := sinar_tier_resolusi(1, 720, 405, kotak)
+    gagal = gagal + cek("resolusi sinar sedang lebar", mem::baca_u64(kotak, 0), 432)
+    gagal = gagal + cek("resolusi sinar sedang tinggi", mem::baca_u64(kotak, 8), 243)
+
+    // Perify native menolak kapasitas dan primitif tidak sah
+    gagal = gagal + cek("kapasitas nol ditolak", sinar_buat(0), 0)
+    gagal = gagal + cek("kapasitas raksasa ditolak", sinar_buat(100000), 0)
+    dunia := sinar_buat(1024)
+    gagal = gagal + cek_rentang("dunia dibuat", dunia, 1, 9223372036854775807)
+    gagal = gagal + cek("bola radius nol ditolak", sinar_bola_tambah(dunia, 0, 0, 0, 0, 0, 255, 0, 0, 500, 1500), 0 - 1)
+    gagal = gagal + cek("bahan asing ditolak", sinar_bola_tambah(dunia, 0, 0, 0, 500, 9, 255, 0, 0, 500, 1500), 0 - 1)
+    gagal = gagal + cek("warna lewat ditolak", sinar_kubus_tambah(dunia, 0, 0, 0, 500, 500, 500, 0, 300, 0, 0, 500, 1500), 0 - 1)
+    gagal = gagal + cek("ior rendah ditolak", sinar_bola_tambah(dunia, 0, 0, 0, 500, 2, 255, 255, 255, 100, 900), 0 - 1)
+
+    // Adegan demo BVH terbangun dan tabrak sama dengan brute
+    jumlah_demo := sinar_adegan_demo(dunia)
+    gagal = gagal + cek("adegan demo delapan primitif", jumlah_demo, 8)
+    simpul := sinar_bvh_bangun(dunia)
+    arus::baris("simpul bvh demo")
+    arus::baris(simpul)
+    gagal = gagal + cek_rentang("bvh demo terbangun", simpul, 3, 15)
+    beda := 0
+    kena := 0
+    uji_bvh := 0
+    uji_brute := 0
+    kotak2 := mem::alok(256)
+    gy := 0
+    selama (gy < 24) {
+        gx := 0
+        selama (gx < 32) {
+            dx := (gx * 2 - 31) * 28
+            dy := (23 - gy * 2) * 28
+            kena_bvh := sinar_tabrak(dunia, 0, 0, 7000, dx, dy, 0 - 1000, 1, kotak)
+            t_bvh := mem::baca_u64(kotak, 0)
+            i_bvh := mem::baca_u64(kotak, 8)
+            uji_bvh = uji_bvh + mem::baca_u64(kotak, 120)
+            kena_brute := sinar_tabrak(dunia, 0, 0, 7000, dx, dy, 0 - 1000, 0, kotak2)
+            t_brute := mem::baca_u64(kotak2, 0)
+            i_brute := mem::baca_u64(kotak2, 8)
+            uji_brute = uji_brute + mem::baca_u64(kotak2, 120)
+            kalau (kena_bvh != kena_brute) {
+                beda = beda + 1
+            }
+            kalau (kena_bvh == 1 dan (t_bvh != t_brute atau i_bvh != i_brute)) {
+                beda = beda + 1
+            }
+            kena = kena + kena_bvh
+            gx = gx + 1
+        }
+        gy = gy + 1
+    }
+    arus::baris("kena demo uji bvh uji brute")
+    arus::baris(kena)
+    arus::baris(uji_bvh)
+    arus::baris(uji_brute)
+    gagal = gagal + cek("bvh sama brute adegan demo", beda, 0)
+    gagal = gagal + cek_rentang("sinar demo banyak kena", kena, 200, 768)
+
+    // Adegan sebar 512 BVH jauh lebih sedikit uji primitif
+    dunia2 := sinar_buat(4096)
+    jumlah_sebar := sinar_adegan_sebar(dunia2, 512, 42)
+    gagal = gagal + cek("adegan sebar 512", jumlah_sebar, 512)
+    simpul2 := sinar_bvh_bangun(dunia2)
+    arus::baris("simpul bvh sebar")
+    arus::baris(simpul2)
+    gagal = gagal + cek_rentang("bvh sebar terbangun", simpul2, 100, 1023)
+    beda2 := 0
+    kena2 := 0
+    uji_bvh2 := 0
+    uji_brute2 := 0
+    uji_simpul2 := 0
+    r := 0
+    selama (r < 2000) {
+        dx := sinar_acak(7, r * 2) * 2 - 1000
+        dy := sinar_acak(7, r * 2 + 1) - 500
+        kena_bvh := sinar_tabrak(dunia2, 0, 0, 9000, dx, dy, 0 - 1000, 1, kotak)
+        t_bvh := mem::baca_u64(kotak, 0)
+        i_bvh := mem::baca_u64(kotak, 8)
+        uji_bvh2 = uji_bvh2 + mem::baca_u64(kotak, 120)
+        uji_simpul2 = uji_simpul2 + mem::baca_u64(kotak, 128)
+        kena_brute := sinar_tabrak(dunia2, 0, 0, 9000, dx, dy, 0 - 1000, 0, kotak2)
+        t_brute := mem::baca_u64(kotak2, 0)
+        i_brute := mem::baca_u64(kotak2, 8)
+        uji_brute2 = uji_brute2 + mem::baca_u64(kotak2, 120)
+        kalau (kena_bvh != kena_brute) {
+            beda2 = beda2 + 1
+        }
+        kalau (kena_bvh == 1 dan t_bvh != t_brute) {
+            beda2 = beda2 + 1
+        }
+        kena2 = kena2 + kena_bvh
+        r = r + 1
+    }
+    arus::baris("kena sebar uji prim bvh brute uji simpul")
+    arus::baris(kena2)
+    arus::baris(uji_bvh2)
+    arus::baris(uji_brute2)
+    arus::baris(uji_simpul2)
+    gagal = gagal + cek("bvh sama brute adegan sebar", beda2, 0)
+    gagal = gagal + cek("uji brute penuh", uji_brute2, 2000 * 512)
+    gagal = gagal + cek_rentang("uji prim bvh jauh turun", uji_bvh2, 1, uji_brute2 / 4)
+
+    // Bayangan difus penuh kaca sebagian bebas tanpa penghalang
+    dunia3 := sinar_buat(16)
+    tanah_mati := sinar_tanah_atur(dunia3, 0 - 1000, 0)
+    penghalang := sinar_bola_tambah(dunia3, 0, 2000, 0, 500, 0, 200, 200, 200, 700, 1500)
+    gagal = gagal + cek("bayangan difus penuh", sinar_terhalang(dunia3, 0, 0, 0, 0, 1000, 0, 1), 1000)
+    gagal = gagal + cek("tanpa bayangan geser", sinar_terhalang(dunia3, 3000, 0, 0, 0, 1000, 0, 1), 0)
+    dunia4 := sinar_buat(16)
+    tanah_mati2 := sinar_tanah_atur(dunia4, 0 - 1000, 0)
+    penghalang_kaca := sinar_bola_tambah(dunia4, 0, 2000, 0, 500, 2, 200, 230, 255, 40, 1500)
+    gagal = gagal + cek("bayangan kaca sebagian", sinar_terhalang(dunia4, 0, 0, 0, 0, 1000, 0, 0), 250)
+
+    // Render demo BVH dan brute piksel sama persis
+    lebar := 160
+    tinggi := 90
+    buf_bvh := mem::alok(57600)
+    buf_brute := mem::alok(57600)
+    buf_lain := mem::alok(57600)
+    primer := sinar_render(dunia, buf_bvh, lebar, tinggi, 2, 3, 123, 3, 7000)
+    gagal = gagal + cek("primer render demo", primer, lebar * tinggi * 2)
+    arus::baris("statistik uji prim simpul render")
+    arus::baris(sinar_stat_uji_prim(dunia))
+    arus::baris(sinar_stat_uji_simpul(dunia))
+    primer2 := sinar_render(dunia, buf_brute, lebar, tinggi, 2, 3, 123, 2, 7000)
+    gagal = gagal + cek("render bvh sama brute", cek_sum(buf_bvh, lebar * tinggi * 4), cek_sum(buf_brute, lebar * tinggi * 4))
+    primer3 := sinar_render(dunia, buf_lain, lebar, tinggi, 2, 0, 123, 3, 7000)
+    kalau (cek_sum(buf_lain, lebar * tinggi * 4) == cek_sum(buf_bvh, lebar * tinggi * 4)) {
+        gagal = gagal + cek("pantulan mengubah gambar", 0, 1)
+    } kalau tidak {
+        arus::baris("lolos pantulan mengubah gambar")
+    }
+    primer4 := sinar_render(dunia, buf_lain, lebar, tinggi, 2, 3, 123, 1, 7000)
+    kalau (cek_sum(buf_lain, lebar * tinggi * 4) == cek_sum(buf_bvh, lebar * tinggi * 4)) {
+        gagal = gagal + cek("bayangan mengubah gambar", 0, 1)
+    } kalau tidak {
+        arus::baris("lolos bayangan mengubah gambar")
+    }
+
+    // Temporal akumulasi empat bingkai dan denoise sadar tepi
+    akumulasi := mem::alok(172800)
+    total0 := sinar_render_temporal(dunia, akumulasi, buf_lain, lebar, tinggi, 1, 2, 55, 3, 7000, 0)
+    sum0 := cek_sum(buf_lain, lebar * tinggi * 4)
+    total1 := sinar_render_temporal(dunia, akumulasi, buf_lain, lebar, tinggi, 1, 2, 55, 3, 7000, 1)
+    total2 := sinar_render_temporal(dunia, akumulasi, buf_lain, lebar, tinggi, 1, 2, 55, 3, 7000, 2)
+    total3 := sinar_render_temporal(dunia, akumulasi, buf_lain, lebar, tinggi, 1, 2, 55, 3, 7000, 3)
+    gagal = gagal + cek("temporal total sampel", total3, 4)
+    kalau (cek_sum(buf_lain, lebar * tinggi * 4) == sum0) {
+        gagal = gagal + cek("temporal mengubah gambar", 0, 1)
+    } kalau tidak {
+        arus::baris("lolos temporal mengubah gambar")
+    }
+    denoise_ok := sinar_denoise(buf_lain, buf_brute, lebar, tinggi, 650)
+    gagal = gagal + cek("denoise jalan", denoise_ok, 1)
+    kalau (cek_sum(buf_brute, lebar * tinggi * 4) == cek_sum(buf_lain, lebar * tinggi * 4)) {
+        gagal = gagal + cek("denoise mengubah gambar", 0, 1)
+    } kalau tidak {
+        arus::baris("lolos denoise mengubah gambar")
+    }
+    gagal = gagal + cek("denoise kekuatan asing ditolak", sinar_denoise(buf_lain, buf_brute, lebar, tinggi, 1001), 0)
+    gagal = gagal + cek("render sampel nol ditolak", sinar_render(dunia, buf_lain, lebar, tinggi, 0, 2, 1, 3, 7000), 0)
+
+    bebas_kotak := mem::bebas(kotak, 256)
+    bebas_kotak2 := mem::bebas(kotak2, 256)
+    bebas_bvh := mem::bebas(buf_bvh, 57600)
+    bebas_brute := mem::bebas(buf_brute, 57600)
+    bebas_lain := mem::bebas(buf_lain, 57600)
+    bebas_akumulasi := mem::bebas(akumulasi, 172800)
+    h1 := sinar_hancur(dunia)
+    h2 := sinar_hancur(dunia2)
+    h3 := sinar_hancur(dunia3)
+    h4 := sinar_hancur(dunia4)
+    arus::baris("gagal total")
+    arus::baris(gagal)
+    kalau (gagal > 0) {
+        balik 1
+    }
+    arus::baris("TES_SINAR_LULUS")
+    balik 0
+}

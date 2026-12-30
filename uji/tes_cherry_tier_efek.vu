@@ -1,0 +1,210 @@
+// Uji Cherry fase 5A tier otomatis dan efek lanjutan native
+masukan <arus>
+masukan <mem>
+masukan "../stdlib/cherry/tier_otomatis.vu"
+masukan "../stdlib/cherry/efek_lanjutan.vu"
+
+f cek(nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f cek_rentang(nama: teks, dapat: angka, lo: angka, hi: angka) hasil angka {
+    kalau (dapat < lo atau dapat > hi) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f isi_sampel(p: angka, us: angka, jumlah: angka) hasil angka {
+    i := 0
+    selama (i < jumlah) {
+        w := tier_catat(p, us)
+        i = i + 1
+    }
+    balik jumlah
+}
+
+fu() hasil angka {
+    gagal := 0
+    // Skor dan tier awal capability
+    gagal = gagal + cek("skor cpu lemah", tier_skor(0, 0, 0, 1000, 2, 1, 360), 0)
+    gagal = gagal + cek_rentang("skor webgpu kuat", tier_skor(2, 1, 8192, 2000, 8, 0, 1080), 80, 100)
+    gagal = gagal + cek("tier awal ultra webgpu", tier_awal(2, 1, 8192, 2000, 8, 0, 1080), 3)
+    gagal = gagal + cek("tier awal cpu plafon menengah", tier_awal(0, 1, 8192, 2000, 8, 0, 1080), 1)
+    gagal = gagal + cek("tier awal webgl2 plafon kuat", tier_awal(1, 1, 8192, 2000, 8, 0, 1080), 2)
+    gagal = gagal + cek("tier awal ponsel lemah", tier_awal(1, 1, 2048, 2000, 8, 1, 360), 1)
+    gagal = gagal + cek("skor renderer tidak sah", tier_skor(9, 0, 0, 1000, 4, 0, 0), 0 - 1)
+    gagal = gagal + cek("plafon cpu", tier_plafon(0), 1)
+    gagal = gagal + cek("plafon webgpu", tier_plafon(2), 3)
+
+    // Preset lemah menengah kuat ultra
+    gagal = gagal + cek("preset lemah masker hdr saja", tier_preset(0, 7), 2)
+    gagal = gagal + cek("preset menengah masker", tier_preset(1, 7), 11)
+    gagal = gagal + cek("preset kuat masker", tier_preset(2, 7), 31)
+    gagal = gagal + cek("preset ultra masker semua", tier_preset(3, 7), 63)
+    gagal = gagal + cek("preset ultra ssr langkah", tier_preset(3, 9), 24)
+    gagal = gagal + cek("preset kuat ao sampel", tier_preset(2, 8), 12)
+    gagal = gagal + cek("preset tidak sah", tier_preset(4, 0), 0 - 1)
+
+    // Gerbang capability efek per renderer dan tier
+    gagal = gagal + cek("ssr webgpu ultra boleh", tier_efek_boleh(3, 2, 32), 1)
+    gagal = gagal + cek("ssr webgpu kuat diturunkan preset", tier_efek_boleh(2, 2, 32), 0)
+    gagal = gagal + cek("ssr cpu ditolak", tier_efek_boleh(1, 0, 32), 0)
+    gagal = gagal + cek("taa cpu ditolak", tier_efek_boleh(2, 0, 4), 0)
+    gagal = gagal + cek("ao webgl2 kuat boleh", tier_efek_boleh(2, 1, 16), 1)
+    gagal = gagal + cek("bloom cpu menengah boleh", tier_efek_boleh(1, 0, 8), 1)
+    gagal = gagal + cek("masker efektif cpu semua diminta", tier_masker_efektif(1, 0, 63), 11)
+    gagal = gagal + cek("masker efektif ultra webgpu", tier_masker_efektif(3, 2, 63), 63)
+    gagal = gagal + cek("masker efektif lemah", tier_masker_efektif(0, 2, 63), 2)
+
+    // Pegangan persentil dan hysteresis turun tier
+    p := tier_buat(2, 1, 8192, 2000, 8, 0, 1080, 16667)
+    gagal = gagal + cek_rentang("pegang dibuat", p, 1, 999999999999999)
+    gagal = gagal + cek("tier awal pegang ultra", tier_sekarang(p), 3)
+    gagal = gagal + cek("skala awal ultra", tier_skala(p), 1000)
+    isi1 := isi_sampel(p, 8000, 100)
+    gagal = gagal + cek("p50 ringan", tier_persentil(p, 50), 8000)
+    gagal = gagal + cek("p95 ringan", tier_persentil(p, 95), 8000)
+    gagal = gagal + cek("p99 ringan", tier_persentil(p, 99), 8000)
+    gagal = gagal + cek("persentil tidak sah", tier_persentil(p, 90), 0 - 1)
+    // Beban berat masuk ring sampai p95 lewat ambang turun
+    isi2 := isi_sampel(p, 30000, 256)
+    gagal = gagal + cek("p95 berat", tier_persentil(p, 95), 30000)
+    n1 := tier_nilai(p, 0)
+    gagal = gagal + cek("hysteresis turun belum cukup 1", n1, 3)
+    n2 := tier_nilai(p, 0)
+    gagal = gagal + cek("hysteresis turun belum cukup 2", n2, 3)
+    n3 := tier_nilai(p, 0)
+    gagal = gagal + cek("hysteresis turun sesudah 3 jendela", n3, 2)
+    gagal = gagal + cek("perubahan tier tercatat", tier_perubahan(p), 1)
+    // Jeda 120 nilai menahan perubahan berikutnya walau tetap berat
+    n4 := tier_nilai(p, 0)
+    n5 := tier_nilai(p, 0)
+    n6 := tier_nilai(p, 0)
+    gagal = gagal + cek("jeda menahan turun lagi", tier_sekarang(p), 2)
+    // Termal berat memangkas seketika ke menengah
+    nt := tier_nilai(p, 2)
+    gagal = gagal + cek("termal 2 plafon menengah", nt, 1)
+    bebas_p := tier_bebas(p)
+    gagal = gagal + cek("pakai setelah bebas ditolak", tier_sekarang(p), 0 - 1)
+    gagal = gagal + cek("bebas ganda ditolak", tier_bebas(p), 0 - 1)
+
+    // Hysteresis naik butuh 8 jendela ringan dan plafon renderer
+    q := tier_buat_paksa(2, 0, 16667)
+    gagal = gagal + cek("paksa lemah", tier_sekarang(q), 0)
+    isi3 := isi_sampel(q, 6000, 100)
+    i := 0
+    selama (i < 7) {
+        naik := tier_nilai(q, 0)
+        i = i + 1
+    }
+    gagal = gagal + cek("naik belum cukup 7 jendela", tier_sekarang(q), 0)
+    naik8 := tier_nilai(q, 0)
+    gagal = gagal + cek("naik sesudah 8 jendela", naik8, 1)
+    bebas_q := tier_bebas(q)
+
+    // Renderer turun di tengah jalan memangkas tier dan skala
+    r := tier_buat_paksa(2, 3, 16667)
+    turun_renderer := tier_renderer_atur(r, 0)
+    gagal = gagal + cek("webgpu hilang ke cpu plafon menengah", turun_renderer, 1)
+    gagal = gagal + cek_rentang("skala dijepit preset menengah", tier_skala(r), 500, 1000)
+    gagal = gagal + cek("ukuran render lebar", tier_ukuran_render(r, 720, 405, 2000, 0), 900)
+    gagal = gagal + cek("ukuran render tinggi", tier_ukuran_render(r, 720, 405, 2000, 1), 506)
+    bebas_r := tier_bebas(r)
+
+    // Resolusi dinamis bergerak sebelum tier pada beban sedang
+    s := tier_buat_paksa(2, 2, 16667)
+    isi4 := isi_sampel(s, 18500, 100)
+    j := 0
+    selama (j < 3) {
+        nilai_s := tier_nilai(s, 0)
+        j = j + 1
+    }
+    gagal = gagal + cek_rentang("skala turun dinamis", tier_skala(s), 800, 899)
+    gagal = gagal + cek("tier belum turun beban sedang", tier_sekarang(s), 2)
+    bebas_s := tier_bebas(s)
+
+    // Konfig efek Perify native
+    gagal = gagal + cek("konfig efek sah", efek_konfig_sah(63, 1000, 800, 600, 100, 1500, 900, 24, 1000), 1)
+    gagal = gagal + cek("konfig paparan ditolak", efek_konfig_sah(63, 10, 800, 600, 100, 1500, 900, 24, 1000), 0)
+    gagal = gagal + cek("konfig langkah ssr ditolak", efek_konfig_sah(32, 1000, 800, 600, 100, 1500, 900, 128, 1000), 0)
+
+    // HDR ACES Reinhard gamma
+    gagal = gagal + cek("aces nol", efek_tonemap_aces(0, 1000), 0)
+    gagal = gagal + cek_rentang("aces satu", efek_tonemap_aces(1000, 1000), 780, 830)
+    gagal = gagal + cek_rentang("aces terang jenuh", efek_tonemap_aces(16000, 1000), 950, 1000)
+    gagal = gagal + cek("aces paparan naik lebih terang", efek_tonemap_aces(500, 2000) > efek_tonemap_aces(500, 1000), 1)
+    gagal = gagal + cek("aces tidak sah", efek_tonemap_aces(0 - 1, 1000), 0 - 1)
+    gagal = gagal + cek("reinhard satu", efek_tonemap_reinhard(1000, 1000), 500)
+    gagal = gagal + cek("gamma nol", efek_gamma_srgb(0), 0)
+    gagal = gagal + cek("gamma penuh", efek_gamma_srgb(1000), 1000)
+    gagal = gagal + cek_rentang("gamma tengah", efek_gamma_srgb(500), 720, 740)
+
+    // IBL iradiansi mip brdf spekular
+    gagal = gagal + cek("ibl langit penuh", efek_ibl_iradiansi(1000, 800, 200, 1000), 800)
+    gagal = gagal + cek("ibl tanah penuh", efek_ibl_iradiansi(0 - 1000, 800, 200, 1000), 200)
+    gagal = gagal + cek("ibl horizon campur", efek_ibl_iradiansi(0, 800, 200, 1000), 500)
+    gagal = gagal + cek("ibl mip halus", efek_ibl_mip(0), 0)
+    gagal = gagal + cek("ibl mip kasar", efek_ibl_mip(1000), 4)
+    gagal = gagal + cek("ibl brdf halus lebih besar", efek_ibl_brdf(1000, 100) > efek_ibl_brdf(1000, 900), 1)
+    gagal = gagal + cek_rentang("ibl spekular sah", efek_ibl_spekular(800, 300, 600, 1000), 1, 600)
+    gagal = gagal + cek("ibl tidak sah", efek_ibl_iradiansi(2000, 800, 200, 1000), 0 - 1)
+
+    // Bloom terang lutut bobot gabung
+    gagal = gagal + cek("bloom di bawah ambang nol", efek_bloom_terang(500, 800, 200), 0)
+    gagal = gagal + cek("bloom di atas ambang penuh", efek_bloom_terang(2000, 800, 200), 1200)
+    gagal = gagal + cek_rentang("bloom lutut lunak", efek_bloom_terang(800, 800, 200), 1, 199)
+    gagal = gagal + cek("bloom bobot pusat", efek_bloom_bobot(0, 6), 1000)
+    gagal = gagal + cek("bloom bobot tepi nol", efek_bloom_bobot(6, 6), 0)
+    gagal = gagal + cek("bloom gabung", efek_bloom_gabung(500, 400, 500), 700)
+
+    // TAA jitter Halton dan campur jepit riwayat
+    gagal = gagal + cek("taa jitter x bingkai 1", efek_taa_jitter(1, 0), 0 - 250)
+    gagal = gagal + cek("taa jitter y bingkai 2", efek_taa_jitter(2, 1), 0 - 389)
+    gagal = gagal + cek("taa jitter berputar 8", efek_taa_jitter(9, 0), efek_taa_jitter(1, 0))
+    gagal = gagal + cek("taa campur riwayat dijepit", efek_taa_campur(1000, 5000, 100, 800, 1200), 1180)
+    gagal = gagal + cek("taa alfa tidak sah", efek_taa_campur(1000, 1000, 900, 0, 2000), 0 - 1)
+
+    // AO sampel dan gabung
+    gagal = gagal + cek_rentang("ao sampel dekat mengoklusi", efek_ao_sampel(1000, 500, 1500, 50), 600, 700)
+    gagal = gagal + cek("ao sampel jauh nol", efek_ao_sampel(1000, 2000, 1500, 50), 0)
+    gagal = gagal + cek("ao sampel belakang nol", efek_ao_sampel(1000, 0, 1500, 50), 0)
+    gagal = gagal + cek("ao arah berlawanan nol", efek_ao_sampel(0 - 500, 500, 1500, 50), 0)
+    gagal = gagal + cek("ao gabung separuh", efek_ao_gabung(6000, 12, 1000), 500)
+    gagal = gagal + cek("ao gabung tanpa oklusi", efek_ao_gabung(0, 12, 1000), 1000)
+
+    // SSR pantul langkah kena pudar
+    gagal = gagal + cek("ssr pantul z", efek_ssr_pantul(0, 0, 0 - 1000, 0, 0, 1000, 2), 1000)
+    gagal = gagal + cek("ssr pantul x miring", efek_ssr_pantul(707, 0, 0 - 707, 0, 0, 1000, 0), 707)
+    gagal = gagal + cek("ssr langkah", efek_ssr_langkah(1000, 500, 2000), 2000)
+    gagal = gagal + cek("ssr kena dalam tebal", efek_ssr_kena(300, 500), 1)
+    gagal = gagal + cek("ssr lewat tebal tidak kena", efek_ssr_kena(900, 500), 0)
+    gagal = gagal + cek("ssr di depan permukaan tidak kena", efek_ssr_kena(0 - 100, 500), 0)
+    gagal = gagal + cek_rentang("ssr pudar tengah halus", efek_ssr_pudar(500, 500, 100, 1000, 10000), 700, 900)
+    gagal = gagal + cek("ssr pudar tepi nol", efek_ssr_pudar(0, 500, 100, 1000, 10000), 0)
+    gagal = gagal + cek("ssr pudar kasar penuh nol", efek_ssr_pudar(500, 500, 1000, 1000, 10000), 0)
+
+    // Biaya relatif dan pipa piksel
+    gagal = gagal + cek("biaya hdr satu megapiksel", efek_biaya(2, 1000000, 1000), 80)
+    gagal = gagal + cek("biaya ssr paling mahal", efek_biaya(32, 1000000, 1000) > efek_biaya(16, 1000000, 1000), 1)
+    gagal = gagal + cek("biaya masker semua", efek_biaya_masker(63, 1000000, 1000), 2380)
+    gagal = gagal + cek("piksel tanpa efek identitas", efek_piksel_kanal(0, 700, 0, 1000, 0, 0, 1000), 700)
+    gagal = gagal + cek_rentang("piksel hdr aces gamma", efek_piksel_kanal(2, 1000, 0, 1000, 0, 0, 1000), 880, 930)
+    gagal = gagal + cek("piksel ao menggelapkan", efek_piksel_kanal(16, 1000, 0, 500, 0, 0, 1000) < efek_piksel_kanal(16, 1000, 0, 1000, 0, 0, 1000), 1)
+    gagal = gagal + cek("piksel ibl bloom ssr menambah", efek_piksel_kanal(43, 500, 200, 1000, 100, 100, 1000) > efek_piksel_kanal(2, 500, 0, 1000, 0, 0, 1000), 1)
+    gagal = gagal + cek("piksel tidak sah", efek_piksel_kanal(64, 500, 0, 1000, 0, 0, 1000), 0 - 1)
+
+    arus::baris("gagal total")
+    arus::baris(gagal)
+    balik gagal
+}

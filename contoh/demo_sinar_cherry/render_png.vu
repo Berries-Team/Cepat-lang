@@ -1,0 +1,77 @@
+// Render PNG CPU ray tracing Cherry fase 5B native Vue
+// Adegan demo bola kubus difus logam kaca akumulasi temporal
+// delapan bingkai dua sampel denoise lalu sandi PNG native
+// Jalankan dari folder ini hasil render-cpu-sinar.png
+masukan <arus>
+masukan <teks>
+masukan <bit>
+masukan <mem>
+masukan <berkas>
+masukan <sistem>
+masukan "../../stdlib/cherry/sinar.vu"
+masukan "../../stdlib/gambar/gambar_cepat.vu"
+masukan "../../stdlib/sistem/penyangga_dinamis.vu"
+
+fu() hasil angka {
+    lebar := 640
+    tinggi := 360
+    dunia := sinar_buat(64)
+    jumlah := sinar_adegan_demo(dunia)
+    simpul := sinar_bvh_bangun(dunia)
+    buf := mem::alok(921600)
+    akumulasi := mem::alok(2764800)
+    mulai := sistem::waktu_ms()
+    bingkai := 0
+    total := 0
+    selama (bingkai < 8) {
+        total = sinar_render_temporal(dunia, akumulasi, buf, lebar, tinggi, 2, 3, 2026, 3, 7000, bingkai)
+        bingkai = bingkai + 1
+    }
+    sementara := mem::alok(921600)
+    denoise := sinar_denoise(buf, sementara, lebar, tinggi, 500)
+    i := 0
+    selama (i < 921600) {
+        w := mem::tulis_u8(buf, i, mem::baca_u8(sementara, i))
+        i = i + 1
+    }
+    berlalu := sistem::waktu_ms() - mulai
+    kerja := mem::alok(16384)
+    kotak := mem::alok(32)
+    png := gc_png_sandi_rgba(buf, lebar, tinggi, kerja, kotak)
+    kalau (png == 0) {
+        arus::baris("GALAT sandi png gagal")
+        balik 1
+    }
+    panjang_png := mem::baca_u64(kotak, 0)
+    total_png := mem::baca_u64(kotak, 8)
+    p := pd3_buat(panjang_png + 64)
+    tambah := pd3_tambah_mem(p, png, panjang_png)
+    isi := pd3_jadi_teks(p)
+    tulis := berkas::tulis("render-cpu-sinar.png", gadai baca isi)
+    arus::baris("RENDER_CPU_SINAR 640x360 total_sampel_per_piksel")
+    arus::baris(total)
+    arus::baris("simpul_bvh")
+    arus::baris(simpul)
+    arus::baris("ms_render")
+    arus::baris(berlalu)
+    arus::baris("byte_png")
+    arus::baris(panjang_png)
+    arus::baris("uji_prim")
+    arus::baris(sinar_stat_uji_prim(dunia))
+    arus::baris("uji_simpul")
+    arus::baris(sinar_stat_uji_simpul(dunia))
+    bebas_p := pd3_bebas(p)
+    bebas_png := mem::bebas(png, total_png)
+    bebas_kerja := mem::bebas(kerja, 16384)
+    bebas_kotak := mem::bebas(kotak, 32)
+    bebas_buf := mem::bebas(buf, 921600)
+    bebas_sementara := mem::bebas(sementara, 921600)
+    bebas_akumulasi := mem::bebas(akumulasi, 2764800)
+    hancur := sinar_hancur(dunia)
+    kalau (tulis != 0) {
+        arus::baris("GALAT tulis png gagal")
+        balik 1
+    }
+    arus::baris("RENDER_PNG_LULUS render-cpu-sinar.png")
+    balik 0
+}

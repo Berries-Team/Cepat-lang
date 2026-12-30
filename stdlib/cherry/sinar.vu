@@ -1,0 +1,1727 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 5 bagian B sinar ray tracing adaptif native Vue
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Semua posisi jarak dan arah memakai milli satuan tetap
+// 1000 berarti satu satuan dunia arah ternormalisasi sekitar 1000
+// Warna albedo kanal 0 sampai 255 kasar dan kuat cahaya permille
+// Bahan 0 difus 1 logam 2 kaca jenis 0 bola 1 kubus AABB
+// Tanah bidang tak hingga papan catur difus di luar BVH
+// Smart On Demand BVH hanya dibangun saat sinar bvh bangun
+// dipanggil atau render pertama meminta bendera BVH dan
+// bayangan pantulan denoise hanya jalan bila diminta
+// Satu dunia dipakai satu utas pada satu waktu karena goresan
+// tabrak dan tumpukan traversal tinggal di dalam dunia
+//
+// Kepala 512 byte u64 ajaib kapasitas jumlah simpul bvh siap
+// tanah cahaya statistik dan ukuran total
+// Primitif sesudah kepala rekaman 64 byte enam belas i32
+// jenis bahan pusat xyz ukuran xyz warna rgb kasar ior
+// Indeks primitif i32 sesudah primitif untuk urutan BVH
+// Simpul BVH rekaman 48 byte dua belas i32 batas min max
+// anak kiri kanan awal daun dan hitung daun nol berarti dalam
+// Tumpukan traversal 128 i32 dan goresan 512 byte di ekor
+
+f sinar_ajaib() hasil angka {
+    balik 202612315
+}
+
+f sinar_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f sinar_jepit(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) {
+        balik lo
+    }
+    kalau (v > hi) {
+        balik hi
+    }
+    balik v
+}
+
+f sinar_akar(v: angka) hasil angka {
+    kalau (v <= 0) {
+        balik 0
+    }
+    x := v
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+
+// Hasil kali titik arah milli dengan vektor milli hasil milli
+f sinar_dot_milli(ax: angka, ay: angka, az: angka, bx: angka, by: angka, bz: angka) hasil angka {
+    balik (ax * bx + ay * by + az * bz) / 1000
+}
+
+// Satu komponen arah ternormalisasi milli sumbu 0 1 2
+f sinar_norm_komponen(x: angka, y: angka, z: angka, sumbu: angka) hasil angka {
+    panjang := sinar_akar(x * x + y * y + z * z)
+    kalau (panjang == 0) {
+        balik 0
+    }
+    kalau (sumbu == 0) {
+        balik x * 1000 / panjang
+    }
+    kalau (sumbu == 1) {
+        balik y * 1000 / panjang
+    }
+    balik z * 1000 / panjang
+}
+
+// Acak deterministik hash benih dan indeks hasil 0 sampai 999
+f sinar_acak(benih: angka, indeks: angka) hasil angka {
+    h := benih * 2654435761 + indeks * 40503 + 12345
+    h = bit::xor(h, bit::geser_kanan(h, 13))
+    h = h * 1274126177
+    h = bit::xor(h, bit::geser_kanan(h, 16))
+    balik sinar_mutlak(h % 1000)
+}
+
+f sinar_acak_tanda(benih: angka, indeks: angka) hasil angka {
+    balik sinar_acak(benih, indeks) * 2 - 1000
+}
+
+f sinar_dasar_prim(dunia: angka) hasil angka {
+    balik dunia + 512
+}
+
+f sinar_dasar_indeks(dunia: angka) hasil angka {
+    balik sinar_dasar_prim(dunia) + mem::baca_u64(dunia, 8) * 64
+}
+
+f sinar_dasar_simpul(dunia: angka) hasil angka {
+    balik sinar_dasar_indeks(dunia) + mem::baca_u64(dunia, 8) * 4
+}
+
+f sinar_dasar_tumpuk(dunia: angka) hasil angka {
+    balik sinar_dasar_simpul(dunia) + mem::baca_u64(dunia, 8) * 2 * 48
+}
+
+f sinar_dasar_gores(dunia: angka) hasil angka {
+    balik sinar_dasar_tumpuk(dunia) + 512
+}
+
+f sinar_ukuran_total(kapasitas: angka) hasil angka {
+    balik 512 + kapasitas * 64 + kapasitas * 4 + kapasitas * 96 + 512 + 512
+}
+
+f sinar_sah(dunia: angka) hasil angka {
+    kalau (dunia == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(dunia, 0) != sinar_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f sinar_jumlah(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 16)
+}
+
+f sinar_simpul_jumlah(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 24)
+}
+
+f sinar_stat_sinar(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 88)
+}
+
+f sinar_stat_uji_prim(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 96)
+}
+
+f sinar_stat_uji_simpul(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 104)
+}
+
+f sinar_stat_nol(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    a := mem::tulis_u64(dunia, 88, 0)
+    b := mem::tulis_u64(dunia, 96, 0)
+    c := mem::tulis_u64(dunia, 104, 0)
+    balik 1
+}
+
+// Buat dunia kapasitas 1 sampai 65536 primitif hasil nol bila
+// Perify native menolak kapasitas di luar batas
+f sinar_buat(kapasitas: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > 65536) {
+        balik 0
+    }
+    total := sinar_ukuran_total(kapasitas)
+    dunia := mem::alok(total)
+    kalau (dunia == 0) {
+        balik 0
+    }
+    a := mem::tulis_u64(dunia, 0, sinar_ajaib())
+    b := mem::tulis_u64(dunia, 8, kapasitas)
+    c := mem::tulis_u64(dunia, 16, 0)
+    d := mem::tulis_u64(dunia, 24, 0)
+    e := mem::tulis_u64(dunia, 32, 0)
+    f1 := mem::tulis_u64(dunia, 40, 0 - 1000)
+    g := mem::tulis_u64(dunia, 48, 1)
+    h := mem::tulis_u64(dunia, 112, total)
+    i := sinar_cahaya_atur(dunia, 0 - 500, 800, 600, 900)
+    balik dunia
+}
+
+f sinar_hancur(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    total := mem::baca_u64(dunia, 112)
+    a := mem::tulis_u64(dunia, 0, 0)
+    balik mem::bebas(dunia, total)
+}
+
+f sinar_tanah_atur(dunia: angka, y: angka, aktif: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0 atau y < 0 - 200000 atau y > 200000) {
+        balik 0
+    }
+    a := mem::tulis_u64(dunia, 40, y)
+    b := mem::tulis_u64(dunia, 48, aktif)
+    balik 1
+}
+
+// Arah menuju cahaya matahari dinormalisasi kuat permille
+f sinar_cahaya_atur(dunia: angka, x: angka, y: angka, z: angka, kuat: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    kalau (x == 0 dan y == 0 dan z == 0) {
+        balik 0
+    }
+    kalau (kuat < 0 atau kuat > 2000) {
+        balik 0
+    }
+    a := mem::tulis_u64(dunia, 56, sinar_norm_komponen(x, y, z, 0))
+    b := mem::tulis_u64(dunia, 64, sinar_norm_komponen(x, y, z, 1))
+    c := mem::tulis_u64(dunia, 72, sinar_norm_komponen(x, y, z, 2))
+    d := mem::tulis_u64(dunia, 80, kuat)
+    balik 1
+}
+
+f sinar_baca_i32(ptr: angka, indeks: angka) hasil angka {
+    v := mem::baca_u32(ptr, indeks * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f sinar_tulis_i32(ptr: angka, indeks: angka, nilai: angka) hasil angka {
+    balik mem::tulis_u32(ptr, indeks * 4, nilai)
+}
+
+// Bidang primitif indeks i bidang 0 jenis 1 bahan 2 3 4 pusat
+// 5 6 7 ukuran 8 9 10 warna 11 kasar 12 ior
+f sinar_prim_baca(dunia: angka, i: angka, bidang: angka) hasil angka {
+    balik sinar_baca_i32(sinar_dasar_prim(dunia) + i * 64, bidang)
+}
+
+f sinar_prim_tulis(dunia: angka, i: angka, bidang: angka, nilai: angka) hasil angka {
+    balik sinar_tulis_i32(sinar_dasar_prim(dunia) + i * 64, bidang, nilai)
+}
+
+f sinar_tambah_sah(dunia: angka, cx: angka, cy: angka, cz: angka, bahan: angka, wr: angka, wg: angka, wb: angka, kasar: angka, ior: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(dunia, 16) >= mem::baca_u64(dunia, 8)) {
+        balik 0
+    }
+    kalau (cx < 0 - 200000 atau cx > 200000 atau cy < 0 - 200000 atau cy > 200000 atau cz < 0 - 200000 atau cz > 200000) {
+        balik 0
+    }
+    kalau (bahan < 0 atau bahan > 2) {
+        balik 0
+    }
+    kalau (wr < 0 atau wr > 255 atau wg < 0 atau wg > 255 atau wb < 0 atau wb > 255) {
+        balik 0
+    }
+    kalau (kasar < 0 atau kasar > 1000) {
+        balik 0
+    }
+    kalau (ior < 1000 atau ior > 2500) {
+        balik 0
+    }
+    balik 1
+}
+
+f sinar_tambah_umum(dunia: angka, jenis: angka, cx: angka, cy: angka, cz: angka, rx: angka, ry: angka, rz: angka, bahan: angka, wr: angka, wg: angka, wb: angka, kasar: angka, ior: angka) hasil angka {
+    kalau (sinar_tambah_sah(dunia, cx, cy, cz, bahan, wr, wg, wb, kasar, ior) == 0) {
+        balik 0 - 1
+    }
+    i := mem::baca_u64(dunia, 16)
+    a := sinar_prim_tulis(dunia, i, 0, jenis)
+    b := sinar_prim_tulis(dunia, i, 1, bahan)
+    c := sinar_prim_tulis(dunia, i, 2, cx)
+    d := sinar_prim_tulis(dunia, i, 3, cy)
+    e := sinar_prim_tulis(dunia, i, 4, cz)
+    f1 := sinar_prim_tulis(dunia, i, 5, rx)
+    g := sinar_prim_tulis(dunia, i, 6, ry)
+    h := sinar_prim_tulis(dunia, i, 7, rz)
+    j := sinar_prim_tulis(dunia, i, 8, wr)
+    k := sinar_prim_tulis(dunia, i, 9, wg)
+    l := sinar_prim_tulis(dunia, i, 10, wb)
+    m := sinar_prim_tulis(dunia, i, 11, kasar)
+    n := sinar_prim_tulis(dunia, i, 12, ior)
+    o := mem::tulis_u64(dunia, 16, i + 1)
+    p := mem::tulis_u64(dunia, 32, 0)
+    balik i
+}
+
+f sinar_bola_tambah(dunia: angka, cx: angka, cy: angka, cz: angka, r: angka, bahan: angka, wr: angka, wg: angka, wb: angka, kasar: angka, ior: angka) hasil angka {
+    kalau (r < 10 atau r > 50000) {
+        balik 0 - 1
+    }
+    balik sinar_tambah_umum(dunia, 0, cx, cy, cz, r, r, r, bahan, wr, wg, wb, kasar, ior)
+}
+
+f sinar_kubus_tambah(dunia: angka, cx: angka, cy: angka, cz: angka, hx: angka, hy: angka, hz: angka, bahan: angka, wr: angka, wg: angka, wb: angka, kasar: angka, ior: angka) hasil angka {
+    kalau (hx < 10 atau hx > 50000 atau hy < 10 atau hy > 50000 atau hz < 10 atau hz > 50000) {
+        balik 0 - 1
+    }
+    balik sinar_tambah_umum(dunia, 1, cx, cy, cz, hx, hy, hz, bahan, wr, wg, wb, kasar, ior)
+}
+
+// Batas primitif satu sumbu sisi 0 min 1 max
+f sinar_prim_batas(dunia: angka, i: angka, sumbu: angka, sisi: angka) hasil angka {
+    pusat := sinar_prim_baca(dunia, i, 2 + sumbu)
+    ukuran := sinar_prim_baca(dunia, i, 5 + sumbu)
+    kalau (sisi == 0) {
+        balik pusat - ukuran
+    }
+    balik pusat + ukuran
+}
+
+f sinar_simpul_baca(dunia: angka, s: angka, bidang: angka) hasil angka {
+    balik sinar_baca_i32(sinar_dasar_simpul(dunia) + s * 48, bidang)
+}
+
+f sinar_simpul_tulis(dunia: angka, s: angka, bidang: angka, nilai: angka) hasil angka {
+    balik sinar_tulis_i32(sinar_dasar_simpul(dunia) + s * 48, bidang, nilai)
+}
+
+// Luas permukaan kotak dibagi sejuta agar biaya SAH tidak luap
+f sinar_luas_kotak(dx: angka, dy: angka, dz: angka) hasil angka {
+    kalau (dx < 0) {
+        dx = 0
+    }
+    kalau (dy < 0) {
+        dy = 0
+    }
+    kalau (dz < 0) {
+        dz = 0
+    }
+    balik (dx * dy + dy * dz + dz * dx) / 500000
+}
+
+// Bangun rekursif SAH dua belas ember hasil indeks simpul
+// Ember per kedalaman di penyangga kerja kepala geser 128
+// Tiap ember delapan i32 hitung batas min xyz batas max xyz
+f sinar_bvh_rekursif(dunia: angka, awal: angka, hitung: angka, kedalaman: angka) hasil angka {
+    simpul := mem::baca_u64(dunia, 24)
+    a := mem::tulis_u64(dunia, 24, simpul + 1)
+    indeks := sinar_dasar_indeks(dunia)
+    minx := 2000000000
+    miny := 2000000000
+    minz := 2000000000
+    maxx := 0 - 2000000000
+    maxy := 0 - 2000000000
+    maxz := 0 - 2000000000
+    cminx := 2000000000
+    cminy := 2000000000
+    cminz := 2000000000
+    cmaxx := 0 - 2000000000
+    cmaxy := 0 - 2000000000
+    cmaxz := 0 - 2000000000
+    i := 0
+    selama (i < hitung) {
+        p := sinar_baca_i32(indeks, awal + i)
+        lo0 := sinar_prim_batas(dunia, p, 0, 0)
+        lo1 := sinar_prim_batas(dunia, p, 1, 0)
+        lo2 := sinar_prim_batas(dunia, p, 2, 0)
+        hi0 := sinar_prim_batas(dunia, p, 0, 1)
+        hi1 := sinar_prim_batas(dunia, p, 1, 1)
+        hi2 := sinar_prim_batas(dunia, p, 2, 1)
+        kalau (lo0 < minx) {
+            minx = lo0
+        }
+        kalau (lo1 < miny) {
+            miny = lo1
+        }
+        kalau (lo2 < minz) {
+            minz = lo2
+        }
+        kalau (hi0 > maxx) {
+            maxx = hi0
+        }
+        kalau (hi1 > maxy) {
+            maxy = hi1
+        }
+        kalau (hi2 > maxz) {
+            maxz = hi2
+        }
+        cx := sinar_prim_baca(dunia, p, 2)
+        cy := sinar_prim_baca(dunia, p, 3)
+        cz := sinar_prim_baca(dunia, p, 4)
+        kalau (cx < cminx) {
+            cminx = cx
+        }
+        kalau (cy < cminy) {
+            cminy = cy
+        }
+        kalau (cz < cminz) {
+            cminz = cz
+        }
+        kalau (cx > cmaxx) {
+            cmaxx = cx
+        }
+        kalau (cy > cmaxy) {
+            cmaxy = cy
+        }
+        kalau (cz > cmaxz) {
+            cmaxz = cz
+        }
+        i = i + 1
+    }
+    w0 := sinar_simpul_tulis(dunia, simpul, 0, minx)
+    w1 := sinar_simpul_tulis(dunia, simpul, 1, miny)
+    w2 := sinar_simpul_tulis(dunia, simpul, 2, minz)
+    w3 := sinar_simpul_tulis(dunia, simpul, 3, maxx)
+    w4 := sinar_simpul_tulis(dunia, simpul, 4, maxy)
+    w5 := sinar_simpul_tulis(dunia, simpul, 5, maxz)
+    w6 := sinar_simpul_tulis(dunia, simpul, 6, 0 - 1)
+    w7 := sinar_simpul_tulis(dunia, simpul, 7, 0 - 1)
+    w8 := sinar_simpul_tulis(dunia, simpul, 8, awal)
+    w9 := sinar_simpul_tulis(dunia, simpul, 9, hitung)
+    rentangx := cmaxx - cminx
+    rentangy := cmaxy - cminy
+    rentangz := cmaxz - cminz
+    sumbu := 0
+    rentang := rentangx
+    cmin := cminx
+    kalau (rentangy > rentang) {
+        sumbu = 1
+        rentang = rentangy
+        cmin = cminy
+    }
+    kalau (rentangz > rentang) {
+        sumbu = 2
+        rentang = rentangz
+        cmin = cminz
+    }
+    kalau (hitung <= 4 atau rentang <= 0 atau kedalaman >= 40) {
+        balik simpul
+    }
+    kerja := mem::baca_u64(dunia, 128) + kedalaman * 12 * 32
+    e := 0
+    selama (e < 12) {
+        z0 := sinar_tulis_i32(kerja + e * 32, 0, 0)
+        z1 := sinar_tulis_i32(kerja + e * 32, 1, 2000000000)
+        z2 := sinar_tulis_i32(kerja + e * 32, 2, 2000000000)
+        z3 := sinar_tulis_i32(kerja + e * 32, 3, 2000000000)
+        z4 := sinar_tulis_i32(kerja + e * 32, 4, 0 - 2000000000)
+        z5 := sinar_tulis_i32(kerja + e * 32, 5, 0 - 2000000000)
+        z6 := sinar_tulis_i32(kerja + e * 32, 6, 0 - 2000000000)
+        e = e + 1
+    }
+    i = 0
+    selama (i < hitung) {
+        p := sinar_baca_i32(indeks, awal + i)
+        pusat := sinar_prim_baca(dunia, p, 2 + sumbu)
+        ember := (pusat - cmin) * 12 / (rentang + 1)
+        kalau (ember > 11) {
+            ember = 11
+        }
+        dasar := kerja + ember * 32
+        lama := sinar_baca_i32(dasar, 0)
+        z7 := sinar_tulis_i32(dasar, 0, lama + 1)
+        s := 0
+        selama (s < 3) {
+            lo := sinar_prim_batas(dunia, p, s, 0)
+            hi := sinar_prim_batas(dunia, p, s, 1)
+            kalau (lo < sinar_baca_i32(dasar, 1 + s)) {
+                z8 := sinar_tulis_i32(dasar, 1 + s, lo)
+            }
+            kalau (hi > sinar_baca_i32(dasar, 4 + s)) {
+                z9 := sinar_tulis_i32(dasar, 4 + s, hi)
+            }
+            s = s + 1
+        }
+        i = i + 1
+    }
+    luas_induk := sinar_luas_kotak(maxx - minx, maxy - miny, maxz - minz)
+    kalau (luas_induk <= 0) {
+        balik simpul
+    }
+    biaya_terbaik := hitung * 1000
+    batas_terbaik := 0 - 1
+    batas := 0
+    selama (batas < 11) {
+        hitung_kiri := 0
+        hitung_kanan := 0
+        lmin0 := 2000000000
+        lmin1 := 2000000000
+        lmin2 := 2000000000
+        lmax0 := 0 - 2000000000
+        lmax1 := 0 - 2000000000
+        lmax2 := 0 - 2000000000
+        rmin0 := 2000000000
+        rmin1 := 2000000000
+        rmin2 := 2000000000
+        rmax0 := 0 - 2000000000
+        rmax1 := 0 - 2000000000
+        rmax2 := 0 - 2000000000
+        e = 0
+        selama (e < 12) {
+            dasar := kerja + e * 32
+            n_ember := sinar_baca_i32(dasar, 0)
+            kalau (n_ember > 0) {
+                kalau (e <= batas) {
+                    hitung_kiri = hitung_kiri + n_ember
+                    kalau (sinar_baca_i32(dasar, 1) < lmin0) {
+                        lmin0 = sinar_baca_i32(dasar, 1)
+                    }
+                    kalau (sinar_baca_i32(dasar, 2) < lmin1) {
+                        lmin1 = sinar_baca_i32(dasar, 2)
+                    }
+                    kalau (sinar_baca_i32(dasar, 3) < lmin2) {
+                        lmin2 = sinar_baca_i32(dasar, 3)
+                    }
+                    kalau (sinar_baca_i32(dasar, 4) > lmax0) {
+                        lmax0 = sinar_baca_i32(dasar, 4)
+                    }
+                    kalau (sinar_baca_i32(dasar, 5) > lmax1) {
+                        lmax1 = sinar_baca_i32(dasar, 5)
+                    }
+                    kalau (sinar_baca_i32(dasar, 6) > lmax2) {
+                        lmax2 = sinar_baca_i32(dasar, 6)
+                    }
+                } kalau tidak {
+                    hitung_kanan = hitung_kanan + n_ember
+                    kalau (sinar_baca_i32(dasar, 1) < rmin0) {
+                        rmin0 = sinar_baca_i32(dasar, 1)
+                    }
+                    kalau (sinar_baca_i32(dasar, 2) < rmin1) {
+                        rmin1 = sinar_baca_i32(dasar, 2)
+                    }
+                    kalau (sinar_baca_i32(dasar, 3) < rmin2) {
+                        rmin2 = sinar_baca_i32(dasar, 3)
+                    }
+                    kalau (sinar_baca_i32(dasar, 4) > rmax0) {
+                        rmax0 = sinar_baca_i32(dasar, 4)
+                    }
+                    kalau (sinar_baca_i32(dasar, 5) > rmax1) {
+                        rmax1 = sinar_baca_i32(dasar, 5)
+                    }
+                    kalau (sinar_baca_i32(dasar, 6) > rmax2) {
+                        rmax2 = sinar_baca_i32(dasar, 6)
+                    }
+                }
+            }
+            e = e + 1
+        }
+        kalau (hitung_kiri > 0 dan hitung_kanan > 0) {
+            luas_kiri := sinar_luas_kotak(lmax0 - lmin0, lmax1 - lmin1, lmax2 - lmin2)
+            luas_kanan := sinar_luas_kotak(rmax0 - rmin0, rmax1 - rmin1, rmax2 - rmin2)
+            biaya := 1000 + (luas_kiri * hitung_kiri + luas_kanan * hitung_kanan) * 1000 / luas_induk
+            kalau (biaya < biaya_terbaik) {
+                biaya_terbaik = biaya
+                batas_terbaik = batas
+            }
+        }
+        batas = batas + 1
+    }
+    kalau (batas_terbaik < 0) {
+        balik simpul
+    }
+    kiri_i := awal
+    kanan_i := awal + hitung - 1
+    selama (kiri_i <= kanan_i) {
+        p_kiri := sinar_baca_i32(indeks, kiri_i)
+        pusat_kiri := sinar_prim_baca(dunia, p_kiri, 2 + sumbu)
+        ember_kiri := (pusat_kiri - cmin) * 12 / (rentang + 1)
+        kalau (ember_kiri > 11) {
+            ember_kiri = 11
+        }
+        kalau (ember_kiri <= batas_terbaik) {
+            kiri_i = kiri_i + 1
+        } kalau tidak {
+            p_kanan := sinar_baca_i32(indeks, kanan_i)
+            pusat_kanan := sinar_prim_baca(dunia, p_kanan, 2 + sumbu)
+            ember_kanan := (pusat_kanan - cmin) * 12 / (rentang + 1)
+            kalau (ember_kanan > 11) {
+                ember_kanan = 11
+            }
+            kalau (ember_kanan > batas_terbaik) {
+                kanan_i = kanan_i - 1
+            } kalau tidak {
+                t1 := sinar_tulis_i32(indeks, kiri_i, p_kanan)
+                t2 := sinar_tulis_i32(indeks, kanan_i, p_kiri)
+                kiri_i = kiri_i + 1
+                kanan_i = kanan_i - 1
+            }
+        }
+    }
+    hitung_kiri2 := kiri_i - awal
+    kalau (hitung_kiri2 <= 0 atau hitung_kiri2 >= hitung) {
+        balik simpul
+    }
+    anak_kiri := sinar_bvh_rekursif(dunia, awal, hitung_kiri2, kedalaman + 1)
+    anak_kanan := sinar_bvh_rekursif(dunia, awal + hitung_kiri2, hitung - hitung_kiri2, kedalaman + 1)
+    w10 := sinar_simpul_tulis(dunia, simpul, 6, anak_kiri)
+    w11 := sinar_simpul_tulis(dunia, simpul, 7, anak_kanan)
+    w12 := sinar_simpul_tulis(dunia, simpul, 9, 0)
+    balik simpul
+}
+
+// Bangun BVH SAH hasil jumlah simpul nol bila dunia kosong
+f sinar_bvh_bangun(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    kalau (jumlah == 0) {
+        balik 0
+    }
+    indeks := sinar_dasar_indeks(dunia)
+    i := 0
+    selama (i < jumlah) {
+        w := sinar_tulis_i32(indeks, i, i)
+        i = i + 1
+    }
+    kerja := mem::alok(41 * 12 * 32)
+    kalau (kerja == 0) {
+        balik 0
+    }
+    a := mem::tulis_u64(dunia, 128, kerja)
+    b := mem::tulis_u64(dunia, 24, 0)
+    akar := sinar_bvh_rekursif(dunia, 0, jumlah, 0)
+    c := mem::tulis_u64(dunia, 32, 1)
+    d := mem::bebas(kerja, 41 * 12 * 32)
+    balik mem::baca_u64(dunia, 24)
+}
+
+// Uji kotak batas hasil t masuk milli nol bila asal di dalam
+// minus satu bila tidak kena sebelum t maks
+f sinar_kotak_tabrak(minx: angka, miny: angka, minz: angka, maxx: angka, maxy: angka, maxz: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, t_maks: angka) hasil angka {
+    t_min := 0 - 2000000000
+    t_akhir := t_maks
+    kalau (dx == 0) {
+        kalau (ox < minx atau ox > maxx) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (minx - ox) * 1000 / dx
+        t2 := (maxx - ox) * 1000 / dx
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+        }
+        kalau (t_min > t_akhir) {
+            balik 0 - 1
+        }
+    }
+    kalau (dy == 0) {
+        kalau (oy < miny atau oy > maxy) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (miny - oy) * 1000 / dy
+        t2 := (maxy - oy) * 1000 / dy
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+        }
+        kalau (t_min > t_akhir) {
+            balik 0 - 1
+        }
+    }
+    kalau (dz == 0) {
+        kalau (oz < minz atau oz > maxz) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (minz - oz) * 1000 / dz
+        t2 := (maxz - oz) * 1000 / dz
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+        }
+        kalau (t_min > t_akhir) {
+            balik 0 - 1
+        }
+    }
+    kalau (t_akhir <= 1) {
+        balik 0 - 1
+    }
+    kalau (t_min < 0) {
+        balik 0
+    }
+    balik t_min
+}
+
+// Uji satu primitif hasil t milli atau minus satu normal
+// geometri ditulis ke kotak normal tiga u64
+f sinar_prim_tabrak(dunia: angka, i: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, kotak_normal: angka) hasil angka {
+    rekaman := sinar_dasar_prim(dunia) + i * 64
+    jenis := sinar_baca_i32(rekaman, 0)
+    cx := sinar_baca_i32(rekaman, 2)
+    cy := sinar_baca_i32(rekaman, 3)
+    cz := sinar_baca_i32(rekaman, 4)
+    rx := sinar_baca_i32(rekaman, 5)
+    ry := sinar_baca_i32(rekaman, 6)
+    rz := sinar_baca_i32(rekaman, 7)
+    kalau (jenis == 0) {
+        ocx := ox - cx
+        ocy := oy - cy
+        ocz := oz - cz
+        a := dx * dx + dy * dy + dz * dz
+        kalau (a == 0) {
+            balik 0 - 1
+        }
+        b := dx * ocx + dy * ocy + dz * ocz
+        c := ocx * ocx + ocy * ocy + ocz * ocz - rx * rx
+        disk := b * b - a * c
+        kalau (disk < 0) {
+            balik 0 - 1
+        }
+        akar := sinar_akar(disk)
+        t := 1000 * (0 - b - akar) / a
+        kalau (t <= 1) {
+            t = 1000 * (0 - b + akar) / a
+        }
+        kalau (t <= 1) {
+            balik 0 - 1
+        }
+        hx := ox + dx * t / 1000
+        hy := oy + dy * t / 1000
+        hz := oz + dz * t / 1000
+        w0 := mem::tulis_u64(kotak_normal, 0, (hx - cx) * 1000 / rx)
+        w1 := mem::tulis_u64(kotak_normal, 8, (hy - cy) * 1000 / ry)
+        w2 := mem::tulis_u64(kotak_normal, 16, (hz - cz) * 1000 / rz)
+        balik t
+    }
+    minx := cx - rx
+    miny := cy - ry
+    minz := cz - rz
+    maxx := cx + rx
+    maxy := cy + ry
+    maxz := cz + rz
+    t_min := 0 - 2000000000
+    t_akhir := 2000000000
+    sumbu := 0 - 1
+    tanda := 0
+    sumbu_keluar := 0 - 1
+    tanda_keluar := 0
+    kalau (dx == 0) {
+        kalau (ox < minx atau ox > maxx) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (minx - ox) * 1000 / dx
+        t2 := (maxx - ox) * 1000 / dx
+        s1 := 0 - 1
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+            s1 = 1
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+            sumbu = 0
+            tanda = s1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+            sumbu_keluar = 0
+            tanda_keluar = 0 - s1
+        }
+    }
+    kalau (dy == 0) {
+        kalau (oy < miny atau oy > maxy) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (miny - oy) * 1000 / dy
+        t2 := (maxy - oy) * 1000 / dy
+        s1 := 0 - 1
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+            s1 = 1
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+            sumbu = 1
+            tanda = s1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+            sumbu_keluar = 1
+            tanda_keluar = 0 - s1
+        }
+    }
+    kalau (dz == 0) {
+        kalau (oz < minz atau oz > maxz) {
+            balik 0 - 1
+        }
+    } kalau tidak {
+        t1 := (minz - oz) * 1000 / dz
+        t2 := (maxz - oz) * 1000 / dz
+        s1 := 0 - 1
+        kalau (t1 > t2) {
+            tmp := t1
+            t1 = t2
+            t2 = tmp
+            s1 = 1
+        }
+        kalau (t1 > t_min) {
+            t_min = t1
+            sumbu = 2
+            tanda = s1
+        }
+        kalau (t2 < t_akhir) {
+            t_akhir = t2
+            sumbu_keluar = 2
+            tanda_keluar = 0 - s1
+        }
+    }
+    kalau (t_min > t_akhir atau t_akhir <= 1) {
+        balik 0 - 1
+    }
+    t := t_min
+    pakai_sumbu := sumbu
+    pakai_tanda := tanda
+    kalau (t <= 1) {
+        t = t_akhir
+        pakai_sumbu = sumbu_keluar
+        pakai_tanda = tanda_keluar
+    }
+    kalau (t <= 1 atau pakai_sumbu < 0) {
+        balik 0 - 1
+    }
+    nx := 0
+    ny := 0
+    nz := 0
+    kalau (pakai_sumbu == 0) {
+        nx = pakai_tanda * 1000
+    }
+    kalau (pakai_sumbu == 1) {
+        ny = pakai_tanda * 1000
+    }
+    kalau (pakai_sumbu == 2) {
+        nz = pakai_tanda * 1000
+    }
+    w0 := mem::tulis_u64(kotak_normal, 0, nx)
+    w1 := mem::tulis_u64(kotak_normal, 8, ny)
+    w2 := mem::tulis_u64(kotak_normal, 16, nz)
+    balik t
+}
+
+f sinar_isi_kotak(dunia: angka, kotak: angka, t: angka, i: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, nx: angka, ny: angka, nz: angka) hasil angka {
+    w0 := mem::tulis_u64(kotak, 0, t)
+    w1 := mem::tulis_u64(kotak, 8, i)
+    w2 := mem::tulis_u64(kotak, 16, nx)
+    w3 := mem::tulis_u64(kotak, 24, ny)
+    w4 := mem::tulis_u64(kotak, 32, nz)
+    w5 := mem::tulis_u64(kotak, 40, ox + dx * t / 1000)
+    w6 := mem::tulis_u64(kotak, 48, oy + dy * t / 1000)
+    w7 := mem::tulis_u64(kotak, 56, oz + dz * t / 1000)
+    kalau (i < 0) {
+        hx := ox + dx * t / 1000
+        hz := oz + dz * t / 1000
+        selx := hx / 1000
+        kalau (hx < 0 dan hx % 1000 != 0) {
+            selx = selx - 1
+        }
+        selz := hz / 1000
+        kalau (hz < 0 dan hz % 1000 != 0) {
+            selz = selz - 1
+        }
+        wr := 168
+        wg := 150
+        wb := 190
+        kalau ((selx + selz) % 2 == 0) {
+            wr = 88
+            wg = 62
+            wb = 128
+        }
+        w8 := mem::tulis_u64(kotak, 64, 0)
+        w9 := mem::tulis_u64(kotak, 72, wr)
+        w10 := mem::tulis_u64(kotak, 80, wg)
+        w11 := mem::tulis_u64(kotak, 88, wb)
+        w12 := mem::tulis_u64(kotak, 96, 800)
+        w13 := mem::tulis_u64(kotak, 104, 1500)
+    } kalau tidak {
+        w8 := mem::tulis_u64(kotak, 64, sinar_prim_baca(dunia, i, 1))
+        w9 := mem::tulis_u64(kotak, 72, sinar_prim_baca(dunia, i, 8))
+        w10 := mem::tulis_u64(kotak, 80, sinar_prim_baca(dunia, i, 9))
+        w11 := mem::tulis_u64(kotak, 88, sinar_prim_baca(dunia, i, 10))
+        w12 := mem::tulis_u64(kotak, 96, sinar_prim_baca(dunia, i, 11))
+        w13 := mem::tulis_u64(kotak, 104, sinar_prim_baca(dunia, i, 12))
+    }
+    muka := 0
+    kalau (sinar_dot_milli(dx, dy, dz, nx, ny, nz) < 0) {
+        muka = 1
+    }
+    w14 := mem::tulis_u64(kotak, 112, muka)
+    balik 1
+}
+
+// Tabrak terdekat BVH atau brute force hasil satu bila kena
+// Kotak wajib 136 byte bidang t indeks normal titik bahan
+// warna kasar ior muka depan uji primitif uji simpul
+f sinar_tabrak(dunia: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, pakai_bvh: angka, kotak: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0 atau kotak == 0) {
+        balik 0
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    t_terbaik := 2000000000
+    i_terbaik := 0 - 2
+    nx_terbaik := 0
+    ny_terbaik := 1000
+    nz_terbaik := 0
+    uji_prim := 0
+    uji_simpul := 0
+    gores := sinar_dasar_gores(dunia)
+    kalau (pakai_bvh == 1 dan jumlah > 0) {
+        kalau (mem::baca_u64(dunia, 32) == 0) {
+            bangun := sinar_bvh_bangun(dunia)
+        }
+        tumpuk := sinar_dasar_tumpuk(dunia)
+        dasar_simpul := sinar_dasar_simpul(dunia)
+        indeks := sinar_dasar_indeks(dunia)
+        t_akar := sinar_kotak_tabrak(sinar_baca_i32(dasar_simpul, 0), sinar_baca_i32(dasar_simpul, 1), sinar_baca_i32(dasar_simpul, 2), sinar_baca_i32(dasar_simpul, 3), sinar_baca_i32(dasar_simpul, 4), sinar_baca_i32(dasar_simpul, 5), ox, oy, oz, dx, dy, dz, t_terbaik)
+        atas := 0
+        kalau (t_akar >= 0) {
+            w := sinar_tulis_i32(tumpuk, 0, 0)
+            w0 := sinar_tulis_i32(tumpuk, 1, t_akar)
+            atas = 1
+        }
+        selama (atas > 0) {
+            atas = atas - 1
+            s := sinar_baca_i32(tumpuk, atas * 2)
+            t_kotak := sinar_baca_i32(tumpuk, atas * 2 + 1)
+            uji_simpul = uji_simpul + 1
+            kalau (t_kotak < t_terbaik) {
+                rekaman_simpul := dasar_simpul + s * 48
+                hitung := sinar_baca_i32(rekaman_simpul, 9)
+                kalau (hitung > 0) {
+                    awal := sinar_baca_i32(rekaman_simpul, 8)
+                    j := 0
+                    selama (j < hitung) {
+                        p := sinar_baca_i32(indeks, awal + j)
+                        uji_prim = uji_prim + 1
+                        t := sinar_prim_tabrak(dunia, p, ox, oy, oz, dx, dy, dz, gores + 256)
+                        kalau (t > 1 dan t < t_terbaik) {
+                            t_terbaik = t
+                            i_terbaik = p
+                            nx_terbaik = mem::baca_u64(gores + 256, 0)
+                            ny_terbaik = mem::baca_u64(gores + 256, 8)
+                            nz_terbaik = mem::baca_u64(gores + 256, 16)
+                        }
+                        j = j + 1
+                    }
+                } kalau tidak {
+                    kiri := sinar_baca_i32(rekaman_simpul, 6)
+                    kanan := sinar_baca_i32(rekaman_simpul, 7)
+                    rekaman_kiri := dasar_simpul + kiri * 48
+                    rekaman_kanan := dasar_simpul + kanan * 48
+                    t_kiri := sinar_kotak_tabrak(sinar_baca_i32(rekaman_kiri, 0), sinar_baca_i32(rekaman_kiri, 1), sinar_baca_i32(rekaman_kiri, 2), sinar_baca_i32(rekaman_kiri, 3), sinar_baca_i32(rekaman_kiri, 4), sinar_baca_i32(rekaman_kiri, 5), ox, oy, oz, dx, dy, dz, t_terbaik)
+                    t_kanan := sinar_kotak_tabrak(sinar_baca_i32(rekaman_kanan, 0), sinar_baca_i32(rekaman_kanan, 1), sinar_baca_i32(rekaman_kanan, 2), sinar_baca_i32(rekaman_kanan, 3), sinar_baca_i32(rekaman_kanan, 4), sinar_baca_i32(rekaman_kanan, 5), ox, oy, oz, dx, dy, dz, t_terbaik)
+                    kalau (t_kiri >= 0 dan t_kanan >= 0) {
+                        kalau (t_kiri <= t_kanan) {
+                            w1 := sinar_tulis_i32(tumpuk, atas * 2, kanan)
+                            w2 := sinar_tulis_i32(tumpuk, atas * 2 + 1, t_kanan)
+                            w3 := sinar_tulis_i32(tumpuk, atas * 2 + 2, kiri)
+                            w4 := sinar_tulis_i32(tumpuk, atas * 2 + 3, t_kiri)
+                        } kalau tidak {
+                            w1 := sinar_tulis_i32(tumpuk, atas * 2, kiri)
+                            w2 := sinar_tulis_i32(tumpuk, atas * 2 + 1, t_kiri)
+                            w3 := sinar_tulis_i32(tumpuk, atas * 2 + 2, kanan)
+                            w4 := sinar_tulis_i32(tumpuk, atas * 2 + 3, t_kanan)
+                        }
+                        atas = atas + 2
+                    } kalau tidak {
+                        kalau (t_kiri >= 0) {
+                            w1 := sinar_tulis_i32(tumpuk, atas * 2, kiri)
+                            w2 := sinar_tulis_i32(tumpuk, atas * 2 + 1, t_kiri)
+                            atas = atas + 1
+                        }
+                        kalau (t_kanan >= 0) {
+                            w1 := sinar_tulis_i32(tumpuk, atas * 2, kanan)
+                            w2 := sinar_tulis_i32(tumpuk, atas * 2 + 1, t_kanan)
+                            atas = atas + 1
+                        }
+                    }
+                }
+            }
+        }
+    } kalau tidak {
+        i := 0
+        selama (i < jumlah) {
+            uji_prim = uji_prim + 1
+            t := sinar_prim_tabrak(dunia, i, ox, oy, oz, dx, dy, dz, gores + 256)
+            kalau (t > 1 dan t < t_terbaik) {
+                t_terbaik = t
+                i_terbaik = i
+                nx_terbaik = mem::baca_u64(gores + 256, 0)
+                ny_terbaik = mem::baca_u64(gores + 256, 8)
+                nz_terbaik = mem::baca_u64(gores + 256, 16)
+            }
+            i = i + 1
+        }
+    }
+    kalau (mem::baca_u64(dunia, 48) == 1 dan dy < 0) {
+        tanah_y := mem::baca_u64(dunia, 40)
+        t_tanah := (tanah_y - oy) * 1000 / dy
+        kalau (t_tanah > 1 dan t_tanah < t_terbaik) {
+            t_terbaik = t_tanah
+            i_terbaik = 0 - 1
+            nx_terbaik = 0
+            ny_terbaik = 1000
+            nz_terbaik = 0
+        }
+    }
+    w15 := mem::tulis_u64(kotak, 120, uji_prim)
+    w16 := mem::tulis_u64(kotak, 128, uji_simpul)
+    kalau (i_terbaik == 0 - 2) {
+        balik 0
+    }
+    isi := sinar_isi_kotak(dunia, kotak, t_terbaik, i_terbaik, ox, oy, oz, dx, dy, dz, nx_terbaik, ny_terbaik, nz_terbaik)
+    balik 1
+}
+
+// Sinar bayang hasil penghalang permille kaca hanya 250
+// difus dan logam 1000 berhenti awal pada penghalang penuh
+f sinar_terhalang(dunia: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, pakai_bvh: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    jumlah := mem::baca_u64(dunia, 16)
+    penghalang := 0
+    gores := sinar_dasar_gores(dunia)
+    uji_prim := 0
+    uji_simpul := 0
+    kalau (pakai_bvh == 1 dan jumlah > 0) {
+        kalau (mem::baca_u64(dunia, 32) == 0) {
+            bangun := sinar_bvh_bangun(dunia)
+        }
+        tumpuk := sinar_dasar_tumpuk(dunia)
+        w := sinar_tulis_i32(tumpuk, 0, 0)
+        atas := 1
+        selama (atas > 0 dan penghalang < 1000) {
+            atas = atas - 1
+            s := sinar_baca_i32(tumpuk, atas)
+            uji_simpul = uji_simpul + 1
+            t_kotak := sinar_kotak_tabrak(sinar_simpul_baca(dunia, s, 0), sinar_simpul_baca(dunia, s, 1), sinar_simpul_baca(dunia, s, 2), sinar_simpul_baca(dunia, s, 3), sinar_simpul_baca(dunia, s, 4), sinar_simpul_baca(dunia, s, 5), ox, oy, oz, dx, dy, dz, 2000000000)
+            kalau (t_kotak >= 0) {
+                hitung := sinar_simpul_baca(dunia, s, 9)
+                kalau (hitung > 0) {
+                    awal := sinar_simpul_baca(dunia, s, 8)
+                    indeks := sinar_dasar_indeks(dunia)
+                    j := 0
+                    selama (j < hitung dan penghalang < 1000) {
+                        p := sinar_baca_i32(indeks, awal + j)
+                        uji_prim = uji_prim + 1
+                        t := sinar_prim_tabrak(dunia, p, ox, oy, oz, dx, dy, dz, gores + 320)
+                        kalau (t > 1) {
+                            bahan := sinar_prim_baca(dunia, p, 1)
+                            kalau (bahan == 2) {
+                                kalau (penghalang < 250) {
+                                    penghalang = 250
+                                }
+                            } kalau tidak {
+                                penghalang = 1000
+                            }
+                        }
+                        j = j + 1
+                    }
+                } kalau tidak {
+                    kiri := sinar_simpul_baca(dunia, s, 6)
+                    kanan := sinar_simpul_baca(dunia, s, 7)
+                    w1 := sinar_tulis_i32(tumpuk, atas, kiri)
+                    w2 := sinar_tulis_i32(tumpuk, atas + 1, kanan)
+                    atas = atas + 2
+                }
+            }
+        }
+    } kalau tidak {
+        i := 0
+        selama (i < jumlah dan penghalang < 1000) {
+            uji_prim = uji_prim + 1
+            t := sinar_prim_tabrak(dunia, i, ox, oy, oz, dx, dy, dz, gores + 320)
+            kalau (t > 1) {
+                bahan := sinar_prim_baca(dunia, i, 1)
+                kalau (bahan == 2) {
+                    kalau (penghalang < 250) {
+                        penghalang = 250
+                    }
+                } kalau tidak {
+                    penghalang = 1000
+                }
+            }
+            i = i + 1
+        }
+    }
+    a := mem::tulis_u64(dunia, 96, mem::baca_u64(dunia, 96) + uji_prim)
+    b := mem::tulis_u64(dunia, 104, mem::baca_u64(dunia, 104) + uji_simpul)
+    balik penghalang
+}
+
+// Warna satu sinar jalur iteratif pantulan nol sampai delapan
+// Difus cahaya langsung bayang lalu pantul acak belahan
+// Logam pantul cermin berjitter kasar kaca bias Fresnel
+// Kotak rgb tiga u64 kanal 0 sampai 255
+f sinar_warna(dunia: angka, ox: angka, oy: angka, oz: angka, dx: angka, dy: angka, dz: angka, pantulan: angka, benih: angka, pakai_bvh: angka, bayangan: angka, kotak_rgb: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0 atau kotak_rgb == 0) {
+        balik 0
+    }
+    kalau (pantulan < 0) {
+        pantulan = 0
+    }
+    kalau (pantulan > 8) {
+        pantulan = 8
+    }
+    gores := sinar_dasar_gores(dunia)
+    kotak := gores
+    hasil_r := 0
+    hasil_g := 0
+    hasil_b := 0
+    tembus_r := 1000
+    tembus_g := 1000
+    tembus_b := 1000
+    segmen := 0
+    jalan := 1
+    selama (jalan == 1 dan segmen <= pantulan) {
+        ndx := sinar_norm_komponen(dx, dy, dz, 0)
+        ndy := sinar_norm_komponen(dx, dy, dz, 1)
+        ndz := sinar_norm_komponen(dx, dy, dz, 2)
+        dx = ndx
+        dy = ndy
+        dz = ndz
+        kena := sinar_tabrak(dunia, ox, oy, oz, dx, dy, dz, pakai_bvh, kotak)
+        a := mem::tulis_u64(dunia, 96, mem::baca_u64(dunia, 96) + mem::baca_u64(kotak, 120))
+        b := mem::tulis_u64(dunia, 104, mem::baca_u64(dunia, 104) + mem::baca_u64(kotak, 128))
+        kalau (kena == 0) {
+            campur := sinar_jepit((dy + 1000) / 2, 0, 1000)
+            langit_r := 38 + campur * 90 / 1000
+            langit_g := 30 + campur * 80 / 1000
+            langit_b := 78 + campur * 120 / 1000
+            hasil_r = hasil_r + tembus_r * langit_r / 1000
+            hasil_g = hasil_g + tembus_g * langit_g / 1000
+            hasil_b = hasil_b + tembus_b * langit_b / 1000
+            jalan = 0
+        } kalau tidak {
+            hx := mem::baca_u64(kotak, 40)
+            hy := mem::baca_u64(kotak, 48)
+            hz := mem::baca_u64(kotak, 56)
+            nx := mem::baca_u64(kotak, 16)
+            ny := mem::baca_u64(kotak, 24)
+            nz := mem::baca_u64(kotak, 32)
+            muka := mem::baca_u64(kotak, 112)
+            kalau (muka == 0) {
+                nx = 0 - nx
+                ny = 0 - ny
+                nz = 0 - nz
+            }
+            bahan := mem::baca_u64(kotak, 64)
+            albedo_r := mem::baca_u64(kotak, 72)
+            albedo_g := mem::baca_u64(kotak, 80)
+            albedo_b := mem::baca_u64(kotak, 88)
+            kasar := mem::baca_u64(kotak, 96)
+            ior := mem::baca_u64(kotak, 104)
+            lx := mem::baca_u64(dunia, 56)
+            ly := mem::baca_u64(dunia, 64)
+            lz := mem::baca_u64(dunia, 72)
+            kuat := mem::baca_u64(dunia, 80)
+            ndl := sinar_dot_milli(nx, ny, nz, lx, ly, lz)
+            kalau (ndl < 0) {
+                ndl = 0
+            }
+            penghalang := 0
+            kalau (bayangan == 1 dan ndl > 0 dan bahan != 2) {
+                penghalang = sinar_terhalang(dunia, hx + nx * 3 / 1000, hy + ny * 3 / 1000, hz + nz * 3 / 1000, lx, ly, lz, pakai_bvh)
+            }
+            langsung := ndl * kuat / 1000 * (1000 - penghalang) / 1000
+            kalau (bahan == 0) {
+                terang := 90 + langsung
+                hasil_r = hasil_r + tembus_r * (albedo_r * terang / 1000) / 1000
+                hasil_g = hasil_g + tembus_g * (albedo_g * terang / 1000) / 1000
+                hasil_b = hasil_b + tembus_b * (albedo_b * terang / 1000) / 1000
+                kalau (segmen >= pantulan) {
+                    jalan = 0
+                } kalau tidak {
+                    tembus_r = tembus_r * albedo_r * 650 / 255000
+                    tembus_g = tembus_g * albedo_g * 650 / 255000
+                    tembus_b = tembus_b * albedo_b * 650 / 255000
+                    acak0 := sinar_acak_tanda(benih, segmen * 7 + 1)
+                    acak1 := sinar_acak_tanda(benih, segmen * 7 + 2)
+                    acak2 := sinar_acak_tanda(benih, segmen * 7 + 3)
+                    rx := nx + acak0
+                    ry := ny + acak1
+                    rz := nz + acak2
+                    kalau (sinar_dot_milli(rx, ry, rz, nx, ny, nz) <= 0) {
+                        rx = nx
+                        ry = ny
+                        rz = nz
+                    }
+                    ox = hx + nx * 3 / 1000
+                    oy = hy + ny * 3 / 1000
+                    oz = hz + nz * 3 / 1000
+                    dx = rx
+                    dy = ry
+                    dz = rz
+                }
+            }
+            kalau (bahan == 1) {
+                hasil_r = hasil_r + tembus_r * (albedo_r * langsung / 4000) / 1000
+                hasil_g = hasil_g + tembus_g * (albedo_g * langsung / 4000) / 1000
+                hasil_b = hasil_b + tembus_b * (albedo_b * langsung / 4000) / 1000
+                kalau (segmen >= pantulan) {
+                    jalan = 0
+                } kalau tidak {
+                    ddn := sinar_dot_milli(dx, dy, dz, nx, ny, nz)
+                    rx := dx - 2 * ddn * nx / 1000
+                    ry := dy - 2 * ddn * ny / 1000
+                    rz := dz - 2 * ddn * nz / 1000
+                    jitter := kasar / 2
+                    rx = rx + sinar_acak_tanda(benih, segmen * 11 + 4) * jitter / 1000
+                    ry = ry + sinar_acak_tanda(benih, segmen * 11 + 5) * jitter / 1000
+                    rz = rz + sinar_acak_tanda(benih, segmen * 11 + 6) * jitter / 1000
+                    kalau (sinar_dot_milli(rx, ry, rz, nx, ny, nz) <= 0) {
+                        rx = dx - 2 * ddn * nx / 1000
+                        ry = dy - 2 * ddn * ny / 1000
+                        rz = dz - 2 * ddn * nz / 1000
+                    }
+                    redam := 1000 - kasar / 3
+                    tembus_r = tembus_r * albedo_r * redam / 255000
+                    tembus_g = tembus_g * albedo_g * redam / 255000
+                    tembus_b = tembus_b * albedo_b * redam / 255000
+                    ox = hx + nx * 3 / 1000
+                    oy = hy + ny * 3 / 1000
+                    oz = hz + nz * 3 / 1000
+                    dx = rx
+                    dy = ry
+                    dz = rz
+                }
+            }
+            kalau (bahan == 2) {
+                kalau (segmen >= pantulan) {
+                    terang2 := 160 + langsung / 2
+                    hasil_r = hasil_r + tembus_r * (albedo_r * terang2 / 1000) / 1000
+                    hasil_g = hasil_g + tembus_g * (albedo_g * terang2 / 1000) / 1000
+                    hasil_b = hasil_b + tembus_b * (albedo_b * terang2 / 1000) / 1000
+                    jalan = 0
+                } kalau tidak {
+                    eta := 1000000 / ior
+                    kalau (muka == 0) {
+                        eta = ior
+                    }
+                    cosi := 0 - sinar_dot_milli(dx, dy, dz, nx, ny, nz)
+                    kalau (cosi < 0) {
+                        cosi = 0
+                    }
+                    kalau (cosi > 1000) {
+                        cosi = 1000
+                    }
+                    r0 := (1000 - ior) * 1000 / (1000 + ior)
+                    r0 = r0 * r0 / 1000
+                    sisa := 1000 - cosi
+                    sisa5 := sisa * sisa / 1000
+                    sisa5 = sisa5 * sisa5 / 1000 * sisa / 1000
+                    fresnel := r0 + (1000 - r0) * sisa5 / 1000
+                    sin2t := eta * eta / 1000 * (1000 - cosi * cosi / 1000) / 1000
+                    pantul_saja := 0
+                    kalau (sin2t >= 1000) {
+                        pantul_saja = 1
+                    }
+                    kalau (sinar_acak(benih, segmen * 13 + 7) < fresnel) {
+                        pantul_saja = 1
+                    }
+                    tembus_r = tembus_r * (120 + albedo_r * 135 / 255) / 255
+                    tembus_g = tembus_g * (120 + albedo_g * 135 / 255) / 255
+                    tembus_b = tembus_b * (120 + albedo_b * 135 / 255) / 255
+                    kalau (pantul_saja == 1) {
+                        ddn2 := sinar_dot_milli(dx, dy, dz, nx, ny, nz)
+                        dx = dx - 2 * ddn2 * nx / 1000
+                        dy = dy - 2 * ddn2 * ny / 1000
+                        dz = dz - 2 * ddn2 * nz / 1000
+                        ox = hx + nx * 3 / 1000
+                        oy = hy + ny * 3 / 1000
+                        oz = hz + nz * 3 / 1000
+                    } kalau tidak {
+                        akar_k := sinar_akar((1000 - sin2t) * 1000)
+                        koef := eta * cosi / 1000 - akar_k
+                        dx = (eta * dx + koef * nx) / 1000
+                        dy = (eta * dy + koef * ny) / 1000
+                        dz = (eta * dz + koef * nz) / 1000
+                        ox = hx - nx * 3 / 1000
+                        oy = hy - ny * 3 / 1000
+                        oz = hz - nz * 3 / 1000
+                    }
+                }
+            }
+        }
+        segmen = segmen + 1
+        kalau (tembus_r <= 0 dan tembus_g <= 0 dan tembus_b <= 0) {
+            jalan = 0
+        }
+    }
+    w0 := mem::tulis_u64(kotak_rgb, 0, sinar_jepit(hasil_r, 0, 255))
+    w1 := mem::tulis_u64(kotak_rgb, 8, sinar_jepit(hasil_g, 0, 255))
+    w2 := mem::tulis_u64(kotak_rgb, 16, sinar_jepit(hasil_b, 0, 255))
+    balik 1
+}
+
+// Arah kamera satu piksel sampel ditulis kotak arah tiga u64
+f sinar_arah_kamera(x: angka, y: angka, lebar: angka, tinggi: angka, sampel_i: angka, benih: angka, kotak: angka) hasil angka {
+    jx := 0
+    jy := 0
+    kalau (sampel_i > 0 atau benih != 0) {
+        jx = sinar_acak(benih + x * 131 + y * 17, sampel_i * 2) - 500
+        jy = sinar_acak(benih + x * 57 + y * 197, sampel_i * 2 + 1) - 500
+    }
+    sx := ((2 * x + 1) * 1000 + jx * 2 - lebar * 1000) / lebar
+    sy := (tinggi * 1000 - (2 * y + 1) * 1000 - jy * 2) / tinggi
+    aspek := lebar * 1000 / tinggi
+    dx := sx * 600 * aspek / 1000000
+    dy := sy * 600 / 1000
+    w0 := mem::tulis_u64(kotak, 0, dx)
+    w1 := mem::tulis_u64(kotak, 8, dy)
+    w2 := mem::tulis_u64(kotak, 16, 0 - 1000)
+    balik 1
+}
+
+f sinar_render_sah(dunia: angka, lebar: angka, tinggi: angka, sampel: angka, pantulan: angka, jarak: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    kalau (lebar < 1 atau lebar > 3840 atau tinggi < 1 atau tinggi > 2160) {
+        balik 0
+    }
+    kalau (lebar * tinggi > 4194304) {
+        balik 0
+    }
+    kalau (sampel < 1 atau sampel > 64 atau pantulan < 0 atau pantulan > 8) {
+        balik 0
+    }
+    kalau (jarak < 100 atau jarak > 200000) {
+        balik 0
+    }
+    balik 1
+}
+
+// Render RGBA bendera 1 BVH 2 bayangan 4 denoise hasil
+// jumlah sinar primer statistik di kepala dunia
+f sinar_render(dunia: angka, keluar: angka, lebar: angka, tinggi: angka, sampel: angka, pantulan: angka, benih: angka, bendera: angka, jarak: angka) hasil angka {
+    kalau (sinar_render_sah(dunia, lebar, tinggi, sampel, pantulan, jarak) == 0 atau keluar == 0) {
+        balik 0
+    }
+    pakai_bvh := 0
+    kalau (bit::and(bendera, 1) != 0) {
+        pakai_bvh = 1
+    }
+    bayangan := 0
+    kalau (bit::and(bendera, 2) != 0) {
+        bayangan = 1
+    }
+    nol := sinar_stat_nol(dunia)
+    gores := sinar_dasar_gores(dunia)
+    kotak_rgb := gores + 384
+    kotak_arah := gores + 416
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            jumlah_r := 0
+            jumlah_g := 0
+            jumlah_b := 0
+            s := 0
+            selama (s < sampel) {
+                arah := sinar_arah_kamera(x, y, lebar, tinggi, s, benih, kotak_arah)
+                warna := sinar_warna(dunia, 0, 0, jarak, mem::baca_u64(kotak_arah, 0), mem::baca_u64(kotak_arah, 8), mem::baca_u64(kotak_arah, 16), pantulan, benih + (y * lebar + x) * 31 + s * 1009, pakai_bvh, bayangan, kotak_rgb)
+                jumlah_r = jumlah_r + mem::baca_u64(kotak_rgb, 0)
+                jumlah_g = jumlah_g + mem::baca_u64(kotak_rgb, 8)
+                jumlah_b = jumlah_b + mem::baca_u64(kotak_rgb, 16)
+                s = s + 1
+            }
+            pos := (y * lebar + x) * 4
+            w0 := mem::tulis_u8(keluar, pos, jumlah_r / sampel)
+            w1 := mem::tulis_u8(keluar, pos + 1, jumlah_g / sampel)
+            w2 := mem::tulis_u8(keluar, pos + 2, jumlah_b / sampel)
+            w3 := mem::tulis_u8(keluar, pos + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    a := mem::tulis_u64(dunia, 88, lebar * tinggi * sampel)
+    kalau (bit::and(bendera, 4) != 0) {
+        sementara := mem::alok(lebar * tinggi * 4)
+        kalau (sementara != 0) {
+            d := sinar_denoise(keluar, sementara, lebar, tinggi, 650)
+            i := 0
+            selama (i < lebar * tinggi * 4) {
+                w := mem::tulis_u8(keluar, i, mem::baca_u8(sementara, i))
+                i = i + 1
+            }
+            bebas := mem::bebas(sementara, lebar * tinggi * 4)
+        }
+    }
+    balik lebar * tinggi * sampel
+}
+
+// Akumulasi temporal akumulasi i32 tiga kanal per piksel
+// bingkai nol mengosongkan hasil total sampel per piksel
+f sinar_render_temporal(dunia: angka, akumulasi: angka, keluar: angka, lebar: angka, tinggi: angka, sampel: angka, pantulan: angka, benih: angka, bendera: angka, jarak: angka, bingkai: angka) hasil angka {
+    kalau (sinar_render_sah(dunia, lebar, tinggi, sampel, pantulan, jarak) == 0 atau akumulasi == 0 atau keluar == 0) {
+        balik 0
+    }
+    kalau (bingkai < 0 atau bingkai > 1024) {
+        balik 0
+    }
+    pakai_bvh := 0
+    kalau (bit::and(bendera, 1) != 0) {
+        pakai_bvh = 1
+    }
+    bayangan := 0
+    kalau (bit::and(bendera, 2) != 0) {
+        bayangan = 1
+    }
+    kalau (bingkai == 0) {
+        nol := sinar_stat_nol(dunia)
+        i := 0
+        selama (i < lebar * tinggi * 3) {
+            w := sinar_tulis_i32(akumulasi, i, 0)
+            i = i + 1
+        }
+    }
+    gores := sinar_dasar_gores(dunia)
+    kotak_rgb := gores + 384
+    kotak_arah := gores + 416
+    total_sampel := (bingkai + 1) * sampel
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            jumlah_r := 0
+            jumlah_g := 0
+            jumlah_b := 0
+            s := 0
+            selama (s < sampel) {
+                benih_sampel := benih + bingkai * 100003 + (y * lebar + x) * 31 + s * 1009
+                arah := sinar_arah_kamera(x, y, lebar, tinggi, bingkai * sampel + s, benih, kotak_arah)
+                warna := sinar_warna(dunia, 0, 0, jarak, mem::baca_u64(kotak_arah, 0), mem::baca_u64(kotak_arah, 8), mem::baca_u64(kotak_arah, 16), pantulan, benih_sampel, pakai_bvh, bayangan, kotak_rgb)
+                jumlah_r = jumlah_r + mem::baca_u64(kotak_rgb, 0)
+                jumlah_g = jumlah_g + mem::baca_u64(kotak_rgb, 8)
+                jumlah_b = jumlah_b + mem::baca_u64(kotak_rgb, 16)
+                s = s + 1
+            }
+            dasar := (y * lebar + x) * 3
+            baru_r := sinar_baca_i32(akumulasi, dasar) + jumlah_r
+            baru_g := sinar_baca_i32(akumulasi, dasar + 1) + jumlah_g
+            baru_b := sinar_baca_i32(akumulasi, dasar + 2) + jumlah_b
+            w0 := sinar_tulis_i32(akumulasi, dasar, baru_r)
+            w1 := sinar_tulis_i32(akumulasi, dasar + 1, baru_g)
+            w2 := sinar_tulis_i32(akumulasi, dasar + 2, baru_b)
+            pos := (y * lebar + x) * 4
+            w3 := mem::tulis_u8(keluar, pos, baru_r / total_sampel)
+            w4 := mem::tulis_u8(keluar, pos + 1, baru_g / total_sampel)
+            w5 := mem::tulis_u8(keluar, pos + 2, baru_b / total_sampel)
+            w6 := mem::tulis_u8(keluar, pos + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    a := mem::tulis_u64(dunia, 88, mem::baca_u64(dunia, 88) + lebar * tinggi * sampel)
+    balik total_sampel
+}
+
+// Denoise sederhana tiga kali tiga sadar tepi warna kekuatan
+// permille nol salin persis seribu hasil saring penuh
+f sinar_denoise(src: angka, dst: angka, lebar: angka, tinggi: angka, kekuatan: angka) hasil angka {
+    kalau (src == 0 atau dst == 0 atau lebar < 1 atau tinggi < 1 atau lebar > 3840 atau tinggi > 2160) {
+        balik 0
+    }
+    kalau (kekuatan < 0 atau kekuatan > 1000) {
+        balik 0
+    }
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            pos := (y * lebar + x) * 4
+            tengah_r := mem::baca_u8(src, pos)
+            tengah_g := mem::baca_u8(src, pos + 1)
+            tengah_b := mem::baca_u8(src, pos + 2)
+            jumlah_r := 0
+            jumlah_g := 0
+            jumlah_b := 0
+            jumlah_bobot := 0
+            dy := 0 - 1
+            selama (dy <= 1) {
+                dx := 0 - 1
+                selama (dx <= 1) {
+                    xx := sinar_jepit(x + dx, 0, lebar - 1)
+                    yy := sinar_jepit(y + dy, 0, tinggi - 1)
+                    p2 := (yy * lebar + xx) * 4
+                    r2 := mem::baca_u8(src, p2)
+                    g2 := mem::baca_u8(src, p2 + 1)
+                    b2 := mem::baca_u8(src, p2 + 2)
+                    bobot_spasial := 1
+                    kalau (dx == 0 atau dy == 0) {
+                        bobot_spasial = 2
+                    }
+                    kalau (dx == 0 dan dy == 0) {
+                        bobot_spasial = 4
+                    }
+                    beda := sinar_mutlak(r2 - tengah_r) + sinar_mutlak(g2 - tengah_g) + sinar_mutlak(b2 - tengah_b)
+                    bobot_warna := 1000 - beda * 2
+                    kalau (bobot_warna < 40) {
+                        bobot_warna = 40
+                    }
+                    bobot := bobot_spasial * bobot_warna
+                    jumlah_r = jumlah_r + r2 * bobot
+                    jumlah_g = jumlah_g + g2 * bobot
+                    jumlah_b = jumlah_b + b2 * bobot
+                    jumlah_bobot = jumlah_bobot + bobot
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            saring_r := jumlah_r / jumlah_bobot
+            saring_g := jumlah_g / jumlah_bobot
+            saring_b := jumlah_b / jumlah_bobot
+            w0 := mem::tulis_u8(dst, pos, (tengah_r * (1000 - kekuatan) + saring_r * kekuatan) / 1000)
+            w1 := mem::tulis_u8(dst, pos + 1, (tengah_g * (1000 - kekuatan) + saring_g * kekuatan) / 1000)
+            w2 := mem::tulis_u8(dst, pos + 2, (tengah_b * (1000 - kekuatan) + saring_b * kekuatan) / 1000)
+            w3 := mem::tulis_u8(dst, pos + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+
+// Tabel adaptif tier 0 rendah 1 sedang 2 tinggi 3 ultra
+// Skala resolusi sinar permille dari resolusi adegan
+f sinar_tier_skala(tier: angka) hasil angka {
+    kalau (tier <= 0) {
+        balik 400
+    }
+    kalau (tier == 1) {
+        balik 600
+    }
+    kalau (tier == 2) {
+        balik 800
+    }
+    balik 1000
+}
+
+f sinar_tier_sampel(tier: angka) hasil angka {
+    kalau (tier <= 0) {
+        balik 1
+    }
+    kalau (tier == 1) {
+        balik 2
+    }
+    kalau (tier == 2) {
+        balik 4
+    }
+    balik 8
+}
+
+f sinar_tier_pantulan(tier: angka) hasil angka {
+    kalau (tier <= 0) {
+        balik 1
+    }
+    kalau (tier == 1) {
+        balik 2
+    }
+    kalau (tier == 2) {
+        balik 3
+    }
+    balik 4
+}
+
+// Sampel efektif permintaan blok dibatasi tier perangkat
+f sinar_efektif_sampel(diminta: angka, tier: angka) hasil angka {
+    batas := sinar_tier_sampel(tier)
+    kalau (diminta < 1) {
+        balik 1
+    }
+    kalau (diminta > batas) {
+        balik batas
+    }
+    balik diminta
+}
+
+f sinar_efektif_pantulan(diminta: angka, tier: angka) hasil angka {
+    batas := sinar_tier_pantulan(tier)
+    kalau (diminta < 0) {
+        balik 0
+    }
+    kalau (diminta > batas) {
+        balik batas
+    }
+    balik diminta
+}
+
+// Resolusi sinar tier kotak lebar tinggi minimum 80 kali 45
+f sinar_tier_resolusi(tier: angka, lebar: angka, tinggi: angka, kotak: angka) hasil angka {
+    kalau (kotak == 0 atau lebar < 1 atau tinggi < 1) {
+        balik 0
+    }
+    skala := sinar_tier_skala(tier)
+    w := lebar * skala / 1000
+    h := tinggi * skala / 1000
+    kalau (w < 80) {
+        w = 80
+    }
+    kalau (h < 45) {
+        h = 45
+    }
+    a := mem::tulis_u64(kotak, 0, w)
+    b := mem::tulis_u64(kotak, 8, h)
+    balik 1
+}
+
+// Skala adaptif dari ema waktu bingkai ms hysteresis kasar
+// turun cepat saat berat naik pelan saat ringan batas tier
+f sinar_adaptif_skala(tier: angka, ema_ms: angka, skala_sekarang: angka) hasil angka {
+    maks := sinar_tier_skala(tier)
+    min := maks / 2
+    kalau (skala_sekarang <= 0) {
+        balik maks
+    }
+    kalau (ema_ms > 20) {
+        baru := skala_sekarang - 100
+        kalau (baru < min) {
+            balik min
+        }
+        balik baru
+    }
+    kalau (ema_ms < 8) {
+        baru := skala_sekarang + 50
+        kalau (baru > maks) {
+            balik maks
+        }
+        balik baru
+    }
+    balik sinar_jepit(skala_sekarang, min, maks)
+}
+
+// Raster fallback HP lemah tier rendah tanpa GPU atau ema
+// sangat berat hasil satu berarti pakai raster bukan sinar
+f sinar_pakai_raster(tier: angka, ada_gpu: angka, ema_ms: angka) hasil angka {
+    kalau (tier <= 0 dan ada_gpu == 0) {
+        balik 1
+    }
+    kalau (ema_ms > 50) {
+        balik 1
+    }
+    balik 0
+}
+
+// Adegan demo bola kubus difus logam kaca tanah papan catur
+// Kamera asal nol nol jarak sekitar tujuh ribu milli
+f sinar_adegan_demo(dunia: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0) {
+        balik 0
+    }
+    a := sinar_tanah_atur(dunia, 0 - 1000, 1)
+    b := sinar_cahaya_atur(dunia, 0 - 500, 800, 600, 950)
+    i0 := sinar_bola_tambah(dunia, 0 - 1700, 0, 0 - 1200, 1000, 0, 215, 64, 72, 700, 1500)
+    i1 := sinar_bola_tambah(dunia, 0, 250, 0 - 2000, 950, 1, 205, 210, 225, 140, 1500)
+    i2 := sinar_bola_tambah(dunia, 1700, 100, 0 - 1000, 850, 2, 170, 220, 255, 40, 1500)
+    i3 := sinar_kubus_tambah(dunia, 950, 0 - 450, 700, 550, 550, 550, 0, 139, 92, 246, 650, 1500)
+    i4 := sinar_kubus_tambah(dunia, 0 - 2000, 0 - 550, 900, 450, 450, 450, 1, 240, 190, 80, 220, 1500)
+    i5 := sinar_bola_tambah(dunia, 350, 0 - 600, 1600, 400, 0, 64, 200, 120, 600, 1500)
+    i6 := sinar_bola_tambah(dunia, 0 - 500, 1300, 0 - 3200, 600, 0, 250, 190, 60, 650, 1500)
+    i7 := sinar_kubus_tambah(dunia, 2300, 700, 0 - 2800, 500, 700, 500, 1, 150, 160, 200, 300, 1500)
+    balik sinar_jumlah(dunia)
+}
+
+// Adegan sebar deterministik untuk uji dan benchmark BVH
+// Bola kubus bergantian bahan siklus difus logam kaca
+f sinar_adegan_sebar(dunia: angka, jumlah: angka, benih: angka) hasil angka {
+    kalau (sinar_sah(dunia) == 0 atau jumlah < 1) {
+        balik 0
+    }
+    a := sinar_tanah_atur(dunia, 0 - 3500, 1)
+    b := sinar_cahaya_atur(dunia, 0 - 500, 800, 600, 950)
+    i := 0
+    selama (i < jumlah) {
+        x := sinar_acak(benih, i * 5) * 16 - 8000
+        y := sinar_acak(benih, i * 5 + 1) * 6 - 3000
+        z := 0 - sinar_acak(benih, i * 5 + 2) * 12
+        ukuran := 250 + sinar_acak(benih, i * 5 + 3) / 3
+        bahan := i % 3
+        wr := 60 + sinar_acak(benih, i * 7) / 6
+        wg := 60 + sinar_acak(benih, i * 7 + 1) / 6
+        wb := 60 + sinar_acak(benih, i * 7 + 2) / 6
+        kasar := 150 + sinar_acak(benih, i * 7 + 3) / 2
+        idx := 0 - 1
+        kalau (i % 2 == 0) {
+            idx = sinar_bola_tambah(dunia, x, y, z, ukuran, bahan, wr, wg, wb, kasar, 1500)
+        } kalau tidak {
+            idx = sinar_kubus_tambah(dunia, x, y, z, ukuran, ukuran, ukuran, bahan, wr, wg, wb, kasar, 1500)
+        }
+        kalau (idx < 0) {
+            balik sinar_jumlah(dunia)
+        }
+        i = i + 1
+    }
+    balik sinar_jumlah(dunia)
+}

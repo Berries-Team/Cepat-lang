@@ -49,6 +49,7 @@ fu() hasil angka {
     }
     html := berkas::baca(folder + "/index.html")
     wasm := berkas::baca(folder + "/utama.wasm")
+    wasm_skalar := berkas::baca(folder + "/utama-tanpa-simd.wasm")
     // Fase 4 akar hasil-web kosong index html host hasil generate
     // tidak disimpan di pohon jadi salinan segar hanya punya wasm
     // Server menolak berisik per berkas dan memeriksa magic wasm
@@ -65,8 +66,13 @@ fu() hasil angka {
         arus::baris("GALAT server: magic wasm bukan 0061736d berkas rusak atau bukan wasm")
         balik 1
     }
+    kalau (teks::panjang(gadai baca wasm_skalar) > 0 dan (teks::panjang(gadai baca wasm_skalar) < 8 atau teks::byte_di(gadai baca wasm_skalar, 0) != 0 atau teks::byte_di(gadai baca wasm_skalar, 1) != 97 atau teks::byte_di(gadai baca wasm_skalar, 2) != 115 atau teks::byte_di(gadai baca wasm_skalar, 3) != 109)) {
+        arus::baris("GALAT server: magic wasm tanpa SIMD bukan 0061736d berkas rusak atau bukan wasm")
+        balik 1
+    }
     etag_html := situs_etag(gadai baca html)
     etag_wasm := situs_etag(gadai baca wasm)
+    etag_skalar := situs_etag(gadai baca wasm_skalar)
     s := situs_buat()
     kalau (s == 0) {
         arus::baris("eror: situs_buat gagal")
@@ -75,6 +81,7 @@ fu() hasil angka {
     r_beranda := situs_rute_ambil(s, "/")
     r_index := situs_rute_ambil(s, "/index.html")
     r_wasm := situs_rute_ambil(s, "/utama.wasm")
+    r_skalar := situs_rute_ambil(s, "/utama-tanpa-simd.wasm")
     r_sehat := situs_rute_ambil(s, "/api/sehat")
     r_skor := situs_rute_ambil(s, "/api/skor")
     srv := situs_dengar(s, port)
@@ -101,13 +108,15 @@ fu() hasil angka {
                 k := situs_kirim_statis(s, gadai baca req, "/index.html", gadai baca html, gadai baca etag_html, 0)
             } kalau tidak { kalau (id == r_wasm) {
                 k2 := situs_kirim_statis(s, gadai baca req, "/utama.wasm", gadai baca wasm, gadai baca etag_wasm, 86400)
+            } kalau tidak { kalau (id == r_skalar dan teks::panjang(gadai baca wasm_skalar) > 0) {
+                k2b := situs_kirim_statis(s, gadai baca req, "/utama-tanpa-simd.wasm", gadai baca wasm_skalar, gadai baca etag_skalar, 86400)
             } kalau tidak { kalau (id == r_sehat) {
                 k3 := situs_kirim_json(s, 200, situs_json_satu("status", "hidup"))
             } kalau tidak { kalau (id == r_skor) {
                 k4 := situs_kirim_teks(s, 200, "Skor tertinggi server: 100 (contoh backend situs)")
             } kalau tidak {
                 k5 := situs_kirim_json(s, 404, situs_json_satu("eror", "rute tidak ditemukan"))
-            } } } }
+            } } } } }
         }
     }
     b := situs_bebas(s)
