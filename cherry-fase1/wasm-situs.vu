@@ -1,0 +1,4518 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Backend WebAssembly modul situs dan Cherry fase 1 gabungan A B D
+// A larik teks komponen tautan bidang seret cubit generik
+// B kamera orbit bahan cahaya model obj glb webgl2 sesuai perlu
+// D batch inkremental kapasitas seratus ribu kubus
+// Masukan berkas Vue subset situs keluaran berkas wasm dan html host
+// Pemakai hanya menulis Vue host peramban dihasilkan compiler ini
+// Komentar sengaja tanpa simbol agar lolos Perify
+masukan <arus>
+masukan <teks>
+masukan <berkas>
+masukan <sistem>
+
+bentuk Keadaan {
+    src: teks,
+    n: angka,
+    pos: angka,
+    galat: teks,
+    ngalat: angka,
+    fns: teks,
+    nfns: angka,
+    blok: teks,
+    nblok: angka,
+    keadaan: teks,
+    nkeadaan: angka,
+    kolam: teks,
+    kolam_pos: angka,
+    kode: teks,
+    lokal: teks,
+    slot_berikut: angka,
+    slot_param: angka,
+    mode_gpu: angka,
+    judul: teks,
+    hasil_fn: angka,
+    konteks_mulai: angka,
+    tipe: teks,
+    ntipe: angka,
+    badan_fungsi: teks,
+    impor: teks,
+    nimpor: angka,
+    fn_aktif: teks,
+    mode_penuh: angka,
+    ada_adegan: angka,
+    ada_kanvas: angka,
+    lebar_adegan: angka,
+    tinggi_adegan: angka,
+    jarak_kamera: angka,
+    ukuran_kubus: angka,
+    warna_kubus: teks,
+    jumlah_kubus: angka,
+    kolom_kubus: angka,
+    ada_orbit: angka,
+    putar_awal: angka,
+    tunduk_awal: angka,
+    putar_otomatis: angka,
+    jarak_min: angka,
+    jarak_maks: angka,
+    animasi_adegan: angka,
+    bahan_warna: teks,
+    bahan_tembus: angka,
+    bahan_kasar: angka,
+    bahan_kilau: angka,
+    cahaya_warna: teks,
+    cahaya_kuat: angka,
+    cahaya_x: angka,
+    cahaya_y: angka,
+    cahaya_z: angka,
+    lingkungan_kuat: angka,
+    model_berkas: teks,
+    model_ukuran: angka,
+    model_verteks: angka,
+    model_segita: angka,
+    model_data: teks,
+    komponen: teks,
+    nkomponen: angka,
+    prop_peta: teks,
+    komponen_dalam: angka,
+    komponen_urutan: angka,
+    slot_gores: angka,
+    larik_berikut: angka
+}
+
+f bita(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    x := v
+    neg := salah
+    kalau (x < 0) {
+        neg = benar
+        x = 0 - x
+    }
+    s := ""
+    selama (x > 0) {
+        s = bita(48 + (x % 10)) + s
+        x = x / 10
+    }
+    kalau (neg) {
+        balik "-" + s
+    }
+    balik s
+}
+
+f teks_angka(gadai baca s: teks) hasil angka {
+    i := 0
+    n := teks::panjang(gadai baca s)
+    neg := salah
+    kalau (i < n dan teks::byte_di(gadai baca s, i) == 45) {
+        neg = benar
+        i = i + 1
+    }
+    v := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c >= 48 dan c <= 57) {
+            v = v * 10 + (c - 48)
+            i = i + 1
+        } kalau tidak {
+            i = n
+        }
+    }
+    kalau (neg) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f leb_u(v: angka) hasil teks {
+    x := v
+    s := ""
+    lagi := benar
+    selama (lagi) {
+        byt := x % 128
+        x = x / 128
+        kalau (x > 0) {
+            s = s + bita(byt + 128)
+        } kalau tidak {
+            s = s + bita(byt)
+            lagi = salah
+        }
+    }
+    balik s
+}
+
+f leb_s(v: angka) hasil teks {
+    x := v
+    s := ""
+    lagi := benar
+    selama (lagi) {
+        byt := x % 128
+        kalau (byt < 0) {
+            byt = byt + 128
+        }
+        berikut := (x - byt) / 128
+        selesai := salah
+        kalau (berikut == 0 dan byt < 64) {
+            selesai = benar
+        }
+        kalau (berikut == 0 - 1 dan byt >= 64) {
+            selesai = benar
+        }
+        kalau (selesai) {
+            s = s + bita(byt)
+            lagi = salah
+        } kalau tidak {
+            s = s + bita(byt + 128)
+        }
+        x = berikut
+    }
+    balik s
+}
+
+f nama_wasm(gadai baca s: teks) hasil teks {
+    balik leb_u(teks::panjang(gadai baca s)) + s
+}
+
+f bagian(id: angka, gadai baca isi: teks) hasil teks {
+    balik bita(id) + leb_u(teks::panjang(gadai baca isi)) + isi
+}
+
+f galat_tambah(gadai ubah k: Keadaan, gadai baca pesan: teks) hasil nol {
+    k.galat = k.galat + "GALAT situs: " + pesan + bita(10)
+    k.ngalat = k.ngalat + 1
+}
+
+f apakah_huruf(c: angka) hasil logika {
+    kalau (c >= 97 dan c <= 122) {
+        balik benar
+    }
+    kalau (c >= 65 dan c <= 90) {
+        balik benar
+    }
+    balik c == 95
+}
+
+f apakah_digit(c: angka) hasil logika {
+    balik c >= 48 dan c <= 57
+}
+
+f byte_pada(gadai baca k: Keadaan, i: angka) hasil angka {
+    kalau (i < 0 atau i >= k.n) {
+        balik 0
+    }
+    balik teks::byte_di(gadai baca k.src, i)
+}
+
+f lewati_spasi(gadai ubah k: Keadaan) hasil nol {
+    lagi := benar
+    selama (k.pos < k.n dan lagi) {
+        c := byte_pada(gadai baca k, k.pos)
+        berikut := byte_pada(gadai baca k, k.pos + 1)
+        kalau (c == 32 atau c == 9 atau c == 13 atau c == 10) {
+            k.pos = k.pos + 1
+        } kalau tidak {
+            kalau (c == 47 dan berikut == 47) {
+                selama (k.pos < k.n dan byte_pada(gadai baca k, k.pos) != 10) {
+                    k.pos = k.pos + 1
+                }
+            } kalau tidak {
+                lagi = salah
+            }
+        }
+    }
+}
+
+f intip(gadai ubah k: Keadaan) hasil angka {
+    lewati_spasi(gadai ubah k)
+    balik byte_pada(gadai baca k, k.pos)
+}
+
+f baca_nama(gadai ubah k: Keadaan) hasil teks {
+    lewati_spasi(gadai ubah k)
+    mulai := k.pos
+    c := byte_pada(gadai baca k, k.pos)
+    kalau (c == 64) {
+        k.pos = k.pos + 1
+    }
+    selama (k.pos < k.n) {
+        c = byte_pada(gadai baca k, k.pos)
+        kalau (apakah_huruf(c) atau apakah_digit(c)) {
+            k.pos = k.pos + 1
+        } kalau tidak {
+            kalau (c == 58 dan byte_pada(gadai baca k, k.pos + 1) == 58) {
+                k.pos = k.pos + 2
+            } kalau tidak {
+                balik teks::potong(gadai baca k.src, mulai, k.pos)
+            }
+        }
+    }
+    balik teks::potong(gadai baca k.src, mulai, k.pos)
+}
+
+f intip_nama(gadai ubah k: Keadaan) hasil teks {
+    simpan := k.pos
+    nama := baca_nama(gadai ubah k)
+    k.pos = simpan
+    balik nama
+}
+
+f baca_angka_literal(gadai ubah k: Keadaan) hasil angka {
+    lewati_spasi(gadai ubah k)
+    neg := salah
+    kalau (byte_pada(gadai baca k, k.pos) == 45) {
+        neg = benar
+        k.pos = k.pos + 1
+    }
+    v := 0
+    selama (k.pos < k.n dan apakah_digit(byte_pada(gadai baca k, k.pos))) {
+        v = v * 10 + (byte_pada(gadai baca k, k.pos) - 48)
+        k.pos = k.pos + 1
+    }
+    kalau (neg) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f baca_teks_literal(gadai ubah k: Keadaan) hasil teks {
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) != 34) {
+        galat_tambah(gadai ubah k, "diharapkan teks literal pada posisi " + angka_teks(k.pos))
+        balik ""
+    }
+    k.pos = k.pos + 1
+    s := ""
+    selama (k.pos < k.n) {
+        c := byte_pada(gadai baca k, k.pos)
+        kalau (c == 34) {
+            k.pos = k.pos + 1
+            balik s
+        }
+        kalau (c == 92) {
+            k.pos = k.pos + 1
+            e := byte_pada(gadai baca k, k.pos)
+            kalau (e == 110) {
+                s = s + bita(10)
+            } kalau tidak {
+                kalau (e == 116) {
+                    s = s + bita(9)
+                } kalau tidak {
+                    s = s + bita(e)
+                }
+            }
+            k.pos = k.pos + 1
+        } kalau tidak {
+            s = s + bita(c)
+            k.pos = k.pos + 1
+        }
+    }
+    galat_tambah(gadai ubah k, "teks literal tidak ditutup")
+    balik s
+}
+
+f harap(gadai ubah k: Keadaan, c: angka, gadai baca pesan: teks) hasil logika {
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) == c) {
+        k.pos = k.pos + 1
+        balik benar
+    }
+    galat_tambah(gadai ubah k, pesan + " pada posisi " + angka_teks(k.pos))
+    balik salah
+}
+
+f cocok_dua(gadai ubah k: Keadaan, c1: angka, c2: angka) hasil logika {
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) == c1 dan byte_pada(gadai baca k, k.pos + 1) == c2) {
+        k.pos = k.pos + 2
+        balik benar
+    }
+    balik salah
+}
+
+f cari_baris(gadai baca tabel: teks, gadai baca kunci: teks) hasil angka {
+    n := teks::panjang(gadai baca tabel)
+    i := 0
+    baris := 0
+    selama (i < n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca tabel, j) != 10) {
+            j = j + 1
+        }
+        isi := teks::potong(gadai baca tabel, i, j)
+        p := 0
+        m := teks::panjang(gadai baca isi)
+        selama (p < m dan teks::byte_di(gadai baca isi, p) != 124) {
+            p = p + 1
+        }
+        kepala := teks::potong(gadai baca isi, 0, p)
+        kalau (kepala == kunci) {
+            balik baris
+        }
+        baris = baris + 1
+        i = j + 1
+    }
+    balik 0 - 1
+}
+
+f ambil_baris(gadai baca tabel: teks, idx: angka) hasil teks {
+    n := teks::panjang(gadai baca tabel)
+    i := 0
+    baris := 0
+    selama (i < n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca tabel, j) != 10) {
+            j = j + 1
+        }
+        kalau (baris == idx) {
+            balik teks::potong(gadai baca tabel, i, j)
+        }
+        baris = baris + 1
+        i = j + 1
+    }
+    balik ""
+}
+
+f ambil_kolom(gadai baca baris: teks, idx: angka) hasil teks {
+    n := teks::panjang(gadai baca baris)
+    i := 0
+    kolom := 0
+    selama (i <= n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca baris, j) != 124) {
+            j = j + 1
+        }
+        kalau (kolom == idx) {
+            balik teks::potong(gadai baca baris, i, j)
+        }
+        kolom = kolom + 1
+        i = j + 1
+        kalau (j >= n) {
+            balik ""
+        }
+    }
+    balik ""
+}
+
+f hitung_kolom(gadai baca baris: teks) hasil angka {
+    kalau (teks::panjang(gadai baca baris) == 0) {
+        balik 0
+    }
+    n := teks::panjang(gadai baca baris)
+    i := 0
+    jml := 1
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca baris, i) == 124) {
+            jml = jml + 1
+        }
+        i = i + 1
+    }
+    balik jml
+}
+
+f kode_blok(gadai baca jenis: teks) hasil angka {
+    kalau (jenis == "halaman::dasar") {
+        balik 1
+    }
+    kalau (jenis == "judul_besar::teks") {
+        balik 2
+    }
+    kalau (jenis == "teks::biasa") {
+        balik 3
+    }
+    kalau (jenis == "tombol::bulat") {
+        balik 4
+    }
+    kalau (jenis == "formulir::dasar") {
+        balik 5
+    }
+    kalau (jenis == "bidang::teks") {
+        balik 6
+    }
+    kalau (jenis == "bidang::surel") {
+        balik 7
+    }
+    kalau (jenis == "tombol::kirim") {
+        balik 8
+    }
+    kalau (jenis == "kanvas::dasar") {
+        balik 9
+    }
+    kalau (jenis == "adegan::dasar") {
+        balik 10
+    }
+    kalau (jenis == "kamera::bebas") {
+        balik 11
+    }
+    kalau (jenis == "kubus::kaca") {
+        balik 12
+    }
+    kalau (jenis == "kamera::orbit") {
+        balik 13
+    }
+    kalau (jenis == "bahan::kaca") {
+        balik 14
+    }
+    kalau (jenis == "cahaya::arah") {
+        balik 15
+    }
+    kalau (jenis == "cahaya::lingkungan") {
+        balik 16
+    }
+    kalau (jenis == "model::impor") {
+        balik 17
+    }
+    kalau (jenis == "komponen::pakai") {
+        balik 18
+    }
+    kalau (jenis == "tautan::biasa") {
+        balik 19
+    }
+    kalau (jenis == "bidang::sandi") {
+        balik 20
+    }
+    kalau (jenis == "bidang::angka") {
+        balik 21
+    }
+    balik 0
+}
+
+f prop_sah(gadai baca jenis: teks, gadai baca kunci: teks) hasil logika {
+    kalau (kunci == "id") {
+        balik benar
+    }
+    kalau (jenis == "halaman::dasar") {
+        balik kunci == "judul" atau kunci == "renderer"
+    }
+    kalau (jenis == "judul_besar::teks" atau jenis == "teks::biasa" atau jenis == "tombol::bulat" atau jenis == "tombol::kirim") {
+        balik kunci == "isi"
+    }
+    kalau (jenis == "tautan::biasa") {
+        balik kunci == "isi" atau kunci == "alamat"
+    }
+    kalau (jenis == "formulir::dasar") {
+        balik kunci == "aksi" atau kunci == "metode"
+    }
+    kalau (jenis == "bidang::teks" atau jenis == "bidang::surel" atau jenis == "bidang::sandi" atau jenis == "bidang::angka") {
+        balik kunci == "nama" atau kunci == "label" atau kunci == "wajib" atau kunci == "nilai"
+    }
+    kalau (jenis == "kanvas::dasar") {
+        balik kunci == "lebar" atau kunci == "tinggi"
+    }
+    kalau (jenis == "adegan::dasar") {
+        balik kunci == "lebar" atau kunci == "tinggi" atau kunci == "animasi"
+    }
+    kalau (jenis == "kamera::bebas") {
+        balik kunci == "jarak"
+    }
+    kalau (jenis == "kamera::orbit") {
+        balik kunci == "jarak" atau kunci == "putar" atau kunci == "tunduk" atau kunci == "putar_otomatis" atau kunci == "jarak_min" atau kunci == "jarak_maks"
+    }
+    kalau (jenis == "kubus::kaca") {
+        balik kunci == "ukuran" atau kunci == "warna" atau kunci == "jumlah" atau kunci == "kolom"
+    }
+    kalau (jenis == "bahan::kaca") {
+        balik kunci == "warna" atau kunci == "tembus" atau kunci == "kasar" atau kunci == "kilau"
+    }
+    kalau (jenis == "cahaya::arah") {
+        balik kunci == "warna" atau kunci == "kuat" atau kunci == "arah_x" atau kunci == "arah_y" atau kunci == "arah_z"
+    }
+    kalau (jenis == "cahaya::lingkungan") {
+        balik kunci == "warna" atau kunci == "kuat"
+    }
+    kalau (jenis == "model::impor") {
+        balik kunci == "berkas" atau kunci == "ukuran" atau kunci == "warna"
+    }
+    balik salah
+}
+
+f prop_ambil(gadai baca props: teks, gadai baca kunci: teks) hasil teks {
+    n := teks::panjang(gadai baca props)
+    i := 0
+    selama (i < n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca props, j) != 59) {
+            j = j + 1
+        }
+        entri := teks::potong(gadai baca props, i, j)
+        p := 0
+        m := teks::panjang(gadai baca entri)
+        selama (p < m dan teks::byte_di(gadai baca entri, p) != 126) {
+            p = p + 1
+        }
+        nama := teks::potong(gadai baca entri, 0, p)
+        kalau (nama == kunci dan p + 2 < m) {
+            balik teks::potong(gadai baca entri, p + 3, m)
+        }
+        i = j + 1
+    }
+    balik ""
+}
+
+f prop_jenis_ambil(gadai baca props: teks, gadai baca kunci: teks) hasil teks {
+    n := teks::panjang(gadai baca props)
+    i := 0
+    selama (i < n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca props, j) != 59) {
+            j = j + 1
+        }
+        entri := teks::potong(gadai baca props, i, j)
+        p := 0
+        m := teks::panjang(gadai baca entri)
+        selama (p < m dan teks::byte_di(gadai baca entri, p) != 126) {
+            p = p + 1
+        }
+        nama := teks::potong(gadai baca entri, 0, p)
+        kalau (nama == kunci dan p + 1 < m) {
+            balik teks::potong(gadai baca entri, p + 1, p + 2)
+        }
+        i = j + 1
+    }
+    balik ""
+}
+
+f lewati_teks_pada(gadai baca k: Keadaan, mulai: angka) hasil angka {
+    i := mulai + 1
+    selama (i < k.n) {
+        c := byte_pada(gadai baca k, i)
+        kalau (c == 92) {
+            i = i + 2
+        } kalau tidak {
+            kalau (c == 34) {
+                balik i + 1
+            }
+            i = i + 1
+        }
+    }
+    balik i
+}
+
+f cari_tutup_kurung(gadai ubah k: Keadaan) hasil angka {
+    kedalaman := 0
+    i := k.pos
+    selama (i < k.n) {
+        c := byte_pada(gadai baca k, i)
+        kalau (c == 34) {
+            i = lewati_teks_pada(gadai baca k, i)
+        } kalau tidak {
+            kalau (c == 47 dan byte_pada(gadai baca k, i + 1) == 47) {
+                selama (i < k.n dan byte_pada(gadai baca k, i) != 10) {
+                    i = i + 1
+                }
+            } kalau tidak {
+                kalau (c == 123) {
+                    kedalaman = kedalaman + 1
+                }
+                kalau (c == 125) {
+                    kedalaman = kedalaman - 1
+                    kalau (kedalaman == 0) {
+                        balik i
+                    }
+                }
+                i = i + 1
+            }
+        }
+    }
+    balik 0 - 1
+}
+
+f urai_fungsi(gadai ubah k: Keadaan, gadai baca nama_awal: teks) hasil nol {
+    nama := nama_awal
+    kalau (nama == "") {
+        nama = baca_nama(gadai ubah k)
+    }
+    ok := harap(gadai ubah k, 40, "diharapkan kurung buka parameter")
+    param_nama := ""
+    param_jenis := ""
+    nparam := 0
+    kalau (intip(gadai ubah k) != 41) {
+        lagi := benar
+        selama (lagi) {
+            pnama := baca_nama(gadai ubah k)
+            ok2 := harap(gadai ubah k, 58, "diharapkan titik dua parameter")
+            pjenis := baca_nama(gadai ubah k)
+            kalau (pjenis != "angka" dan pjenis != "teks" dan pjenis != "logika" dan pjenis != "larik") {
+                galat_tambah(gadai ubah k, "jenis parameter tidak dikenal " + pjenis)
+            }
+            kalau (nparam > 0) {
+                param_nama = param_nama + ","
+                param_jenis = param_jenis + ","
+            }
+            param_nama = param_nama + pnama
+            param_jenis = param_jenis + pjenis
+            nparam = nparam + 1
+            kalau (intip(gadai ubah k) == 44) {
+                k.pos = k.pos + 1
+            } kalau tidak {
+                lagi = salah
+            }
+        }
+    }
+    ok3 := harap(gadai ubah k, 41, "diharapkan kurung tutup parameter")
+    kata_hasil := baca_nama(gadai ubah k)
+    kalau (kata_hasil != "hasil") {
+        galat_tambah(gadai ubah k, "diharapkan kata hasil sesudah parameter " + nama)
+    }
+    jenis_hasil := baca_nama(gadai ubah k)
+    hasil_kode := 0
+    kalau (jenis_hasil == "angka" atau jenis_hasil == "logika") {
+        hasil_kode = 1
+    } kalau tidak {
+        kalau (jenis_hasil == "teks") {
+            hasil_kode = 2
+        } kalau tidak {
+            kalau (jenis_hasil == "larik") {
+                hasil_kode = 3
+            } kalau tidak {
+                kalau (jenis_hasil != "nol") {
+                    galat_tambah(gadai ubah k, "jenis hasil tidak dikenal " + jenis_hasil)
+                }
+            }
+        }
+    }
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) != 123) {
+        galat_tambah(gadai ubah k, "diharapkan kurung kurawal badan fungsi " + nama)
+        balik
+    }
+    tutup := cari_tutup_kurung(gadai ubah k)
+    kalau (tutup < 0) {
+        galat_tambah(gadai ubah k, "badan fungsi tidak ditutup " + nama)
+        balik
+    }
+    badan_mulai := k.pos + 1
+    kalau (cari_baris(gadai baca k.fns, gadai baca nama) >= 0) {
+        galat_tambah(gadai ubah k, "fungsi ganda " + nama)
+    }
+    k.fns = k.fns + nama + "|" + angka_teks(hasil_kode) + "|" + angka_teks(nparam) + "|" + param_jenis + "|" + angka_teks(badan_mulai) + "|" + angka_teks(tutup) + "|" + param_nama + bita(10)
+    k.nfns = k.nfns + 1
+    k.pos = tutup + 1
+}
+
+f komponen_ada(gadai baca k: Keadaan, gadai baca nama: teks) hasil logika {
+    balik cari_baris(gadai baca k.komponen, gadai baca nama) >= 0
+}
+
+f urai_blok(gadai ubah k: Keadaan, gadai baca jenis: teks, induk: angka) hasil angka {
+    idx := k.nblok
+    k.blok = k.blok + jenis + "|" + angka_teks(induk) + "|||||" + bita(10)
+    k.nblok = k.nblok + 1
+    ok := harap(gadai ubah k, 123, "diharapkan kurung kurawal blok " + jenis)
+    props := ""
+    klik := ""
+    kirim := ""
+    seret := ""
+    cubit := ""
+    lagi := benar
+    selama (lagi) {
+        c := intip(gadai ubah k)
+        kalau (c == 125) {
+            k.pos = k.pos + 1
+            lagi = salah
+        } kalau tidak {
+            kalau (c == 0) {
+                galat_tambah(gadai ubah k, "blok tidak ditutup " + jenis)
+                lagi = salah
+            } kalau tidak {
+                kata := baca_nama(gadai ubah k)
+                kalau (kata == "@klik" atau kata == "@kirim" atau kata == "@seret" atau kata == "@cubit") {
+                    ok2 := harap(gadai ubah k, 61, "diharapkan sama dengan sesudah event")
+                    penangan := baca_nama(gadai ubah k)
+                    kalau ((kata == "@seret" atau kata == "@cubit") dan jenis != "adegan::dasar" dan jenis != "kamera::orbit" dan jenis != "kanvas::dasar" dan jenis != "teks::biasa") {
+                        galat_tambah(gadai ubah k, "Perify event " + kata + " hanya pada adegan kamera orbit kanvas atau teks")
+                    }
+                    kalau (prop_jenis_ambil(gadai baca k.prop_peta, gadai baca penangan) == "g") {
+                        penangan = prop_ambil(gadai baca k.prop_peta, gadai baca penangan)
+                    }
+                    kalau (kata == "@klik") {
+                        klik = penangan
+                    }
+                    kalau (kata == "@kirim") {
+                        kirim = penangan
+                    }
+                    kalau (kata == "@seret") {
+                        seret = penangan
+                    }
+                    kalau (kata == "@cubit") {
+                        cubit = penangan
+                    }
+                } kalau tidak {
+                    kalau (kode_blok(gadai baca kata) > 0) {
+                        anak := urai_blok(gadai ubah k, gadai baca kata, idx)
+                    } kalau tidak {
+                        kalau (komponen_ada(gadai baca k, gadai baca kata)) {
+                            anak2 := urai_pakai_komponen(gadai ubah k, gadai baca kata, idx)
+                        } kalau tidak {
+                            kalau (prop_sah(gadai baca jenis, gadai baca kata) == salah) {
+                                galat_tambah(gadai ubah k, "properti tidak dikenal " + kata + " pada " + jenis)
+                            }
+                            ok3 := harap(gadai ubah k, 61, "diharapkan sama dengan properti " + kata)
+                            lewati_spasi(gadai ubah k)
+                            nilai_jenis := "s"
+                            nilai := ""
+                            d := byte_pada(gadai baca k, k.pos)
+                            kalau (d == 34) {
+                                nilai = baca_teks_literal(gadai ubah k)
+                            } kalau tidak {
+                                kalau (apakah_digit(d) atau d == 45) {
+                                    nilai_jenis = "a"
+                                    nilai = angka_teks(baca_angka_literal(gadai ubah k))
+                                } kalau tidak {
+                                    kata_nilai := baca_nama(gadai ubah k)
+                                    kalau (kata_nilai == "benar" atau kata_nilai == "salah") {
+                                        nilai_jenis = "l"
+                                        nilai = kata_nilai
+                                    } kalau tidak {
+                                        kalau (teks::panjang(gadai baca prop_jenis_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)) > 0) {
+                                            nilai_jenis = prop_jenis_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)
+                                            nilai = prop_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)
+                                        } kalau tidak {
+                                            nilai_jenis = "g"
+                                            nilai = kata_nilai
+                                        }
+                                    }
+                                }
+                            }
+                            kalau (kata == "id" dan k.komponen_dalam > 0) {
+                                nilai = nilai + "-" + angka_teks(k.komponen_urutan)
+                            }
+                            props = props + kata + "~" + nilai_jenis + "~" + nilai + ";"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    baris_baru := jenis + "|" + angka_teks(induk) + "|" + props + "|" + klik + "|" + kirim + "|" + seret + "|" + cubit + bita(10)
+    hasil_tabel := ""
+    i := 0
+    selama (i < k.nblok) {
+        kalau (i == idx) {
+            hasil_tabel = hasil_tabel + baris_baru
+        } kalau tidak {
+            hasil_tabel = hasil_tabel + ambil_baris(gadai baca k.blok, i) + bita(10)
+        }
+        i = i + 1
+    }
+    k.blok = hasil_tabel
+    balik idx
+}
+
+// Pakai komponen buatan pemakai Definisi komponen nama kurawal blok anak
+// Pemakaian nama kurawal properti bebas dan event diteruskan ke definisi
+// Nilai properti di definisi ditulis nama prop tanpa kutip
+// Id di dalam definisi diberi akhiran nomor pakai agar tidak ganda
+f urai_pakai_komponen(gadai ubah k: Keadaan, gadai baca nama: teks, induk: angka) hasil angka {
+    idx := k.nblok
+    k.blok = k.blok + "komponen::pakai|" + angka_teks(induk) + "|||||" + bita(10)
+    k.nblok = k.nblok + 1
+    k.komponen_urutan = k.komponen_urutan + 1
+    urutan_ini := k.komponen_urutan
+    ok := harap(gadai ubah k, 123, "diharapkan kurung kurawal pakai komponen " + nama)
+    peta := ""
+    id_wadah := ""
+    lagi := benar
+    selama (lagi) {
+        c := intip(gadai ubah k)
+        kalau (c == 125) {
+            k.pos = k.pos + 1
+            lagi = salah
+        } kalau tidak {
+            kalau (c == 0) {
+                galat_tambah(gadai ubah k, "pakai komponen tidak ditutup " + nama)
+                lagi = salah
+            } kalau tidak {
+                kata := baca_nama(gadai ubah k)
+                ok2 := harap(gadai ubah k, 61, "diharapkan sama dengan properti komponen " + kata)
+                lewati_spasi(gadai ubah k)
+                nilai_jenis := "s"
+                nilai := ""
+                d := byte_pada(gadai baca k, k.pos)
+                kalau (d == 34) {
+                    nilai = baca_teks_literal(gadai ubah k)
+                } kalau tidak {
+                    kalau (apakah_digit(d) atau d == 45) {
+                        nilai_jenis = "a"
+                        nilai = angka_teks(baca_angka_literal(gadai ubah k))
+                    } kalau tidak {
+                        kata_nilai := baca_nama(gadai ubah k)
+                        kalau (kata_nilai == "benar" atau kata_nilai == "salah") {
+                            nilai_jenis = "l"
+                            nilai = kata_nilai
+                        } kalau tidak {
+                            kalau (teks::panjang(gadai baca prop_jenis_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)) > 0) {
+                                nilai_jenis = prop_jenis_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)
+                                nilai = prop_ambil(gadai baca k.prop_peta, gadai baca kata_nilai)
+                            } kalau tidak {
+                                nilai_jenis = "g"
+                                nilai = kata_nilai
+                            }
+                        }
+                    }
+                }
+                kunci := kata
+                kalau (kata == "@klik") {
+                    kunci = "klik"
+                }
+                kalau (kata == "@kirim") {
+                    kunci = "kirim"
+                }
+                kalau (kata == "@seret") {
+                    kunci = "seret"
+                }
+                kalau (kata == "@cubit") {
+                    kunci = "cubit"
+                }
+                kalau (kunci == "id") {
+                    id_wadah = nilai
+                }
+                peta = peta + kunci + "~" + nilai_jenis + "~" + nilai + ";"
+            }
+        }
+    }
+    kalau (k.komponen_dalam >= 8) {
+        galat_tambah(gadai ubah k, "Perify komponen bersarang lebih dari 8 tingkat")
+        balik idx
+    }
+    cidx := cari_baris(gadai baca k.komponen, gadai baca nama)
+    baris_komp := ambil_baris(gadai baca k.komponen, cidx)
+    mulai_def := teks_angka(ambil_kolom(gadai baca baris_komp, 1))
+    akhir_def := teks_angka(ambil_kolom(gadai baca baris_komp, 2))
+    simpan_pos := k.pos
+    simpan_peta := k.prop_peta
+    simpan_urutan := k.komponen_urutan
+    k.prop_peta = peta
+    k.komponen_urutan = urutan_ini
+    k.komponen_dalam = k.komponen_dalam + 1
+    k.pos = mulai_def
+    lagi2 := benar
+    selama (lagi2) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= akhir_def) {
+            lagi2 = salah
+        } kalau tidak {
+            kata2 := baca_nama(gadai ubah k)
+            kalau (kode_blok(gadai baca kata2) > 0) {
+                anak := urai_blok(gadai ubah k, gadai baca kata2, idx)
+            } kalau tidak {
+                kalau (komponen_ada(gadai baca k, gadai baca kata2)) {
+                    anak2 := urai_pakai_komponen(gadai ubah k, gadai baca kata2, idx)
+                } kalau tidak {
+                    galat_tambah(gadai ubah k, "isi komponen tidak dikenal " + kata2 + " pada " + nama)
+                    lagi2 = salah
+                }
+            }
+        }
+    }
+    k.pos = simpan_pos
+    k.prop_peta = simpan_peta
+    k.komponen_urutan = simpan_urutan
+    k.komponen_dalam = k.komponen_dalam - 1
+    props_wadah := ""
+    kalau (teks::panjang(gadai baca id_wadah) > 0) {
+        props_wadah = "id~s~" + id_wadah + ";"
+    }
+    baris_baru := "komponen::pakai|" + angka_teks(induk) + "|" + props_wadah + "||||" + bita(10)
+    hasil_tabel := ""
+    i := 0
+    selama (i < k.nblok) {
+        kalau (i == idx) {
+            hasil_tabel = hasil_tabel + baris_baru
+        } kalau tidak {
+            hasil_tabel = hasil_tabel + ambil_baris(gadai baca k.blok, i) + bita(10)
+        }
+        i = i + 1
+    }
+    k.blok = hasil_tabel
+    balik idx
+}
+
+f urai_sumber(gadai ubah k: Keadaan) hasil nol {
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= k.n) {
+            lagi = salah
+        } kalau tidak {
+            kata := baca_nama(gadai ubah k)
+            kalau (kata == "") {
+                galat_tambah(gadai ubah k, "token tidak dikenal pada posisi " + angka_teks(k.pos))
+                k.pos = k.pos + 1
+            } kalau tidak {
+                kalau (kata == "masukan") {
+                    lewati_spasi(gadai ubah k)
+                    kalau (byte_pada(gadai baca k, k.pos) == 60) {
+                        k.pos = k.pos + 1
+                        modul := baca_nama(gadai ubah k)
+                        ok := harap(gadai ubah k, 62, "diharapkan penutup masukan modul")
+                        kalau (modul != "situs" dan modul != "cherry" dan modul != "arus" dan modul != "larik" dan modul != "teks") {
+                            galat_tambah(gadai ubah k, "Perify menolak modul " + modul + " pada target situs fase 1")
+                        }
+                    } kalau tidak {
+                        galat_tambah(gadai ubah k, "Perify menolak masukan berkas pada target situs fase 1")
+                        buang := baca_teks_literal(gadai ubah k)
+                    }
+                } kalau tidak {
+                    kalau (kata == "f") {
+                        urai_fungsi(gadai ubah k, "")
+                    } kalau tidak {
+                        kalau (kata == "fu") {
+                            urai_fungsi(gadai ubah k, "fu")
+                        } kalau tidak {
+                            kalau (kata == "komponen") {
+                                nama_komp := baca_nama(gadai ubah k)
+                                lewati_spasi(gadai ubah k)
+                                kalau (byte_pada(gadai baca k, k.pos) != 123) {
+                                    galat_tambah(gadai ubah k, "diharapkan kurung kurawal definisi komponen " + nama_komp)
+                                } kalau tidak {
+                                    tutup_komp := cari_tutup_kurung(gadai ubah k)
+                                    kalau (tutup_komp < 0) {
+                                        galat_tambah(gadai ubah k, "definisi komponen tidak ditutup " + nama_komp)
+                                        k.pos = k.n
+                                    } kalau tidak {
+                                        kalau (komponen_ada(gadai baca k, gadai baca nama_komp) atau kode_blok(gadai baca nama_komp) > 0) {
+                                            galat_tambah(gadai ubah k, "komponen ganda atau bentrok " + nama_komp)
+                                        }
+                                        k.komponen = k.komponen + nama_komp + "|" + angka_teks(k.pos + 1) + "|" + angka_teks(tutup_komp) + bita(10)
+                                        k.nkomponen = k.nkomponen + 1
+                                        k.pos = tutup_komp + 1
+                                    }
+                                }
+                            } kalau tidak {
+                            kalau (kode_blok(gadai baca kata) > 0) {
+                                idx := urai_blok(gadai ubah k, gadai baca kata, 0 - 1)
+                            } kalau tidak {
+                                kalau (komponen_ada(gadai baca k, gadai baca kata)) {
+                                    idx2 := urai_pakai_komponen(gadai ubah k, gadai baca kata, 0 - 1)
+                                } kalau tidak {
+                                    galat_tambah(gadai ubah k, "pernyataan tingkat atas tidak dikenal " + kata)
+                                }
+                            }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+f kata_api_sah(gadai baca kata: teks) hasil logika {
+    kalau (kode_blok(gadai baca kata) > 0) {
+        balik benar
+    }
+    kalau (kata == "situs::keadaan_ambil" atau kata == "situs::keadaan_atur" atau kata == "situs::ambil") {
+        balik benar
+    }
+    kalau (kata == "teks::ubah" atau kata == "teks::ubah_angka" atau kata == "teks::panjang" atau kata == "teks::byte_di" atau kata == "arus::baris") {
+        balik benar
+    }
+    kalau (kata == "kanvas::kotak" atau kata == "kanvas::lingkaran" atau kata == "kanvas::garis" atau kata == "kanvas::teks") {
+        balik benar
+    }
+    kalau (kata == "larik::baru" atau kata == "larik::ambil" atau kata == "larik::ubah" atau kata == "larik::panjang") {
+        balik benar
+    }
+    kalau (kata == "cherry::mulai" atau kata == "gpu::otomatis" atau kata == "gpu::mati" atau kata == "gpu::webgpu" atau kata == "gpu::webgl2") {
+        balik benar
+    }
+    balik salah
+}
+
+f mengandung_dua_titik(gadai baca kata: teks) hasil logika {
+    n := teks::panjang(gadai baca kata)
+    i := 0
+    selama (i + 1 < n) {
+        kalau (teks::byte_di(gadai baca kata, i) == 58 dan teks::byte_di(gadai baca kata, i + 1) == 58) {
+            balik benar
+        }
+        i = i + 1
+    }
+    balik salah
+}
+
+f pindai_perify_dan_keadaan(gadai ubah k: Keadaan) hasil nol {
+    simpan := k.pos
+    k.pos = 0
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= k.n) {
+            lagi = salah
+        } kalau tidak {
+            c := byte_pada(gadai baca k, k.pos)
+            kalau (c == 34) {
+                k.pos = lewati_teks_pada(gadai baca k, k.pos)
+            } kalau tidak {
+                kalau (apakah_huruf(c) atau c == 64) {
+                    kata := baca_nama(gadai ubah k)
+                    kalau (mengandung_dua_titik(gadai baca kata) dan kata_api_sah(gadai baca kata) == salah) {
+                        galat_tambah(gadai ubah k, "Perify menolak API tidak dikenal " + kata)
+                    }
+                    kalau (kata == "situs::keadaan_ambil" atau kata == "situs::keadaan_atur") {
+                        lewati_spasi(gadai ubah k)
+                        kalau (byte_pada(gadai baca k, k.pos) == 40) {
+                            k.pos = k.pos + 1
+                            nama_keadaan := baca_teks_literal(gadai ubah k)
+                            kalau (cari_baris(gadai baca k.keadaan, gadai baca nama_keadaan) < 0) {
+                                k.keadaan = k.keadaan + nama_keadaan + bita(10)
+                                k.nkeadaan = k.nkeadaan + 1
+                            }
+                        }
+                    }
+                } kalau tidak {
+                    k.pos = k.pos + 1
+                }
+            }
+        }
+    }
+    k.pos = simpan
+}
+
+f hitung_kata(gadai ubah k: Keadaan, gadai baca target: teks) hasil angka {
+    simpan := k.pos
+    k.pos = 0
+    jml := 0
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= k.n) {
+            lagi = salah
+        } kalau tidak {
+            c := byte_pada(gadai baca k, k.pos)
+            kalau (c == 34) {
+                k.pos = lewati_teks_pada(gadai baca k, k.pos)
+            } kalau tidak {
+                kalau (apakah_huruf(c) atau c == 64) {
+                    kata := baca_nama(gadai ubah k)
+                    kalau (kata == target) {
+                        jml = jml + 1
+                    }
+                } kalau tidak {
+                    k.pos = k.pos + 1
+                }
+            }
+        }
+    }
+    k.pos = simpan
+    balik jml
+}
+
+f pakai_arus(gadai ubah k: Keadaan) hasil angka {
+    simpan := k.pos
+    k.pos = 0
+    hasil := 0
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= k.n) {
+            lagi = salah
+        } kalau tidak {
+            c := byte_pada(gadai baca k, k.pos)
+            kalau (c == 34) {
+                k.pos = lewati_teks_pada(gadai baca k, k.pos)
+            } kalau tidak {
+                kalau (apakah_huruf(c) atau c == 64) {
+                    kata := baca_nama(gadai ubah k)
+                    kalau (kata == "arus::baris") {
+                        hasil = 3
+                    }
+                } kalau tidak {
+                    k.pos = k.pos + 1
+                }
+            }
+        }
+    }
+    k.pos = simpan
+    balik hasil
+}
+
+f id_blok_ada(gadai baca k: Keadaan, gadai baca id: teks) hasil logika {
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        props := ambil_kolom(gadai baca baris, 2)
+        kalau (prop_ambil(gadai baca props, "id") == id dan teks::panjang(gadai baca id) > 0) {
+            balik benar
+        }
+        i = i + 1
+    }
+    balik salah
+}
+
+f periksa_blok_dan_penangan(gadai ubah k: Keadaan) hasil nol {
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        jenis := ambil_kolom(gadai baca baris, 0)
+        props := ambil_kolom(gadai baca baris, 2)
+        klik := ambil_kolom(gadai baca baris, 3)
+        kirim := ambil_kolom(gadai baca baris, 4)
+        seret := ambil_kolom(gadai baca baris, 5)
+        cubit := ambil_kolom(gadai baca baris, 6)
+        kalau (teks::panjang(gadai baca klik) > 0 dan cari_baris(gadai baca k.fns, gadai baca klik) < 0) {
+            galat_tambah(gadai ubah k, "Perify masa hidup penangan klik tidak ada " + klik)
+        }
+        kalau (teks::panjang(gadai baca kirim) > 0 dan cari_baris(gadai baca k.fns, gadai baca kirim) < 0) {
+            galat_tambah(gadai ubah k, "Perify masa hidup penangan kirim tidak ada " + kirim)
+        }
+        kalau (teks::panjang(gadai baca seret) > 0) {
+            sidx := cari_baris(gadai baca k.fns, gadai baca seret)
+            kalau (sidx < 0) {
+                galat_tambah(gadai ubah k, "Perify masa hidup penangan seret tidak ada " + seret)
+            } kalau tidak {
+                sbaris := ambil_baris(gadai baca k.fns, sidx)
+                kalau (teks_angka(ambil_kolom(gadai baca sbaris, 2)) > 2) {
+                    galat_tambah(gadai ubah k, "Perify penangan seret maks dua parameter angka x y " + seret)
+                }
+            }
+        }
+        kalau (teks::panjang(gadai baca cubit) > 0) {
+            cidx := cari_baris(gadai baca k.fns, gadai baca cubit)
+            kalau (cidx < 0) {
+                galat_tambah(gadai ubah k, "Perify masa hidup penangan cubit tidak ada " + cubit)
+            } kalau tidak {
+                cbaris := ambil_baris(gadai baca k.fns, cidx)
+                kalau (teks_angka(ambil_kolom(gadai baca cbaris, 2)) > 1) {
+                    galat_tambah(gadai ubah k, "Perify penangan cubit maks satu parameter angka skala milli " + cubit)
+                }
+            }
+        }
+        kalau (jenis == "tautan::biasa") {
+            alamat := prop_ambil(gadai baca props, "alamat")
+            kalau (url_sah(gadai baca alamat) == salah) {
+                galat_tambah(gadai ubah k, "Perify menolak alamat tautan " + alamat)
+            }
+        }
+        id_ini := prop_ambil(gadai baca props, "id")
+        kalau (teks::panjang(gadai baca id_ini) > 0) {
+            j := 0
+            selama (j < i) {
+                baris_lain := ambil_baris(gadai baca k.blok, j)
+                props_lain := ambil_kolom(gadai baca baris_lain, 2)
+                kalau (prop_ambil(gadai baca props_lain, "id") == id_ini) {
+                    galat_tambah(gadai ubah k, "Perify id elemen ganda " + id_ini)
+                }
+                j = j + 1
+            }
+        }
+        kalau (jenis == "halaman::dasar") {
+            judul := prop_ambil(gadai baca props, "judul")
+            kalau (teks::panjang(gadai baca judul) > 0) {
+                k.judul = judul
+            }
+            renderer := prop_ambil(gadai baca props, "renderer")
+            kalau (renderer == "gpu::mati") {
+                k.mode_gpu = 1
+            }
+            kalau (renderer == "gpu::webgpu") {
+                k.mode_gpu = 2
+            }
+            kalau (renderer == "gpu::webgl2") {
+                k.mode_gpu = 3
+            }
+            kalau (renderer == "gpu::otomatis") {
+                k.mode_gpu = 0
+            }
+            kalau (teks::panjang(gadai baca renderer) > 0 dan renderer != "gpu::mati" dan renderer != "gpu::webgpu" dan renderer != "gpu::webgl2" dan renderer != "gpu::otomatis") {
+                galat_tambah(gadai ubah k, "renderer tidak dikenal " + renderer)
+            }
+        }
+        kalau (jenis == "adegan::dasar") {
+            k.ada_adegan = 1
+            lebar := prop_ambil(gadai baca props, "lebar")
+            tinggi := prop_ambil(gadai baca props, "tinggi")
+            kalau (teks::panjang(gadai baca lebar) > 0) {
+                k.lebar_adegan = teks_angka(gadai baca lebar)
+            }
+            kalau (teks::panjang(gadai baca tinggi) > 0) {
+                k.tinggi_adegan = teks_angka(gadai baca tinggi)
+            }
+            animasi := prop_ambil(gadai baca props, "animasi")
+            kalau (animasi == "salah") {
+                k.animasi_adegan = 0
+            }
+            kalau (teks::panjang(gadai baca animasi) > 0 dan animasi != "benar" dan animasi != "salah") {
+                galat_tambah(gadai ubah k, "Perify animasi adegan harus benar atau salah")
+            }
+        }
+        kalau (jenis == "kanvas::dasar") {
+            k.ada_kanvas = 1
+        }
+        kalau (jenis == "kamera::bebas") {
+            jarak := prop_ambil(gadai baca props, "jarak")
+            kalau (teks::panjang(gadai baca jarak) > 0) {
+                k.jarak_kamera = teks_angka(gadai baca jarak)
+            }
+        }
+        kalau (jenis == "kubus::kaca") {
+            ukuran := prop_ambil(gadai baca props, "ukuran")
+            warna := prop_ambil(gadai baca props, "warna")
+            jumlah := prop_ambil(gadai baca props, "jumlah")
+            kolom := prop_ambil(gadai baca props, "kolom")
+            kalau (teks::panjang(gadai baca ukuran) > 0) {
+                k.ukuran_kubus = teks_angka(gadai baca ukuran)
+            }
+            kalau (teks::panjang(gadai baca warna) > 0) {
+                k.warna_kubus = warna
+                k.bahan_warna = warna
+            }
+            kalau (teks::panjang(gadai baca jumlah) > 0) {
+                k.jumlah_kubus = teks_angka(gadai baca jumlah)
+            }
+            kalau (teks::panjang(gadai baca kolom) > 0) {
+                k.kolom_kubus = teks_angka(gadai baca kolom)
+            }
+        }
+        kalau (jenis == "kamera::orbit") {
+            k.ada_orbit = 1
+            jarak := prop_ambil(gadai baca props, "jarak")
+            putar := prop_ambil(gadai baca props, "putar")
+            tunduk := prop_ambil(gadai baca props, "tunduk")
+            otomatis := prop_ambil(gadai baca props, "putar_otomatis")
+            jarak_min := prop_ambil(gadai baca props, "jarak_min")
+            jarak_maks := prop_ambil(gadai baca props, "jarak_maks")
+            kalau (teks::panjang(gadai baca jarak) > 0) {
+                k.jarak_kamera = teks_angka(gadai baca jarak)
+            }
+            kalau (teks::panjang(gadai baca putar) > 0) {
+                k.putar_awal = teks_angka(gadai baca putar)
+            }
+            kalau (teks::panjang(gadai baca tunduk) > 0) {
+                k.tunduk_awal = teks_angka(gadai baca tunduk)
+            }
+            kalau (otomatis == "benar") {
+                k.putar_otomatis = 1
+            }
+            kalau (teks::panjang(gadai baca otomatis) > 0 dan otomatis != "benar" dan otomatis != "salah") {
+                galat_tambah(gadai ubah k, "Perify putar otomatis harus benar atau salah")
+            }
+            kalau (teks::panjang(gadai baca jarak_min) > 0) {
+                k.jarak_min = teks_angka(gadai baca jarak_min)
+            }
+            kalau (teks::panjang(gadai baca jarak_maks) > 0) {
+                k.jarak_maks = teks_angka(gadai baca jarak_maks)
+            }
+        }
+        kalau (jenis == "bahan::kaca") {
+            warna_bahan := prop_ambil(gadai baca props, "warna")
+            tembus := prop_ambil(gadai baca props, "tembus")
+            kasar := prop_ambil(gadai baca props, "kasar")
+            kilau := prop_ambil(gadai baca props, "kilau")
+            kalau (teks::panjang(gadai baca warna_bahan) > 0) {
+                k.bahan_warna = warna_bahan
+                k.warna_kubus = warna_bahan
+            }
+            kalau (teks::panjang(gadai baca tembus) > 0) {
+                k.bahan_tembus = teks_angka(gadai baca tembus)
+            }
+            kalau (teks::panjang(gadai baca kasar) > 0) {
+                k.bahan_kasar = teks_angka(gadai baca kasar)
+            }
+            kalau (teks::panjang(gadai baca kilau) > 0) {
+                k.bahan_kilau = teks_angka(gadai baca kilau)
+            }
+        }
+        kalau (jenis == "cahaya::arah") {
+            warna_cahaya := prop_ambil(gadai baca props, "warna")
+            kuat := prop_ambil(gadai baca props, "kuat")
+            arah_x := prop_ambil(gadai baca props, "arah_x")
+            arah_y := prop_ambil(gadai baca props, "arah_y")
+            arah_z := prop_ambil(gadai baca props, "arah_z")
+            kalau (teks::panjang(gadai baca warna_cahaya) > 0) {
+                k.cahaya_warna = warna_cahaya
+            }
+            kalau (teks::panjang(gadai baca kuat) > 0) {
+                k.cahaya_kuat = teks_angka(gadai baca kuat)
+            }
+            kalau (teks::panjang(gadai baca arah_x) > 0) {
+                k.cahaya_x = teks_angka(gadai baca arah_x)
+            }
+            kalau (teks::panjang(gadai baca arah_y) > 0) {
+                k.cahaya_y = teks_angka(gadai baca arah_y)
+            }
+            kalau (teks::panjang(gadai baca arah_z) > 0) {
+                k.cahaya_z = teks_angka(gadai baca arah_z)
+            }
+        }
+        kalau (jenis == "cahaya::lingkungan") {
+            kuat_lingkungan := prop_ambil(gadai baca props, "kuat")
+            kalau (teks::panjang(gadai baca kuat_lingkungan) > 0) {
+                k.lingkungan_kuat = teks_angka(gadai baca kuat_lingkungan)
+            }
+        }
+        kalau (jenis == "model::impor") {
+            berkas_model := prop_ambil(gadai baca props, "berkas")
+            ukuran_model := prop_ambil(gadai baca props, "ukuran")
+            warna_model := prop_ambil(gadai baca props, "warna")
+            kalau (teks::panjang(gadai baca berkas_model) > 0) {
+                k.model_berkas = berkas_model
+            }
+            kalau (teks::panjang(gadai baca ukuran_model) > 0) {
+                k.model_ukuran = teks_angka(gadai baca ukuran_model)
+            }
+            kalau (teks::panjang(gadai baca warna_model) > 0) {
+                k.bahan_warna = warna_model
+            }
+        }
+        i = i + 1
+    }
+    kalau (cari_baris(gadai baca k.fns, "fu") < 0) {
+        galat_tambah(gadai ubah k, "fungsi utama fu tidak ada")
+    }
+    kalau (k.nblok > 256) {
+        galat_tambah(gadai ubah k, "Perify batas blok terlampaui")
+    }
+    kalau (k.nfns > 64) {
+        galat_tambah(gadai ubah k, "Perify batas fungsi terlampaui")
+    }
+    kalau (k.nkeadaan > 32) {
+        galat_tambah(gadai ubah k, "Perify batas keadaan terlampaui")
+    }
+    kalau (k.jumlah_kubus < 1 atau k.jumlah_kubus > 100000) {
+        galat_tambah(gadai ubah k, "Perify jumlah kubus harus 1 sampai 100000")
+    }
+    kalau (k.kolom_kubus < 1 atau k.kolom_kubus > k.jumlah_kubus) {
+        galat_tambah(gadai ubah k, "Perify kolom kubus harus 1 sampai jumlah kubus")
+    }
+    kalau (k.ukuran_kubus < 1 atau k.ukuran_kubus > 100 atau k.jarak_kamera < 1 atau k.jarak_kamera > 1000) {
+        galat_tambah(gadai ubah k, "Perify ukuran kubus atau jarak kamera di luar batas")
+    }
+    kalau (k.putar_awal < 0 - 6283 atau k.putar_awal > 6283 atau k.tunduk_awal < 0 - 1400 atau k.tunduk_awal > 1400) {
+        galat_tambah(gadai ubah k, "Perify putar atau tunduk kamera orbit di luar batas miliradian")
+    }
+    kalau (k.jarak_min < 1 atau k.jarak_maks <= k.jarak_min atau k.jarak_kamera < k.jarak_min atau k.jarak_kamera > k.jarak_maks) {
+        galat_tambah(gadai ubah k, "Perify jarak kamera orbit harus di antara jarak min dan maks")
+    }
+    kalau (k.bahan_tembus < 0 atau k.bahan_tembus > 100 atau k.bahan_kasar < 0 atau k.bahan_kasar > 100 atau k.bahan_kilau < 0 atau k.bahan_kilau > 100) {
+        galat_tambah(gadai ubah k, "Perify bahan kaca tembus kasar kilau harus 0 sampai 100")
+    }
+    kalau (k.cahaya_kuat < 0 atau k.cahaya_kuat > 400 atau k.lingkungan_kuat < 0 atau k.lingkungan_kuat > 400) {
+        galat_tambah(gadai ubah k, "Perify kuat cahaya harus 0 sampai 400")
+    }
+    kalau (k.cahaya_x < 0 - 100 atau k.cahaya_x > 100 atau k.cahaya_y < 0 - 100 atau k.cahaya_y > 100 atau k.cahaya_z < 0 - 100 atau k.cahaya_z > 100) {
+        galat_tambah(gadai ubah k, "Perify arah cahaya harus minus 100 sampai 100")
+    }
+    kalau (k.cahaya_x == 0 dan k.cahaya_y == 0 dan k.cahaya_z == 0) {
+        galat_tambah(gadai ubah k, "Perify arah cahaya tidak boleh nol semua")
+    }
+    kalau (warna_sah(gadai baca k.bahan_warna) == salah atau warna_sah(gadai baca k.cahaya_warna) == salah) {
+        galat_tambah(gadai ubah k, "Perify warna bahan atau cahaya harus pagar enam heks")
+    }
+    kalau (k.model_ukuran < 1 atau k.model_ukuran > 100) {
+        galat_tambah(gadai ubah k, "Perify ukuran model harus 1 sampai 100")
+    }
+    muat_model(gadai ubah k)
+}
+
+f fn_aktif_tambah(gadai ubah k: Keadaan, gadai baca nama: teks) hasil angka {
+    kalau (teks::panjang(gadai baca nama) == 0) {
+        balik 0
+    }
+    kalau (cari_baris(gadai baca k.fn_aktif, gadai baca nama) >= 0) {
+        balik 0
+    }
+    k.fn_aktif = k.fn_aktif + nama + bita(10)
+    balik 1
+}
+
+f tentukan_fn_aktif(gadai ubah k: Keadaan) hasil nol {
+    k.fn_aktif = ""
+    kalau (k.mode_penuh == 1) {
+        i := 0
+        selama (i < k.nfns) {
+            baris := ambil_baris(gadai baca k.fns, i)
+            nama := ambil_kolom(gadai baca baris, 0)
+            tambah := fn_aktif_tambah(gadai ubah k, gadai baca nama)
+            i = i + 1
+        }
+        balik
+    }
+    akar := fn_aktif_tambah(gadai ubah k, "fu")
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        klik := ambil_kolom(gadai baca baris, 3)
+        kirim := ambil_kolom(gadai baca baris, 4)
+        seret := ambil_kolom(gadai baca baris, 5)
+        cubit := ambil_kolom(gadai baca baris, 6)
+        a1 := fn_aktif_tambah(gadai ubah k, gadai baca klik)
+        a2 := fn_aktif_tambah(gadai ubah k, gadai baca kirim)
+        a3 := fn_aktif_tambah(gadai ubah k, gadai baca seret)
+        a4 := fn_aktif_tambah(gadai ubah k, gadai baca cubit)
+        i = i + 1
+    }
+    berubah := 1
+    selama (berubah == 1) {
+        berubah = 0
+        j := 0
+        selama (j < k.nfns) {
+            baris_fn := ambil_baris(gadai baca k.fns, j)
+            nama_fn := ambil_kolom(gadai baca baris_fn, 0)
+            kalau (cari_baris(gadai baca k.fn_aktif, gadai baca nama_fn) >= 0) {
+                badan_mulai := teks_angka(ambil_kolom(gadai baca baris_fn, 4))
+                badan_akhir := teks_angka(ambil_kolom(gadai baca baris_fn, 5))
+                simpan := k.pos
+                k.pos = badan_mulai
+                lagi := benar
+                selama (lagi dan k.pos < badan_akhir) {
+                    lewati_spasi(gadai ubah k)
+                    kalau (k.pos >= badan_akhir) {
+                        lagi = salah
+                    } kalau tidak {
+                        c := byte_pada(gadai baca k, k.pos)
+                        kalau (c == 34) {
+                            k.pos = lewati_teks_pada(gadai baca k, k.pos)
+                        } kalau tidak {
+                            kalau (apakah_huruf(c)) {
+                                kata := baca_nama(gadai ubah k)
+                                kalau (cari_baris(gadai baca k.fns, gadai baca kata) >= 0) {
+                                    ditambah := fn_aktif_tambah(gadai ubah k, gadai baca kata)
+                                    kalau (ditambah == 1) {
+                                        berubah = 1
+                                    }
+                                }
+                            } kalau tidak {
+                                k.pos = k.pos + 1
+                            }
+                        }
+                    }
+                }
+                k.pos = simpan
+            }
+            j = j + 1
+        }
+    }
+}
+
+f impor_tambah(gadai ubah k: Keadaan, gadai baca nama: teks, nparam: angka, hasil: angka) hasil nol {
+    k.impor = k.impor + nama + "|" + angka_teks(nparam) + "|" + angka_teks(hasil) + bita(10)
+    k.nimpor = k.nimpor + 1
+}
+
+f cari_impor(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    balik cari_baris(gadai baca k.impor, gadai baca nama)
+}
+
+f ada_penangan(gadai baca k: Keadaan, kolom: angka) hasil logika {
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        nilai := ambil_kolom(gadai baca baris, kolom)
+        kalau (teks::panjang(gadai baca nilai) > 0) {
+            balik benar
+        }
+        i = i + 1
+    }
+    balik salah
+}
+
+f tentukan_impor(gadai ubah k: Keadaan) hasil nol {
+    k.impor = ""
+    k.nimpor = 0
+    penuh := k.mode_penuh == 1
+    kalau (k.nblok > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "buat_elemen", 3, 1)
+        impor_tambah(gadai ubah k, "atur_properti", 5, 0)
+        impor_tambah(gadai ubah k, "tambah_anak", 2, 0)
+    }
+    kalau (ada_penangan(gadai baca k, 3) atau penuh) {
+        impor_tambah(gadai ubah k, "daftar_klik", 2, 0)
+    }
+    kalau (ada_penangan(gadai baca k, 4) atau penuh) {
+        impor_tambah(gadai ubah k, "daftar_kirim", 2, 0)
+    }
+    kalau (ada_penangan(gadai baca k, 5) atau penuh) {
+        impor_tambah(gadai ubah k, "daftar_seret", 2, 0)
+    }
+    kalau (ada_penangan(gadai baca k, 6) atau penuh) {
+        impor_tambah(gadai ubah k, "daftar_cubit", 2, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "teks::ubah") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "atur_teks_id", 4, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "teks::ubah_angka") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "atur_teks_angka_id", 5, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "situs::ambil") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "ambil", 4, 0)
+    }
+    pakai := pakai_arus(gadai ubah k)
+    kalau (pakai % 2 == 1 atau penuh) {
+        impor_tambah(gadai ubah k, "catat", 2, 0)
+    }
+    kalau (pakai >= 2 atau penuh) {
+        impor_tambah(gadai ubah k, "catat_angka", 1, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "kanvas::kotak") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "kanvas_kotak", 8, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "kanvas::lingkaran") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "kanvas_lingkaran", 7, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "kanvas::garis") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "kanvas_garis", 8, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "kanvas::teks") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "kanvas_teks", 8, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "gpu::otomatis") + hitung_kata(gadai ubah k, "gpu::mati") + hitung_kata(gadai ubah k, "gpu::webgpu") + hitung_kata(gadai ubah k, "gpu::webgl2") + hitung_kata(gadai ubah k, "cherry::mulai") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "gpu_atur", 1, 0)
+    }
+    kalau (hitung_kata(gadai ubah k, "cherry::mulai") > 0 atau penuh) {
+        impor_tambah(gadai ubah k, "cherry_mulai", 1, 0)
+    }
+}
+
+f ambil_csv(gadai baca s: teks, idx: angka) hasil teks {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    kolom := 0
+    selama (i <= n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca s, j) != 44) {
+            j = j + 1
+        }
+        kalau (kolom == idx) {
+            balik teks::potong(gadai baca s, i, j)
+        }
+        kolom = kolom + 1
+        i = j + 1
+        kalau (j >= n) {
+            balik ""
+        }
+    }
+    balik ""
+}
+
+f e_op(gadai ubah k: Keadaan, op: angka) hasil nol {
+    k.kode = k.kode + bita(op)
+}
+
+f e_leb(gadai ubah k: Keadaan, op: angka, v: angka) hasil nol {
+    k.kode = k.kode + bita(op) + leb_u(v)
+}
+
+f e_const(gadai ubah k: Keadaan, v: angka) hasil nol {
+    k.kode = k.kode + bita(65) + leb_s(v)
+}
+
+f e_panggil_impor(gadai ubah k: Keadaan, gadai baca nama: teks) hasil nol {
+    idx := cari_impor(gadai baca k, gadai baca nama)
+    kalau (idx < 0) {
+        galat_tambah(gadai ubah k, "impor host tidak terdaftar " + nama)
+        idx = 0
+    }
+    e_leb(gadai ubah k, 16, idx)
+}
+
+f kolam_tambah(gadai ubah k: Keadaan, gadai baca s: teks) hasil angka {
+    alamat := k.kolam_pos
+    k.kolam = k.kolam + s
+    k.kolam_pos = k.kolam_pos + teks::panjang(gadai baca s)
+    kalau (k.kolam_pos > 4000) {
+        galat_tambah(gadai ubah k, "kolam teks melampaui batas memori fase 1")
+    }
+    balik alamat
+}
+
+f e_teks_kolam(gadai ubah k: Keadaan, gadai baca s: teks) hasil nol {
+    alamat := kolam_tambah(gadai ubah k, gadai baca s)
+    e_const(gadai ubah k, alamat)
+    e_const(gadai ubah k, teks::panjang(gadai baca s))
+}
+
+f lokal_cari(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    balik cari_baris(gadai baca k.lokal, gadai baca nama)
+}
+
+f lokal_slot(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    idx := lokal_cari(gadai baca k, gadai baca nama)
+    kalau (idx < 0) {
+        balik 0 - 1
+    }
+    baris := ambil_baris(gadai baca k.lokal, idx)
+    balik teks_angka(ambil_kolom(gadai baca baris, 1))
+}
+
+f lokal_jenis(gadai baca k: Keadaan, gadai baca nama: teks) hasil teks {
+    idx := lokal_cari(gadai baca k, gadai baca nama)
+    kalau (idx < 0) {
+        balik ""
+    }
+    baris := ambil_baris(gadai baca k.lokal, idx)
+    balik ambil_kolom(gadai baca baris, 2)
+}
+
+f lokal_tambah(gadai ubah k: Keadaan, gadai baca nama: teks, gadai baca jenis: teks) hasil nol {
+    kalau (lokal_cari(gadai baca k, gadai baca nama) >= 0) {
+        balik
+    }
+    k.lokal = k.lokal + nama + "|" + angka_teks(k.slot_berikut) + "|" + jenis + "|0|0" + bita(10)
+    kalau (jenis == "t") {
+        k.slot_berikut = k.slot_berikut + 2
+    } kalau tidak {
+        k.slot_berikut = k.slot_berikut + 1
+    }
+}
+
+f lokal_alamat(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    idx := lokal_cari(gadai baca k, gadai baca nama)
+    kalau (idx < 0) {
+        balik 0
+    }
+    baris := ambil_baris(gadai baca k.lokal, idx)
+    balik teks_angka(ambil_kolom(gadai baca baris, 3))
+}
+
+f lokal_tambah_larik(gadai ubah k: Keadaan, gadai baca nama: teks) hasil nol {
+    kalau (lokal_cari(gadai baca k, gadai baca nama) >= 0) {
+        balik
+    }
+    // Tata letak gabungan A B D kolam 1024 batch 8192 sampai 408192
+    // tabel kecepatan 408192 larik sesudah batch bila ada adegan
+    // model 458752 Tanpa adegan larik tetap mulai 16384 satu halaman
+    kalau (k.larik_berikut == 16384 dan k.ada_adegan == 1) {
+        k.larik_berikut = 409600
+    }
+    alamat := k.larik_berikut
+    k.larik_berikut = k.larik_berikut + 1032
+    batas_larik := 61000
+    kalau (k.ada_adegan == 1) {
+        batas_larik = 458752
+    }
+    kalau (k.larik_berikut > batas_larik) {
+        galat_tambah(gadai ubah k, "Perify daerah larik melampaui batas memori gabungan")
+    }
+    k.lokal = k.lokal + nama + "|" + angka_teks(k.slot_berikut) + "|l|" + angka_teks(alamat) + "|256" + bita(10)
+    k.slot_berikut = k.slot_berikut + 1
+}
+
+f fn_hasil_kode(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    idx := cari_baris(gadai baca k.fns, gadai baca nama)
+    kalau (idx < 0) {
+        balik 0 - 1
+    }
+    baris := ambil_baris(gadai baca k.fns, idx)
+    balik teks_angka(ambil_kolom(gadai baca baris, 1))
+}
+
+f pindai_lokal(gadai ubah k: Keadaan, mulai: angka, akhir: angka) hasil nol {
+    simpan := k.pos
+    k.pos = mulai
+    lagi := benar
+    selama (lagi dan k.pos < akhir) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= akhir) {
+            lagi = salah
+        } kalau tidak {
+            c := byte_pada(gadai baca k, k.pos)
+            kalau (c == 34) {
+                k.pos = lewati_teks_pada(gadai baca k, k.pos)
+            } kalau tidak {
+                kalau (apakah_huruf(c)) {
+                    kata := baca_nama(gadai ubah k)
+                    lewati_spasi(gadai ubah k)
+                    kalau (byte_pada(gadai baca k, k.pos) == 58 dan byte_pada(gadai baca k, k.pos + 1) == 61) {
+                        k.pos = k.pos + 2
+                        lewati_spasi(gadai ubah k)
+                        kalau (byte_pada(gadai baca k, k.pos) == 34) {
+                            lokal_tambah(gadai ubah k, gadai baca kata, "t")
+                        } kalau tidak {
+                            kata2 := intip_nama(gadai ubah k)
+                            kalau (kata2 == "larik::baru") {
+                                lokal_tambah_larik(gadai ubah k, gadai baca kata)
+                            } kalau tidak {
+                                kalau (fn_hasil_kode(gadai baca k, gadai baca kata2) == 2) {
+                                    lokal_tambah(gadai ubah k, gadai baca kata, "t")
+                                } kalau tidak {
+                                    kalau (fn_hasil_kode(gadai baca k, gadai baca kata2) == 3 atau lokal_jenis(gadai baca k, gadai baca kata2) == "l") {
+                                        lokal_tambah(gadai ubah k, gadai baca kata, "l")
+                                    } kalau tidak {
+                                        kalau (lokal_jenis(gadai baca k, gadai baca kata2) == "t") {
+                                            lokal_tambah(gadai ubah k, gadai baca kata, "t")
+                                        } kalau tidak {
+                                            lokal_tambah(gadai ubah k, gadai baca kata, "a")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } kalau tidak {
+                    k.pos = k.pos + 1
+                }
+            }
+        }
+    }
+    k.pos = simpan
+}
+
+f hitung_fn_terbit(gadai baca k: Keadaan) hasil angka {
+    jml := 0
+    i := 0
+    selama (i < k.nfns) {
+        baris := ambil_baris(gadai baca k.fns, i)
+        nama := ambil_kolom(gadai baca baris, 0)
+        kalau (nama != "fu" dan cari_baris(gadai baca k.fn_aktif, gadai baca nama) >= 0) {
+            jml = jml + 1
+        }
+        i = i + 1
+    }
+    balik jml
+}
+
+f indeks_fn(gadai baca k: Keadaan, gadai baca nama: teks) hasil angka {
+    urutan := 0
+    i := 0
+    selama (i < k.nfns) {
+        baris := ambil_baris(gadai baca k.fns, i)
+        nama_i := ambil_kolom(gadai baca baris, 0)
+        kalau (nama_i != "fu" dan cari_baris(gadai baca k.fn_aktif, gadai baca nama_i) >= 0) {
+            kalau (nama_i == nama) {
+                balik k.nimpor + urutan
+            }
+            urutan = urutan + 1
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f ada_cherry(gadai ubah k: Keadaan) hasil logika {
+    kalau (k.mode_penuh == 1) {
+        balik benar
+    }
+    balik k.ada_adegan == 1 dan hitung_kata(gadai ubah k, "cherry::mulai") > 0
+}
+
+f indeks_mulai(gadai baca k: Keadaan) hasil angka {
+    balik k.nimpor + hitung_fn_terbit(gadai baca k)
+}
+
+f indeks_tangani_klik(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 1
+}
+
+f indeks_tangani_kirim(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 2
+}
+
+f indeks_tangani_seret(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 3
+}
+
+f indeks_tangani_cubit(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 4
+}
+
+f indeks_cherry_bingkai(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 5
+}
+
+f indeks_sin(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 6
+}
+
+f indeks_cos(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 7
+}
+
+f indeks_cherry_batch(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 8
+}
+
+f indeks_cherry_batch_jendela(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 9
+}
+
+f indeks_cherry_batch_ptr(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 10
+}
+
+f indeks_cherry_model_ptr(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 11
+}
+
+f indeks_cherry_model_jumlah(gadai baca k: Keadaan) hasil angka {
+    balik indeks_mulai(gadai baca k) + 12
+}
+
+f ungkapan(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_atau(gadai ubah k)
+}
+
+f ungkapan_atau(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_dan(gadai ubah k)
+    lagi := benar
+    selama (lagi) {
+        kalau (intip_nama(gadai ubah k) == "atau") {
+            buang := baca_nama(gadai ubah k)
+            ungkapan_dan(gadai ubah k)
+            e_op(gadai ubah k, 114)
+        } kalau tidak {
+            lagi = salah
+        }
+    }
+}
+
+f ungkapan_dan(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_banding(gadai ubah k)
+    lagi := benar
+    selama (lagi) {
+        kalau (intip_nama(gadai ubah k) == "dan") {
+            buang := baca_nama(gadai ubah k)
+            ungkapan_banding(gadai ubah k)
+            e_op(gadai ubah k, 113)
+        } kalau tidak {
+            lagi = salah
+        }
+    }
+}
+
+f ungkapan_banding(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_tambah(gadai ubah k)
+    lewati_spasi(gadai ubah k)
+    c1 := byte_pada(gadai baca k, k.pos)
+    c2 := byte_pada(gadai baca k, k.pos + 1)
+    op := 0
+    kalau (c1 == 61 dan c2 == 61) {
+        op = 70
+    }
+    kalau (c1 == 33 dan c2 == 61) {
+        op = 71
+    }
+    kalau (c1 == 60 dan c2 == 61) {
+        op = 76
+    }
+    kalau (c1 == 62 dan c2 == 61) {
+        op = 78
+    }
+    kalau (op > 0) {
+        k.pos = k.pos + 2
+        ungkapan_tambah(gadai ubah k)
+        e_op(gadai ubah k, op)
+        balik
+    }
+    kalau (c1 == 60) {
+        k.pos = k.pos + 1
+        ungkapan_tambah(gadai ubah k)
+        e_op(gadai ubah k, 72)
+        balik
+    }
+    kalau (c1 == 62) {
+        k.pos = k.pos + 1
+        ungkapan_tambah(gadai ubah k)
+        e_op(gadai ubah k, 74)
+        balik
+    }
+}
+
+f ungkapan_tambah(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_kali(gadai ubah k)
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        c := byte_pada(gadai baca k, k.pos)
+        kalau (c == 43) {
+            k.pos = k.pos + 1
+            ungkapan_kali(gadai ubah k)
+            e_op(gadai ubah k, 106)
+        } kalau tidak {
+            kalau (c == 45) {
+                k.pos = k.pos + 1
+                ungkapan_kali(gadai ubah k)
+                e_op(gadai ubah k, 107)
+            } kalau tidak {
+                lagi = salah
+            }
+        }
+    }
+}
+
+f ungkapan_kali(gadai ubah k: Keadaan) hasil nol {
+    ungkapan_uner(gadai ubah k)
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        c := byte_pada(gadai baca k, k.pos)
+        kalau (c == 42) {
+            k.pos = k.pos + 1
+            ungkapan_uner(gadai ubah k)
+            e_op(gadai ubah k, 108)
+        } kalau tidak {
+            kalau (c == 47) {
+                k.pos = k.pos + 1
+                ungkapan_uner(gadai ubah k)
+                e_op(gadai ubah k, 109)
+            } kalau tidak {
+                kalau (c == 37) {
+                    k.pos = k.pos + 1
+                    ungkapan_uner(gadai ubah k)
+                    e_op(gadai ubah k, 111)
+                } kalau tidak {
+                    lagi = salah
+                }
+            }
+        }
+    }
+}
+
+f ungkapan_uner(gadai ubah k: Keadaan) hasil nol {
+    lewati_spasi(gadai ubah k)
+    c := byte_pada(gadai baca k, k.pos)
+    kalau (c == 45) {
+        k.pos = k.pos + 1
+        e_const(gadai ubah k, 0)
+        ungkapan_uner(gadai ubah k)
+        e_op(gadai ubah k, 107)
+        balik
+    }
+    kalau (intip_nama(gadai ubah k) == "tidak") {
+        buang := baca_nama(gadai ubah k)
+        ungkapan_uner(gadai ubah k)
+        e_op(gadai ubah k, 69)
+        balik
+    }
+    atom(gadai ubah k)
+}
+
+f argumen_panggilan(gadai ubah k: Keadaan, gadai baca nama_fn: teks) hasil nol {
+    idx := cari_baris(gadai baca k.fns, gadai baca nama_fn)
+    param_jenis := ""
+    nparam := 0
+    kalau (idx >= 0) {
+        baris := ambil_baris(gadai baca k.fns, idx)
+        nparam = teks_angka(ambil_kolom(gadai baca baris, 2))
+        param_jenis = ambil_kolom(gadai baca baris, 3)
+    }
+    ok := harap(gadai ubah k, 40, "diharapkan kurung buka argumen")
+    i := 0
+    kalau (intip(gadai ubah k) != 41) {
+        lagi := benar
+        selama (lagi) {
+            jenis := ambil_csv(gadai baca param_jenis, i)
+            lewati_spasi(gadai ubah k)
+            kalau (jenis == "teks") {
+                ungkapan_teks(gadai ubah k)
+            } kalau tidak {
+                kalau (jenis == "larik") {
+                    ungkapan_larik(gadai ubah k)
+                } kalau tidak {
+                    ungkapan(gadai ubah k)
+                }
+            }
+            i = i + 1
+            kalau (intip(gadai ubah k) == 44) {
+                k.pos = k.pos + 1
+            } kalau tidak {
+                lagi = salah
+            }
+        }
+    }
+    ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup argumen")
+    kalau (idx >= 0 dan i != nparam) {
+        galat_tambah(gadai ubah k, "jumlah argumen tidak cocok untuk " + nama_fn)
+    }
+}
+
+f atom(gadai ubah k: Keadaan) hasil nol {
+    lewati_spasi(gadai ubah k)
+    c := byte_pada(gadai baca k, k.pos)
+    kalau (apakah_digit(c)) {
+        e_const(gadai ubah k, baca_angka_literal(gadai ubah k))
+        balik
+    }
+    kalau (c == 40) {
+        k.pos = k.pos + 1
+        ungkapan(gadai ubah k)
+        ok := harap(gadai ubah k, 41, "diharapkan kurung tutup ungkapan")
+        balik
+    }
+    nama := baca_nama(gadai ubah k)
+    kalau (nama == "benar") {
+        e_const(gadai ubah k, 1)
+        balik
+    }
+    kalau (nama == "salah") {
+        e_const(gadai ubah k, 0)
+        balik
+    }
+    kalau (nama == "teks::panjang") {
+        okp := harap(gadai ubah k, 40, "diharapkan kurung teks panjang")
+        ungkapan_teks(gadai ubah k)
+        okp2 := harap(gadai ubah k, 41, "diharapkan kurung tutup teks panjang")
+        e_leb(gadai ubah k, 33, k.slot_gores)
+        e_op(gadai ubah k, 26)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        balik
+    }
+    kalau (nama == "teks::byte_di") {
+        okb := harap(gadai ubah k, 40, "diharapkan kurung teks byte di")
+        ungkapan_teks(gadai ubah k)
+        komab := harap(gadai ubah k, 44, "diharapkan koma teks byte di")
+        ungkapan(gadai ubah k)
+        okb2 := harap(gadai ubah k, 41, "diharapkan kurung tutup teks byte di")
+        e_leb(gadai ubah k, 33, k.slot_gores + 2)
+        e_leb(gadai ubah k, 33, k.slot_gores + 1)
+        e_leb(gadai ubah k, 33, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores + 2)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 72)
+        e_leb(gadai ubah k, 32, k.slot_gores + 2)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_op(gadai ubah k, 78)
+        e_op(gadai ubah k, 114)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 127)
+        e_const(gadai ubah k, 0 - 1)
+        e_op(gadai ubah k, 5)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores + 2)
+        e_op(gadai ubah k, 106)
+        e_op(gadai ubah k, 45)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (nama == "larik::panjang") {
+        okl := harap(gadai ubah k, 40, "diharapkan kurung larik panjang")
+        ungkapan_larik(gadai ubah k)
+        okl2 := harap(gadai ubah k, 41, "diharapkan kurung tutup larik panjang")
+        e_leb(gadai ubah k, 34, k.slot_gores)
+        e_op(gadai ubah k, 69)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 127)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 5)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_op(gadai ubah k, 40)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (nama == "larik::ambil") {
+        oka := harap(gadai ubah k, 40, "diharapkan kurung larik ambil")
+        ungkapan_larik(gadai ubah k)
+        komaa := harap(gadai ubah k, 44, "diharapkan koma larik ambil")
+        ungkapan(gadai ubah k)
+        oka2 := harap(gadai ubah k, 41, "diharapkan kurung tutup larik ambil")
+        e_leb(gadai ubah k, 33, k.slot_gores + 1)
+        e_leb(gadai ubah k, 33, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_op(gadai ubah k, 69)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 72)
+        e_op(gadai ubah k, 114)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 127)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 5)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_op(gadai ubah k, 40)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 78)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 127)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 5)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_const(gadai ubah k, 4)
+        e_op(gadai ubah k, 108)
+        e_op(gadai ubah k, 106)
+        e_op(gadai ubah k, 40)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 8)
+        e_op(gadai ubah k, 11)
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (nama == "situs::keadaan_ambil") {
+        ok2 := harap(gadai ubah k, 40, "diharapkan kurung keadaan ambil")
+        nama_keadaan := baca_teks_literal(gadai ubah k)
+        ok3 := harap(gadai ubah k, 41, "diharapkan kurung tutup keadaan ambil")
+        gidx := cari_baris(gadai baca k.keadaan, gadai baca nama_keadaan)
+        kalau (gidx < 0) {
+            galat_tambah(gadai ubah k, "keadaan tidak terdaftar " + nama_keadaan)
+            gidx = 0
+        }
+        e_leb(gadai ubah k, 35, gidx)
+        balik
+    }
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) == 40) {
+        kalau (cari_baris(gadai baca k.fns, gadai baca nama) < 0) {
+            galat_tambah(gadai ubah k, "fungsi tidak dikenal " + nama)
+        }
+        kalau (fn_hasil_kode(gadai baca k, gadai baca nama) == 2 atau fn_hasil_kode(gadai baca k, gadai baca nama) == 3) {
+            galat_tambah(gadai ubah k, "fungsi hasil teks atau larik dipakai sebagai angka " + nama)
+        }
+        argumen_panggilan(gadai ubah k, gadai baca nama)
+        fidx := indeks_fn(gadai baca k, gadai baca nama)
+        kalau (fidx < 0) {
+            galat_tambah(gadai ubah k, "fungsi tidak aktif " + nama)
+            fidx = k.nimpor
+        }
+        e_leb(gadai ubah k, 16, fidx)
+        balik
+    }
+    slot := lokal_slot(gadai baca k, gadai baca nama)
+    kalau (slot < 0) {
+        galat_tambah(gadai ubah k, "nama tidak dikenal " + nama)
+        e_const(gadai ubah k, 0)
+        balik
+    }
+    kalau (lokal_jenis(gadai baca k, gadai baca nama) == "t" atau lokal_jenis(gadai baca k, gadai baca nama) == "l") {
+        galat_tambah(gadai ubah k, "teks atau larik dipakai sebagai angka " + nama)
+    }
+    e_leb(gadai ubah k, 32, slot)
+}
+
+// Ungkapan teks hasil dua i32 alamat dan panjang di tumpukan
+f ungkapan_teks(gadai ubah k: Keadaan) hasil nol {
+    lewati_spasi(gadai ubah k)
+    kalau (byte_pada(gadai baca k, k.pos) == 34) {
+        isi := baca_teks_literal(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca isi)
+        balik
+    }
+    nama := baca_nama(gadai ubah k)
+    kalau (lokal_jenis(gadai baca k, gadai baca nama) == "t") {
+        slot := lokal_slot(gadai baca k, gadai baca nama)
+        e_leb(gadai ubah k, 32, slot)
+        e_leb(gadai ubah k, 32, slot + 1)
+        balik
+    }
+    kalau (fn_hasil_kode(gadai baca k, gadai baca nama) == 2) {
+        argumen_panggilan(gadai ubah k, gadai baca nama)
+        fidx := indeks_fn(gadai baca k, gadai baca nama)
+        kalau (fidx < 0) {
+            galat_tambah(gadai ubah k, "fungsi teks tidak aktif " + nama)
+            fidx = k.nimpor
+        }
+        e_leb(gadai ubah k, 16, fidx)
+        balik
+    }
+    galat_tambah(gadai ubah k, "ungkapan teks tidak dikenal " + nama)
+    e_const(gadai ubah k, 0)
+    e_const(gadai ubah k, 0)
+}
+
+// Ungkapan larik hasil satu i32 penunjuk daerah larik
+f ungkapan_larik(gadai ubah k: Keadaan) hasil nol {
+    nama := baca_nama(gadai ubah k)
+    kalau (lokal_jenis(gadai baca k, gadai baca nama) == "l") {
+        e_leb(gadai ubah k, 32, lokal_slot(gadai baca k, gadai baca nama))
+        balik
+    }
+    kalau (fn_hasil_kode(gadai baca k, gadai baca nama) == 3) {
+        argumen_panggilan(gadai ubah k, gadai baca nama)
+        fidx := indeks_fn(gadai baca k, gadai baca nama)
+        kalau (fidx < 0) {
+            galat_tambah(gadai ubah k, "fungsi larik tidak aktif " + nama)
+            fidx = k.nimpor
+        }
+        e_leb(gadai ubah k, 16, fidx)
+        balik
+    }
+    galat_tambah(gadai ubah k, "ungkapan larik tidak dikenal " + nama)
+    e_const(gadai ubah k, 0)
+}
+
+f koma(gadai ubah k: Keadaan) hasil nol {
+    ok := harap(gadai ubah k, 44, "diharapkan koma argumen")
+}
+
+f periksa_id(gadai ubah k: Keadaan, gadai baca id: teks) hasil nol {
+    kalau (id_blok_ada(gadai baca k, gadai baca id) == salah) {
+        galat_tambah(gadai ubah k, "Perify masa hidup id elemen tidak ada " + id)
+    }
+}
+
+f url_sah(gadai baca url: teks) hasil logika {
+    n := teks::panjang(gadai baca url)
+    kalau (n == 0) {
+        balik salah
+    }
+    kalau (n >= 8 dan teks::potong(gadai baca url, 0, 8) == "https://") {
+        balik benar
+    }
+    c := teks::byte_di(gadai baca url, 0)
+    kalau (c == 47) {
+        kalau (n >= 2 dan teks::byte_di(gadai baca url, 1) == 47) {
+            balik salah
+        }
+        balik benar
+    }
+    i := 0
+    selama (i < n) {
+        d := teks::byte_di(gadai baca url, i)
+        kalau (d == 58) {
+            balik salah
+        }
+        i = i + 1
+    }
+    balik benar
+}
+
+f pernyataan_panggilan(gadai ubah k: Keadaan, gadai baca nama: teks) hasil nol {
+    kalau (nama == "teks::ubah") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung teks ubah")
+        id := baca_teks_literal(gadai ubah k)
+        periksa_id(gadai ubah k, gadai baca id)
+        koma(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        ungkapan_teks(gadai ubah k)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup teks ubah")
+        e_panggil_impor(gadai ubah k, "atur_teks_id")
+        balik
+    }
+    kalau (nama == "teks::ubah_angka") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung teks ubah angka")
+        id := baca_teks_literal(gadai ubah k)
+        periksa_id(gadai ubah k, gadai baca id)
+        koma(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        ungkapan_teks(gadai ubah k)
+        koma(gadai ubah k)
+        ungkapan(gadai ubah k)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup teks ubah angka")
+        e_panggil_impor(gadai ubah k, "atur_teks_angka_id")
+        balik
+    }
+    kalau (nama == "larik::ubah") {
+        oku := harap(gadai ubah k, 40, "diharapkan kurung larik ubah")
+        ungkapan_larik(gadai ubah k)
+        komau := harap(gadai ubah k, 44, "diharapkan koma larik ubah")
+        ungkapan(gadai ubah k)
+        komau2 := harap(gadai ubah k, 44, "diharapkan koma kedua larik ubah")
+        ungkapan(gadai ubah k)
+        oku2 := harap(gadai ubah k, 41, "diharapkan kurung tutup larik ubah")
+        e_leb(gadai ubah k, 33, k.slot_gores + 2)
+        e_leb(gadai ubah k, 33, k.slot_gores + 1)
+        e_leb(gadai ubah k, 33, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_op(gadai ubah k, 69)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_const(gadai ubah k, 0)
+        e_op(gadai ubah k, 72)
+        e_op(gadai ubah k, 114)
+        e_op(gadai ubah k, 69)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 64)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_op(gadai ubah k, 40)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 72)
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 64)
+        e_leb(gadai ubah k, 32, k.slot_gores)
+        e_leb(gadai ubah k, 32, k.slot_gores + 1)
+        e_const(gadai ubah k, 4)
+        e_op(gadai ubah k, 108)
+        e_op(gadai ubah k, 106)
+        e_leb(gadai ubah k, 32, k.slot_gores + 2)
+        e_op(gadai ubah k, 54)
+        e_op(gadai ubah k, 0)
+        e_op(gadai ubah k, 8)
+        e_op(gadai ubah k, 11)
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (nama == "situs::ambil") {
+        ok := relatif_ambil(gadai ubah k)
+        balik
+    }
+    kalau (nama == "situs::keadaan_atur") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung keadaan atur")
+        nama_keadaan := baca_teks_literal(gadai ubah k)
+        koma(gadai ubah k)
+        ungkapan(gadai ubah k)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup keadaan atur")
+        gidx := cari_baris(gadai baca k.keadaan, gadai baca nama_keadaan)
+        kalau (gidx < 0) {
+            galat_tambah(gadai ubah k, "keadaan tidak terdaftar " + nama_keadaan)
+            gidx = 0
+        }
+        e_leb(gadai ubah k, 36, gidx)
+        balik
+    }
+    kalau (nama == "arus::baris") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung arus baris")
+        lewati_spasi(gadai ubah k)
+        kata_arus := intip_nama(gadai ubah k)
+        kalau (byte_pada(gadai baca k, k.pos) == 34 atau lokal_jenis(gadai baca k, gadai baca kata_arus) == "t" atau fn_hasil_kode(gadai baca k, gadai baca kata_arus) == 2) {
+            ungkapan_teks(gadai ubah k)
+            e_panggil_impor(gadai ubah k, "catat")
+        } kalau tidak {
+            ungkapan(gadai ubah k)
+            e_panggil_impor(gadai ubah k, "catat_angka")
+        }
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup arus baris")
+        balik
+    }
+    kalau (nama == "kanvas::kotak" atau nama == "kanvas::garis") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung kanvas")
+        id := baca_teks_literal(gadai ubah k)
+        periksa_id(gadai ubah k, gadai baca id)
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        i := 0
+        selama (i < 4) {
+            koma(gadai ubah k)
+            ungkapan(gadai ubah k)
+            i = i + 1
+        }
+        koma(gadai ubah k)
+        warna := baca_teks_literal(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca warna)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup kanvas")
+        kalau (nama == "kanvas::kotak") {
+            e_panggil_impor(gadai ubah k, "kanvas_kotak")
+        } kalau tidak {
+            e_panggil_impor(gadai ubah k, "kanvas_garis")
+        }
+        balik
+    }
+    kalau (nama == "kanvas::lingkaran") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung kanvas lingkaran")
+        id := baca_teks_literal(gadai ubah k)
+        periksa_id(gadai ubah k, gadai baca id)
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        i := 0
+        selama (i < 3) {
+            koma(gadai ubah k)
+            ungkapan(gadai ubah k)
+            i = i + 1
+        }
+        koma(gadai ubah k)
+        warna := baca_teks_literal(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca warna)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup kanvas lingkaran")
+        e_panggil_impor(gadai ubah k, "kanvas_lingkaran")
+        balik
+    }
+    kalau (nama == "kanvas::teks") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung kanvas teks")
+        id := baca_teks_literal(gadai ubah k)
+        periksa_id(gadai ubah k, gadai baca id)
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        koma(gadai ubah k)
+        ungkapan(gadai ubah k)
+        koma(gadai ubah k)
+        ungkapan(gadai ubah k)
+        koma(gadai ubah k)
+        isi := baca_teks_literal(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca isi)
+        koma(gadai ubah k)
+        warna := baca_teks_literal(gadai ubah k)
+        e_teks_kolam(gadai ubah k, gadai baca warna)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup kanvas teks")
+        e_panggil_impor(gadai ubah k, "kanvas_teks")
+        balik
+    }
+    kalau (nama == "cherry::mulai") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung cherry mulai")
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup cherry mulai")
+        e_const(gadai ubah k, k.mode_gpu)
+        e_panggil_impor(gadai ubah k, "cherry_mulai")
+        balik
+    }
+    kalau (nama == "gpu::otomatis" atau nama == "gpu::mati" atau nama == "gpu::webgpu" atau nama == "gpu::webgl2") {
+        ok := harap(gadai ubah k, 40, "diharapkan kurung gpu")
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup gpu")
+        mode := 0
+        kalau (nama == "gpu::mati") {
+            mode = 1
+        }
+        kalau (nama == "gpu::webgpu") {
+            mode = 2
+        }
+        kalau (nama == "gpu::webgl2") {
+            mode = 3
+        }
+        e_const(gadai ubah k, mode)
+        e_panggil_impor(gadai ubah k, "gpu_atur")
+        balik
+    }
+    kalau (nama == "situs::keadaan_ambil") {
+        k.pos = k.pos - teks::panjang(gadai baca nama)
+        atom(gadai ubah k)
+        e_op(gadai ubah k, 26)
+        balik
+    }
+    idx := cari_baris(gadai baca k.fns, gadai baca nama)
+    kalau (idx < 0) {
+        galat_tambah(gadai ubah k, "panggilan tidak dikenal " + nama)
+        balik
+    }
+    argumen_panggilan(gadai ubah k, gadai baca nama)
+    fidx := indeks_fn(gadai baca k, gadai baca nama)
+    kalau (fidx < 0) {
+        galat_tambah(gadai ubah k, "fungsi tidak aktif " + nama)
+        fidx = k.nimpor
+    }
+    e_leb(gadai ubah k, 16, fidx)
+    baris := ambil_baris(gadai baca k.fns, idx)
+    kalau (teks_angka(ambil_kolom(gadai baca baris, 1)) == 1 atau teks_angka(ambil_kolom(gadai baca baris, 1)) == 3) {
+        e_op(gadai ubah k, 26)
+    }
+    kalau (teks_angka(ambil_kolom(gadai baca baris, 1)) == 2) {
+        e_op(gadai ubah k, 26)
+        e_op(gadai ubah k, 26)
+    }
+}
+
+f relatif_ambil(gadai ubah k: Keadaan) hasil angka {
+    ok := harap(gadai ubah k, 40, "diharapkan kurung situs ambil")
+    url := baca_teks_literal(gadai ubah k)
+    kalau (url_sah(gadai baca url) == salah) {
+        galat_tambah(gadai ubah k, "Perify menolak alamat ambil " + url)
+    }
+    koma(gadai ubah k)
+    id := baca_teks_literal(gadai ubah k)
+    periksa_id(gadai ubah k, gadai baca id)
+    ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup situs ambil")
+    e_teks_kolam(gadai ubah k, gadai baca url)
+    e_teks_kolam(gadai ubah k, gadai baca id)
+    e_panggil_impor(gadai ubah k, "ambil")
+    balik 1
+}
+
+f pernyataan(gadai ubah k: Keadaan, akhir: angka) hasil nol {
+    kata := intip_nama(gadai ubah k)
+    kalau (kata == "kalau") {
+        buang := baca_nama(gadai ubah k)
+        ok := harap(gadai ubah k, 40, "diharapkan kurung kalau")
+        ungkapan(gadai ubah k)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup kalau")
+        ok3 := harap(gadai ubah k, 123, "diharapkan kurung kurawal kalau")
+        e_op(gadai ubah k, 4)
+        e_op(gadai ubah k, 64)
+        pernyataan_semua(gadai ubah k, akhir)
+        ok4 := harap(gadai ubah k, 125, "diharapkan tutup kalau")
+        kalau (intip_nama(gadai ubah k) == "kalau") {
+            simpan := k.pos
+            kata2 := baca_nama(gadai ubah k)
+            kalau (intip_nama(gadai ubah k) == "tidak") {
+                buang2 := baca_nama(gadai ubah k)
+                e_op(gadai ubah k, 5)
+                kalau (intip_nama(gadai ubah k) == "kalau") {
+                    pernyataan(gadai ubah k, akhir)
+                } kalau tidak {
+                    ok5 := harap(gadai ubah k, 123, "diharapkan kurung kurawal kalau tidak")
+                    pernyataan_semua(gadai ubah k, akhir)
+                    ok6 := harap(gadai ubah k, 125, "diharapkan tutup kalau tidak")
+                }
+            } kalau tidak {
+                k.pos = simpan
+            }
+        }
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (kata == "selama") {
+        buang := baca_nama(gadai ubah k)
+        ok := harap(gadai ubah k, 40, "diharapkan kurung selama")
+        e_op(gadai ubah k, 2)
+        e_op(gadai ubah k, 64)
+        e_op(gadai ubah k, 3)
+        e_op(gadai ubah k, 64)
+        ungkapan(gadai ubah k)
+        ok2 := harap(gadai ubah k, 41, "diharapkan kurung tutup selama")
+        e_op(gadai ubah k, 69)
+        e_leb(gadai ubah k, 13, 1)
+        ok3 := harap(gadai ubah k, 123, "diharapkan kurung kurawal selama")
+        pernyataan_semua(gadai ubah k, akhir)
+        ok4 := harap(gadai ubah k, 125, "diharapkan tutup selama")
+        e_leb(gadai ubah k, 12, 0)
+        e_op(gadai ubah k, 11)
+        e_op(gadai ubah k, 11)
+        balik
+    }
+    kalau (kata == "balik") {
+        buang := baca_nama(gadai ubah k)
+        lewati_spasi(gadai ubah k)
+        c := byte_pada(gadai baca k, k.pos)
+        kalau (c == 125 atau k.pos >= akhir) {
+            kalau ((k.hasil_fn == 1 atau k.hasil_fn == 3) dan k.konteks_mulai == 0) {
+                e_const(gadai ubah k, 0)
+            }
+            kalau (k.hasil_fn == 2) {
+                e_const(gadai ubah k, 0)
+                e_const(gadai ubah k, 0)
+            }
+            e_op(gadai ubah k, 15)
+            balik
+        }
+        kalau (k.hasil_fn == 2) {
+            ungkapan_teks(gadai ubah k)
+            e_op(gadai ubah k, 15)
+            balik
+        }
+        kalau (k.hasil_fn == 3) {
+            ungkapan_larik(gadai ubah k)
+            e_op(gadai ubah k, 15)
+            balik
+        }
+        ungkapan(gadai ubah k)
+        kalau (k.konteks_mulai == 1 dan k.hasil_fn == 1) {
+            e_op(gadai ubah k, 26)
+        }
+        e_op(gadai ubah k, 15)
+        balik
+    }
+    nama := baca_nama(gadai ubah k)
+    lewati_spasi(gadai ubah k)
+    penetapan := 0
+    kalau (byte_pada(gadai baca k, k.pos) == 58 dan byte_pada(gadai baca k, k.pos + 1) == 61) {
+        k.pos = k.pos + 2
+        penetapan = 1
+    }
+    kalau (byte_pada(gadai baca k, k.pos) == 61 dan byte_pada(gadai baca k, k.pos + 1) != 61) {
+        k.pos = k.pos + 1
+        penetapan = 1
+    }
+    kalau (penetapan == 1) {
+        slot := lokal_slot(gadai baca k, gadai baca nama)
+        kalau (slot < 0) {
+            galat_tambah(gadai ubah k, "lokal tidak terdaftar " + nama)
+            slot = 0
+        }
+        jenis_lokal := lokal_jenis(gadai baca k, gadai baca nama)
+        kalau (intip_nama(gadai ubah k) == "larik::baru") {
+            buang_baru := baca_nama(gadai ubah k)
+            okb := harap(gadai ubah k, 40, "diharapkan kurung larik baru")
+            ungkapan(gadai ubah k)
+            okb2 := harap(gadai ubah k, 41, "diharapkan kurung tutup larik baru")
+            alamat := lokal_alamat(gadai baca k, gadai baca nama)
+            kalau (alamat == 0) {
+                galat_tambah(gadai ubah k, "larik baru hanya untuk deklarasi langsung " + nama)
+                alamat = 16384
+            }
+            e_leb(gadai ubah k, 33, k.slot_gores)
+            e_leb(gadai ubah k, 32, k.slot_gores)
+            e_const(gadai ubah k, 0)
+            e_op(gadai ubah k, 72)
+            e_op(gadai ubah k, 4)
+            e_op(gadai ubah k, 127)
+            e_const(gadai ubah k, 0)
+            e_op(gadai ubah k, 5)
+            e_leb(gadai ubah k, 32, k.slot_gores)
+            e_const(gadai ubah k, 256)
+            e_op(gadai ubah k, 74)
+            e_op(gadai ubah k, 4)
+            e_op(gadai ubah k, 127)
+            e_const(gadai ubah k, 256)
+            e_op(gadai ubah k, 5)
+            e_leb(gadai ubah k, 32, k.slot_gores)
+            e_op(gadai ubah k, 11)
+            e_op(gadai ubah k, 11)
+            e_leb(gadai ubah k, 33, k.slot_gores)
+            e_const(gadai ubah k, alamat)
+            e_leb(gadai ubah k, 32, k.slot_gores)
+            e_op(gadai ubah k, 54)
+            e_op(gadai ubah k, 0)
+            e_op(gadai ubah k, 0)
+            e_const(gadai ubah k, alamat)
+            e_const(gadai ubah k, 256)
+            e_op(gadai ubah k, 54)
+            e_op(gadai ubah k, 0)
+            e_op(gadai ubah k, 4)
+            e_const(gadai ubah k, 0)
+            e_leb(gadai ubah k, 33, k.slot_gores + 1)
+            e_op(gadai ubah k, 2)
+            e_op(gadai ubah k, 64)
+            e_op(gadai ubah k, 3)
+            e_op(gadai ubah k, 64)
+            e_leb(gadai ubah k, 32, k.slot_gores + 1)
+            e_leb(gadai ubah k, 32, k.slot_gores)
+            e_op(gadai ubah k, 78)
+            e_leb(gadai ubah k, 13, 1)
+            e_const(gadai ubah k, alamat + 8)
+            e_leb(gadai ubah k, 32, k.slot_gores + 1)
+            e_const(gadai ubah k, 4)
+            e_op(gadai ubah k, 108)
+            e_op(gadai ubah k, 106)
+            e_const(gadai ubah k, 0)
+            e_op(gadai ubah k, 54)
+            e_op(gadai ubah k, 0)
+            e_op(gadai ubah k, 0)
+            e_leb(gadai ubah k, 32, k.slot_gores + 1)
+            e_const(gadai ubah k, 1)
+            e_op(gadai ubah k, 106)
+            e_leb(gadai ubah k, 33, k.slot_gores + 1)
+            e_leb(gadai ubah k, 12, 0)
+            e_op(gadai ubah k, 11)
+            e_op(gadai ubah k, 11)
+            e_const(gadai ubah k, alamat)
+            e_leb(gadai ubah k, 33, slot)
+            balik
+        }
+        kalau (jenis_lokal == "t") {
+            ungkapan_teks(gadai ubah k)
+            e_leb(gadai ubah k, 33, slot + 1)
+            e_leb(gadai ubah k, 33, slot)
+            balik
+        }
+        kalau (jenis_lokal == "l") {
+            ungkapan_larik(gadai ubah k)
+            e_leb(gadai ubah k, 33, slot)
+            balik
+        }
+        ungkapan(gadai ubah k)
+        e_leb(gadai ubah k, 33, slot)
+        balik
+    }
+    pernyataan_panggilan(gadai ubah k, gadai baca nama)
+}
+
+f pernyataan_semua(gadai ubah k: Keadaan, akhir: angka) hasil nol {
+    lagi := benar
+    selama (lagi) {
+        lewati_spasi(gadai ubah k)
+        kalau (k.pos >= akhir) {
+            lagi = salah
+        } kalau tidak {
+            kalau (byte_pada(gadai baca k, k.pos) == 125) {
+                lagi = salah
+            } kalau tidak {
+                sebelum := k.pos
+                pernyataan(gadai ubah k, akhir)
+                kalau (k.pos == sebelum) {
+                    galat_tambah(gadai ubah k, "pernyataan macet pada posisi " + angka_teks(k.pos))
+                    k.pos = k.pos + 1
+                }
+            }
+        }
+    }
+}
+
+f simpan_badan(gadai ubah k: Keadaan, gadai baca deklarasi_lokal: teks) hasil nol {
+    isi := deklarasi_lokal + k.kode + bita(11)
+    k.badan_fungsi = k.badan_fungsi + leb_u(teks::panjang(gadai baca isi)) + isi
+    k.kode = ""
+}
+
+f deklarasi_i32(jml: angka) hasil teks {
+    kalau (jml <= 0) {
+        balik leb_u(0)
+    }
+    balik leb_u(1) + leb_u(jml) + bita(127)
+}
+
+f badan_fungsi_pengguna(gadai ubah k: Keadaan, idx: angka) hasil nol {
+    baris := ambil_baris(gadai baca k.fns, idx)
+    nparam := teks_angka(ambil_kolom(gadai baca baris, 2))
+    param_jenis := ambil_kolom(gadai baca baris, 3)
+    param_nama := ambil_kolom(gadai baca baris, 6)
+    badan_mulai := teks_angka(ambil_kolom(gadai baca baris, 4))
+    badan_akhir := teks_angka(ambil_kolom(gadai baca baris, 5))
+    k.lokal = ""
+    k.slot_berikut = 0
+    i := 0
+    selama (i < nparam) {
+        pnama := ambil_csv(gadai baca param_nama, i)
+        pjenis := ambil_csv(gadai baca param_jenis, i)
+        kalau (pjenis == "teks") {
+            lokal_tambah(gadai ubah k, gadai baca pnama, "t")
+        } kalau tidak {
+            kalau (pjenis == "larik") {
+                lokal_tambah(gadai ubah k, gadai baca pnama, "l")
+            } kalau tidak {
+                lokal_tambah(gadai ubah k, gadai baca pnama, "a")
+            }
+        }
+        i = i + 1
+    }
+    k.slot_param = k.slot_berikut
+    pindai_lokal(gadai ubah k, badan_mulai, badan_akhir)
+    k.slot_gores = k.slot_berikut
+    k.hasil_fn = teks_angka(ambil_kolom(gadai baca baris, 1))
+    k.konteks_mulai = 0
+    k.kode = ""
+    k.pos = badan_mulai
+    pernyataan_semua(gadai ubah k, badan_akhir)
+    kalau (k.hasil_fn == 1 atau k.hasil_fn == 3) {
+        e_const(gadai ubah k, 0)
+    }
+    kalau (k.hasil_fn == 2) {
+        e_const(gadai ubah k, 0)
+        e_const(gadai ubah k, 0)
+    }
+    simpan_badan(gadai ubah k, deklarasi_i32(k.slot_berikut - k.slot_param + 4))
+}
+
+f indeks_halaman(gadai baca k: Keadaan) hasil angka {
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        kalau (ambil_kolom(gadai baca baris, 0) == "halaman::dasar") {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f badan_mulai(gadai ubah k: Keadaan) hasil nol {
+    k.lokal = ""
+    k.slot_berikut = 0
+    i := 0
+    selama (i < k.nblok) {
+        nama_slot := "__blok" + angka_teks(i)
+        lokal_tambah(gadai ubah k, gadai baca nama_slot, "a")
+        i = i + 1
+    }
+    k.slot_param = 0
+    fu_idx := cari_baris(gadai baca k.fns, "fu")
+    fu_baris := ambil_baris(gadai baca k.fns, fu_idx)
+    badan_mulai := teks_angka(ambil_kolom(gadai baca fu_baris, 4))
+    badan_akhir := teks_angka(ambil_kolom(gadai baca fu_baris, 5))
+    pindai_lokal(gadai ubah k, badan_mulai, badan_akhir)
+    k.slot_gores = k.slot_berikut
+    k.hasil_fn = 1
+    k.konteks_mulai = 1
+    k.kode = ""
+    kalau (cari_impor(gadai baca k, "gpu_atur") >= 0) {
+        e_const(gadai ubah k, k.mode_gpu)
+        e_panggil_impor(gadai ubah k, "gpu_atur")
+    }
+    halaman := indeks_halaman(gadai baca k)
+    i = 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        jenis := ambil_kolom(gadai baca baris, 0)
+        induk := teks_angka(ambil_kolom(gadai baca baris, 1))
+        props := ambil_kolom(gadai baca baris, 2)
+        klik := ambil_kolom(gadai baca baris, 3)
+        kirim := ambil_kolom(gadai baca baris, 4)
+        seret := ambil_kolom(gadai baca baris, 5)
+        cubit := ambil_kolom(gadai baca baris, 6)
+        id := prop_ambil(gadai baca props, "id")
+        e_const(gadai ubah k, kode_blok(gadai baca jenis))
+        e_teks_kolam(gadai ubah k, gadai baca id)
+        e_panggil_impor(gadai ubah k, "buat_elemen")
+        e_leb(gadai ubah k, 33, i)
+        p := 0
+        pn := teks::panjang(gadai baca props)
+        selama (p < pn) {
+            q := p
+            selama (q < pn dan teks::byte_di(gadai baca props, q) != 59) {
+                q = q + 1
+            }
+            entri := teks::potong(gadai baca props, p, q)
+            r := 0
+            rn := teks::panjang(gadai baca entri)
+            selama (r < rn dan teks::byte_di(gadai baca entri, r) != 126) {
+                r = r + 1
+            }
+            kunci := teks::potong(gadai baca entri, 0, r)
+            nilai := ""
+            kalau (r + 2 < rn) {
+                nilai = teks::potong(gadai baca entri, r + 3, rn)
+            }
+            kalau (teks::panjang(gadai baca kunci) > 0) {
+                e_leb(gadai ubah k, 32, i)
+                e_teks_kolam(gadai ubah k, gadai baca kunci)
+                e_teks_kolam(gadai ubah k, gadai baca nilai)
+                e_panggil_impor(gadai ubah k, "atur_properti")
+            }
+            p = q + 1
+        }
+        kalau (induk >= 0) {
+            e_leb(gadai ubah k, 32, induk)
+        } kalau tidak {
+            kalau (jenis != "halaman::dasar" dan halaman >= 0) {
+                e_leb(gadai ubah k, 32, halaman)
+            } kalau tidak {
+                e_const(gadai ubah k, 0 - 1)
+            }
+        }
+        e_leb(gadai ubah k, 32, i)
+        e_panggil_impor(gadai ubah k, "tambah_anak")
+        kalau (teks::panjang(gadai baca klik) > 0) {
+            e_leb(gadai ubah k, 32, i)
+            e_const(gadai ubah k, indeks_fn(gadai baca k, gadai baca klik))
+            e_panggil_impor(gadai ubah k, "daftar_klik")
+        }
+        kalau (teks::panjang(gadai baca kirim) > 0) {
+            e_leb(gadai ubah k, 32, i)
+            e_const(gadai ubah k, indeks_fn(gadai baca k, gadai baca kirim))
+            e_panggil_impor(gadai ubah k, "daftar_kirim")
+        }
+        kalau (teks::panjang(gadai baca seret) > 0) {
+            e_leb(gadai ubah k, 32, i)
+            e_const(gadai ubah k, indeks_fn(gadai baca k, gadai baca seret))
+            e_panggil_impor(gadai ubah k, "daftar_seret")
+        }
+        kalau (teks::panjang(gadai baca cubit) > 0) {
+            e_leb(gadai ubah k, 32, i)
+            e_const(gadai ubah k, indeks_fn(gadai baca k, gadai baca cubit))
+            e_panggil_impor(gadai ubah k, "daftar_cubit")
+        }
+        i = i + 1
+    }
+    k.pos = badan_mulai
+    pernyataan_semua(gadai ubah k, badan_akhir)
+    simpan_badan(gadai ubah k, deklarasi_i32(k.slot_berikut + 4))
+}
+
+f badan_tangani(gadai ubah k: Keadaan, kolom: angka) hasil nol {
+    k.kode = ""
+    k.lokal = ""
+    ekstra := 0
+    kalau (kolom == 5) {
+        ekstra = 2
+    }
+    kalau (kolom == 6) {
+        ekstra = 1
+    }
+    k.slot_berikut = 1 + ekstra
+    k.slot_param = 1 + ekstra
+    sudah := ""
+    i := 0
+    selama (i < k.nblok) {
+        baris := ambil_baris(gadai baca k.blok, i)
+        penangan := ambil_kolom(gadai baca baris, kolom)
+        kalau (teks::panjang(gadai baca penangan) > 0 dan cari_baris(gadai baca sudah, gadai baca penangan) < 0) {
+            sudah = sudah + penangan + bita(10)
+            fidx := indeks_fn(gadai baca k, gadai baca penangan)
+            e_leb(gadai ubah k, 32, 0)
+            e_const(gadai ubah k, fidx)
+            e_op(gadai ubah k, 70)
+            e_op(gadai ubah k, 4)
+            e_op(gadai ubah k, 64)
+            fn_idx := cari_baris(gadai baca k.fns, gadai baca penangan)
+            fn_baris := ambil_baris(gadai baca k.fns, fn_idx)
+            nparam := teks_angka(ambil_kolom(gadai baca fn_baris, 2))
+            param_jenis := ambil_kolom(gadai baca fn_baris, 3)
+            j := 0
+            selama (j < nparam) {
+                kalau (j < ekstra dan ambil_csv(gadai baca param_jenis, j) != "teks" dan ambil_csv(gadai baca param_jenis, j) != "larik") {
+                    e_leb(gadai ubah k, 32, 1 + j)
+                } kalau tidak {
+                    e_const(gadai ubah k, 0)
+                    kalau (ambil_csv(gadai baca param_jenis, j) == "teks") {
+                        e_const(gadai ubah k, 0)
+                    }
+                }
+                j = j + 1
+            }
+            e_leb(gadai ubah k, 16, fidx)
+            kalau (teks_angka(ambil_kolom(gadai baca fn_baris, 1)) == 1 atau teks_angka(ambil_kolom(gadai baca fn_baris, 1)) == 3) {
+                e_op(gadai ubah k, 26)
+            }
+            kalau (teks_angka(ambil_kolom(gadai baca fn_baris, 1)) == 2) {
+                e_op(gadai ubah k, 26)
+                e_op(gadai ubah k, 26)
+            }
+            e_op(gadai ubah k, 11)
+        }
+        i = i + 1
+    }
+    simpan_badan(gadai ubah k, deklarasi_i32(0))
+}
+
+f e_ambil(gadai ubah k: Keadaan, slot: angka) hasil nol {
+    e_leb(gadai ubah k, 32, slot)
+}
+
+f e_simpan(gadai ubah k: Keadaan, slot: angka) hasil nol {
+    e_leb(gadai ubah k, 33, slot)
+}
+
+f e_i64c(gadai ubah k: Keadaan, v: angka) hasil nol {
+    k.kode = k.kode + bita(66) + leb_s(v)
+}
+
+f badan_sin(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_ambil(gadai ubah k, 0)
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 1)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 6283)
+    e_op(gadai ubah k, 129)
+    e_simpan(gadai ubah k, 1)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 3142)
+    e_op(gadai ubah k, 85)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 6283)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 1)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 0 - 3142)
+    e_op(gadai ubah k, 83)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 6283)
+    e_op(gadai ubah k, 124)
+    e_simpan(gadai ubah k, 1)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 1)
+    e_i64c(gadai ubah k, 10)
+    e_op(gadai ubah k, 126)
+    e_simpan(gadai ubah k, 2)
+    e_ambil(gadai ubah k, 2)
+    e_simpan(gadai ubah k, 3)
+    e_ambil(gadai ubah k, 2)
+    e_simpan(gadai ubah k, 4)
+    e_suku_sin(gadai ubah k, 6)
+    e_ambil(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 4)
+    e_suku_sin(gadai ubah k, 20)
+    e_ambil(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 124)
+    e_simpan(gadai ubah k, 4)
+    e_suku_sin(gadai ubah k, 42)
+    e_ambil(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 4)
+    e_op(gadai ubah k, 167)
+    simpan_badan(gadai ubah k, leb_u(1) + leb_u(4) + bita(126))
+}
+
+f e_suku_sin(gadai ubah k: Keadaan, pembagi: angka) hasil nol {
+    e_ambil(gadai ubah k, 3)
+    e_ambil(gadai ubah k, 2)
+    e_op(gadai ubah k, 126)
+    e_i64c(gadai ubah k, 10000)
+    e_op(gadai ubah k, 127)
+    e_ambil(gadai ubah k, 2)
+    e_op(gadai ubah k, 126)
+    e_i64c(gadai ubah k, 10000)
+    e_op(gadai ubah k, 127)
+    e_i64c(gadai ubah k, pembagi)
+    e_op(gadai ubah k, 127)
+    e_simpan(gadai ubah k, 3)
+}
+
+f badan_cos(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_ambil(gadai ubah k, 0)
+    e_const(gadai ubah k, 1571)
+    e_op(gadai ubah k, 106)
+    e_leb(gadai ubah k, 16, indeks_sin(gadai baca k))
+    simpan_badan(gadai ubah k, deklarasi_i32(0))
+}
+
+f e_kali_bagi(gadai ubah k: Keadaan, slot_a: angka, slot_b: angka) hasil nol {
+    e_ambil(gadai ubah k, slot_a)
+    e_ambil(gadai ubah k, slot_b)
+    e_op(gadai ubah k, 126)
+    e_i64c(gadai ubah k, 10000)
+    e_op(gadai ubah k, 127)
+}
+
+f e_tanda(gadai ubah k: Keadaan, bit: angka, slot: angka) hasil nol {
+    e_ambil(gadai ubah k, 5)
+    e_const(gadai ubah k, bit)
+    e_op(gadai ubah k, 113)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 11)
+    e_simpan(gadai ubah k, slot)
+    e_op(gadai ubah k, 5)
+    e_i64c(gadai ubah k, 0)
+    e_ambil(gadai ubah k, 11)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, slot)
+    e_op(gadai ubah k, 11)
+}
+
+f badan_cherry_bingkai(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_ambil(gadai ubah k, 0)
+    e_leb(gadai ubah k, 16, indeks_sin(gadai baca k))
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 7)
+    e_ambil(gadai ubah k, 0)
+    e_leb(gadai ubah k, 16, indeks_cos(gadai baca k))
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 8)
+    e_ambil(gadai ubah k, 0)
+    e_const(gadai ubah k, 3)
+    e_op(gadai ubah k, 109)
+    e_const(gadai ubah k, 420)
+    e_op(gadai ubah k, 106)
+    e_leb(gadai ubah k, 16, indeks_sin(gadai baca k))
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 9)
+    e_ambil(gadai ubah k, 0)
+    e_const(gadai ubah k, 3)
+    e_op(gadai ubah k, 109)
+    e_const(gadai ubah k, 420)
+    e_op(gadai ubah k, 106)
+    e_leb(gadai ubah k, 16, indeks_cos(gadai baca k))
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 10)
+    e_ambil(gadai ubah k, 4)
+    e_const(gadai ubah k, 2)
+    e_op(gadai ubah k, 109)
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 2)
+    e_const(gadai ubah k, 3)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 2)
+    e_op(gadai ubah k, 109)
+    e_op(gadai ubah k, 172)
+    e_simpan(gadai ubah k, 21)
+    e_const(gadai ubah k, 0)
+    e_simpan(gadai ubah k, 5)
+    e_op(gadai ubah k, 2)
+    e_op(gadai ubah k, 64)
+    e_op(gadai ubah k, 3)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 5)
+    e_const(gadai ubah k, 8)
+    e_op(gadai ubah k, 78)
+    e_leb(gadai ubah k, 13, 1)
+    e_tanda(gadai ubah k, 1, 12)
+    e_tanda(gadai ubah k, 2, 13)
+    e_tanda(gadai ubah k, 4, 14)
+    e_kali_bagi(gadai ubah k, 12, 8)
+    e_kali_bagi(gadai ubah k, 14, 7)
+    e_op(gadai ubah k, 124)
+    e_simpan(gadai ubah k, 15)
+    e_kali_bagi(gadai ubah k, 14, 8)
+    e_kali_bagi(gadai ubah k, 12, 7)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 17)
+    e_ambil(gadai ubah k, 13)
+    e_simpan(gadai ubah k, 16)
+    e_kali_bagi(gadai ubah k, 16, 10)
+    e_kali_bagi(gadai ubah k, 17, 9)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 19)
+    e_kali_bagi(gadai ubah k, 16, 9)
+    e_kali_bagi(gadai ubah k, 17, 10)
+    e_op(gadai ubah k, 124)
+    e_simpan(gadai ubah k, 20)
+    e_ambil(gadai ubah k, 15)
+    e_simpan(gadai ubah k, 18)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 172)
+    e_ambil(gadai ubah k, 20)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 22)
+    e_ambil(gadai ubah k, 22)
+    e_i64c(gadai ubah k, 500)
+    e_op(gadai ubah k, 83)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_i64c(gadai ubah k, 500)
+    e_simpan(gadai ubah k, 22)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 1)
+    e_const(gadai ubah k, 2)
+    e_op(gadai ubah k, 109)
+    e_op(gadai ubah k, 172)
+    e_ambil(gadai ubah k, 18)
+    e_ambil(gadai ubah k, 21)
+    e_op(gadai ubah k, 126)
+    e_ambil(gadai ubah k, 22)
+    e_op(gadai ubah k, 127)
+    e_op(gadai ubah k, 124)
+    e_simpan(gadai ubah k, 23)
+    e_ambil(gadai ubah k, 2)
+    e_const(gadai ubah k, 2)
+    e_op(gadai ubah k, 109)
+    e_op(gadai ubah k, 172)
+    e_ambil(gadai ubah k, 19)
+    e_ambil(gadai ubah k, 21)
+    e_op(gadai ubah k, 126)
+    e_ambil(gadai ubah k, 22)
+    e_op(gadai ubah k, 127)
+    e_op(gadai ubah k, 125)
+    e_simpan(gadai ubah k, 24)
+    e_const(gadai ubah k, 4096)
+    e_ambil(gadai ubah k, 5)
+    e_const(gadai ubah k, 12)
+    e_op(gadai ubah k, 108)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 6)
+    e_simpan_memori(gadai ubah k, 23, 0)
+    e_simpan_memori(gadai ubah k, 24, 4)
+    e_simpan_memori(gadai ubah k, 20, 8)
+    e_ambil(gadai ubah k, 5)
+    e_const(gadai ubah k, 1)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 5)
+    e_leb(gadai ubah k, 12, 0)
+    e_op(gadai ubah k, 11)
+    e_op(gadai ubah k, 11)
+    e_const(gadai ubah k, 4096)
+    deklarasi := leb_u(2) + leb_u(2) + bita(127) + leb_u(18) + bita(126)
+    simpan_badan(gadai ubah k, deklarasi)
+}
+
+// Buffer instance terintegrasi satu float sudut radian per kubus di alamat
+// 8192 kapasitas 100000 posisi grid dihitung shader dari indeks instance
+// Rumus sudut sama persis adegan pembanding i kali 137 ditambah t kali
+// kecepatan 50 sampai 149 per 100 modulo 6283 miliradian
+f e_simpan_sudut_instance(gadai ubah k: Keadaan, slot_i: angka, slot_tmod: angka) hasil nol {
+    e_const(gadai ubah k, 8192)
+    e_ambil(gadai ubah k, slot_i)
+    e_const(gadai ubah k, 4)
+    e_op(gadai ubah k, 108)
+    e_op(gadai ubah k, 106)
+    e_ambil(gadai ubah k, slot_i)
+    e_const(gadai ubah k, 137)
+    e_op(gadai ubah k, 108)
+    e_ambil(gadai ubah k, slot_tmod)
+    e_const(gadai ubah k, 50)
+    e_ambil(gadai ubah k, slot_i)
+    e_const(gadai ubah k, 29)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 111)
+    e_op(gadai ubah k, 106)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 109)
+    e_op(gadai ubah k, 106)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 111)
+    e_op(gadai ubah k, 178)
+    k.kode = k.kode + bita(67) + bita(0) + bita(0) + bita(122) + bita(68)
+    e_op(gadai ubah k, 149)
+    k.kode = k.kode + bita(56) + leb_u(2) + leb_u(0)
+}
+
+f e_jepit_bawah(gadai ubah k: Keadaan, slot: angka, batas: angka) hasil nol {
+    e_ambil(gadai ubah k, slot)
+    e_const(gadai ubah k, batas)
+    e_op(gadai ubah k, 72)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_const(gadai ubah k, batas)
+    e_simpan(gadai ubah k, slot)
+    e_op(gadai ubah k, 11)
+}
+
+f e_jepit_atas(gadai ubah k: Keadaan, slot: angka, batas: angka) hasil nol {
+    e_ambil(gadai ubah k, slot)
+    e_const(gadai ubah k, batas)
+    e_op(gadai ubah k, 74)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_const(gadai ubah k, batas)
+    e_simpan(gadai ubah k, slot)
+    e_op(gadai ubah k, 11)
+}
+
+f e_tmod(gadai ubah k: Keadaan, slot_t: angka, slot_tmod: angka) hasil nol {
+    e_ambil(gadai ubah k, slot_t)
+    e_const(gadai ubah k, 628300)
+    e_op(gadai ubah k, 111)
+    e_simpan(gadai ubah k, slot_tmod)
+    e_jepit_bawah(gadai ubah k, slot_tmod, 0)
+}
+
+// cherry_bingkai_batch t mulai hitung Cherry Fase1 D inkremental
+// Tabel suku kecepatan tmod kali 50 tambah r per 100 modulo 6283
+// dibangun sekali per panggilan di 408192 untuk r nol sampai 99
+// Per instance tanpa mul div rem basis naik 137 modulo 6283 sisa
+// kecepatan naik 29 modulo 100 sudut basis tambah tabel kurangi
+// 6283 sekali bila lewat penunjuk simpan naik empat
+// Kapasitas 100000 kubus
+f badan_cherry_batch(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_jepit_bawah(gadai ubah k, 1, 0)
+    e_jepit_atas(gadai ubah k, 1, 100000)
+    e_ambil(gadai ubah k, 1)
+    e_ambil(gadai ubah k, 2)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 4)
+    e_jepit_atas(gadai ubah k, 4, 100000)
+    e_ambil(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 1)
+    e_op(gadai ubah k, 72)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 1)
+    e_simpan(gadai ubah k, 4)
+    e_op(gadai ubah k, 11)
+    e_tmod(gadai ubah k, 0, 5)
+    // bangun tabel r slot 3 sementara
+    e_const(gadai ubah k, 0)
+    e_simpan(gadai ubah k, 3)
+    e_op(gadai ubah k, 2)
+    e_op(gadai ubah k, 64)
+    e_op(gadai ubah k, 3)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 3)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 78)
+    e_leb(gadai ubah k, 13, 1)
+    e_const(gadai ubah k, 408192)
+    e_ambil(gadai ubah k, 3)
+    e_const(gadai ubah k, 4)
+    e_op(gadai ubah k, 108)
+    e_op(gadai ubah k, 106)
+    e_ambil(gadai ubah k, 5)
+    e_const(gadai ubah k, 50)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 106)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 109)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 111)
+    k.kode = k.kode + bita(54) + leb_u(2) + leb_u(0)
+    e_ambil(gadai ubah k, 3)
+    e_const(gadai ubah k, 1)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 3)
+    e_leb(gadai ubah k, 12, 0)
+    e_op(gadai ubah k, 11)
+    e_op(gadai ubah k, 11)
+    // basis awal mulai kali 137 modulo 6283 slot 6
+    e_ambil(gadai ubah k, 1)
+    e_const(gadai ubah k, 137)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 111)
+    e_simpan(gadai ubah k, 6)
+    // sisa awal mulai kali 29 modulo 100 slot 7
+    e_ambil(gadai ubah k, 1)
+    e_const(gadai ubah k, 29)
+    e_op(gadai ubah k, 108)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 111)
+    e_simpan(gadai ubah k, 7)
+    // penunjuk simpan slot 8
+    e_const(gadai ubah k, 8192)
+    e_ambil(gadai ubah k, 1)
+    e_const(gadai ubah k, 4)
+    e_op(gadai ubah k, 108)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 8)
+    e_ambil(gadai ubah k, 1)
+    e_simpan(gadai ubah k, 3)
+    e_op(gadai ubah k, 2)
+    e_op(gadai ubah k, 64)
+    e_op(gadai ubah k, 3)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 3)
+    e_ambil(gadai ubah k, 4)
+    e_op(gadai ubah k, 78)
+    e_leb(gadai ubah k, 13, 1)
+    // sudut basis tambah tabel sisa kurangi 6283 bila lewat
+    e_ambil(gadai ubah k, 8)
+    e_ambil(gadai ubah k, 6)
+    e_const(gadai ubah k, 408192)
+    e_ambil(gadai ubah k, 7)
+    e_const(gadai ubah k, 4)
+    e_op(gadai ubah k, 108)
+    e_op(gadai ubah k, 106)
+    k.kode = k.kode + bita(40) + leb_u(2) + leb_u(0)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 9)
+    e_ambil(gadai ubah k, 9)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 78)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 9)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 107)
+    e_simpan(gadai ubah k, 9)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 9)
+    e_op(gadai ubah k, 178)
+    k.kode = k.kode + bita(67) + bita(0) + bita(0) + bita(122) + bita(68)
+    e_op(gadai ubah k, 149)
+    k.kode = k.kode + bita(56) + leb_u(2) + leb_u(0)
+    // penunjuk naik empat
+    e_ambil(gadai ubah k, 8)
+    e_const(gadai ubah k, 4)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 8)
+    // basis naik 137 modulo 6283
+    e_ambil(gadai ubah k, 6)
+    e_const(gadai ubah k, 137)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 6)
+    e_ambil(gadai ubah k, 6)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 78)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 6)
+    e_const(gadai ubah k, 6283)
+    e_op(gadai ubah k, 107)
+    e_simpan(gadai ubah k, 6)
+    e_op(gadai ubah k, 11)
+    // sisa naik 29 modulo 100
+    e_ambil(gadai ubah k, 7)
+    e_const(gadai ubah k, 29)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 7)
+    e_ambil(gadai ubah k, 7)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 78)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 7)
+    e_const(gadai ubah k, 100)
+    e_op(gadai ubah k, 107)
+    e_simpan(gadai ubah k, 7)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 3)
+    e_const(gadai ubah k, 1)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 3)
+    e_leb(gadai ubah k, 12, 0)
+    e_op(gadai ubah k, 11)
+    e_op(gadai ubah k, 11)
+    e_const(gadai ubah k, 8192)
+    simpan_badan(gadai ubah k, leb_u(1) + leb_u(7) + bita(127))
+}
+
+// cherry_bingkai_batch_jendela t kolom x0 lebar y0 tinggi hanya menulis
+// sel jendela terlihat di tempatnya instance lain tidak disentuh
+f badan_cherry_batch_jendela(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_jepit_bawah(gadai ubah k, 1, 1)
+    e_jepit_atas(gadai ubah k, 1, 100000)
+    e_jepit_bawah(gadai ubah k, 2, 0)
+    e_jepit_bawah(gadai ubah k, 4, 0)
+    e_ambil(gadai ubah k, 2)
+    e_ambil(gadai ubah k, 3)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 10)
+    e_ambil(gadai ubah k, 10)
+    e_ambil(gadai ubah k, 1)
+    e_op(gadai ubah k, 74)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 1)
+    e_simpan(gadai ubah k, 10)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 4)
+    e_ambil(gadai ubah k, 5)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 11)
+    e_tmod(gadai ubah k, 0, 9)
+    e_ambil(gadai ubah k, 4)
+    e_simpan(gadai ubah k, 7)
+    e_op(gadai ubah k, 2)
+    e_op(gadai ubah k, 64)
+    e_op(gadai ubah k, 3)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 7)
+    e_ambil(gadai ubah k, 11)
+    e_op(gadai ubah k, 78)
+    e_leb(gadai ubah k, 13, 1)
+    e_ambil(gadai ubah k, 2)
+    e_simpan(gadai ubah k, 6)
+    e_op(gadai ubah k, 2)
+    e_op(gadai ubah k, 64)
+    e_op(gadai ubah k, 3)
+    e_op(gadai ubah k, 64)
+    e_ambil(gadai ubah k, 6)
+    e_ambil(gadai ubah k, 10)
+    e_op(gadai ubah k, 78)
+    e_leb(gadai ubah k, 13, 1)
+    e_ambil(gadai ubah k, 7)
+    e_ambil(gadai ubah k, 1)
+    e_op(gadai ubah k, 108)
+    e_ambil(gadai ubah k, 6)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 8)
+    e_ambil(gadai ubah k, 8)
+    e_const(gadai ubah k, 100000)
+    e_op(gadai ubah k, 72)
+    e_op(gadai ubah k, 4)
+    e_op(gadai ubah k, 64)
+    e_simpan_sudut_instance(gadai ubah k, 8, 9)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 6)
+    e_const(gadai ubah k, 1)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 6)
+    e_leb(gadai ubah k, 12, 0)
+    e_op(gadai ubah k, 11)
+    e_op(gadai ubah k, 11)
+    e_ambil(gadai ubah k, 7)
+    e_const(gadai ubah k, 1)
+    e_op(gadai ubah k, 106)
+    e_simpan(gadai ubah k, 7)
+    e_leb(gadai ubah k, 12, 0)
+    e_op(gadai ubah k, 11)
+    e_op(gadai ubah k, 11)
+    e_const(gadai ubah k, 8192)
+    simpan_badan(gadai ubah k, leb_u(1) + leb_u(6) + bita(127))
+}
+
+f badan_cherry_batch_ptr(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_const(gadai ubah k, 8192)
+    simpan_badan(gadai ubah k, deklarasi_i32(0))
+}
+
+f badan_cherry_model_ptr(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_const(gadai ubah k, 458752)
+    simpan_badan(gadai ubah k, deklarasi_i32(0))
+}
+
+f badan_cherry_model_jumlah(gadai ubah k: Keadaan) hasil nol {
+    k.kode = ""
+    e_const(gadai ubah k, k.model_segita * 3)
+    simpan_badan(gadai ubah k, deklarasi_i32(0))
+}
+
+f e_simpan_memori(gadai ubah k: Keadaan, slot: angka, geser: angka) hasil nol {
+    e_ambil(gadai ubah k, 6)
+    e_ambil(gadai ubah k, slot)
+    e_op(gadai ubah k, 167)
+    k.kode = k.kode + bita(54) + leb_u(0) + leb_u(geser)
+}
+
+f slot_parameter(gadai baca baris: teks) hasil angka {
+    nparam := teks_angka(ambil_kolom(gadai baca baris, 2))
+    param_jenis := ambil_kolom(gadai baca baris, 3)
+    jml := 0
+    i := 0
+    selama (i < nparam) {
+        kalau (ambil_csv(gadai baca param_jenis, i) == "teks") {
+            jml = jml + 2
+        } kalau tidak {
+            jml = jml + 1
+        }
+        i = i + 1
+    }
+    balik jml
+}
+
+f tipe_indeks(gadai ubah k: Keadaan, nparam: angka, hasil: angka) hasil angka {
+    kunci := angka_teks(nparam) + "," + angka_teks(hasil)
+    idx := cari_baris(gadai baca k.tipe, gadai baca kunci)
+    kalau (idx >= 0) {
+        balik idx
+    }
+    k.tipe = k.tipe + kunci + bita(10)
+    k.ntipe = k.ntipe + 1
+    balik k.ntipe - 1
+}
+
+// Impor model awal fase 1 OBJ dan GLB dibaca saat kompilasi
+// Hasil segitiga milli posisi dan normal disimpan segmen data wasm
+// di alamat 458752 sesudah batch larik host unggah sekali
+f cari_teks(gadai baca data: teks, gadai baca pola: teks, mulai: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    m := teks::panjang(gadai baca pola)
+    i := mulai
+    selama (i + m <= n) {
+        cocok := 1
+        j := 0
+        selama (j < m dan cocok == 1) {
+            kalau (teks::byte_di(gadai baca data, i + j) != teks::byte_di(gadai baca pola, j)) {
+                cocok = 0
+            }
+            j = j + 1
+        }
+        kalau (cocok == 1) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f akhiran_sama(gadai baca s: teks, gadai baca akhiran: teks) hasil logika {
+    n := teks::panjang(gadai baca s)
+    m := teks::panjang(gadai baca akhiran)
+    kalau (n < m) {
+        balik salah
+    }
+    balik teks::potong(gadai baca s, n - m, n) == akhiran
+}
+
+f warna_sah(gadai baca s: teks) hasil logika {
+    kalau (teks::panjang(gadai baca s) != 7) {
+        balik salah
+    }
+    kalau (teks::byte_di(gadai baca s, 0) != 35) {
+        balik salah
+    }
+    i := 1
+    selama (i < 7) {
+        c := teks::byte_di(gadai baca s, i)
+        sah := apakah_digit(c) atau (c >= 97 dan c <= 102) atau (c >= 65 dan c <= 70)
+        kalau (sah == salah) {
+            balik salah
+        }
+        i = i + 1
+    }
+    balik benar
+}
+
+f desimal_milli_pada(gadai baca data: teks, pos: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    i := pos
+    selama (i < n dan teks::byte_di(gadai baca data, i) == 32) {
+        i = i + 1
+    }
+    tanda := 1
+    kalau (i < n dan teks::byte_di(gadai baca data, i) == 45) {
+        tanda = 0 - 1
+        i = i + 1
+    }
+    utuh := 0
+    selama (i < n dan apakah_digit(teks::byte_di(gadai baca data, i))) {
+        utuh = utuh * 10 + teks::byte_di(gadai baca data, i) - 48
+        i = i + 1
+    }
+    pecahan := 0
+    skala := 100
+    kalau (i < n dan teks::byte_di(gadai baca data, i) == 46) {
+        i = i + 1
+        selama (i < n dan apakah_digit(teks::byte_di(gadai baca data, i))) {
+            kalau (skala >= 1) {
+                pecahan = pecahan + (teks::byte_di(gadai baca data, i) - 48) * skala
+                skala = skala / 10
+            }
+            i = i + 1
+        }
+    }
+    balik tanda * (utuh * 1000 + pecahan)
+}
+
+f lewati_token_pada(gadai baca data: teks, pos: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    i := pos
+    selama (i < n dan teks::byte_di(gadai baca data, i) == 32) {
+        i = i + 1
+    }
+    selama (i < n dan teks::byte_di(gadai baca data, i) != 32 dan teks::byte_di(gadai baca data, i) != 10 dan teks::byte_di(gadai baca data, i) != 13) {
+        i = i + 1
+    }
+    balik i
+}
+
+f angka_setelah_pada(gadai baca data: teks, pos: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    i := pos
+    selama (i < n dan apakah_digit(teks::byte_di(gadai baca data, i)) == salah dan teks::byte_di(gadai baca data, i) != 45) {
+        i = i + 1
+    }
+    tanda := 1
+    kalau (i < n dan teks::byte_di(gadai baca data, i) == 45) {
+        tanda = 0 - 1
+        i = i + 1
+    }
+    nilai := 0
+    selama (i < n dan apakah_digit(teks::byte_di(gadai baca data, i))) {
+        nilai = nilai * 10 + teks::byte_di(gadai baca data, i) - 48
+        i = i + 1
+    }
+    balik tanda * nilai
+}
+
+f u32le_pada(gadai baca data: teks, pos: angka) hasil angka {
+    balik teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256 + teks::byte_di(gadai baca data, pos + 2) * 65536 + teks::byte_di(gadai baca data, pos + 3) * 16777216
+}
+
+f f32_milli_pada(bit: angka) hasil angka {
+    tanda := 1
+    b := bit
+    kalau (b >= 2147483648) {
+        tanda = 0 - 1
+        b = b - 2147483648
+    }
+    eksponen := b / 8388608
+    mantisa := b % 8388608
+    kalau (eksponen == 0 atau eksponen >= 255) {
+        balik 0
+    }
+    nilai := (8388608 + mantisa) * 1000
+    geser := eksponen - 150
+    kalau (geser >= 0) {
+        i := 0
+        selama (i < geser) {
+            nilai = nilai * 2
+            i = i + 1
+        }
+    } kalau tidak {
+        i := 0
+        selama (i < 0 - geser) {
+            nilai = nilai / 2
+            i = i + 1
+        }
+    }
+    balik tanda * nilai
+}
+
+f i32le_teks(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    balik bita(x) + bita(x / 256) + bita(x / 65536) + bita(x / 16777216)
+}
+
+f akar_angka(v: angka) hasil angka {
+    kalau (v <= 0) {
+        balik 0
+    }
+    x := v
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+
+// Bangun data model dari tabel verteks milli dan tabel indeks segitiga
+f bangun_data_model(gadai ubah k: Keadaan, gadai baca verteks: teks, nverteks: angka, gadai baca indeks: teks, nindeks: angka) hasil nol {
+    kalau (nverteks < 3 atau nverteks > 512) {
+        galat_tambah(gadai ubah k, "Perify model verteks harus 3 sampai 512")
+        balik
+    }
+    kalau (nindeks < 3 atau nindeks % 3 != 0 atau nindeks / 3 > 512) {
+        galat_tambah(gadai ubah k, "Perify model segitiga harus 1 sampai 512")
+        balik
+    }
+    minx := 1000000000
+    miny := 1000000000
+    minz := 1000000000
+    maksx := 0 - 1000000000
+    maksy := 0 - 1000000000
+    maksz := 0 - 1000000000
+    i := 0
+    selama (i < nverteks) {
+        baris := ambil_baris(gadai baca verteks, i)
+        x := teks_angka(ambil_csv(gadai baca baris, 0))
+        y := teks_angka(ambil_csv(gadai baca baris, 1))
+        z := teks_angka(ambil_csv(gadai baca baris, 2))
+        kalau (x < minx) {
+            minx = x
+        }
+        kalau (y < miny) {
+            miny = y
+        }
+        kalau (z < minz) {
+            minz = z
+        }
+        kalau (x > maksx) {
+            maksx = x
+        }
+        kalau (y > maksy) {
+            maksy = y
+        }
+        kalau (z > maksz) {
+            maksz = z
+        }
+        i = i + 1
+    }
+    rentang := maksx - minx
+    kalau (maksy - miny > rentang) {
+            rentang = maksy - miny
+        }
+    kalau (maksz - minz > rentang) {
+            rentang = maksz - minz
+        }
+    kalau (rentang <= 0) {
+        galat_tambah(gadai ubah k, "Perify model rentang nol")
+        balik
+    }
+    pusatx := (minx + maksx) / 2
+    pusaty := (miny + maksy) / 2
+    pusatz := (minz + maksz) / 2
+    data := ""
+    t := 0
+    selama (t < nindeks) {
+        // ambil tiga verteks segitiga ternormalisasi rentang 1800 milli
+        ax := 0
+        ay := 0
+        az := 0
+        bx := 0
+        by := 0
+        bz := 0
+        cx := 0
+        cy := 0
+        cz := 0
+        j := 0
+        selama (j < 3) {
+            vi := teks_angka(ambil_baris(gadai baca indeks, t + j))
+            kalau (vi < 0 atau vi >= nverteks) {
+                galat_tambah(gadai ubah k, "Perify model indeks verteks di luar rentang")
+                balik
+            }
+            baris := ambil_baris(gadai baca verteks, vi)
+            px := (teks_angka(ambil_csv(gadai baca baris, 0)) - pusatx) * 1800 / rentang
+            py := (teks_angka(ambil_csv(gadai baca baris, 1)) - pusaty) * 1800 / rentang
+            pz := (teks_angka(ambil_csv(gadai baca baris, 2)) - pusatz) * 1800 / rentang
+            kalau (j == 0) {
+            ax = px
+            ay = py
+            az = pz
+        }
+            kalau (j == 1) {
+            bx = px
+            by = py
+            bz = pz
+        }
+            kalau (j == 2) {
+            cx = px
+            cy = py
+            cz = pz
+        }
+            j = j + 1
+        }
+        ux := bx - ax
+        uy := by - ay
+        uz := bz - az
+        vx := cx - ax
+        vy := cy - ay
+        vz := cz - az
+        nx := uy * vz - uz * vy
+        ny := uz * vx - ux * vz
+        nz := ux * vy - uy * vx
+        panjang := akar_angka(nx * nx / 1000 + ny * ny / 1000 + nz * nz / 1000)
+        kalau (panjang <= 0) {
+            panjang = 1
+        }
+        nnx := nx * 1000 / (panjang * 32)
+        nny := ny * 1000 / (panjang * 32)
+        nnz := nz * 1000 / (panjang * 32)
+        // jepit normal milli hasil pendekatan akar
+        kalau (nnx > 1000) {
+            nnx = 1000
+        }
+        kalau (nnx < 0 - 1000) {
+            nnx = 0 - 1000
+        }
+        kalau (nny > 1000) {
+            nny = 1000
+        }
+        kalau (nny < 0 - 1000) {
+            nny = 0 - 1000
+        }
+        kalau (nnz > 1000) {
+            nnz = 1000
+        }
+        kalau (nnz < 0 - 1000) {
+            nnz = 0 - 1000
+        }
+        data = data + i32le_teks(ax) + i32le_teks(ay) + i32le_teks(az) + i32le_teks(nnx) + i32le_teks(nny) + i32le_teks(nnz)
+        data = data + i32le_teks(bx) + i32le_teks(by) + i32le_teks(bz) + i32le_teks(nnx) + i32le_teks(nny) + i32le_teks(nnz)
+        data = data + i32le_teks(cx) + i32le_teks(cy) + i32le_teks(cz) + i32le_teks(nnx) + i32le_teks(nny) + i32le_teks(nnz)
+        t = t + 3
+    }
+    k.model_data = data
+    k.model_verteks = nverteks
+    k.model_segita = nindeks / 3
+}
+
+f muat_model_obj(gadai ubah k: Keadaan, gadai baca data: teks) hasil nol {
+    verteks := ""
+    nverteks := 0
+    indeks := ""
+    nindeks := 0
+    n := teks::panjang(gadai baca data)
+    i := 0
+    selama (i < n) {
+        awal := i
+        selama (i < n dan teks::byte_di(gadai baca data, i) != 10) {
+            i = i + 1
+        }
+        baris := teks::potong(gadai baca data, awal, i)
+        i = i + 1
+        kalau (teks::panjang(gadai baca baris) >= 2 dan teks::byte_di(gadai baca baris, 0) == 118 dan teks::byte_di(gadai baca baris, 1) == 32) {
+            p := 2
+            x := desimal_milli_pada(gadai baca baris, p)
+            p = lewati_token_pada(gadai baca baris, p)
+            y := desimal_milli_pada(gadai baca baris, p)
+            p = lewati_token_pada(gadai baca baris, p)
+            z := desimal_milli_pada(gadai baca baris, p)
+            verteks = verteks + angka_teks(x) + "," + angka_teks(y) + "," + angka_teks(z) + bita(10)
+            nverteks = nverteks + 1
+        }
+        kalau (teks::panjang(gadai baca baris) >= 2 dan teks::byte_di(gadai baca baris, 0) == 102 dan teks::byte_di(gadai baca baris, 1) == 32) {
+            // muka kipas segitiga indeks boleh bentuk a atau a per b per c
+            muka := ""
+            nmuka := 0
+            p := 2
+            m := teks::panjang(gadai baca baris)
+            selama (p < m) {
+                selama (p < m dan teks::byte_di(gadai baca baris, p) == 32) {
+                    p = p + 1
+                }
+                kalau (p < m) {
+                    vi := angka_setelah_pada(gadai baca baris, p) - 1
+                    muka = muka + angka_teks(vi) + bita(10)
+                    nmuka = nmuka + 1
+                    p = lewati_token_pada(gadai baca baris, p)
+                }
+            }
+            j := 1
+            selama (j + 1 < nmuka) {
+                indeks = indeks + ambil_baris(gadai baca muka, 0) + bita(10)
+                indeks = indeks + ambil_baris(gadai baca muka, j) + bita(10)
+                indeks = indeks + ambil_baris(gadai baca muka, j + 1) + bita(10)
+                nindeks = nindeks + 3
+                j = j + 1
+            }
+        }
+    }
+    bangun_data_model(gadai ubah k, gadai baca verteks, nverteks, gadai baca indeks, nindeks)
+}
+
+f glb_objek_ke_pada(gadai baca data: teks, gadai baca kunci_larik: teks, idx: angka) hasil angka {
+    p := cari_teks(gadai baca data, gadai baca kunci_larik, 0)
+    kalau (p < 0) {
+        balik 0 - 1
+    }
+    i := p + teks::panjang(gadai baca kunci_larik)
+    n := teks::panjang(gadai baca data)
+    ke := 0 - 1
+    selama (i < n) {
+        c := teks::byte_di(gadai baca data, i)
+        kalau (c == 123) {
+            ke = ke + 1
+            kalau (ke == idx) {
+                balik i
+            }
+            dalam := 1
+            i = i + 1
+            selama (i < n dan dalam > 0) {
+                d := teks::byte_di(gadai baca data, i)
+                kalau (d == 123) {
+            dalam = dalam + 1
+        }
+                kalau (d == 125) {
+            dalam = dalam - 1
+        }
+                i = i + 1
+            }
+        } kalau tidak {
+            kalau (c == 93) {
+                balik 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+f glb_kunci_objek_pada(gadai baca data: teks, objek: angka, gadai baca kunci: teks) hasil angka {
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    n := teks::panjang(gadai baca data)
+    dalam := 0
+    akhir := objek
+    selama (akhir < n) {
+        d := teks::byte_di(gadai baca data, akhir)
+        kalau (d == 123) {
+            dalam = dalam + 1
+        }
+        kalau (d == 125) {
+            dalam = dalam - 1
+            kalau (dalam == 0) {
+                akhir = n
+            }
+        }
+        kalau (akhir < n) {
+            akhir = akhir + 1
+        }
+    }
+    p := cari_teks(gadai baca data, gadai baca kunci, objek)
+    kalau (p < 0 atau p > akhir) {
+        balik 0 - 1
+    }
+    balik angka_setelah_pada(gadai baca data, p + teks::panjang(gadai baca kunci))
+}
+
+f muat_model_glb(gadai ubah k: Keadaan, gadai baca data: teks) hasil nol {
+    n := teks::panjang(gadai baca data)
+    kalau (n < 20 atau teks::byte_di(gadai baca data, 0) != 103 atau teks::byte_di(gadai baca data, 1) != 108 atau teks::byte_di(gadai baca data, 2) != 84 atau teks::byte_di(gadai baca data, 3) != 70) {
+        galat_tambah(gadai ubah k, "Perify model GLB ajaib tidak sah")
+        balik
+    }
+    kalau (u32le_pada(gadai baca data, 4) != 2 atau u32le_pada(gadai baca data, 8) != n) {
+        galat_tambah(gadai ubah k, "Perify model GLB versi atau panjang tidak sah")
+        balik
+    }
+    json_panjang := u32le_pada(gadai baca data, 12)
+    bin := 20 + json_panjang + 8
+    kalau (bin > n atau teks::byte_di(gadai baca data, 16) != 74 atau teks::byte_di(gadai baca data, bin - 4) != 66) {
+        galat_tambah(gadai ubah k, "Perify model GLB chunk tidak sah")
+        balik
+    }
+    p := cari_teks(gadai baca data, "\"POSITION\":", 0)
+    kalau (p < 0) {
+        galat_tambah(gadai ubah k, "Perify model GLB tanpa POSITION")
+        balik
+    }
+    idx_pos := angka_setelah_pada(gadai baca data, p + 11)
+    objek_pos := glb_objek_ke_pada(gadai baca data, "\"accessors\":[", idx_pos)
+    nverteks := glb_kunci_objek_pada(gadai baca data, objek_pos, "\"count\":")
+    jenis_pos := glb_kunci_objek_pada(gadai baca data, objek_pos, "\"componentType\":")
+    tampilan_pos := glb_kunci_objek_pada(gadai baca data, objek_pos, "\"bufferView\":")
+    geser_pos := glb_kunci_objek_pada(gadai baca data, objek_pos, "\"byteOffset\":")
+    kalau (geser_pos < 0) {
+            geser_pos = 0
+        }
+    objek_tampilan := glb_objek_ke_pada(gadai baca data, "\"bufferViews\":[", tampilan_pos)
+    geser_tampilan := glb_kunci_objek_pada(gadai baca data, objek_tampilan, "\"byteOffset\":")
+    kalau (geser_tampilan < 0) {
+            geser_tampilan = 0
+        }
+    kalau (jenis_pos != 5126 atau nverteks < 3 atau nverteks > 512) {
+        galat_tambah(gadai ubah k, "Perify model GLB posisi harus float32 verteks 3 sampai 512")
+        balik
+    }
+    dasar_pos := bin + geser_tampilan + geser_pos
+    kalau (dasar_pos + nverteks * 12 > n) {
+        galat_tambah(gadai ubah k, "Perify model GLB posisi keluar berkas")
+        balik
+    }
+    verteks := ""
+    i := 0
+    selama (i < nverteks) {
+        x := f32_milli_pada(u32le_pada(gadai baca data, dasar_pos + i * 12))
+        y := f32_milli_pada(u32le_pada(gadai baca data, dasar_pos + i * 12 + 4))
+        z := f32_milli_pada(u32le_pada(gadai baca data, dasar_pos + i * 12 + 8))
+        verteks = verteks + angka_teks(x) + "," + angka_teks(y) + "," + angka_teks(z) + bita(10)
+        i = i + 1
+    }
+    indeks := ""
+    nindeks := 0
+    p2 := cari_teks(gadai baca data, "\"indices\":", 0)
+    kalau (p2 < 0) {
+        i = 0
+        selama (i < nverteks) {
+            indeks = indeks + angka_teks(i) + bita(10)
+            nindeks = nindeks + 1
+            i = i + 1
+        }
+    } kalau tidak {
+        idx_ind := angka_setelah_pada(gadai baca data, p2 + 10)
+        objek_ind := glb_objek_ke_pada(gadai baca data, "\"accessors\":[", idx_ind)
+        nindeks = glb_kunci_objek_pada(gadai baca data, objek_ind, "\"count\":")
+        jenis_ind := glb_kunci_objek_pada(gadai baca data, objek_ind, "\"componentType\":")
+        tampilan_ind := glb_kunci_objek_pada(gadai baca data, objek_ind, "\"bufferView\":")
+        geser_ind := glb_kunci_objek_pada(gadai baca data, objek_ind, "\"byteOffset\":")
+        kalau (geser_ind < 0) {
+            geser_ind = 0
+        }
+        objek_tampilan_ind := glb_objek_ke_pada(gadai baca data, "\"bufferViews\":[", tampilan_ind)
+        geser_tampilan_ind := glb_kunci_objek_pada(gadai baca data, objek_tampilan_ind, "\"byteOffset\":")
+        kalau (geser_tampilan_ind < 0) {
+            geser_tampilan_ind = 0
+        }
+        dasar_ind := bin + geser_tampilan_ind + geser_ind
+        lebar := 2
+        kalau (jenis_ind == 5125) {
+            lebar = 4
+        }
+        kalau ((jenis_ind != 5123 dan jenis_ind != 5125) atau nindeks < 3 atau dasar_ind + nindeks * lebar > n) {
+            galat_tambah(gadai ubah k, "Perify model GLB indeks tidak sah")
+            balik
+        }
+        i = 0
+        selama (i < nindeks) {
+            vi := teks::byte_di(gadai baca data, dasar_ind + i * lebar) + teks::byte_di(gadai baca data, dasar_ind + i * lebar + 1) * 256
+            kalau (lebar == 4) {
+                vi = u32le_pada(gadai baca data, dasar_ind + i * 4)
+            }
+            indeks = indeks + angka_teks(vi) + bita(10)
+            i = i + 1
+        }
+    }
+    bangun_data_model(gadai ubah k, gadai baca verteks, nverteks, gadai baca indeks, nindeks)
+}
+
+f muat_model(gadai ubah k: Keadaan) hasil nol {
+    kalau (teks::panjang(gadai baca k.model_berkas) == 0) {
+        balik
+    }
+    kalau (cari_teks(gadai baca k.model_berkas, "..", 0) >= 0) {
+        galat_tambah(gadai ubah k, "Perify model berkas tidak boleh naik folder")
+        balik
+    }
+    kalau (akhiran_sama(gadai baca k.model_berkas, ".obj") == salah dan akhiran_sama(gadai baca k.model_berkas, ".glb") == salah) {
+        galat_tambah(gadai ubah k, "Perify model hanya obj atau glb awal")
+        balik
+    }
+    data := berkas::baca(gadai baca k.model_berkas)
+    kalau (teks::panjang(gadai baca data) == 0) {
+        galat_tambah(gadai ubah k, "Perify model berkas tidak ada " + k.model_berkas)
+        balik
+    }
+    kalau (teks::panjang(gadai baca data) > 1048576) {
+        galat_tambah(gadai ubah k, "Perify model berkas lewat 1 MiB awal")
+        balik
+    }
+    kalau (akhiran_sama(gadai baca k.model_berkas, ".obj")) {
+        muat_model_obj(gadai ubah k, gadai baca data)
+        balik
+    }
+    kalau (akhiran_sama(gadai baca k.model_berkas, ".glb")) {
+        muat_model_glb(gadai ubah k, gadai baca data)
+        balik
+    }
+    galat_tambah(gadai ubah k, "Perify model hanya obj atau glb awal")
+}
+
+f rakit_modul(gadai ubah k: Keadaan) hasil teks {
+    k.tipe = ""
+    k.ntipe = 0
+    tanda := ""
+    i := 0
+    selama (i < k.nimpor) {
+        baris := ambil_baris(gadai baca k.impor, i)
+        np := teks_angka(ambil_kolom(gadai baca baris, 1))
+        hs := teks_angka(ambil_kolom(gadai baca baris, 2))
+        tanda = tanda + angka_teks(tipe_indeks(gadai ubah k, np, hs)) + bita(10)
+        i = i + 1
+    }
+    tanda_fungsi := ""
+    i = 0
+    selama (i < k.nfns) {
+        baris := ambil_baris(gadai baca k.fns, i)
+        nama := ambil_kolom(gadai baca baris, 0)
+        kalau (nama != "fu" dan cari_baris(gadai baca k.fn_aktif, gadai baca nama) >= 0) {
+            hasil_kode_fn := teks_angka(ambil_kolom(gadai baca baris, 1))
+            jml_hasil := 0
+            kalau (hasil_kode_fn == 1 atau hasil_kode_fn == 3) {
+                jml_hasil = 1
+            }
+            kalau (hasil_kode_fn == 2) {
+                jml_hasil = 2
+            }
+            tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, slot_parameter(gadai baca baris), jml_hasil)) + bita(10)
+        }
+        i = i + 1
+    }
+    tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 0, 0)) + bita(10)
+    tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 1, 0)) + bita(10)
+    tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 1, 0)) + bita(10)
+    tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 3, 0)) + bita(10)
+    tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 2, 0)) + bita(10)
+    cherry := ada_cherry(gadai ubah k)
+    kalau (cherry) {
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 5, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 1, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 1, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 3, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 6, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 0, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 0, 1)) + bita(10)
+        tanda_fungsi = tanda_fungsi + angka_teks(tipe_indeks(gadai ubah k, 0, 1)) + bita(10)
+    }
+    isi_tipe := leb_u(k.ntipe)
+    i = 0
+    selama (i < k.ntipe) {
+        kunci := ambil_baris(gadai baca k.tipe, i)
+        np := teks_angka(ambil_csv(gadai baca kunci, 0))
+        hs := teks_angka(ambil_csv(gadai baca kunci, 1))
+        isi_tipe = isi_tipe + bita(96) + leb_u(np)
+        j := 0
+        selama (j < np) {
+            isi_tipe = isi_tipe + bita(127)
+            j = j + 1
+        }
+        isi_tipe = isi_tipe + leb_u(hs)
+        jh := 0
+        selama (jh < hs) {
+            isi_tipe = isi_tipe + bita(127)
+            jh = jh + 1
+        }
+        i = i + 1
+    }
+    modul := bita(0) + "asm" + bita(1) + bita(0) + bita(0) + bita(0)
+    modul = modul + bagian(1, gadai baca isi_tipe)
+    isi_impor := leb_u(k.nimpor)
+    i = 0
+    selama (i < k.nimpor) {
+        baris := ambil_baris(gadai baca k.impor, i)
+        nama := ambil_kolom(gadai baca baris, 0)
+        isi_impor = isi_impor + nama_wasm("situs") + nama_wasm(gadai baca nama) + bita(0) + leb_u(teks_angka(ambil_baris(gadai baca tanda, i)))
+        i = i + 1
+    }
+    modul = modul + bagian(2, gadai baca isi_impor)
+    nfungsi := hitung_fn_terbit(gadai baca k) + 5
+    kalau (cherry) {
+        nfungsi = nfungsi + 8
+    }
+    isi_fungsi := leb_u(nfungsi)
+    i = 0
+    selama (i < nfungsi) {
+        isi_fungsi = isi_fungsi + leb_u(teks_angka(ambil_baris(gadai baca tanda_fungsi, i)))
+        i = i + 1
+    }
+    modul = modul + bagian(3, gadai baca isi_fungsi)
+    halaman_memori := 1
+    kalau (cherry) {
+        // Cherry gabungan kapasitas 100000 kubus buffer 8192 tambah
+        // 400000 byte tabel 408192 larik 409600 tujuh halaman cukup
+        // Model di 458752 butuh halaman kedelapan hanya bila ada
+        halaman_memori = 7
+        kalau (teks::panjang(gadai baca k.model_data) > 0) {
+            halaman_memori = 8
+        }
+    }
+    modul = modul + bagian(5, leb_u(1) + bita(0) + leb_u(halaman_memori))
+    kalau (k.nkeadaan > 0) {
+        isi_global := leb_u(k.nkeadaan)
+        i = 0
+        selama (i < k.nkeadaan) {
+            isi_global = isi_global + bita(127) + bita(1) + bita(65) + leb_s(0) + bita(11)
+            i = i + 1
+        }
+        modul = modul + bagian(6, gadai baca isi_global)
+    }
+    nekspor := 6
+    kalau (cherry) {
+        nekspor = 12
+    }
+    isi_ekspor := leb_u(nekspor)
+    isi_ekspor = isi_ekspor + nama_wasm("memory") + bita(2) + leb_u(0)
+    isi_ekspor = isi_ekspor + nama_wasm("mulai") + bita(0) + leb_u(indeks_mulai(gadai baca k))
+    isi_ekspor = isi_ekspor + nama_wasm("tangani_klik") + bita(0) + leb_u(indeks_tangani_klik(gadai baca k))
+    isi_ekspor = isi_ekspor + nama_wasm("tangani_kirim") + bita(0) + leb_u(indeks_tangani_kirim(gadai baca k))
+    isi_ekspor = isi_ekspor + nama_wasm("tangani_seret") + bita(0) + leb_u(indeks_tangani_seret(gadai baca k))
+    isi_ekspor = isi_ekspor + nama_wasm("tangani_cubit") + bita(0) + leb_u(indeks_tangani_cubit(gadai baca k))
+    kalau (cherry) {
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_bingkai") + bita(0) + leb_u(indeks_cherry_bingkai(gadai baca k))
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_bingkai_batch") + bita(0) + leb_u(indeks_cherry_batch(gadai baca k))
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_bingkai_batch_jendela") + bita(0) + leb_u(indeks_cherry_batch_jendela(gadai baca k))
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_batch_ptr") + bita(0) + leb_u(indeks_cherry_batch_ptr(gadai baca k))
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_model_ptr") + bita(0) + leb_u(indeks_cherry_model_ptr(gadai baca k))
+        isi_ekspor = isi_ekspor + nama_wasm("cherry_model_jumlah") + bita(0) + leb_u(indeks_cherry_model_jumlah(gadai baca k))
+    }
+    modul = modul + bagian(7, gadai baca isi_ekspor)
+    isi_kode := leb_u(nfungsi) + k.badan_fungsi
+    modul = modul + bagian(10, gadai baca isi_kode)
+    isi_data := leb_u(1) + leb_u(0) + bita(65) + leb_s(1024) + bita(11) + leb_u(teks::panjang(gadai baca k.kolam)) + k.kolam
+    kalau (teks::panjang(gadai baca k.model_data) > 0) {
+        isi_data = leb_u(2) + leb_u(0) + bita(65) + leb_s(1024) + bita(11) + leb_u(teks::panjang(gadai baca k.kolam)) + k.kolam + leb_u(0) + bita(65) + leb_s(458752) + bita(11) + leb_u(teks::panjang(gadai baca k.model_data)) + k.model_data
+    }
+    modul = modul + bagian(11, gadai baca isi_data)
+    balik modul
+}
+
+f hasilkan_badan(gadai ubah k: Keadaan) hasil nol {
+    k.badan_fungsi = ""
+    k.kolam = ""
+    k.kolam_pos = 1024
+    i := 0
+    selama (i < k.nfns) {
+        baris := ambil_baris(gadai baca k.fns, i)
+        nama := ambil_kolom(gadai baca baris, 0)
+        kalau (nama != "fu" dan cari_baris(gadai baca k.fn_aktif, gadai baca nama) >= 0) {
+            badan_fungsi_pengguna(gadai ubah k, i)
+        }
+        i = i + 1
+    }
+    badan_mulai(gadai ubah k)
+    badan_tangani(gadai ubah k, 3)
+    badan_tangani(gadai ubah k, 4)
+    badan_tangani(gadai ubah k, 5)
+    badan_tangani(gadai ubah k, 6)
+    kalau (ada_cherry(gadai ubah k)) {
+        badan_cherry_bingkai(gadai ubah k)
+        badan_sin(gadai ubah k)
+        badan_cos(gadai ubah k)
+        badan_cherry_batch(gadai ubah k)
+        badan_cherry_batch_jendela(gadai ubah k)
+        badan_cherry_batch_ptr(gadai ubah k)
+        badan_cherry_model_ptr(gadai ubah k)
+        badan_cherry_model_jumlah(gadai ubah k)
+    }
+}
+
+f h(gadai baca s: teks) hasil teks {
+    balik s + bita(10)
+}
+
+f sanitasi_html(gadai baca s: teks) hasil teks {
+    hasil := ""
+    i := 0
+    n := teks::panjang(gadai baca s)
+    selama (i < n) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c != 34 dan c != 60 dan c != 62 dan c != 38) {
+            hasil = hasil + bita(c)
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+f buat_html(gadai baca k: Keadaan, gadai baca nama_wasm: teks) hasil teks {
+    judul := sanitasi_html(gadai baca k.judul)
+    berkas_wasm := sanitasi_html(gadai baca nama_wasm)
+    s := ""
+    s = s + h("<!DOCTYPE html>")
+    s = s + h("<html lang='id'><head><meta charset='utf-8'>")
+    s = s + h("<meta name='viewport' content='width=device-width, initial-scale=1'>")
+    s = s + h("<title>" + judul + "</title>")
+    s = s + h("<style>")
+    s = s + h("body{margin:0;font-family:system-ui,sans-serif;background:linear-gradient(160deg,#2e1065,#581c87 55%,#0f172a);color:#f5f3ff;min-height:100vh}")
+    s = s + h("main{max-width:760px;margin:0 auto;padding:28px 18px 48px}")
+    s = s + h(".halaman{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.28);border-radius:28px;padding:28px;backdrop-filter:blur(18px);box-shadow:0 24px 60px rgba(0,0,0,.35)}")
+    s = s + h("h1{font-size:34px;line-height:1.15;margin:0 0 14px}")
+    s = s + h("p{line-height:1.55;color:#ede9fe}")
+    s = s + h(".tombol{display:inline-block;margin:6px 8px 6px 0;padding:12px 22px;border-radius:999px;border:1px solid rgba(255,255,255,.45);background:rgba(167,139,250,.35);color:#fff;font-size:16px;cursor:pointer;backdrop-filter:blur(10px)}")
+    s = s + h(".tombol:hover{background:rgba(167,139,250,.55)}")
+    s = s + h(".kartu{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.28);border-radius:22px;padding:18px;margin:14px 0;touch-action:none}")
+    s = s + h(".tautan{color:#f0abfc;font-weight:600}")
+    s = s + h("canvas{display:block;max-width:100%;height:auto;border-radius:20px;background:rgba(15,10,40,.55);border:1px solid rgba(255,255,255,.22);margin:16px 0}")
+    s = s + h("form{margin-top:20px;display:grid;gap:12px}")
+    s = s + h(".bidang{display:grid;gap:6px}")
+    s = s + h("input{padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-size:16px}")
+    s = s + h("#status{max-width:760px;margin:0 auto;padding:0 18px 28px;color:#c4b5fd;font-size:13px}")
+    s = s + h("</style></head><body>")
+    s = s + h("<main id='akar'></main><div id='status'>Memuat WebAssembly...</div>")
+    s = s + h("<script>")
+    s = s + h("const NAMA_WASM='" + berkas_wasm + "';")
+    s = s + h("const JUMLAH_KUBUS=" + angka_teks(k.jumlah_kubus) + ",KOLOM_KUBUS=" + angka_teks(k.kolom_kubus) + ";")
+    s = s + h("const AWAL={jarak:" + angka_teks(k.jarak_kamera) + ",putar:" + angka_teks(k.putar_awal) + ",tunduk:" + angka_teks(k.tunduk_awal) + ",putarOtomatis:" + angka_teks(k.putar_otomatis) + ",jarakMin:" + angka_teks(k.jarak_min) + ",jarakMaks:" + angka_teks(k.jarak_maks) + ",animasi:" + angka_teks(k.animasi_adegan) + ",bahanWarna:'" + k.bahan_warna + "',tembus:" + angka_teks(k.bahan_tembus) + ",kasar:" + angka_teks(k.bahan_kasar) + ",kilau:" + angka_teks(k.bahan_kilau) + ",cahayaWarna:'" + k.cahaya_warna + "',cahayaKuat:" + angka_teks(k.cahaya_kuat) + ",cahayaX:" + angka_teks(k.cahaya_x) + ",cahayaY:" + angka_teks(k.cahaya_y) + ",cahayaZ:" + angka_teks(k.cahaya_z) + ",lingkungan:" + angka_teks(k.lingkungan_kuat) + ",modelUkuran:" + angka_teks(k.model_ukuran) + ",modelSegitiga:" + angka_teks(k.model_segita) + "};")
+    s = s + h("let mem=null,ekspor=null,modeGpu=0,modeAktual='cpu',statusEl=document.getElementById('status');")
+    s = s + h("const elemen=new Map(),perId=new Map();let idBerikut=1;")
+    s = s + h("const subsistem={dom:{aktif:false,jalan:0,lewat:0},seret:{aktif:false,jalan:0,lewat:0},cubit:{aktif:false,jalan:0,lewat:0},kanvas:{aktif:false,jalan:0,lewat:0},cherry:{aktif:false,jalan:0,lewat:0},gpu:{aktif:false,jalan:0,lewat:0},ambil:{aktif:false,jalan:0,lewat:0},formulir:{aktif:false,jalan:0,lewat:0}};")
+    s = s + h("const profil={bingkaiJalan:0,bingkaiLewat:0,lewatSebab:{sembunyi:0,luarLayar:0,termal:0,idle:0},gambarPanggil:0,objekDiupdate:0,uploadByte:0,klik:0,kirim:0,seret:0,cubit:0,berhentiIdle:0,backendRiwayat:[],ambilJalan:0,ambilCache:0,waktuCpu:[],waktuGpu:[],tingkatTermal:0,subsistem:subsistem,modeDiminta:0,modeAktual:'cpu'};")
+    s = s + h("window.__profilSitus=profil;")
+    s = s + h("function teksDari(p,l){return new TextDecoder().decode(new Uint8Array(mem.buffer,p,l));}")
+    s = s + h("function aktifkan(nama){const s=subsistem[nama];if(!s.aktif){s.aktif=true;}s.jalan++;}")
+    s = s + h("let interaksiTerakhir=performance.now();")
+    s = s + h("function sentuh(){interaksiTerakhir=performance.now();}")
+    s = s + h("addEventListener('pointerdown',sentuh,{passive:true});addEventListener('keydown',sentuh);")
+    s = s + h("const TAG={1:'section',2:'h1',3:'p',4:'button',5:'form',6:'div',7:'div',8:'button',9:'canvas',10:'canvas',11:'div',12:'div',13:'div',14:'div',15:'div',16:'div',17:'div',18:'section',19:'a',20:'div',21:'div'};")
+    s = s + h("function buat_elemen(jenis,p,l){aktifkan('dom');const el=document.createElement(TAG[jenis]||'div');el._jenis=jenis;el._props={};const id=idBerikut++;elemen.set(id,el);const namaId=teksDari(p,l);if(namaId){el.id=namaId;perId.set(namaId,el);}if(jenis===1){el.className='halaman';}if(jenis===18){el.className='kartu';}if(jenis===19){el.className='tautan';}if(jenis===4||jenis===8){el.className='tombol';}if(jenis===8){el.type='submit';}if(jenis===6||jenis===7||jenis===20||jenis===21){el.className='bidang';const lab=document.createElement('label');const inp=document.createElement('input');inp.type=(jenis===7?'email':(jenis===20?'password':(jenis===21?'number':'text')));el.append(lab,inp);el._label=lab;el._input=inp;}if(jenis>=11&&jenis<=17){el.style.display='none';}return id;}")
+    s = s + h("function atur_properti(id,kp,kl,vp,vl){const el=elemen.get(id);if(!el)return;const kunci=teksDari(kp,kl),nilai=teksDari(vp,vl);el._props[kunci]=nilai;if(kunci==='isi'){el.textContent=nilai;}if(kunci==='judul'){document.title=nilai;}if(kunci==='lebar'){el.width=parseInt(nilai)||640;}if(kunci==='tinggi'){el.height=parseInt(nilai)||360;}if(kunci==='alamat'&&el.tagName==='A'){el.href=(nilai.startsWith('https://')||nilai.startsWith('#')||(nilai.startsWith('/')&&!nilai.startsWith('//'))||!nilai.includes(':'))?nilai:'#';}if(kunci==='aksi'){el.action=nilai;}if(kunci==='metode'){el.method=nilai;}if(kunci==='label'&&el._label){el._label.textContent=nilai;}if(kunci==='nama'&&el._input){el._input.name=nilai;}if(kunci==='wajib'&&el._input){el._input.required=(nilai==='benar');}if(kunci==='nilai'&&el._input){el._input.value=nilai;}}")
+    s = s + h("function tambah_anak(induk,anak){const el=elemen.get(anak);if(!el)return;const ortu=induk<0?document.getElementById('akar'):elemen.get(induk);if(ortu){ortu.appendChild(el);}}")
+    s = s + h("function daftar_klik(id,idx){const el=elemen.get(id);if(el){el._klikIdx=idx;el._klikTerpasang=true;el.addEventListener('click',function(){profil.klik++;sentuh();ekspor.tangani_klik(idx);});}}")
+    s = s + h("function daftar_kirim(id,idx){const el=elemen.get(id);if(el){el.addEventListener('submit',function(ev){ev.preventDefault();profil.kirim++;aktifkan('formulir');sentuh();ekspor.tangani_kirim(idx);});}}")
+    s = s + h("function daftar_seret(id,idx){const el=elemen.get(id);if(!el)return;el._seretIdx=idx;if(el._jenis===10)return;el.style.touchAction='none';let aktif=false;el.addEventListener('pointerdown',function(ev){aktif=true;try{el.setPointerCapture(ev.pointerId);}catch(e){}sentuh();});el.addEventListener('pointermove',function(ev){if(!aktif)return;profil.seret++;aktifkan('seret');sentuh();const r=el.getBoundingClientRect();ekspor.tangani_seret(idx,Math.round(ev.clientX-r.left),Math.round(ev.clientY-r.top));});const selesai=function(){aktif=false;};el.addEventListener('pointerup',selesai);el.addEventListener('pointercancel',selesai);}")
+    s = s + h("function daftar_cubit(id,idx){const el=elemen.get(id);if(!el)return;el._cubitIdx=idx;if(el._jenis===10)return;el.style.touchAction='none';const titik=new Map();let jarakAwal=0;function jarak(){const a=[...titik.values()];return Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);}el.addEventListener('pointerdown',function(ev){titik.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});if(titik.size===2){jarakAwal=jarak();}sentuh();});el.addEventListener('pointermove',function(ev){if(!titik.has(ev.pointerId))return;titik.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});if(titik.size===2&&jarakAwal>0){profil.cubit++;aktifkan('cubit');sentuh();ekspor.tangani_cubit(idx,Math.round(jarak()/jarakAwal*1000));}});const lepas=function(ev){titik.delete(ev.pointerId);if(titik.size<2){jarakAwal=0;}};el.addEventListener('pointerup',lepas);el.addEventListener('pointercancel',lepas);el.addEventListener('wheel',function(ev){if(ev.ctrlKey){ev.preventDefault();profil.cubit++;aktifkan('cubit');ekspor.tangani_cubit(idx,ev.deltaY<0?1100:900);}},{passive:false});}")
+    s = s + h("function atur_teks_id(ip,il,vp,vl){const el=perId.get(teksDari(ip,il));if(el){el.textContent=teksDari(vp,vl);}}")
+    s = s + h("function atur_teks_angka_id(ip,il,ap,al,nilai){const el=perId.get(teksDari(ip,il));if(el){el.textContent=teksDari(ap,al)+nilai;}}")
+    s = s + h("const cacheAmbil=new Map();")
+    s = s + h("function ambil(up,ul,ip,il){aktifkan('ambil');const url=teksDari(up,ul),id=teksDari(ip,il);if(cacheAmbil.has(url)){profil.ambilCache++;subsistem.ambil.lewat++;const el=perId.get(id);if(el){el.textContent=cacheAmbil.get(url);}return;}profil.ambilJalan++;fetch(url).then(function(r){if(!r.ok){throw new Error('HTTP '+r.status);}return r.text();}).then(function(t){cacheAmbil.set(url,t);const el=perId.get(id);if(el){el.textContent=t;}}).catch(function(e){const el=perId.get(id);if(el){el.textContent='Gagal mengambil data: '+e.message;}});}")
+    s = s + h("function catat(p,l){console.log(teksDari(p,l));}")
+    s = s + h("function catat_angka(n){console.log(n);}")
+    s = s + h("const antreKanvas=[];let kanvasKotor=false,kanvasTerjadwal=false;")
+    s = s + h("function antre(op){aktifkan('kanvas');antreKanvas.push(op);kanvasKotor=true;if(!kanvasTerjadwal){kanvasTerjadwal=true;requestAnimationFrame(siramKanvas);}}")
+    s = s + h("function siramKanvas(){kanvasTerjadwal=false;if(!kanvasKotor){subsistem.kanvas.lewat++;return;}kanvasKotor=false;while(antreKanvas.length){const op=antreKanvas.shift();const el=perId.get(op.id);if(!el){continue;}const ctx=el.getContext('2d');ctx.fillStyle=op.warna;ctx.strokeStyle=op.warna;if(op.jenis==='kotak'){ctx.fillRect(op.a,op.b,op.c,op.d);}if(op.jenis==='lingkaran'){ctx.beginPath();ctx.arc(op.a,op.b,op.c,0,6.2832);ctx.fill();}if(op.jenis==='garis'){ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(op.a,op.b);ctx.lineTo(op.c,op.d);ctx.stroke();}if(op.jenis==='teks'){ctx.font='18px system-ui';ctx.fillText(op.isi,op.a,op.b);}profil.gambarPanggil++;}}")
+    s = s + h("function kanvas_kotak(ip,il,x,y,w,t,wp,wl){antre({jenis:'kotak',id:teksDari(ip,il),a:x,b:y,c:w,d:t,warna:teksDari(wp,wl)});}")
+    s = s + h("function kanvas_garis(ip,il,x1,y1,x2,y2,wp,wl){antre({jenis:'garis',id:teksDari(ip,il),a:x1,b:y1,c:x2,d:y2,warna:teksDari(wp,wl)});}")
+    s = s + h("function kanvas_lingkaran(ip,il,x,y,r,wp,wl){antre({jenis:'lingkaran',id:teksDari(ip,il),a:x,b:y,c:r,warna:teksDari(wp,wl)});}")
+    s = s + h("function kanvas_teks(ip,il,x,y,vp,vl,wp,wl){antre({jenis:'teks',id:teksDari(ip,il),a:x,b:y,isi:teksDari(vp,vl),warna:teksDari(wp,wl)});}")
+    s = s + h("function gpu_atur(mode){modeGpu=mode;profil.modeDiminta=mode;}")
+    s = s + h("const cherry={siap:false,kanvas:null,jarak:AWAL.jarak*1000,ukuran:2000,warna:AWAL.bahanWarna,jumlah:JUMLAH_KUBUS,kolom:KOLOM_KUBUS,viewInstance:null,terlihat:true,berjalan:false,terakhirGambar:0,berhentiSejak:0,ema:8,hitungPanas:0,hitungDingin:0,dinginSampai:0,gpu:null,gl:null,yaw:AWAL.putar/1000,pitch:AWAL.tunduk/1000,jarakOrbit:AWAL.jarak,kotor:true,menunggu:true,penunjuk:new Map(),cubitJarak:0,seretIdx:-1,cubitIdx:-1,konteksDiambil:false,terakhirPutar:0};")
+    s = s + h("const SISI=[[4,5,7,6],[0,1,3,2],[1,5,7,3],[0,4,6,2],[2,3,7,6],[0,1,5,4]];")
+    s = s + h("function warnaRgba(hex,alfa){const n=parseInt(hex.slice(1),16);return [((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255,alfa];}")
+    s = s + h("function jepit(v,lo,hi){return Math.max(lo,Math.min(hi,v));}")
+    s = s + h("function seragam(t){const bahan=warnaRgba(AWAL.bahanWarna,1);const cahaya=warnaRgba(AWAL.cahayaWarna,1);const panjang=Math.hypot(AWAL.cahayaX,AWAL.cahayaY,AWAL.cahayaZ)||1;const zoom=jepit(6/cherry.jarakOrbit,0.35,3);const spin=AWAL.animasi?t*0.00045:0;return new Float32Array([cherry.yaw,cherry.pitch,zoom,AWAL.tembus/100,bahan[0],bahan[1],bahan[2],AWAL.kilau/100,cahaya[0]*AWAL.cahayaKuat/100,cahaya[1]*AWAL.cahayaKuat/100,cahaya[2]*AWAL.cahayaKuat/100,AWAL.lingkungan/100,AWAL.cahayaX/panjang,AWAL.cahayaY/panjang,AWAL.cahayaZ/panjang,AWAL.kasar/100,spin,AWAL.modelUkuran/100,cherry.kolom,cherry.jumlah]);}")
+    s = s + h("function modelFloat(){const jumlah=ekspor.cherry_model_jumlah();if(jumlah<3){return null;}const mentah=new Int32Array(mem.buffer,ekspor.cherry_model_ptr(),jumlah*6);const keluar=new Float32Array(jumlah*6);for(let i=0;i<mentah.length;i++){keluar[i]=mentah[i]/1000;}return keluar;}")
+    s = s + h("function tandaiKotor(){cherry.kotor=true;sentuh();lanjutCherry('kotor');}")
+    s = s + h("function gantiKanvas(){const lama=cherry.kanvas;const baru=document.createElement('canvas');baru.id=lama.id;baru.width=lama.width;baru.height=lama.height;baru.className=lama.className;baru._jenis=lama._jenis;baru._props=lama._props;baru._klikIdx=lama._klikIdx;baru._seretIdx=lama._seretIdx;baru._cubitIdx=lama._cubitIdx;lama.replaceWith(baru);perId.set(baru.id,baru);cherry.kanvas=baru;cherry.konteksDiambil=false;pasangOrbit(baru);if(cherry.pengamat){cherry.pengamat.observe(baru);}return baru;}")
+    s = s + h("function panggilSeret(){profil.seret++;aktifkan('seret');if(cherry.seretIdx>=0){ekspor.tangani_seret(cherry.seretIdx,Math.round(cherry.yaw*1000),Math.round(cherry.pitch*1000));}}")
+    s = s + h("function panggilCubit(){profil.cubit++;aktifkan('cubit');if(cherry.cubitIdx>=0){ekspor.tangani_cubit(cherry.cubitIdx,Math.round(cherry.jarakOrbit*1000));}}")
+    s = s + h("function pasangOrbit(el){if(el._orbitTerpasang){return;}el._orbitTerpasang=true;el.style.touchAction='none';el.style.cursor='grab';if(el._klikIdx!==undefined&&!el._klikTerpasang){el._klikTerpasang=true;el.addEventListener('click',function(){profil.klik++;sentuh();ekspor.tangani_klik(el._klikIdx);});}el.addEventListener('pointerdown',function(ev){el.setPointerCapture(ev.pointerId);cherry.penunjuk.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});if(cherry.penunjuk.size===2){const p=[...cherry.penunjuk.values()];cherry.cubitJarak=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);}});el.addEventListener('pointermove',function(ev){if(!cherry.penunjuk.has(ev.pointerId)){return;}const sebelum=cherry.penunjuk.get(ev.pointerId);const dx=ev.clientX-sebelum.x;const dy=ev.clientY-sebelum.y;cherry.penunjuk.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});if(cherry.penunjuk.size===2){const p=[...cherry.penunjuk.values()];const jarak=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);if(cherry.cubitJarak>0&&jarak>0){cherry.jarakOrbit=jepit(cherry.jarakOrbit*cherry.cubitJarak/jarak,AWAL.jarakMin,AWAL.jarakMaks);panggilCubit();tandaiKotor();}cherry.cubitJarak=jarak;return;}if(dx!==0||dy!==0){cherry.yaw+=dx*0.008;cherry.pitch=jepit(cherry.pitch+dy*0.008,-1.4,1.4);panggilSeret();tandaiKotor();}});function lepas(ev){cherry.penunjuk.delete(ev.pointerId);cherry.cubitJarak=0;}el.addEventListener('pointerup',lepas);el.addEventListener('pointercancel',lepas);el.addEventListener('wheel',function(ev){ev.preventDefault();cherry.jarakOrbit=jepit(cherry.jarakOrbit*Math.exp(ev.deltaY*0.001),AWAL.jarakMin,AWAL.jarakMaks);panggilCubit();tandaiKotor();},{passive:false});}")
+    s = s + h("function cherry_mulai(mode){modeGpu=mode;profil.modeDiminta=mode;if(cherry.siap){return;}cherry.siap=true;aktifkan('cherry');let el=null;elemen.forEach(function(e){if(e._jenis===10){el=e;}});if(!el){return;}cherry.kanvas=el;cherry.seretIdx=(el._seretIdx===undefined?-1:el._seretIdx);cherry.cubitIdx=(el._cubitIdx===undefined?-1:el._cubitIdx);pasangOrbit(el);const io=new IntersectionObserver(function(ent){cherry.terlihat=ent[0].isIntersecting;if(cherry.terlihat){cherry.kotor=true;lanjutCherry('luarLayar');}else{cherry.berhentiSejak=performance.now();}},{threshold:0.05});cherry.pengamat=io;io.observe(el);document.addEventListener('visibilitychange',function(){if(document.hidden){cherry.berhentiSejak=performance.now();}else{cherry.kotor=true;lanjutCherry('sembunyi');}});pilihBackend(mode);}")
+    s = s + h("function lanjutCherry(sebab){if(cherry.berhentiSejak&&sebab!=='awal'&&sebab!=='kotor'){const lewat=Math.floor((performance.now()-cherry.berhentiSejak)/16.7);profil.bingkaiLewat+=lewat;if(profil.lewatSebab[sebab]!==undefined){profil.lewatSebab[sebab]+=lewat;}cherry.berhentiSejak=0;}if(!cherry.berjalan&&cherry.siap){cherry.berjalan=true;requestAnimationFrame(putaranCherry);}}")
+    s = s + h("async function pilihBackend(mode){cherry.menunggu=true;if(mode===1){modeAktual='cpu';profil.modeAktual='cpu';profil.backendRiwayat.push('cpu:diminta');}else if(mode===3){if(!cobaWebGl2()){modeAktual='cpu';profil.modeAktual='cpu';profil.backendRiwayat.push('cpu:cadangan');}}else{if(!(await cobaWebGpu())){if(!cobaWebGl2()){modeAktual='cpu';profil.modeAktual='cpu';profil.backendRiwayat.push('cpu:cadangan');}}}cherry.menunggu=false;cherry.kotor=true;statusEl.textContent='Renderer: '+modeAktual+' (diminta '+['otomatis','mati','webgpu','webgl2'][modeGpu]+') riwayat '+profil.backendRiwayat.join(' lalu ');lanjutCherry('awal');}")
+    s = s + h("const WGSL_UMUM='struct Seragam{a:vec4f,b:vec4f,c:vec4f,d:vec4f,e:vec4f};@group(0) @binding(0) var<uniform> u:Seragam;struct Keluar{@builtin(position) pos:vec4f,@location(0) warna:vec4f};fn putarOrbit(p:vec3f)->vec3f{let cy=cos(u.a.x);let sy=sin(u.a.x);let cp=cos(u.a.y);let sp=sin(u.a.y);let x1=p.x*cy+p.z*sy;let z1=p.z*cy-p.x*sy;let y2=p.y*cp-z1*sp;let z2=p.y*sp+z1*cp;return vec3f(x1,y2,z2);}fn cahayaWarna(n:vec3f,dasar:vec3f)->vec4f{let nn=normalize(n);let dif=max(dot(nn,normalize(u.d.xyz)),0.0);let fres=pow(1.0-abs(nn.z),3.0);let warna=dasar*(vec3f(u.c.w)+dif*u.c.rgb)+vec3f(fres*u.b.w*0.55);return vec4f(warna,clamp(u.a.w+fres*0.45,0.05,0.95));}';")
+    s = s + h("const WGSL_KUBUS=WGSL_UMUM+'@vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32,@location(0) sudut:f32)->Keluar{var o:Keluar;let idx=array<i32,36>(4,5,7,4,7,6,0,1,3,0,3,2,1,5,7,1,7,3,0,4,6,0,6,2,2,3,7,2,7,6,0,1,5,0,5,4);let c=idx[vi];let lokal0=vec3f(select(-1.0,1.0,(c&1)!=0),select(-1.0,1.0,(c&2)!=0),select(-1.0,1.0,(c&4)!=0));let normal=array<vec3f,6>(vec3f(0.0,0.0,1.0),vec3f(0.0,0.0,-1.0),vec3f(1.0,0.0,0.0),vec3f(-1.0,0.0,0.0),vec3f(0.0,1.0,0.0),vec3f(0.0,-1.0,0.0));let n0=normal[vi/6u];let a=sudut;let ax=a/3.0+0.42;let lokal=vec3f(lokal0.x*cos(a)+lokal0.z*sin(a),0.0,lokal0.z*cos(a)-lokal0.x*sin(a));lokal.y=lokal0.y*cos(ax)-lokal.z*sin(ax);lokal.z=lokal0.y*sin(ax)+lokal.z*cos(ax);var n=vec3f(n0.x*cos(a)+n0.z*sin(a),0.0,n0.z*cos(a)-n0.x*sin(a));n.y=n0.y*cos(ax)-n.z*sin(ax);n.z=n0.y*sin(ax)+n.z*cos(ax);let kolom=u.e.z;let baris=ceil(u.e.w/kolom);var pusat=vec3f(((f32(ii%u32(kolom))+0.5)/kolom)*2.0-1.0,1.0-((f32(ii/u32(kolom))+0.5)/baris)*2.0,0.0);var skala=min(1.55/kolom,1.55/baris);if(u.e.w==1.0){pusat=vec3f(0.0,0.0,0.0);skala=0.42;}let pos=putarOrbit(pusat+lokal*skala)*u.a.z;let persp=1.0/(1.0+pos.z*0.12);o.pos=vec4f(pos.x*persp,pos.y*persp,0.0,1.0);o.warna=cahayaWarna(putarOrbit(n),u.b.rgb);return o;}@fragment fn fs(i:Keluar)->@location(0) vec4f{return i.warna;}';")
+    s = s + h("const WGSL_MODEL=WGSL_UMUM+'@vertex fn vs(@location(0) posisi:vec3f,@location(1) normal:vec3f)->Keluar{var o:Keluar;let a=u.e.x;let spun=vec3f(posisi.x*cos(a)+posisi.z*sin(a),posisi.y,posisi.z*cos(a)-posisi.x*sin(a));let n=vec3f(normal.x*cos(a)+normal.z*sin(a),normal.y,normal.z*cos(a)-normal.x*sin(a));let pos=putarOrbit(spun*u.e.y*0.95)*u.a.z;let persp=1.0/(1.0+pos.z*0.18);o.pos=vec4f(pos.x*persp,pos.y*persp,0.0,1.0);o.warna=cahayaWarna(putarOrbit(n),u.b.rgb);return o;}@fragment fn fs(i:Keluar)->@location(0) vec4f{return i.warna;}';")
+    s = s + h("async function cobaWebGpu(){try{if(!navigator.gpu){throw new Error('navigator.gpu tidak ada');}const adapter=await navigator.gpu.requestAdapter();if(!adapter){throw new Error('adapter kosong');}const device=await adapter.requestDevice();const ctx=cherry.kanvas.getContext('webgpu');if(!ctx){throw new Error('konteks webgpu kosong');}cherry.konteksDiambil=true;const format=navigator.gpu.getPreferredCanvasFormat();ctx.configure({device:device,format:format,alphaMode:'premultiplied'});const seragamBuf=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});function pipa(kode,buffers){const shader=device.createShaderModule({code:kode});return device.createRenderPipeline({layout:'auto',vertex:{module:shader,entryPoint:'vs',buffers:buffers},fragment:{module:shader,entryPoint:'fs',targets:[{format:format,blend:{color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}]},primitive:{topology:'triangle-list'}});}const pipaKubus=pipa(WGSL_KUBUS,[{arrayStride:4,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32'}]}]);const pipaModel=pipa(WGSL_MODEL,[{arrayStride:24,attributes:[{shaderLocation:0,offset:0,format:'float32x3'},{shaderLocation:1,offset:12,format:'float32x3'}]}]);const penyangga=device.createBuffer({size:Math.max(4,cherry.jumlah*4),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});let modelBuf=null;const model=modelFloat();if(model){modelBuf=device.createBuffer({size:model.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});device.queue.writeBuffer(modelBuf,0,model);}const ikatKubus=device.createBindGroup({layout:pipaKubus.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:seragamBuf}}]});const ikatModel=device.createBindGroup({layout:pipaModel.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:seragamBuf}}]});cherry.gpu={device:device,ctx:ctx,pipaKubus:pipaKubus,pipaModel:pipaModel,penyangga:penyangga,seragamBuf:seragamBuf,ikatKubus:ikatKubus,ikatModel:ikatModel,modelBuf:modelBuf,modelJumlah:model?model.length/6:0};modeAktual='webgpu';profil.modeAktual='webgpu';profil.backendRiwayat.push('webgpu:jalan');aktifkan('gpu');return true;}catch(e){profil.backendRiwayat.push('webgpu:gagal:'+e.message);subsistem.gpu.lewat++;console.log('WebGPU tidak dipakai: '+e.message);if(cherry.konteksDiambil){gantiKanvas();}return false;}}")
+    s = s + h("const GLSL_UMUM='precision highp float;uniform vec4 uA;uniform vec4 uB;uniform vec4 uC;uniform vec4 uD;uniform vec4 uE;out vec4 vWarna;vec3 putarOrbit(vec3 p){float cy=cos(uA.x);float sy=sin(uA.x);float cp=cos(uA.y);float sp=sin(uA.y);float x1=p.x*cy+p.z*sy;float z1=p.z*cy-p.x*sy;float y2=p.y*cp-z1*sp;float z2=p.y*sp+z1*cp;return vec3(x1,y2,z2);}vec4 cahayaWarna(vec3 n,vec3 dasar){vec3 nn=normalize(n);float dif=max(dot(nn,normalize(uD.xyz)),0.0);float fres=pow(1.0-abs(nn.z),3.0);vec3 warna=dasar*(vec3(uC.w)+dif*uC.rgb)+vec3(fres*uB.w*0.55);return vec4(warna,clamp(uA.w+fres*0.45,0.05,0.95));}';")
+    s = s + h("const GLSL_KUBUS='#version 300 es\\nlayout(location=0) in float sudut;\\n'+GLSL_UMUM+'void main(){int idx[36]=int[](4,5,7,4,7,6,0,1,3,0,3,2,1,5,7,1,7,3,0,4,6,0,6,2,2,3,7,2,7,6,0,1,5,0,5,4);int c=idx[gl_VertexID];vec3 lokal0=vec3((c&1)!=0?1.0:-1.0,(c&2)!=0?1.0:-1.0,(c&4)!=0?1.0:-1.0);vec3 normal[6]=vec3[](vec3(0.0,0.0,1.0),vec3(0.0,0.0,-1.0),vec3(1.0,0.0,0.0),vec3(-1.0,0.0,0.0),vec3(0.0,1.0,0.0),vec3(0.0,-1.0,0.0));vec3 n0=normal[gl_VertexID/6];float a=sudut;float ax=a/3.0+0.42;vec3 lokal=vec3(lokal0.x*cos(a)+lokal0.z*sin(a),0.0,lokal0.z*cos(a)-lokal0.x*sin(a));lokal.y=lokal0.y*cos(ax)-lokal.z*sin(ax);lokal.z=lokal0.y*sin(ax)+lokal.z*cos(ax);vec3 n=vec3(n0.x*cos(a)+n0.z*sin(a),0.0,n0.z*cos(a)-n0.x*sin(a));n.y=n0.y*cos(ax)-n.z*sin(ax);n.z=n0.y*sin(ax)+n.z*cos(ax);float kolom=uE.z;float baris=ceil(uE.w/kolom);float ii=float(gl_InstanceID);vec3 pusat=vec3(((mod(ii,kolom)+0.5)/kolom)*2.0-1.0,1.0-((floor(ii/kolom)+0.5)/baris)*2.0,0.0);float skala=min(1.55/kolom,1.55/baris);if(uE.w==1.0){pusat=vec3(0.0);skala=0.42;}vec3 pos=putarOrbit(pusat+lokal*skala)*uA.z;float persp=1.0/(1.0+pos.z*0.12);gl_Position=vec4(pos.x*persp,pos.y*persp,0.0,1.0);vWarna=cahayaWarna(putarOrbit(n),uB.rgb);}';")
+    s = s + h("const GLSL_MODEL='#version 300 es\\nlayout(location=0) in vec3 posisi;layout(location=1) in vec3 normal;\\n'+GLSL_UMUM+'void main(){float a=uE.x;vec3 spun=vec3(posisi.x*cos(a)+posisi.z*sin(a),posisi.y,posisi.z*cos(a)-posisi.x*sin(a));vec3 n=vec3(normal.x*cos(a)+normal.z*sin(a),normal.y,normal.z*cos(a)-normal.x*sin(a));vec3 pos=putarOrbit(spun*uE.y*0.95)*uA.z;float persp=1.0/(1.0+pos.z*0.18);gl_Position=vec4(pos.x*persp,pos.y*persp,0.0,1.0);vWarna=cahayaWarna(putarOrbit(n),uB.rgb);}';")
+    s = s + h("const GLSL_FRAG='#version 300 es\\nprecision highp float;in vec4 vWarna;out vec4 keluar;void main(){keluar=vWarna;}';")
+    s = s + h("function cobaWebGl2(){try{const gl=cherry.kanvas.getContext('webgl2',{alpha:false,antialias:true});if(!gl){throw new Error('konteks webgl2 kosong');}cherry.konteksDiambil=true;function shader(jenis,kode){const sh=gl.createShader(jenis);gl.shaderSource(sh,kode);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){throw new Error(gl.getShaderInfoLog(sh));}return sh;}function program(vs){const pr=gl.createProgram();gl.attachShader(pr,shader(gl.VERTEX_SHADER,vs));gl.attachShader(pr,shader(gl.FRAGMENT_SHADER,GLSL_FRAG));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){throw new Error(gl.getProgramInfoLog(pr));}return pr;}const progKubus=program(GLSL_KUBUS);const progModel=program(GLSL_MODEL);const bufInstance=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bufInstance);gl.bufferData(gl.ARRAY_BUFFER,Math.max(4,cherry.jumlah*4),gl.DYNAMIC_DRAW);let bufModel=null;const model=modelFloat();if(model){bufModel=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bufModel);gl.bufferData(gl.ARRAY_BUFFER,model,gl.STATIC_DRAW);}gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);cherry.gl={gl:gl,progKubus:progKubus,progModel:progModel,bufInstance:bufInstance,bufModel:bufModel,modelJumlah:model?model.length/6:0};modeAktual='webgl2';profil.modeAktual='webgl2';profil.backendRiwayat.push('webgl2:jalan');aktifkan('gpu');return true;}catch(e){profil.backendRiwayat.push('webgl2:gagal:'+e.message);subsistem.gpu.lewat++;console.log('WebGL2 tidak dipakai: '+e.message);if(cherry.konteksDiambil){gantiKanvas();}return false;}}")
+    s = s + h("function aturSeragamGl(gl,prog,u){gl.uniform4f(gl.getUniformLocation(prog,'uA'),u[0],u[1],u[2],u[3]);gl.uniform4f(gl.getUniformLocation(prog,'uB'),u[4],u[5],u[6],u[7]);gl.uniform4f(gl.getUniformLocation(prog,'uC'),u[8],u[9],u[10],u[11]);gl.uniform4f(gl.getUniformLocation(prog,'uD'),u[12],u[13],u[14],u[15]);gl.uniform4f(gl.getUniformLocation(prog,'uE'),u[16],u[17],u[18],u[19]);}")
+    s = s + h("function gambarCherry(t,pecahan){const el=cherry.kanvas;const hitung=Math.max(1,Math.ceil(cherry.jumlah/pecahan));const mulai=Math.min(cherry.jumlah-hitung,(profil.bingkaiJalan%pecahan)*hitung);const tAnim=AWAL.animasi?Math.floor(t):0;const ptr=ekspor.cherry_bingkai_batch(tAnim,mulai,hitung);if(!cherry.viewInstance||cherry.viewInstance.buffer!==mem.buffer||cherry.viewInstance.length!==cherry.jumlah){cherry.viewInstance=new Float32Array(mem.buffer,ptr,cherry.jumlah);}profil.objekDiupdate+=hitung;const u=seragam(t);if(cherry.gpu){const g=cherry.gpu;g.device.queue.writeBuffer(g.penyangga,mulai*4,cherry.viewInstance.subarray(mulai,mulai+hitung));g.device.queue.writeBuffer(g.seragamBuf,0,u);profil.uploadByte+=hitung*4+80;const enc=g.device.createCommandEncoder();const pass=enc.beginRenderPass({colorAttachments:[{view:g.ctx.getCurrentTexture().createView(),clearValue:{r:0.07,g:0.04,b:0.16,a:1},loadOp:'clear',storeOp:'store'}]});pass.setPipeline(g.pipaKubus);pass.setBindGroup(0,g.ikatKubus);pass.setVertexBuffer(0,g.penyangga);pass.draw(36,cherry.jumlah);profil.gambarPanggil++;if(g.modelBuf){pass.setPipeline(g.pipaModel);pass.setBindGroup(0,g.ikatModel);pass.setVertexBuffer(0,g.modelBuf);pass.draw(g.modelJumlah);profil.gambarPanggil++;}pass.end();const t0=performance.now();g.device.queue.submit([enc.finish()]);profil.waktuGpu.push(performance.now()-t0);if(profil.waktuGpu.length>600){profil.waktuGpu.shift();}return;}if(cherry.gl){const g=cherry.gl;const gl=g.gl;gl.viewport(0,0,el.width,el.height);gl.clearColor(0.07,0.04,0.16,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.useProgram(g.progKubus);aturSeragamGl(gl,g.progKubus,u);gl.bindBuffer(gl.ARRAY_BUFFER,g.bufInstance);gl.bufferSubData(gl.ARRAY_BUFFER,mulai*4,cherry.viewInstance.subarray(mulai,mulai+hitung));profil.uploadByte+=hitung*4;gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(0,1);gl.drawArraysInstanced(gl.TRIANGLES,0,36,cherry.jumlah);profil.gambarPanggil++;gl.vertexAttribDivisor(0,0);if(g.bufModel){gl.useProgram(g.progModel);aturSeragamGl(gl,g.progModel,u);gl.bindBuffer(gl.ARRAY_BUFFER,g.bufModel);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);gl.vertexAttribDivisor(0,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,24,12);gl.vertexAttribDivisor(1,0);gl.drawArrays(gl.TRIANGLES,0,g.modelJumlah);profil.gambarPanggil++;gl.disableVertexAttribArray(1);}return;}gambarCpu(el,t);}")
+    s = s + h("function gambarCpu(el,t){const ctx=el.getContext('2d');ctx.clearRect(0,0,el.width,el.height);const grad=ctx.createLinearGradient(0,0,el.width,el.height);grad.addColorStop(0,'#1e1b4b');grad.addColorStop(1,'#4c1d95');ctx.fillStyle=grad;ctx.fillRect(0,0,el.width,el.height);const zoom=jepit(6/cherry.jarakOrbit,0.35,3);const langkah=Math.max(1,Math.floor(cherry.jumlah/400));const baris=Math.ceil(cherry.jumlah/cherry.kolom);for(let i=0;i<cherry.jumlah;i+=langkah){const sudut=Math.floor(cherry.viewInstance[i]*1000+cherry.yaw*1000);const p2=ekspor.cherry_bingkai(sudut,el.width,el.height,cherry.jarak,cherry.ukuran);const v=new Int32Array(mem.buffer,p2,24);let ox=cherry.jumlah===1?0:(i%cherry.kolom)*(el.width/cherry.kolom)+el.width/cherry.kolom/2-el.width/2;let oy=cherry.jumlah===1?0:Math.floor(i/cherry.kolom)*(el.height/baris)+el.height/baris/2-el.height/2;ox*=zoom*Math.cos(cherry.yaw*0.35);oy*=zoom;const skala=(cherry.jumlah===1?1:Math.min(2.2/cherry.kolom,2.2/baris))*zoom;const sisi=SISI.map(function(s,j){return {s:s,z:(v[s[0]*3+2]+v[s[1]*3+2]+v[s[2]*3+2]+v[s[3]*3+2])/4,i:j};}).sort(function(a,b){return a.z-b.z;});for(const muka of sisi){ctx.beginPath();muka.s.forEach(function(idx,j){const px=el.width/2+ox+(v[idx*3]-el.width/2)*skala;const py=el.height/2+oy+(v[idx*3+1]-el.height/2)*skala;if(j===0){ctx.moveTo(px,py);}else{ctx.lineTo(px,py);}});ctx.closePath();const rgba=warnaRgba(cherry.warna,AWAL.tembus/100*0.55+0.07*muka.i);const terang=0.65+0.09*muka.i;ctx.fillStyle='rgba('+Math.min(255,Math.floor(rgba[0]*255*terang))+','+Math.min(255,Math.floor(rgba[1]*255*terang))+','+Math.min(255,Math.floor(rgba[2]*255*terang))+','+rgba[3]+')';ctx.fill();profil.gambarPanggil++;}}const model=modelFloat();if(model){const spin=AWAL.animasi?t*0.00045:0;const segitiga=[];for(let i=0;i<model.length;i+=18){const titik=[];let zTotal=0;for(let j=0;j<3;j++){const x0=model[i+j*6],y0=model[i+j*6+1],z0=model[i+j*6+2];const x1=x0*Math.cos(spin)+z0*Math.sin(spin);const z1=z0*Math.cos(spin)-x0*Math.sin(spin);const x2=x1*Math.cos(cherry.yaw)+z1*Math.sin(cherry.yaw);const z2=z1*Math.cos(cherry.yaw)-x1*Math.sin(cherry.yaw);const y2=y0*Math.cos(cherry.pitch)-z2*Math.sin(cherry.pitch);const z3=y0*Math.sin(cherry.pitch)+z2*Math.cos(cherry.pitch);const skalaModel=Math.min(el.width,el.height)*0.42*(AWAL.modelUkuran/100)*zoom;titik.push([el.width/2+x2*skalaModel,el.height/2-y2*skalaModel]);zTotal+=z3;}const nx=model[i+3],ny=model[i+4],nz=model[i+5];const panjang=Math.hypot(AWAL.cahayaX,AWAL.cahayaY,AWAL.cahayaZ)||1;const dif=Math.max(0,(nx*AWAL.cahayaX+ny*AWAL.cahayaY+nz*AWAL.cahayaZ)/panjang);segitiga.push({titik:titik,z:zTotal/3,dif:dif});}segitiga.sort(function(a,b){return a.z-b.z;});for(const sg of segitiga){ctx.beginPath();sg.titik.forEach(function(p,j){if(j===0){ctx.moveTo(p[0],p[1]);}else{ctx.lineTo(p[0],p[1]);}});ctx.closePath();const rgba=warnaRgba(cherry.warna,0.35+0.45*sg.dif);const terang=0.55+0.75*sg.dif;ctx.fillStyle='rgba('+Math.min(255,Math.floor(rgba[0]*255*terang))+','+Math.min(255,Math.floor(rgba[1]*255*terang))+','+Math.min(255,Math.floor(rgba[2]*255*terang))+','+rgba[3]+')';ctx.fill();ctx.strokeStyle='rgba(255,255,255,0.55)';ctx.stroke();profil.gambarPanggil++;}}}")
+    s = s + h("function putaranCherry(t){if(document.hidden||!cherry.terlihat){cherry.berjalan=false;if(!cherry.berhentiSejak){cherry.berhentiSejak=t;}return;}if(cherry.menunggu){cherry.berjalan=false;return;}if(!AWAL.animasi&&!AWAL.putarOtomatis&&!cherry.kotor){cherry.berjalan=false;profil.berhentiIdle++;statusEl.textContent='Renderer: '+modeAktual+' diam sesuai perlu, bingkai jalan '+profil.bingkaiJalan+', berhenti idle '+profil.berhentiIdle+', seret '+profil.seret+', cubit '+profil.cubit;return;}const idle=(t-interaksiTerakhir)>30000;let fps=[60,30,15][profil.tingkatTermal];if(idle&&AWAL.animasi){fps=Math.min(fps,15);}const jeda=1000/fps;if(t-cherry.terakhirGambar<jeda-1){profil.bingkaiLewat++;if(idle&&[60,30,15][profil.tingkatTermal]>15){profil.lewatSebab.idle++;}else{profil.lewatSebab.termal++;}requestAnimationFrame(putaranCherry);return;}if(AWAL.putarOtomatis&&cherry.terakhirPutar){cherry.yaw+=(t-cherry.terakhirPutar)*0.00035;}cherry.terakhirPutar=t;cherry.terakhirGambar=t;const mulai=performance.now();gambarCherry(t,idle||profil.tingkatTermal===2?10:(profil.tingkatTermal===1?2:1));cherry.kotor=false;const durasi=performance.now()-mulai;profil.waktuCpu.push(durasi);if(profil.waktuCpu.length>600){profil.waktuCpu.shift();}profil.bingkaiJalan++;subsistem.cherry.jalan++;cherry.ema=cherry.ema*0.95+durasi*0.05;if(t>cherry.dinginSampai){if(cherry.ema>20&&profil.tingkatTermal<2){cherry.hitungPanas++;cherry.hitungDingin=0;if(cherry.hitungPanas>=60){profil.tingkatTermal++;cherry.hitungPanas=0;cherry.dinginSampai=t+5000;}}else if(cherry.ema<10&&profil.tingkatTermal>0){cherry.hitungDingin++;cherry.hitungPanas=0;if(cherry.hitungDingin>=300){profil.tingkatTermal--;cherry.hitungDingin=0;cherry.dinginSampai=t+5000;}}else{cherry.hitungPanas=0;cherry.hitungDingin=0;}}if(profil.bingkaiJalan%30===0||!AWAL.animasi){statusEl.textContent='Renderer: '+modeAktual+' (diminta '+['otomatis','mati','webgpu','webgl2'][modeGpu]+') - bingkai jalan '+profil.bingkaiJalan+', lewat '+profil.bingkaiLewat+', berhenti idle '+profil.berhentiIdle+', seret '+profil.seret+', cubit '+profil.cubit+', gambar panggil '+profil.gambarPanggil;}if(!AWAL.animasi&&!AWAL.putarOtomatis){cherry.berjalan=false;profil.berhentiIdle++;return;}requestAnimationFrame(putaranCherry);}")
+    s = s + h("const imporSitus={buat_elemen:buat_elemen,atur_properti:atur_properti,tambah_anak:tambah_anak,daftar_klik:daftar_klik,daftar_kirim:daftar_kirim,daftar_seret:daftar_seret,daftar_cubit:daftar_cubit,atur_teks_id:atur_teks_id,atur_teks_angka_id:atur_teks_angka_id,ambil:ambil,catat:catat,catat_angka:catat_angka,kanvas_kotak:kanvas_kotak,kanvas_lingkaran:kanvas_lingkaran,kanvas_garis:kanvas_garis,kanvas_teks:kanvas_teks,gpu_atur:gpu_atur,cherry_mulai:cherry_mulai};")
+    s = s + h("fetch(NAMA_WASM).then(function(r){return r.arrayBuffer();}).then(function(buf){return WebAssembly.instantiate(buf,{situs:imporSitus});}).then(function(hasil){ekspor=hasil.instance.exports;mem=ekspor.memory;ekspor.mulai();statusEl.textContent='WebAssembly jalan. Renderer diminta '+['otomatis','mati','webgpu','webgl2'][modeGpu]+'.';}).catch(function(e){statusEl.textContent='Gagal memuat WebAssembly: '+e.message;});")
+    s = s + h("</script></body></html>")
+    balik s
+}
+
+f nama_berkas_dasar(gadai baca jalur: teks) hasil teks {
+    n := teks::panjang(gadai baca jalur)
+    i := n - 1
+    selama (i >= 0 dan teks::byte_di(gadai baca jalur, i) != 47) {
+        i = i - 1
+    }
+    balik teks::potong(gadai baca jalur, i + 1, n)
+}
+
+f laporan_subsistem(gadai ubah k: Keadaan) hasil nol {
+    arus::baris("Subsistem dom: aktif saat mulai, elemen dibuat sekali")
+    arus::baris("Komponen terdefinisi: " + angka_teks(k.nkomponen) + " pakai: " + angka_teks(k.komponen_urutan))
+    kalau (ada_penangan(gadai baca k, 5)) {
+        arus::baris("Subsistem seret: malas, pointer hanya saat ditekan dan bergerak")
+    } kalau tidak {
+        arus::baris("Subsistem seret: idle dan dibuang dari wasm")
+    }
+    kalau (ada_penangan(gadai baca k, 6)) {
+        arus::baris("Subsistem cubit: malas, dua pointer atau roda ctrl skala milli")
+    } kalau tidak {
+        arus::baris("Subsistem cubit: idle dan dibuang dari wasm")
+    }
+    kalau (k.ada_kanvas == 1) {
+        arus::baris("Subsistem kanvas: malas, antre digabung lalu disiram sekali per bingkai")
+    } kalau tidak {
+        arus::baris("Subsistem kanvas: idle, tidak ada blok kanvas")
+    }
+    kalau (k.ada_adegan == 1) {
+        arus::baris("Subsistem cherry: malas, buffer instance " + angka_teks(k.jumlah_kubus) + " kubus kolom " + angka_teks(k.kolom_kubus) + " satu float sudut per kubus rentang kotor dan jendela terlihat")
+        kalau (k.mode_gpu == 1) {
+            arus::baris("Subsistem gpu: idle, renderer mati memakai CPU")
+        } kalau tidak {
+            arus::baris("Subsistem gpu: malas, WebGPU lalu WebGL2 lalu CPU sesuai mode diminta")
+        }
+    } kalau tidak {
+        arus::baris("Subsistem cherry: idle, tidak ada adegan")
+        arus::baris("Subsistem gpu: idle, tidak ada adegan")
+    }
+    kalau (hitung_kata(gadai ubah k, "situs::ambil") > 0) {
+        arus::baris("Subsistem ambil: malas dan cache, hanya saat penangan berjalan")
+    } kalau tidak {
+        arus::baris("Subsistem ambil: idle dan dibuang dari wasm")
+    }
+    kalau (ada_penangan(gadai baca k, 4)) {
+        arus::baris("Subsistem formulir: malas, penangan hanya saat kirim")
+    } kalau tidak {
+        arus::baris("Subsistem formulir: idle")
+    }
+}
+
+fu() hasil angka {
+    jml_arg := sistem::arg_jumlah()
+    kalau (jml_arg < 3) {
+        arus::baris("Pemakaian: wasm-situs masuk.vu keluar.wasm keluar.html [--penuh]")
+        balik 1
+    }
+    jalur_masuk := sistem::arg_ambil(1)
+    jalur_wasm := sistem::arg_ambil(2)
+    jalur_html := ""
+    mode_penuh := 0
+    i := 3
+    selama (i < jml_arg) {
+        arg := sistem::arg_ambil(i)
+        kalau (arg == "--penuh") {
+            mode_penuh = 1
+        } kalau tidak {
+            jalur_html = arg
+        }
+        i = i + 1
+    }
+    sumber := berkas::baca(gadai baca jalur_masuk)
+    kalau (teks::panjang(gadai baca sumber) == 0) {
+        arus::baris("GALAT situs: berkas masukan kosong atau tidak ada " + jalur_masuk)
+        balik 1
+    }
+    kalau (teks::panjang(gadai baca sumber) > 262144) {
+        arus::baris("GALAT situs: Perify batas ukuran sumber terlampaui")
+        balik 1
+    }
+    k := Keadaan { src: sumber, n: teks::panjang(gadai baca sumber), pos: 0, galat: "", ngalat: 0, fns: "", nfns: 0, blok: "", nblok: 0, keadaan: "", nkeadaan: 0, kolam: "", kolam_pos: 1024, kode: "", lokal: "", slot_berikut: 0, slot_param: 0, mode_gpu: 0, judul: "Situs Vue-Lang", hasil_fn: 0, konteks_mulai: 0, tipe: "", ntipe: 0, badan_fungsi: "", impor: "", nimpor: 0, fn_aktif: "", mode_penuh: mode_penuh, ada_adegan: 0, ada_kanvas: 0, lebar_adegan: 640, tinggi_adegan: 360, jarak_kamera: 6, ukuran_kubus: 2, warna_kubus: "#a78bfa", jumlah_kubus: 1, kolom_kubus: 1, ada_orbit: 0, putar_awal: 0, tunduk_awal: 420, putar_otomatis: 0, jarak_min: 2, jarak_maks: 20, animasi_adegan: 1, bahan_warna: "#a78bfa", bahan_tembus: 38, bahan_kasar: 18, bahan_kilau: 85, cahaya_warna: "#ffffff", cahaya_kuat: 120, cahaya_x: 45, cahaya_y: 70, cahaya_z: 60, lingkungan_kuat: 35, model_berkas: "", model_ukuran: 55, model_verteks: 0, model_segita: 0, model_data: "", komponen: "", nkomponen: 0, prop_peta: "", komponen_dalam: 0, komponen_urutan: 0, slot_gores: 0, larik_berikut: 16384 }
+    urai_sumber(gadai ubah k)
+    pindai_perify_dan_keadaan(gadai ubah k)
+    periksa_blok_dan_penangan(gadai ubah k)
+    tentukan_fn_aktif(gadai ubah k)
+    tentukan_impor(gadai ubah k)
+    hasilkan_badan(gadai ubah k)
+    kalau (k.kolam_pos > 8192) {
+        galat_tambah(gadai ubah k, "Perify kolam teks melewati buffer instance")
+    }
+    kalau (k.ngalat > 0) {
+        arus::baris(k.galat)
+        arus::baris("Perify situs: ditolak, keluaran tidak ditulis")
+        balik 1
+    }
+    modul := rakit_modul(gadai ubah k)
+    rc := berkas::tulis(gadai baca jalur_wasm, gadai baca modul)
+    kalau (rc != 0) {
+        arus::baris("GALAT situs: gagal menulis wasm")
+        balik 1
+    }
+    kalau (teks::panjang(gadai baca jalur_html) > 0) {
+        html := buat_html(gadai baca k, nama_berkas_dasar(gadai baca jalur_wasm))
+        rc2 := berkas::tulis(gadai baca jalur_html, gadai baca html)
+        kalau (rc2 != 0) {
+            arus::baris("GALAT situs: gagal menulis html")
+            balik 1
+        }
+    }
+    arus::baris("Perify situs: bersih")
+    kalau (mode_penuh == 1) {
+        arus::baris("Mode penuh: DCE mati untuk pembanding profiling")
+    } kalau tidak {
+        arus::baris("Mode cerdas: DCE dan tree shaking aktif, penangan event jadi akar")
+    }
+    arus::baris("WASM: " + jalur_wasm + " ukuran " + angka_teks(teks::panjang(gadai baca modul)) + " byte")
+    arus::baris("Blok: " + angka_teks(k.nblok) + " fungsi terbit: " + angka_teks(hitung_fn_terbit(gadai baca k)) + " dari " + angka_teks(k.nfns) + " keadaan: " + angka_teks(k.nkeadaan))
+    daftar_impor := "Impor host terbit:"
+    i = 0
+    selama (i < k.nimpor) {
+        baris := ambil_baris(gadai baca k.impor, i)
+        daftar_impor = daftar_impor + " " + ambil_kolom(gadai baca baris, 0)
+        i = i + 1
+    }
+    arus::baris(daftar_impor)
+    i = 0
+    selama (i < k.nfns) {
+        baris_fn := ambil_baris(gadai baca k.fns, i)
+        nama_fn := ambil_kolom(gadai baca baris_fn, 0)
+        kalau (nama_fn != "fu" dan cari_baris(gadai baca k.fn_aktif, gadai baca nama_fn) < 0) {
+            arus::baris("DCE membuang fungsi tidak terjangkau: " + nama_fn)
+        }
+        i = i + 1
+    }
+    kalau (k.mode_gpu == 0) {
+        arus::baris("Renderer diminta: gpu otomatis")
+    }
+    kalau (k.mode_gpu == 1) {
+        arus::baris("Renderer diminta: gpu mati")
+    }
+    kalau (k.mode_gpu == 2) {
+        arus::baris("Renderer diminta: gpu webgpu ketat tanpa fallback CPU")
+    }
+    kalau (k.mode_gpu == 3) {
+        arus::baris("Renderer diminta: gpu webgl2")
+    }
+    kalau (k.model_segita > 0) {
+        arus::baris("Model impor: " + k.model_berkas + " verteks " + angka_teks(k.model_verteks) + " segitiga " + angka_teks(k.model_segita))
+    }
+    laporan_subsistem(gadai ubah k)
+    balik 0
+}

@@ -2,6 +2,10 @@
 
 Permukaan API dituju `masukan <situs>` + `situs::rute_ambil/rute_kirim/
 json/teks/html/sesi_buat/csrf_buat/csrf_cek/dengar/terima/kirim_json`.
+Fase 1: keep-alive sekuensial `situs_terima_lanjut`,
+`situs_minta_tetap`, `situs_kirim_json_tetap/html_tetap/
+json_cookie_tetap` (maks 1000 request per koneksi di contoh,
+pipelining tidak didukung).
 Batas fase 0: compiler 3.2.3 belum mendaftarkan ruang nama `situs::`
 (VUE015 nama tidak dikenal), jadi fungsi yang sama tersedia sebagai
 `situs_*` lewat `masukan "../../stdlib/situs/situs.vu"` setelah
