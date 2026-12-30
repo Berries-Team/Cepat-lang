@@ -1957,9 +1957,7 @@ f bn_kali_mod(hasil: angka, a: angka, b: angka, m: angka, n: angka) hasil angka 
 // Parameter CRT divalidasi penuh di Vue native bignum sendiri
 // p tidak sama q bitlen tepat 1024 p kali q sama modulus
 // e sama 65537 dp dq qinv konsisten Montgomery r2 r3 dihitung
-// Keprimaan p dan q diperiksa openssl prime checks 12 karena
-// Miller Rabin bignum murni terlalu lambat di interpreter ini
-// openssl juga membuat kunci sertifikat sama seperti versi lama
+// Keprimaan p dan q diperiksa Miller-Rabin native (3.2.2)
 // Sidik jari SHA256 sertifikat dicetak untuk pin saat signing
 
 f gagal_teks(pesan: teks) hasil teks {
@@ -2028,28 +2026,6 @@ f hex_bersih(s: teks) hasil teks {
     balik hasil
 }
 
-f cek_prima_openssl(ars: angka, ptr: angka, n: angka) hasil angka {
-    desimal := bn_desimal(ptr, n)
-    kalau (desimal == "") {
-        balik 0
-    }
-    out_path := nama_tmp(ars, ".vue31c-prime-")
-    cmd := "openssl prime -checks 12 " + desimal + " > " + saring_jalur(out_path) + " 2>/dev/null"
-    rc := sistem::jalankan(cmd)
-    hasil := 0
-    kalau (rc == 0) {
-        kalau (adalah_reguler(ars, out_path) == 1) {
-            isi := berkas::baca(out_path)
-            kalau (ada_sub(isi, "is prime") == 1) {
-                kalau (ada_sub(isi, "is not prime") == 0) {
-                    hasil = 1
-                }
-            }
-        }
-    }
-    u := unlink_jalur(ars, out_path, 0)
-    balik hasil
-}
 
 f cek_dp_dq(d: angka, prima: angka, n: angka) hasil angka {
     p_kurang1 := mem::alok(256)
@@ -2093,6 +2069,335 @@ f hapus_pohon_kecil(ars: angka, path: teks) hasil angka {
     balik unlink_jalur(ars, path, 1)
 }
 
+
+// ===== Kunci debug APK native full Vue (3.2.2) =====
+// Tanpa openssl eksternal: RSA-2048 dibuat sendiri dengan
+// Montgomery + Miller-Rabin, sertifikat X.509 self-signed
+// SHA256withRSA ditandatangani CRT PKCS1 v1.5.
+f mont_n0inv(m: angka) hasil angka {
+    m0 := mem::baca_u32(m, 0)
+    inv := 1
+    i := 0
+    selama (i < 5) {
+        kali := bit::and(m0 * inv, 65535)
+        inv = bit::and(inv * (2 - kali), 65535)
+        i = i + 1
+    }
+    balik bit::and(65536 - inv, 65535)
+}
+f mont_mul(dst: angka, a: angka, b: angka, m: angka, n: angka, n0inv: angka) hasil angka {
+    t := mem::alok((n + 2) * 4)
+    z := bn_nol(t, n + 2)
+    i := 0
+    selama (i < n) {
+        bi := mem::baca_u32(b, i * 4)
+        carry := 0
+        j := 0
+        selama (j < n) {
+            jumlah := mem::baca_u32(t, j * 4) + (mem::baca_u32(a, j * 4) * bi) + carry
+            w := mem::tulis_u32(t, j * 4, bit::and(jumlah, 65535))
+            carry = jumlah / 65536
+            j = j + 1
+        }
+        jumlah2 := mem::baca_u32(t, n * 4) + carry
+        w2 := mem::tulis_u32(t, n * 4, bit::and(jumlah2, 65535))
+        w3 := mem::tulis_u32(t, (n + 1) * 4, mem::baca_u32(t, (n + 1) * 4) + (jumlah2 / 65536))
+        u := bit::and(mem::baca_u32(t, 0) * n0inv, 65535)
+        carry2 := 0
+        j2 := 0
+        selama (j2 < n) {
+            jumlah3 := mem::baca_u32(t, j2 * 4) + (u * mem::baca_u32(m, j2 * 4)) + carry2
+            w4 := mem::tulis_u32(t, j2 * 4, bit::and(jumlah3, 65535))
+            carry2 = jumlah3 / 65536
+            j2 = j2 + 1
+        }
+        jumlah4 := mem::baca_u32(t, n * 4) + carry2
+        w5 := mem::tulis_u32(t, n * 4, bit::and(jumlah4, 65535))
+        w6 := mem::tulis_u32(t, (n + 1) * 4, mem::baca_u32(t, (n + 1) * 4) + (jumlah4 / 65536))
+        j3 := 0
+        selama (j3 < n + 1) {
+            w7 := mem::tulis_u32(t, j3 * 4, mem::baca_u32(t, (j3 + 1) * 4))
+            j3 = j3 + 1
+        }
+        w8 := mem::tulis_u32(t, (n + 1) * 4, 0)
+        i = i + 1
+    }
+    kalau (bn_banding(t, m, n + 1) >= 0) {
+        m_ext := mem::alok((n + 1) * 4)
+        zm := bn_nol(m_ext, n + 1)
+        sm := bn_salin(m_ext, m, n)
+        pinjam := bn_kurang(t, t, m_ext, n + 1)
+        fb0 := mem::bebas(m_ext, (n + 1) * 4)
+    }
+    salin := bn_salin(dst, t, n)
+    fb := mem::bebas(t, (n + 2) * 4)
+    balik 0
+}
+f mont_pow(dst: angka, basis: angka, eksponen: angka, m: angka, n: angka) hasil angka {
+    n0inv := mont_n0inv(m)
+    r2 := mem::alok(n * 4)
+    b_r2 := bn_pangkat2_mod(r2, n * 32, m, n)
+    satu := mem::alok(n * 4)
+    zs := bn_nol(satu, n)
+    ws := mem::tulis_u32(satu, 0, 1)
+    hasil_m := mem::alok(n * 4)
+    basis_m := mem::alok(n * 4)
+    tmp := mem::alok(n * 4)
+    c1 := mont_mul(hasil_m, satu, r2, m, n, n0inv)
+    basis_red := mem::alok(n * 4)
+    md := bn_mod(basis_red, basis, n, m, n)
+    c2 := mont_mul(basis_m, basis_red, r2, m, n, n0inv)
+    bitlen := bn_bitlen(eksponen, n)
+    i := bitlen - 1
+    selama (i >= 0) {
+        sq := mont_mul(tmp, hasil_m, hasil_m, m, n, n0inv)
+        salin := bn_salin(hasil_m, tmp, n)
+        kalau (bn_bit(eksponen, i) == 1) {
+            ml := mont_mul(tmp, hasil_m, basis_m, m, n, n0inv)
+            salin2 := bn_salin(hasil_m, tmp, n)
+        }
+        i = i - 1
+    }
+    keluar := mont_mul(dst, hasil_m, satu, m, n, n0inv)
+    fb1 := mem::bebas(r2, n * 4)
+    fb2 := mem::bebas(satu, n * 4)
+    fb3 := mem::bebas(hasil_m, n * 4)
+    fb4 := mem::bebas(basis_m, n * 4)
+    fb5 := mem::bebas(tmp, n * 4)
+    fb6 := mem::bebas(basis_red, n * 4)
+    balik 0
+}
+f bn_mod_kecil(ptr: angka, n: angka, kecil: angka) hasil angka {
+    sisa := 0
+    i := n - 1
+    selama (i >= 0) {
+        sisa = ((sisa * 65536) + mem::baca_u32(ptr, i * 4)) % kecil
+        i = i - 1
+    }
+    balik sisa
+}
+f bn_tambah_kecil(ptr: angka, n: angka, kecil: angka) hasil angka {
+    carry := kecil
+    i := 0
+    selama (i < n dan carry > 0) {
+        jumlah := mem::baca_u32(ptr, i * 4) + carry
+        w := mem::tulis_u32(ptr, i * 4, bit::and(jumlah, 65535))
+        carry = jumlah / 65536
+        i = i + 1
+    }
+    balik carry
+}
+f cek_prima_native(ptr: angka, n: angka) hasil angka {
+    kalau (bn_mod_kecil(ptr, n, 65537) == 1) { balik 0 }
+    kecil := 3
+    selama (kecil < 2000) {
+        kalau (bn_mod_kecil(ptr, n, kecil) == 0) { balik 0 }
+        kecil = kecil + 2
+    }
+    p_kurang1 := mem::alok(n * 4)
+    satu := mem::alok(n * 4)
+    zs := bn_nol(satu, n)
+    ws := mem::tulis_u32(satu, 0, 1)
+    kk := bn_kurang(p_kurang1, ptr, satu, n)
+    d := mem::alok(n * 4)
+    salin_d := bn_salin(d, p_kurang1, n)
+    s := 0
+    selama (bit::and(mem::baca_u32(d, 0), 1) == 0) {
+        geser := bn_geser_kanan1(d, n)
+        s = s + 1
+    }
+    basis_daftar := "2,3,5,7,11,13,17,19,23,29,31,37"
+    hasil_akhir := 1
+    bi := 0
+    selama (bi < 12 dan hasil_akhir == 1) {
+        nilai_basis := 2
+        kalau (bi == 1) { nilai_basis = 3 }
+        kalau (bi == 2) { nilai_basis = 5 }
+        kalau (bi == 3) { nilai_basis = 7 }
+        kalau (bi == 4) { nilai_basis = 11 }
+        kalau (bi == 5) { nilai_basis = 13 }
+        kalau (bi == 6) { nilai_basis = 17 }
+        kalau (bi == 7) { nilai_basis = 19 }
+        kalau (bi == 8) { nilai_basis = 23 }
+        kalau (bi == 9) { nilai_basis = 29 }
+        kalau (bi == 10) { nilai_basis = 31 }
+        kalau (bi == 11) { nilai_basis = 37 }
+        basis := mem::alok(n * 4)
+        zb := bn_nol(basis, n)
+        wb := mem::tulis_u32(basis, 0, nilai_basis)
+        x := mem::alok(n * 4)
+        pw := mont_pow(x, basis, d, ptr, n)
+        lolos := 0
+        kalau (bn_adalah_satu(x, n) == 1) { lolos = 1 }
+        kalau (bn_banding(x, p_kurang1, n) == 0) { lolos = 1 }
+        r := 1
+        selama (r < s dan lolos == 0) {
+            x2 := mem::alok(n * 4)
+            km := bn_kali_mod(x2, x, x, ptr, n)
+            salin_x := bn_salin(x, x2, n)
+            fb_x2 := mem::bebas(x2, n * 4)
+            kalau (bn_banding(x, p_kurang1, n) == 0) { lolos = 1 }
+            r = r + 1
+        }
+        kalau (lolos == 0) { hasil_akhir = 0 }
+        fb_b := mem::bebas(basis, n * 4)
+        fb_x := mem::bebas(x, n * 4)
+        bi = bi + 1
+    }
+    fb1 := mem::bebas(p_kurang1, n * 4)
+    fb2 := mem::bebas(satu, n * 4)
+    fb3 := mem::bebas(d, n * 4)
+    balik hasil_akhir
+}
+f buat_prima_native(dst: angka, n: angka) hasil angka {
+    acak := kripto::acak_byte(256)
+    kalau (teks::panjang(acak) < 256) { balik 0 - 1 }
+    z := bn_nol(dst, n)
+    i := 0
+    selama (i < 128) {
+        limb := teks::byte_di(acak, i * 2) + (teks::byte_di(acak, (i * 2) + 1) * 256)
+        kalau (i < n) {
+            w := mem::tulis_u32(dst, i * 4, bit::and(limb, 65535))
+        }
+        i = i + 1
+    }
+    // tepat 1024 bit, ganjil, cukup besar agar modulus 2048 bit
+    atas := mem::baca_u32(dst, (n - 1) * 4)
+    w_atas := mem::tulis_u32(dst, (n - 1) * 4, bit::or(bit::and(atas, 8191), 57344))
+    bawah := mem::baca_u32(dst, 0)
+    w_bawah := mem::tulis_u32(dst, 0, bit::or(bawah, 1))
+    putaran := 0
+    selama (putaran < 100000) {
+        kalau (cek_prima_native(dst, n) == 1) { balik 0 }
+        tambah := bn_tambah_kecil(dst, n, 2)
+        kalau (bn_bitlen(dst, n) != 1024) {
+            balik 0 - 1
+        }
+        putaran = putaran + 1
+    }
+    balik 0 - 1
+}
+f der_panjang(panjang: angka) hasil teks {
+    kalau (panjang < 128) { balik teks::dari_byte(panjang) }
+    kalau (panjang < 256) { balik teks::dari_byte(129) + teks::dari_byte(panjang) }
+    balik teks::dari_byte(130) + teks::dari_byte(panjang / 256) + teks::dari_byte(panjang % 256)
+}
+f der_tlv(tag: angka, isi: teks) hasil teks {
+    balik teks::dari_byte(tag) + der_panjang(teks::panjang(isi)) + isi
+}
+f bn_ke_byte_be(ptr: angka, jumlah_byte: angka) hasil teks {
+    hasil := ""
+    i := jumlah_byte - 1
+    selama (i >= 0) {
+        limb := mem::baca_u32(ptr, (i / 2) * 4)
+        byte := bit::and(limb, 255)
+        kalau (i % 2 == 1) { byte = limb / 256 }
+        hasil = hasil + teks::dari_byte(byte)
+        i = i - 1
+    }
+    balik hasil
+}
+f der_integer_bn(ptr: angka, jumlah_byte: angka) hasil teks {
+    isi := bn_ke_byte_be(ptr, jumlah_byte)
+    mulai := 0
+    selama (mulai < teks::panjang(isi) - 1 dan teks::byte_di(isi, mulai) == 0) {
+        mulai = mulai + 1
+    }
+    isi = potong_aman(isi, mulai, teks::panjang(isi))
+    kalau (teks::byte_di(isi, 0) >= 128) {
+        isi = teks::dari_byte(0) + isi
+    }
+    balik der_tlv(2, isi)
+}
+f der_oid_rsa() hasil teks {
+    isi := teks::dari_byte(42) + teks::dari_byte(134) + teks::dari_byte(72) + teks::dari_byte(134) + teks::dari_byte(247) + teks::dari_byte(13) + teks::dari_byte(1) + teks::dari_byte(1) + teks::dari_byte(1)
+    balik der_tlv(6, isi)
+}
+f der_oid_sha256_rsa() hasil teks {
+    isi := teks::dari_byte(42) + teks::dari_byte(134) + teks::dari_byte(72) + teks::dari_byte(134) + teks::dari_byte(247) + teks::dari_byte(13) + teks::dari_byte(1) + teks::dari_byte(1) + teks::dari_byte(11)
+    balik der_tlv(6, isi)
+}
+f der_algoritma(oid: teks) hasil teks {
+    balik der_tlv(48, oid + der_tlv(5, ""))
+}
+f der_oid_atribut(kode: teks) hasil teks {
+    akhir := 3
+    kalau (kode == "C") { akhir = 6 }
+    kalau (kode == "L") { akhir = 7 }
+    kalau (kode == "ST") { akhir = 8 }
+    kalau (kode == "O") { akhir = 10 }
+    kalau (kode == "OU") { akhir = 11 }
+    isi := teks::dari_byte(85) + teks::dari_byte(4) + teks::dari_byte(akhir)
+    balik der_tlv(6, isi)
+}
+f der_nama(subject: teks) hasil teks {
+    hasil_isi := ""
+    bagian := subject
+    selama (teks::panjang(bagian) > 0) {
+        kalau (teks::byte_di(bagian, 0) == 47) {
+            bagian = potong_aman(bagian, 1, teks::panjang(bagian))
+        }
+        pos_sama := cari_sub(bagian, "=", 0)
+        kalau (pos_sama < 0) { bagian = "" }
+        kalau (pos_sama >= 0) {
+            kode := potong_aman(bagian, 0, pos_sama)
+            sisa := potong_aman(bagian, pos_sama + 1, teks::panjang(bagian))
+            pos_miring := cari_sub(sisa, "/", 0)
+            nilai := sisa
+            kalau (pos_miring >= 0) {
+                nilai = potong_aman(sisa, 0, pos_miring)
+                bagian = potong_aman(sisa, pos_miring, teks::panjang(sisa))
+            }
+            kalau (pos_miring < 0) { bagian = "" }
+            tag_nilai := 12
+            kalau (kode == "C") { tag_nilai = 19 }
+            atribut := der_tlv(48, der_oid_atribut(kode) + der_tlv(tag_nilai, nilai))
+            hasil_isi = hasil_isi + der_tlv(49, atribut)
+        }
+    }
+    balik der_tlv(48, hasil_isi)
+}
+f dua_digit(nilai: angka) hasil teks {
+    s := angka_teks(nilai)
+    kalau (teks::panjang(s) < 2) { s = "0" + s }
+    balik s
+}
+f der_waktu(epoch: angka) hasil teks {
+    hari := epoch / 86400
+    detik_hari := epoch % 86400
+    jam := detik_hari / 3600
+    menit := (detik_hari % 3600) / 60
+    detik := detik_hari % 60
+    z := hari + 719468
+    era := z / 146097
+    doe := z - (era * 146097)
+    yoe := (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
+    tahun := yoe + (era * 400)
+    doy := doe - ((365 * yoe) + (yoe / 4) - (yoe / 100))
+    mp := ((5 * doy) + 2) / 153
+    tanggal := doy - (((153 * mp) + 2) / 5) + 1
+    bulan := mp + 3
+    kalau (mp >= 10) { bulan = mp - 9 }
+    kalau (bulan <= 2) { tahun = tahun + 1 }
+    isi := dua_digit(bulan) + dua_digit(tanggal) + dua_digit(jam) + dua_digit(menit) + dua_digit(detik) + "Z"
+    kalau (tahun < 2050) {
+        balik der_tlv(23, dua_digit(tahun % 100) + isi)
+    }
+    tahun_teks := angka_teks(tahun)
+    selama (teks::panjang(tahun_teks) < 4) { tahun_teks = "0" + tahun_teks }
+    balik der_tlv(24, tahun_teks + isi)
+}
+f hex_ke_byte(hex: teks) hasil teks {
+    hasil := ""
+    i := 0
+    selama (i + 1 < teks::panjang(hex)) {
+        hi := nilai_hex(teks::byte_di(hex, i))
+        lo := nilai_hex(teks::byte_di(hex, i + 1))
+        hasil = hasil + teks::dari_byte((hi * 16) + lo)
+        i = i + 2
+    }
+    balik hasil
+}
 
 fu() hasil angka {
     ars := kode_ars()
@@ -2177,79 +2482,7 @@ fu() hasil angka {
         }
         k = k + 1
     }
-    tmpdir := nama_tmp(ars, ".vue31c-vdk-")
-    rc_tmp := mkdir_p(ars, tmpdir, 448)
-    kalau (rc_tmp != 0) {
-        balik galat("gagal membuat direktori sementara kunci")
-    }
-    cm_tmp := chmod_jalur(ars, tmpdir, 448)
-    key_pem := gabung_jalur(tmpdir, "key.pem")
-    cert_der := gabung_jalur(tmpdir, "cert.der")
-    spki_der := gabung_jalur(tmpdir, "spki.der")
-    cmd1 := "openssl genrsa -out " + saring_jalur(key_pem) + " 2048"
-    rc1 := jalankan_senyap(cmd1)
-    kalau (rc1 != 0) {
-        h1 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("openssl genrsa gagal")
-    }
-    cm_key := chmod_jalur(ars, key_pem, 384)
-    cmd2 := "openssl req -new -x509 -key " + saring_jalur(key_pem) + " -outform DER -out " + saring_jalur(cert_der) + " -days " + days + " -subj " + saring_jalur(subject)
-    rc2 := jalankan_senyap(cmd2)
-    kalau (rc2 != 0) {
-        h2 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("openssl req gagal")
-    }
-    cmd3 := "openssl rsa -in " + saring_jalur(key_pem) + " -pubout -outform DER -out " + saring_jalur(spki_der)
-    rc3 := jalankan_senyap(cmd3)
-    kalau (rc3 != 0) {
-        h3 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("openssl rsa pubout gagal")
-    }
-    txt_path := gabung_jalur(tmpdir, "rsa.txt")
-    cmd4 := "openssl rsa -in " + saring_jalur(key_pem) + " -text -noout > " + saring_jalur(txt_path) + " 2>/dev/null"
-    rc4 := sistem::jalankan(cmd4)
-    kalau (rc4 != 0) {
-        h4 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("openssl rsa text gagal")
-    }
-    txt := berkas::baca(txt_path)
-    p_hex := hex_bersih(ambil_field_rsa(txt, "prime1"))
-    q_hex := hex_bersih(ambil_field_rsa(txt, "prime2"))
-    dp_hex := hex_bersih(ambil_field_rsa(txt, "exponent1"))
-    dq_hex := hex_bersih(ambil_field_rsa(txt, "exponent2"))
-    mod_hex := hex_bersih(ambil_field_rsa(txt, "modulus"))
-    kalau (mod_hex == "") {
-        mod_hex = hex_bersih(ambil_field_rsa(txt, "Modulus"))
-    }
-    pos_exp := cari_sub(txt, "publicExponent:", 0)
-    kalau (pos_exp < 0) {
-        h5 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("Tidak menemukan publicExponent")
-    }
-    sisa_exp := pangkas(potong_aman(txt, pos_exp + 15, teks::panjang(txt)))
-    exp_teks := ""
-    eidx := 0
-    lanjut_e := 1
-    selama (lanjut_e == 1) {
-        kalau (eidx >= teks::panjang(sisa_exp)) {
-            lanjut_e = 0
-        }
-        kalau (eidx < teks::panjang(sisa_exp)) {
-            kalau (adalah_digit(teks::byte_di(sisa_exp, eidx)) == 1) {
-                exp_teks = exp_teks + teks::dari_byte(teks::byte_di(sisa_exp, eidx))
-                eidx = eidx + 1
-            }
-            kalau (eidx < teks::panjang(sisa_exp)) {
-                kalau (adalah_digit(teks::byte_di(sisa_exp, eidx)) == 0) {
-                    lanjut_e = 0
-                }
-            }
-        }
-    }
-    kalau (exp_teks != "65537") {
-        h6 := hapus_pohon_kecil(ars, tmpdir)
-        balik galat("Eksponen publik harus 65537 bukan " + exp_teks)
-    }
+    tmpdir := ""
     n := 64
     p := mem::alok(256)
     q := mem::alok(256)
@@ -2259,52 +2492,122 @@ fu() hasil angka {
     produk := mem::alok(512)
     tmp_bn := mem::alok(512)
     hasil_bn := mem::alok(256)
-    a1 := bn_dari_hex(p, n, p_hex)
-    a2 := bn_dari_hex(q, n, q_hex)
-    a3 := bn_dari_hex(dp, n, dp_hex)
-    a4 := bn_dari_hex(dq, n, dq_hex)
-    a5 := bn_dari_hex(modulus, 128, mod_hex)
+    rc_p := buat_prima_native(p, n)
+    rc_q := buat_prima_native(q, n)
+    kalau (rc_p != 0 atau rc_q != 0) {
+        balik galat("gagal membuat bilangan prima kunci debug native")
+    }
+    selama (bn_banding(p, q, n) == 0) {
+        rc_q2 := buat_prima_native(q, n)
+    }
+    mul_mod := bn_mul(modulus, p, q, n)
+    e_bn := mem::alok(256)
+    ze := bn_nol(e_bn, n)
+    we1 := mem::tulis_u32(e_bn, 0, 1)
+    we2 := mem::tulis_u32(e_bn, 4, 1)
+    satu_bn := mem::alok(256)
+    zs1 := bn_nol(satu_bn, n)
+    ws1 := mem::tulis_u32(satu_bn, 0, 1)
+    p_kurang1 := mem::alok(256)
+    q_kurang1 := mem::alok(256)
+    kp := bn_kurang(p_kurang1, p, satu_bn, n)
+    kq := bn_kurang(q_kurang1, q, satu_bn, n)
+    inv_dp := bn_inv_mod(dp, e_bn, p_kurang1, n)
+    inv_dq := bn_inv_mod(dq, e_bn, q_kurang1, n)
+    fb_e := mem::bebas(e_bn, 256)
+    fb_s1 := mem::bebas(satu_bn, 256)
+    fb_pk := mem::bebas(p_kurang1, 256)
+    fb_qk := mem::bebas(q_kurang1, 256)
+    kalau (inv_dp != 0 atau inv_dq != 0) {
+        balik galat("gagal menghitung eksponen CRT kunci debug native")
+    }
+    // SPKI dan sertifikat X.509 self-signed native
+    kunci_pub := der_tlv(48, der_integer_bn(modulus, 256) + der_tlv(2, teks::dari_byte(1) + teks::dari_byte(0) + teks::dari_byte(1)))
+    spki_bytes := der_tlv(48, der_algoritma(der_oid_rsa()) + der_tlv(3, teks::dari_byte(0) + kunci_pub))
+    nama_der := der_nama(subject)
+    serial_acak := kripto::acak_byte(8)
+    serial_isi := teks::dari_byte(bit::and(teks::byte_di(serial_acak, 0), 127) + 1)
+    si := 1
+    selama (si < 8) {
+        serial_isi = serial_isi + teks::dari_byte(teks::byte_di(serial_acak, si))
+        si = si + 1
+    }
+    sekarang := waktu_detik(ars)
+    kalau (sekarang <= 0) {
+        balik galat("waktu sistem tidak tersedia untuk sertifikat")
+    }
+    masa := der_tlv(48, der_waktu(sekarang - 300) + der_waktu(sekarang + (nilai_days * 86400)))
+    versi_der := der_tlv(160, der_tlv(2, teks::dari_byte(2)))
+    tbs := der_tlv(48, versi_der + der_tlv(2, serial_isi) + der_algoritma(der_oid_sha256_rsa()) + nama_der + masa + nama_der + spki_bytes)
+    hash_tbs := hex_ke_byte(kripto::sha256(tbs))
+    awalan_digest := hex_ke_byte("3031300d060960864801650304020105000420")
+    em := teks::dari_byte(0) + teks::dari_byte(1)
+    pad := 256 - 3 - teks::panjang(awalan_digest) - teks::panjang(hash_tbs)
+    pi := 0
+    selama (pi < pad) {
+        em = em + teks::dari_byte(255)
+        pi = pi + 1
+    }
+    em = em + teks::dari_byte(0) + awalan_digest + hash_tbs
+    m_bn := mem::alok(512)
+    zm := bn_nol(m_bn, 128)
+    mi := 0
+    selama (mi < 256) {
+        byte_em := teks::byte_di(em, 255 - mi)
+        limb_em := mem::baca_u32(m_bn, (mi / 2) * 4)
+        kalau (mi % 2 == 0) { limb_em = limb_em + byte_em }
+        kalau (mi % 2 == 1) { limb_em = limb_em + (byte_em * 256) }
+        wm := mem::tulis_u32(m_bn, (mi / 2) * 4, limb_em)
+        mi = mi + 1
+    }
+    s1 := mem::alok(256)
+    s2 := mem::alok(256)
+    pw1 := mont_pow(s1, m_bn, dp, p, n)
+    pw2 := mont_pow(s2, m_bn, dq, q, n)
+    qinv_awal := mem::alok(256)
+    inv_q := bn_inv_mod(qinv_awal, q, p, n)
+    selisih := mem::alok(256)
+    kalau (bn_banding(s1, s2, n) >= 0) {
+        ks := bn_kurang(selisih, s1, s2, n)
+    }
+    kalau (bn_banding(s1, s2, n) < 0) {
+        ks2 := bn_kurang(selisih, s2, s1, n)
+        ks3 := bn_kurang(selisih, p, selisih, n)
+    }
+    h_bn := mem::alok(256)
+    km_h := bn_kali_mod(h_bn, qinv_awal, selisih, p, n)
+    hq := mem::alok(512)
+    mul_hq := bn_mul(hq, h_bn, q, n)
+    s_bn := mem::alok(512)
+    s2_ext := mem::alok(512)
+    zs2 := bn_nol(s2_ext, 128)
+    salin_s2 := bn_salin(s2_ext, s2, n)
+    tambah_s := bn_tambah(s_bn, hq, s2_ext, 128)
+    tanda_tangan := bn_ke_byte_be(s_bn, 256)
+    cert_bytes := der_tlv(48, tbs + der_algoritma(der_oid_sha256_rsa()) + der_tlv(3, teks::dari_byte(0) + tanda_tangan))
+    fb_m := mem::bebas(m_bn, 512)
+    fb_s1b := mem::bebas(s1, 256)
+    fb_s2b := mem::bebas(s2, 256)
+    fb_qi := mem::bebas(qinv_awal, 256)
+    fb_sel := mem::bebas(selisih, 256)
+    fb_h := mem::bebas(h_bn, 256)
+    fb_hq := mem::bebas(hq, 512)
+    fb_sb := mem::bebas(s_bn, 512)
+    fb_s2e := mem::bebas(s2_ext, 512)
     galat_validasi := ""
-    kalau (bn_banding(p, q, n) == 0) {
-        galat_validasi = "p dan q tidak boleh sama"
+    kalau (bn_bitlen(p, n) != 1024 atau bn_bitlen(q, n) != 1024) {
+        galat_validasi = "p dan q harus tepat 1024 bit"
     }
-    kalau (mem::baca_u32(p, 0) % 2 == 0) {
-        galat_validasi = "p harus ganjil dan tepat 1024 bit"
-    }
-    kalau (mem::baca_u32(q, 0) % 2 == 0) {
-        galat_validasi = "q harus ganjil dan tepat 1024 bit"
-    }
-    kalau (bn_bitlen(p, n) != 1024) {
-        galat_validasi = "p harus ganjil dan tepat 1024 bit"
-    }
-    kalau (bn_bitlen(q, n) != 1024) {
-        galat_validasi = "q harus ganjil dan tepat 1024 bit"
-    }
-    mul := bn_mul(produk, p, q, n)
+    mul_cek := bn_mul(produk, p, q, n)
     kalau (bn_banding(produk, modulus, 128) != 0) {
-        galat_validasi = "p kali q tidak cocok dengan modulus sertifikat SPKI"
+        galat_validasi = "p kali q tidak cocok dengan modulus"
     }
-    kalau (galat_validasi == "") {
-        kalau (cek_prima_openssl(ars, p, n) == 0) {
-            galat_validasi = "p bukan bilangan prima"
-        }
+    // keprimaan sudah dibuktikan Miller-Rabin saat pembuatan
+    kalau (galat_validasi == "" dan cek_dp_dq(dp, p, n) == 0) {
+        galat_validasi = "dp tidak konsisten"
     }
-    kalau (galat_validasi == "") {
-        kalau (cek_prima_openssl(ars, q, n) == 0) {
-            galat_validasi = "q bukan bilangan prima"
-        }
-    }
-    kalau (galat_validasi == "") {
-        cek_dp := cek_dp_dq(dp, p, n)
-        kalau (cek_dp == 0) {
-            galat_validasi = "dp tidak konsisten dengan e dan p"
-        }
-    }
-    kalau (galat_validasi == "") {
-        cek_dq := cek_dp_dq(dq, q, n)
-        kalau (cek_dq == 0) {
-            galat_validasi = "dq tidak konsisten dengan e dan q"
-        }
+    kalau (galat_validasi == "" dan cek_dp_dq(dq, q, n) == 0) {
+        galat_validasi = "dq tidak konsisten"
     }
     r2p := mem::alok(256)
     r3p := mem::alok(256)
@@ -2318,20 +2621,15 @@ fu() hasil angka {
         b3 := bn_pangkat2_mod(r2q, 2048, q, n)
         b4 := bn_pangkat2_mod(r3q, 3072, q, n)
         inv_rc := bn_inv_mod(qinv, q, p, n)
-        kalau (inv_rc != 0) {
-            galat_validasi = "qinv tidak konsisten"
-        }
         r_mod_p := mem::alok(256)
         b5 := bn_pangkat2_mod(r_mod_p, 1024, p, n)
         km := bn_kali_mod(qinv_rp, qinv, r_mod_p, p, n)
         fb_r := mem::bebas(r_mod_p, 256)
         cek_qinv := bn_kali_mod(hasil_bn, qinv, q, p, n)
-        kalau (bn_adalah_satu(hasil_bn, n) == 0) {
+        kalau (inv_rc != 0 atau bn_adalah_satu(hasil_bn, n) == 0) {
             galat_validasi = "qinv tidak konsisten"
         }
     }
-    cert_bytes := berkas::baca(cert_der)
-    spki_bytes := berkas::baca(spki_der)
     kalau (galat_validasi == "") {
         kalau (ada_sub(cert_bytes, spki_bytes) == 0) {
             galat_validasi = "SPKI tidak ditemukan di dalam sertifikat"

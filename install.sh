@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Pemasang Vue-Lang 3.1.4 untuk Termux.
+# Pemasang Vue-Lang 3.2.3 untuk Termux.
 # Satu-satunya berkas shell di paket, atas izin Gagahs khusus
 # installer. Inti bahasa dan alat tetap .vu full Indo.
 set -eu

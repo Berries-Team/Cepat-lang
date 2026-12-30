@@ -2,7 +2,7 @@
   <img src="assets/vue-logo.png" alt="Vue Lang" width="380">
 </p>
 
-# Vue Lang 3.1.4 — FULL VUE
+# Vue Lang 3.2.3 — Berry Cair
 
 Vue Lang adalah bahasa pemrograman sistem dan toolkit aplikasi native
 berbahasa Indonesia. Program Vue dikompilasi langsung menjadi biner Linux
@@ -13,17 +13,27 @@ berbahasa Indonesia. Program Vue dikompilasi langsung menjadi biner Linux
   <img src="assets/berries-logo.png" alt="Berries" width="140">
 </p>
 
-> **3.1.4 FULL VUE FULL INDO** berarti alat resmi proyek ini ditulis
+> **3.2.3 BERRY CAIR FULL VUE FULL INDO** berarti alat resmi proyek ini ditulis
 > dalam Vue (`.vu`), bukan shell/Python/JavaScript: paket inti berisi
-> 1 berkas `install.sh` khusus installer atas izin Gagahs, 0 sumber `.py/.c/.cpp/.h/.js/.ts/.html/.css/.hex/.pyc` lain dan
+> 1 berkas `install.sh` khusus installer atas izin Gagahs, 0 sumber `.py/.c/.cpp/.h/.js/.ts/.html/.css/.hex/.pyc/.frag/.glsl` lain dan
 > 0 wrapper bahasa lain. Ekstensi VSCode dan emulator ARM64 host
 > berada di luar paket inti; lihat
-> [`INVENTARIS-SISA-3.1.md`](INVENTARIS-SISA-3.1.md). **3.1.4
-> terverifikasi hijau di Termux ARM64 asli pada 2026-12-30**:
-> `dpkg -i vuelang_3.1.4_aarch64.deb`, `br versi` Berries 3.1.4
-> arm64, `cd ~/halo-vue && br bangun && br jalankan` lolos Perify,
-> `br jalankan halo.vu` langsung jalan, dan `br bangun` tanpa
-> `berries.vue` ditolak rapi.
+> [`INVENTARIS-SISA-3.1.md`](INVENTARIS-SISA-3.1.md). Verifikasi
+> Termux ARM64 asli masih menunggu perangkatnya; jangan klaim hijau
+> di perangkat asli sebelum `br bangun` dijalankan di sana.
+
+## Berry Cair 3.2.3
+
+UI bawaan Vue-Lang kini **Berry Cair**: material kaca cair untuk kontrol
+mengambang (bilah tab pil + cari lingkaran, bilah atas kapsul, kartu,
+menu, pemutar, panel kontrol), renderer CPU asli di
+`stdlib/berry/cair.vu`, pembangkit shader Vulkan/GLES dari `.vu` di
+`stdlib/berry/cair_shader.vu` dengan fallback CPU, sintaks deklaratif
+`tema = berry::cair` full Indonesia. Lihat
+[`docs/KITAB-BERRY-CAIR.md`](docs/KITAB-BERRY-CAIR.md),
+[`docs/TOKEN-BERRY-CAIR.md`](docs/TOKEN-BERRY-CAIR.md), dan contoh
+`contoh/berry_cair/utama.vu` (`br jalankan contoh/berry_cair/utama.vu`
+merender tiga layar 390x844 ke PPM).
 
 ## Mulai belajar
 
@@ -39,7 +49,18 @@ berbahasa Indonesia. Program Vue dikompilasi langsung menjadi biner Linux
   reproduksibel dalam Vue (`benchmark/publik.vu` + `benchmark/ukur.vu`).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md)
 
-## Yang ada di 3.1.4
+## Yang ada di 3.2.3
+
+Renderer Android native diperbaiki total: `libvueapp.so` ARM64 dan
+x86_64 kini memuat runtime NativeActivity nyata (lifecycle, jendela,
+antrian masukan looper, sentuh), renderer CPU Berry Cair
+framebuffer `ANativeWindow_lock/unlockAndPost`, font goresan sendiri,
+tombol pil dan counter, serta konfigurasi dari `sumber/utama.vu` +
+`sumber/app_warna.vu` pengguna. Backend yang aktif jujur **CPU**;
+GLES/Vulkan belum diklaim sebelum binding nyata terhubung ke APK.
+Paritas kedua ABI dibuktikan framebuffer identik pada simulasi host.
+Perangkat fisik belum diuji untuk 3.2.3.
+
 
 Perbaikan Termux: installer dan alat resmi tidak memakai `/tmp`; environment dibaca native, direktori sementara memakai `TMPDIR` sah atau `$HOME/.cache/vue-lang/sementara`, dan sumber paket ditemukan dari lokasi executable, dan segmen jalur berulang yang sah seperti `/data/data` Termux dipertahankan utuh, dan alias teks ARM64 hasil `teks::potong` tidak lagi tertimpa konkatenasi. Folder paket tetap di home setelah pemasangan.
 
@@ -84,8 +105,8 @@ Perbaikan Termux: installer dan alat resmi tidak memakai `/tmp`; environment dib
 - Baseline 2.2.0 terverifikasi di Termux ARM64 asli: **76 berkas, 267
   kasus VDK + 52 inti, offline, skor Perify 100/100**. Paket 3.0
   terverifikasi `br bangun` x86_64 (77 berkas, 267 VDK + 53 inti, skor
-  Perify 100/100) dan ARM64 emulasi. **3.1.4 terverifikasi di
-  Termux ARM64 asli** lewat paket `vuelang` `.deb` seperti di atas.
+  Perify 100/100) dan ARM64 emulasi. Verifikasi 3.1 di Termux ARM64
+  asli masih menunggu perangkatnya.
 - Bukti integrasi 3.1 di host x86_64 + emulasi ARM64: self-host
   fixed-point gen2 = gen3 kedua arsitektur, audit Perify
   `SUMMARY 43 2 1 0 0 100 0`, regresi compiler D/E/G/H lolos kedua
@@ -130,9 +151,9 @@ Bentuk CLI Berries ini dipertahankan apa adanya di 3.1.
 Cara utama di Termux adalah paket `.deb` lokal `vuelang`:
 
 ```sh
-cp ~/storage/downloads/vuelang_3.1.4_aarch64.deb ~/
+cp ~/storage/downloads/vuelang_3.2.3_aarch64.deb ~/
 cd ~
-dpkg -i vuelang_3.1.4_aarch64.deb
+dpkg -i vuelang_3.2.3_aarch64.deb
 br versi
 cd ~/halo-vue
 br bangun && br jalankan
@@ -143,10 +164,10 @@ Dari Zip, pasang dari home Termux dengan `install.sh` sederhana
 `bin/pasang-arm64`, tanpa Python dan tanpa `/tmp`:
 
 ```sh
-cp ~/storage/downloads/Vue-Lang-Termux-3.1.4.zip ~/
+cp ~/storage/downloads/Vue-Lang-Termux-3.2.3.zip ~/
 cd ~
-unzip -o Vue-Lang-Termux-3.1.4.zip
-sh Vue-Lang-Termux-3.1.4/install.sh
+unzip -o Vue-Lang-Termux-3.2.3.zip
+sh Vue-Lang-Termux-3.2.3/install.sh
 br versi
 cd ~/halo-vue
 br bangun && br jalankan
@@ -169,7 +190,7 @@ otomatis di mana pun, dan `status` langsung berada di dalam `#identitas`.
 ```text
 #identitas
     nama "vue_vdk"
-    versi "3.1.4"
+    versi "3.2.3"
     jenis "apk"            // biner | server | pustaka | apk
     keterangan "Vue! VDK native x86_64 dan arm64"
     penerbit "Viana Studio"

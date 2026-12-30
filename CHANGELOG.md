@@ -3,6 +3,65 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [3.2.3]
+
+- Renderer Android native nyata menggantikan shell template cokelat:
+  satu definisi program `.vu` dirakit ke `libvueapp.so` ARM64 dan
+  x86_64 dengan ekspor `ANativeActivity_onCreate`, dependensi
+  `libandroid.so`/`liblog.so`, relokasi GOT, section header sinkron.
+- NativeActivity lifecycle lengkap, `ANativeWindow_acquire/release`,
+  present CPU `lock/unlockAndPost`, event loop `ALooper` untuk
+  sentuh, Berry Cair framebuffer (gradasi, kaca pil, rim kiri-atas,
+  bayangan, font goresan sendiri), tombol uji dan counter.
+- Sumber pengguna `utama.vu` + `app_warna.vu` diurai ketat
+  (judul, tombol, warna, counter awal/langkah, sidik sumber) dan
+  masuk kedua ABI; ekspresi literal dan komentar/string aman.
+- Backend aktif jujur CPU; tidak ada klaim GLES/Vulkan di APK.
+- Manifest `configChanges`, `has_code`/`extract_native_libs` dari
+  `app.conf`, UTF-8 ke UTF-16 surrogate, angka ketat; ZIP extra
+  field alignment Android `0xd935`; Perify semantik `.so` di pipeline.
+- Template VDK memakai renderer dinamis yang sama, warna Berry Cair
+  gelap, tanpa syarat basi `vue16.vu`; template stub `vue-so.vu` dihapus.
+- Batas jujur: belum terverifikasi di perangkat fisik/Termux ARM64
+  asli; fungsi konfigurasi pengguna yang terhubung, bukan seluruh
+  `fu()` umum diterjemahkan menjadi shared library Android.
+
+## [3.2.2]
+
+- Perbaikan compiler ARM64: argumen `teks::dari_byte(...)` ekspresi
+  penuh (mis. `vhi * 16 + vlo`) kini terurai utuh pada jalur ekspresi.
+  Bentuk itu dulu salah kompilasi sehingga `br bangun` apk segfault
+  sesudah kunci debug lokal dibuat, saat sidik jari sertifikat dihitung.
+
+## [3.2.1]
+
+- Kunci debug APK native full Vue tanpa openssl eksternal (RSA-2048 Montgomery + Miller-Rabin, sertifikat X.509 self-signed SHA256withRSA).
+
+## [3.2.0] — Berry Cair: UI kaca cair bawaan
+
+- Mesin material Berry Cair `.vu`: token jernih/biasa/tebal/pekat x
+  terang/gelap, SDF, tangkap+blur latar resolusi turun, saturasi,
+  tint adaptif kontras, pembiasan tepi, rim specular kiri-atas,
+  bayangan, radius konsentris (docs/TOKEN-BERRY-CAIR.md).
+- Renderer CPU asli `stdlib/berry/cair.vu` menggambar piksel
+  (390x844, sekitar 120 ms/frame gambar-ulang-total x86_64);
+  pembangkit shader Vulkan 450/GLES 3.0 dari string `.vu`
+  (`cair_shader.vu`) + probe jalur Vulkan->GLES->CPU
+  (`cair_jalur.vu`); berkas `.frag` dihapus dari paket.
+- Sintaks deklaratif full Indo `tema = berry::cair`, properti
+  kaca_cair/buram/tembus/pantulan/bias/sudut/bayangan/tepi_cahaya,
+  26 komponen bawaan, event @lepasfokus/@pintasan/@tombolbawah/
+  @tombolatas (nama lama diperingatkan, mode ketat menolak).
+- Contoh musik/chat/panel kontrol/kesehatan/deretan tab di
+  contoh/berry_cair/, Kitab Berry Cair di docs/.
+- Berries bebas ala Cargo+CMake lebih canggih: `berries.vue` otak
+  proyek, format bebas `#target` banyak target + graf bergantung,
+  `#ketergantungan`, `#perintah` kustom `.vu`, tanpa modul/blueprint
+  tetap eksekusi, tidak dibatasi jenis. `jenis "apk"` kini
+  `br bangun` dari direktori pengguna menghasilkan APK bertanda
+  tangan (terbukti VueSmokeTest), kunci debug lokal otomatis.
+  Lihat docs/BERRIES-BEBAS.md.
+
 ## [3.1.4] — Gerbang berries.vue dan perbaikan allocator ARM64
 
 - `br bangun` hanya sah di direktori proyek yang punya

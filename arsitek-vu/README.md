@@ -27,4 +27,3 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `vue-axml.vu`
 - `vue-sha256.vu`
 - `vue-so-dinamis.vu`
-- `vue-so.vu`
