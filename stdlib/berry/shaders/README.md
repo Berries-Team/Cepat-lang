@@ -6,4 +6,4 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 
 ## Berkas
 
-- `liquid_glass.frag`
+- Shader Berry Cair kini digenerate dari `.vu`: `stdlib/berry/cair_shader.vu`
