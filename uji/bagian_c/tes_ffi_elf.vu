@@ -1,0 +1,164 @@
+// Uji pencarian simbol ELF dinamis FFI Berkas VFX1 pustaka bersama
+// dibuat runner uji dengan gcc di sementara/;
+// simbol vue_ffi_tambah wajib ditemukan sebagai fungsi, simbol
+// yang tidak ada wajib 1, dan ELF terpotong wajib -1
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <kripto>
+masukan "../../stdlib/sistem/ffi_abi.vu"
+
+f nilai_hex(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) { balik b - 48 }
+    kalau (b >= 97 dan b <= 102) { balik b - 97 + 10 }
+    kalau (b >= 65 dan b <= 70) { balik b - 65 + 10 }
+    balik 0 - 1
+}
+
+f dekode_hex(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    pos := 0
+    i := 0
+    tinggi := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b == 10 atau b == 13 atau b == 32 atau b == 9) {
+            i = i + 1
+        } kalau tidak {
+            v := nilai_hex(b)
+            kalau (v < 0) {
+                balik 0 - 1
+            }
+            kalau (tinggi < 0) {
+                tinggi = v
+            } kalau tidak {
+                w := mem::tulis_u8(dst, pos, tinggi * 16 + v)
+                pos = pos + 1
+                tinggi = 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    kalau (tinggi >= 0) {
+        balik 0 - 1
+    }
+    balik pos
+}
+
+f vfx_u32le(s: teks, off: angka) hasil angka {
+    balik teks::byte_di(s, off) + teks::byte_di(s, off + 1) * 256 + teks::byte_di(s, off + 2) * 65536 + teks::byte_di(s, off + 3) * 16777216
+}
+
+f vfx_hex_byte(b: angka) hasil teks {
+    digit := "0123456789abcdef"
+    hi := b / 16
+    lo := b % 16
+    balik teks::potong(digit, hi, hi + 1) + teks::potong(digit, lo, lo + 1)
+}
+
+f baca_vfx_berkas(dst: angka, path: teks, kap: angka) hasil angka {
+    isi := berkas::baca(path)
+    n := teks::panjang(isi)
+    kalau (n < 64) {
+        balik 0 - 1
+    }
+    kalau (teks::potong(isi, 0, 4) != "VFX1") {
+        balik 0 - 1
+    }
+    kalau (vfx_u32le(isi, 4) != 1) {
+        balik 0 - 1
+    }
+    panjang_payload := vfx_u32le(isi, 16)
+    kalau (panjang_payload != n - 64 atau panjang_payload > kap) {
+        balik 0 - 1
+    }
+    payload := teks::potong(isi, 64, n)
+    sidik := kripto::sha256(payload)
+    i := 0
+    selama (i < 32) {
+        b := teks::byte_di(isi, 24 + i)
+        kalau (vfx_hex_byte(b) != teks::potong(sidik, i * 2, i * 2 + 2)) {
+            balik 0 - 1
+        }
+        i = i + 1
+    }
+    j := 0
+    selama (j < panjang_payload) {
+        w := mem::tulis_u8(dst, j, teks::byte_di(payload, j))
+        j = j + 1
+    }
+    balik panjang_payload
+}
+
+fu() hasil angka {
+    buf := mem::alok(262144)
+    kalau (buf == 0) {
+        arus::baris("GAGAL alok")
+        balik 1
+    }
+    gagal := 0
+    n := baca_vfx_berkas(buf, "sementara/ffi_uji.vfx", 131072)
+    kalau (n < 1024) {
+        gagal = gagal + 1
+        arus::baris("GAGAL vfx pustaka")
+    }
+    info := buf + 131072
+    r := ffi_elf_sah(buf, n, 0, info)
+    kalau (r != 0) {
+        gagal = gagal + 1
+        arus::baris("GAGAL elf sah")
+    }
+    kalau (mem::baca_u64(info, 8) != 62) {
+        gagal = gagal + 1
+        arus::baris("GAGAL elf mesin")
+    }
+    nama := buf + 131136
+    nama_teks := "vue_ffi_tambah"
+    nn := teks::panjang(gadai baca nama_teks)
+    i := 0
+    selama (i < nn) {
+        w := mem::tulis_u8(nama, i, teks::byte_di(gadai baca nama_teks, i))
+        i = i + 1
+    }
+    out := buf + 131200
+    r := ffi_elf_cari_simbol(buf, n, nama, nn, out)
+    kalau (r != 0) {
+        gagal = gagal + 1
+        arus::baris("GAGAL simbol tidak ditemukan")
+    }
+    st_info := mem::baca_u64(out, 16)
+    kalau (bit::and(st_info, 15) != 2) {
+        gagal = gagal + 1
+        arus::baris("GAGAL simbol bukan fungsi")
+    }
+    kalau (mem::baca_u64(out, 0) == 0) {
+        gagal = gagal + 1
+        arus::baris("GAGAL simbol nilai nol")
+    }
+    nama2_teks := "simbol_yang_tidak_ada"
+    nn2 := teks::panjang(gadai baca nama2_teks)
+    i = 0
+    selama (i < nn2) {
+        w2 := mem::tulis_u8(nama, i, teks::byte_di(gadai baca nama2_teks, i))
+        i = i + 1
+    }
+    r = ffi_elf_cari_simbol(buf, n, nama, nn2, out)
+    kalau (r != 1) {
+        gagal = gagal + 1
+        arus::baris("GAGAL simbol asing")
+    }
+    r = ffi_elf_sah(buf, 32, 0, info)
+    kalau (r != 0 - 1) {
+        gagal = gagal + 1
+        arus::baris("GAGAL elf terpotong diterima")
+    }
+    mem::bebas(buf, 262144)
+    kalau (gagal == 0) {
+        arus::baris("FFI_ELF_OK")
+        balik 0
+    }
+    arus::baris("FFI_ELF_GAGAL")
+    balik 1
+}
