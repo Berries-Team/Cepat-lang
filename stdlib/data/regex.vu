@@ -19,14 +19,15 @@ f rx3_buat(gadai baca pola: teks) hasil angka {
     }
     i := 0
     selama (i < total) {
-        w := mem::tulis_u8(h, i, 0)
-        i = i + 1
+        w := mem::tulis_u64(h, i, 0)
+        i = i + 8
     }
     w0 := mem::tulis_u64(h, 0, 1380013138)
     w1 := mem::tulis_u64(h, 8, 0)
     w2 := mem::tulis_u64(h, 16, 0)
     w3 := mem::tulis_u64(h, 24, 0)
     w4 := mem::tulis_u64(h, 32, 200000)
+    w4b := mem::tulis_u64(h, 72, 200000)
     w5 := mem::tulis_u64(h, 40, 0)
     w6 := mem::tulis_u64(h, 48, 0)
     w7 := mem::tulis_u64(h, 56, 0)
@@ -555,6 +556,7 @@ f rx3_atur_anggaran(h: angka, langkah: angka) hasil angka {
         balik 0 - 1
     }
     w := mem::tulis_u64(h, 32, langkah)
+    w2 := mem::tulis_u64(h, 72, langkah)
     balik 0
 }
 f rx3_grup_jumlah(h: angka) hasil angka {
@@ -566,30 +568,29 @@ f rx3_grup_jumlah(h: angka) hasil angka {
 f rx3_tangkap_alamat(h: angka, slot: angka) hasil angka {
     balik h + 512 + slot * 8
 }
-f rx3_vm(h: angka, pc: angka, gadai baca s: teks, ti: angka) hasil angka {
+f rx3_vm(h: angka, pc: angka, gadai baca s: teks, ti: angka, n: angka) hasil angka {
     anggaran := mem::baca_u64(h, 32)
     kalau (anggaran <= 0) {
         balik 0 - 2
     }
     w0 := mem::tulis_u64(h, 32, anggaran - 1)
-    ia := rx3_instr(h, pc)
+    ia := h + 1024 + pc * 32
     op := mem::baca_u64(ia, 0)
     arg := mem::baca_u64(ia, 8)
     x := mem::baca_u64(ia, 16)
     y := mem::baca_u64(ia, 24)
-    n := teks::panjang(gadai baca s)
     kalau (op == 9) {
         balik ti
     }
     kalau (op == 1) {
         kalau (ti < n dan teks::byte_di(gadai baca s, ti) == arg) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1)
+            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
         }
         balik 0 - 1
     }
     kalau (op == 2) {
         kalau (ti < n dan teks::byte_di(gadai baca s, ti) != 10) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1)
+            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
         }
         balik 0 - 1
     }
@@ -610,29 +611,31 @@ f rx3_vm(h: angka, pc: angka, gadai baca s: teks, ti: angka) hasil angka {
             hi := pasangan / 256
             kalau (b >= lo dan b <= hi) {
                 cocok = 1
+                i = jml
+            } kalau tidak {
+                i = i + 1
             }
-            i = i + 1
         }
         kalau (neg == 1) {
             cocok = 1 - cocok
         }
         kalau (cocok == 1) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1)
+            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
         }
         balik 0 - 1
     }
     kalau (op == 5) {
-        balik rx3_vm(h, x, gadai baca s, ti)
+        balik rx3_vm(h, x, gadai baca s, ti, n)
     }
     kalau (op == 7) {
         kalau (ti == 0) {
-            balik rx3_vm(h, x, gadai baca s, ti)
+            balik rx3_vm(h, x, gadai baca s, ti, n)
         }
         balik 0 - 1
     }
     kalau (op == 8) {
         kalau (ti == n) {
-            balik rx3_vm(h, x, gadai baca s, ti)
+            balik rx3_vm(h, x, gadai baca s, ti, n)
         }
         balik 0 - 1
     }
@@ -640,21 +643,21 @@ f rx3_vm(h: angka, pc: angka, gadai baca s: teks, ti: angka) hasil angka {
         alamat := rx3_tangkap_alamat(h, arg)
         lama := mem::baca_u64(alamat, 0)
         w1 := mem::tulis_u64(alamat, 0, ti)
-        r := rx3_vm(h, x, gadai baca s, ti)
+        r := rx3_vm(h, x, gadai baca s, ti, n)
         kalau (r < 0) {
             w2 := mem::tulis_u64(alamat, 0, lama)
         }
         balik r
     }
     kalau (op == 4) {
-        r2 := rx3_vm(h, x, gadai baca s, ti)
+        r2 := rx3_vm(h, x, gadai baca s, ti, n)
         kalau (r2 >= 0) {
             balik r2
         }
         kalau (r2 == 0 - 2) {
             balik 0 - 2
         }
-        balik rx3_vm(h, y, gadai baca s, ti)
+        balik rx3_vm(h, y, gadai baca s, ti, n)
     }
     balik 0 - 1
 }
@@ -662,26 +665,65 @@ f rx3_cari(h: angka, gadai baca s: teks) hasil angka {
     kalau (rx3_sah(h) == 0) {
         balik 0 - 3
     }
+    batas := mem::baca_u64(h, 72)
+    kalau (batas <= 0) {
+        batas = 200000
+    }
+    wr := mem::tulis_u64(h, 32, batas)
     n := teks::panjang(gadai baca s)
     mulai_pc := mem::baca_u64(h, 56)
+    wajib := 0 - 1
+    jangkar := 0
+    pc_cek := mulai_pc
+    langkah_cek := 0
+    selama (langkah_cek < 8) {
+        ia := h + 1024 + pc_cek * 32
+        op := mem::baca_u64(ia, 0)
+        kalau (op == 1) {
+            wajib = mem::baca_u64(ia, 8)
+            langkah_cek = 99
+        } kalau tidak {
+        kalau (op == 7) {
+            jangkar = 1
+            pc_cek = mem::baca_u64(ia, 16)
+            langkah_cek = langkah_cek + 1
+        } kalau tidak {
+        kalau (op == 6 atau op == 5) {
+            pc_cek = mem::baca_u64(ia, 16)
+            langkah_cek = langkah_cek + 1
+        } kalau tidak {
+            langkah_cek = 99
+        }
+        }
+        }
+    }
     awal := 0
     selama (awal <= n) {
-        i := 0
-        selama (i < 20) {
-            alamat := rx3_tangkap_alamat(h, i)
-            w := mem::tulis_u64(alamat, 0, 0 - 1)
-            i = i + 1
+        coba := 1
+        kalau (wajib >= 0 dan (awal >= n atau teks::byte_di(gadai baca s, awal) != wajib)) {
+            coba = 0
         }
-        a0 := rx3_tangkap_alamat(h, 0)
-        w0 := mem::tulis_u64(a0, 0, awal)
-        r := rx3_vm(h, mulai_pc, gadai baca s, awal)
-        kalau (r >= 0) {
-            a1 := rx3_tangkap_alamat(h, 1)
-            w1 := mem::tulis_u64(a1, 0, r)
-            balik awal
+        kalau (coba == 1) {
+            i := 0
+            selama (i < 20) {
+                alamat := rx3_tangkap_alamat(h, i)
+                w := mem::tulis_u64(alamat, 0, 0 - 1)
+                i = i + 1
+            }
+            a0 := rx3_tangkap_alamat(h, 0)
+            w0 := mem::tulis_u64(a0, 0, awal)
+            r := rx3_vm(h, mulai_pc, gadai baca s, awal, n)
+            kalau (r >= 0) {
+                a1 := rx3_tangkap_alamat(h, 1)
+                w1 := mem::tulis_u64(a1, 0, r)
+                balik awal
+            }
+            kalau (r == 0 - 2) {
+                balik 0 - 2
+            }
         }
-        kalau (r == 0 - 2) {
-            balik 0 - 2
+        kalau (jangkar == 1) {
+            balik 0 - 1
         }
         awal = awal + 1
     }

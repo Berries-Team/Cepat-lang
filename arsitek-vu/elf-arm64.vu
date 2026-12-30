@@ -160,6 +160,8 @@ bentuk KeadaanELF {
   bh23: angka
   fn_semua: teks
   kode_buf_n: angka
+  desimal_vars: teks
+  expr_desimal: logika
 }
 
 bentuk HasilCari {
@@ -3480,7 +3482,140 @@ f emit_mem_bebas_arm(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 3556769793)
 }
 
+f tandai_desimal(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil nol {
+  k.desimal_vars = k.desimal_vars + "|" + nama + "|"
+}
+
+f apakah_desimal(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
+  cari := "|" + nama + "|"
+  sn := teks::panjang(gadai baca k.desimal_vars)
+  cn := teks::panjang(gadai baca cari)
+  i := 0
+  selama (i + cn <= sn) {
+    cocok := benar
+    j := 0
+    selama (j < cn) {
+      kalau (teks::byte_di(gadai baca k.desimal_vars, i + j) != teks::byte_di(gadai baca cari, j)) {
+        cocok = salah
+      }
+      j = j + 1
+    }
+    kalau (cocok) {
+      balik benar
+    }
+    i = i + 1
+  }
+  balik salah
+}
+
+f bit_desimal(mantisa: angka, skala: angka) hasil angka {
+  kalau (mantisa == 0) {
+    balik 0
+  }
+  den := 1
+  i := 0
+  selama (i < skala) {
+    den = den * 10
+    i = i + 1
+  }
+  num := mantisa
+  e := 0
+  selama (num < den) {
+    num = num * 2
+    e = e - 1
+  }
+  selama (num >= den * 2) {
+    den = den * 2
+    e = e + 1
+  }
+  q := num / den
+  r := num % den
+  langkah := 0
+  selama (langkah < 23) {
+    r = r * 2
+    bit := r / den
+    r = r % den
+    q = q * 2 + bit
+    langkah = langkah + 1
+  }
+  r = r * 2
+  bit_r := r / den
+  r = r % den
+  kalau (bit_r == 1 dan (r > 0 atau q % 2 == 1)) {
+    q = q + 1
+  }
+  kalau (q >= 16777216) {
+    q = q / 2
+    e = e + 1
+  }
+  kalau (e + 127 >= 255) {
+    balik 2139095040
+  }
+  kalau (e + 127 <= 0) {
+    balik 0
+  }
+  balik (e + 127) * 8388608 + (q - 8388608)
+}
+
+f desimal_fn_hasil(gadai baca mn: teks) hasil logika {
+  kalau (mn == "tambah" atau mn == "kurang" atau mn == "kali" atau mn == "bagi") {
+    balik benar
+  }
+  kalau (mn == "akar" atau mn == "abs" atau mn == "min" atau mn == "maks") {
+    balik benar
+  }
+  kalau (mn == "dari_angka" atau mn == "dari_rasio" atau mn == "bit" atau mn == "neg") {
+    balik benar
+  }
+  balik salah
+}
+
+f rhs_desimal_awal(gadai baca k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil logika {
+  j := lewati_h(gadai baca s, n + 0, mulai + 0)
+  selama (j < n dan (teks::byte_di(gadai baca s, j) == 45 atau teks::byte_di(gadai baca s, j) == 40)) {
+    j = lewati_h(gadai baca s, n + 0, j + 1)
+  }
+  kalau (j >= n) {
+    balik salah
+  }
+  c := teks::byte_di(gadai baca s, j)
+  kalau (apakah_digit(c + 0) atau c == 46) {
+    p := j
+    selama (p < n dan apakah_digit(teks::byte_di(gadai baca s, p))) {
+      p = p + 1
+    }
+    kalau (p + 1 < n dan teks::byte_di(gadai baca s, p) == 46 dan apakah_digit(teks::byte_di(gadai baca s, p + 1))) {
+      balik benar
+    }
+    balik salah
+  }
+  kalau (apakah_huruf(c + 0)) {
+    e := baca_kata(gadai baca s, n + 0, j + 0)
+    w := teks::potong(gadai baca s, j, e)
+    kalau (w == "desimal" dan e + 1 < n dan teks::byte_di(gadai baca s, e) == 58 dan teks::byte_di(gadai baca s, e + 1) == 58) {
+      em := baca_kata(gadai baca s, n + 0, e + 2)
+      mn_awal := teks::potong(gadai baca s, e + 2, em)
+      balik desimal_fn_hasil(gadai baca mn_awal)
+    }
+    kalau (apakah_desimal(gadai baca k, gadai baca w)) {
+      balik benar
+    }
+    kalau (cari_fn_ret(gadai baca k, gadai baca w) == "desimal") {
+      balik benar
+    }
+  }
+  balik salah
+}
+
+f emit_desimal_binop(gadai ubah k: KeadaanELF, op: angka) hasil nol {
+  emit_op(gadai ubah k, 505872384)
+  emit_op(gadai ubah k, 505872417)
+  emit_op(gadai ubah k, op + 0)
+  emit_op(gadai ubah k, 505806848)
+}
+
 f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
+  k.expr_desimal = salah
   i := lewati_h(gadai baca s, n + 0, mulai + 0)
   b := teks::byte_di(gadai baca s, i)
   sudah := salah
@@ -3505,11 +3640,38 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
     i = qs_ad + 1
     sudah = benar
   }
-  kalau (sudah == salah dan apakah_digit(b + 0)) {
-    hv := baca_angka_val(gadai baca s, n + 0, i + 0)
-    emit_mov_imm64(gadai ubah k, 0, hv.slot + 0)
-    i = hv.indeks + 0
-    sudah = benar
+  kalau (sudah == salah dan (apakah_digit(b + 0) atau (b == 46 dan i + 1 < n dan apakah_digit(teks::byte_di(gadai baca s, i + 1))))) {
+    j_des := i
+    v_des := 0
+    jml_des := 0
+    selama (j_des < n dan apakah_digit(teks::byte_di(gadai baca s, j_des))) {
+      v_des = v_des * 10 + (teks::byte_di(gadai baca s, j_des) - 48)
+      jml_des = jml_des + 1
+      j_des = j_des + 1
+    }
+    kalau (j_des + 1 < n dan teks::byte_di(gadai baca s, j_des) == 46 dan apakah_digit(teks::byte_di(gadai baca s, j_des + 1))) {
+      j_des = j_des + 1
+      skala_des := 0
+      selama (j_des < n dan apakah_digit(teks::byte_di(gadai baca s, j_des))) {
+        v_des = v_des * 10 + (teks::byte_di(gadai baca s, j_des) - 48)
+        jml_des = jml_des + 1
+        skala_des = skala_des + 1
+        j_des = j_des + 1
+      }
+      kalau (jml_des > 15 atau skala_des > 15) {
+        diag_cetak(gadai baca s, i + 0, "VUE007", "literal desimal melebihi 15 digit", "tulis literal desimal dengan paling banyak 15 digit berarti.")
+        k.galat = k.galat + 1
+      }
+      emit_mov_imm64(gadai ubah k, 0, bit_desimal(v_des + 0, skala_des + 0))
+      k.expr_desimal = benar
+      i = j_des
+      sudah = benar
+    } kalau tidak {
+      hv := baca_angka_val(gadai baca s, n + 0, i + 0)
+      emit_mov_imm64(gadai ubah k, 0, hv.slot + 0)
+      i = hv.indeks + 0
+      sudah = benar
+    }
   }
   kalau (sudah == salah dan apakah_huruf(b + 0)) {
     ea := baca_kata(gadai baca s, n + 0, i + 0)
@@ -4636,6 +4798,119 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         balik j_av
       }
     }
+    kalau (nama == "desimal" dan ea + 1 < n dan teks::byte_di(gadai baca s, ea) == 58 dan teks::byte_di(gadai baca s, ea + 1) == 58) {
+      jm_ds := ea + 2
+      em_ds := baca_kata(gadai baca s, n + 0, jm_ds + 0)
+      mn_ds := teks::potong(gadai baca s, jm_ds, em_ds)
+      j_ds := lewati_h(gadai baca s, n + 0, em_ds + 0)
+      kalau (j_ds < n dan teks::byte_di(gadai baca s, j_ds) == 40) {
+        j_ds = j_ds + 1
+      }
+      kalau (mn_ds == "dari_angka" atau mn_ds == "ke_angka" atau mn_ds == "bit" atau mn_ds == "ke_bit" atau mn_ds == "abs" atau mn_ds == "neg" atau mn_ds == "akar") {
+        j_ds = emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, j_ds + 0)
+        j_ds = lewati_h(gadai baca s, n + 0, j_ds + 0)
+        kalau (j_ds < n dan teks::byte_di(gadai baca s, j_ds) == 41) {
+          j_ds = j_ds + 1
+        }
+        kalau (mn_ds == "dari_angka") {
+          emit_op(gadai ubah k, 2653028352)
+          emit_op(gadai ubah k, 505806848)
+          k.expr_desimal = benar
+        }
+        kalau (mn_ds == "ke_angka") {
+          emit_op(gadai ubah k, 505872384)
+          emit_op(gadai ubah k, 2654470144)
+          k.expr_desimal = salah
+        }
+        kalau (mn_ds == "bit" atau mn_ds == "ke_bit") {
+          emit_op(gadai ubah k, 704644064)
+          k.expr_desimal = mn_ds == "bit"
+        }
+        kalau (mn_ds == "abs") {
+          emit_mov_imm64(gadai ubah k, 1, 2147483647)
+          emit_op(gadai ubah k, 2315321344)
+          k.expr_desimal = benar
+        }
+        kalau (mn_ds == "neg") {
+          emit_mov_imm64(gadai ubah k, 1, 2147483648)
+          emit_op(gadai ubah k, 3389063168)
+          k.expr_desimal = benar
+        }
+        kalau (mn_ds == "akar") {
+          emit_op(gadai ubah k, 505872384)
+          emit_op(gadai ubah k, 505528320)
+          emit_op(gadai ubah k, 505806848)
+          k.expr_desimal = benar
+        }
+        balik j_ds
+      }
+      kalau (mn_ds == "tambah" atau mn_ds == "kurang" atau mn_ds == "kali" atau mn_ds == "bagi" atau mn_ds == "min" atau mn_ds == "maks" atau mn_ds == "banding" atau mn_ds == "dari_rasio") {
+        j_ds = emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, j_ds + 0)
+        emit_op(gadai ubah k, 4162785248)
+        j_ds = cari_koma_arg(gadai baca s, n + 0, j_ds + 0)
+        j_ds = j_ds + 1
+        j_ds = emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, j_ds + 0)
+        emit_op(gadai ubah k, 2852127713)
+        emit_op(gadai ubah k, 4165011424)
+        j_ds = lewati_h(gadai baca s, n + 0, j_ds + 0)
+        kalau (j_ds < n dan teks::byte_di(gadai baca s, j_ds) == 41) {
+          j_ds = j_ds + 1
+        }
+        kalau (mn_ds == "dari_rasio") {
+          emit_op(gadai ubah k, 2653028352)
+          emit_op(gadai ubah k, 2653028385)
+          emit_op(gadai ubah k, 505485312)
+          emit_op(gadai ubah k, 505806848)
+          k.expr_desimal = benar
+          balik j_ds
+        }
+        kalau (mn_ds == "banding") {
+          emit_op(gadai ubah k, 505872384)
+          emit_op(gadai ubah k, 505872417)
+          emit_op(gadai ubah k, 505487360)
+          emit_op(gadai ubah k, 2594142178)
+          emit_op(gadai ubah k, 2594133984)
+          emit_op(gadai ubah k, 2594166753)
+          emit_op(gadai ubah k, 3405774880)
+          emit_op(gadai ubah k, 2332165120)
+          k.expr_desimal = salah
+          balik j_ds
+        }
+        op_ds := 505489408
+        kalau (mn_ds == "kurang") {
+          op_ds = 505493504
+        }
+        kalau (mn_ds == "kali") {
+          op_ds = 505481216
+        }
+        kalau (mn_ds == "bagi") {
+          op_ds = 505485312
+        }
+        kalau (mn_ds == "min") {
+          op_ds = 505501696
+        }
+        kalau (mn_ds == "maks") {
+          op_ds = 505497600
+        }
+        emit_desimal_binop(gadai ubah k, op_ds + 0)
+        k.expr_desimal = benar
+        balik j_ds
+      }
+      diag_cetak(gadai baca s, j_ds + 0, "VUE011", "desimal::" + mn_ds + " tidak dikenal", "pakai dari_angka ke_angka tambah kurang kali bagi akar abs min maks banding dari_rasio bit ke_bit neg.")
+      k.galat = k.galat + 1
+      dalam_ds := 1
+      selama (j_ds < n dan dalam_ds > 0) {
+        cj_ds := teks::byte_di(gadai baca s, j_ds)
+        kalau (cj_ds == 40) {
+          dalam_ds = dalam_ds + 1
+        }
+        kalau (cj_ds == 41) {
+          dalam_ds = dalam_ds - 1
+        }
+        j_ds = j_ds + 1
+      }
+      balik j_ds
+    }
     kalau (nama == "bit" dan ea + 1 < n dan teks::byte_di(gadai baca s, ea) == 58 dan teks::byte_di(gadai baca s, ea + 1) == 58) {
       jm_bt := ea + 2
       em_bt := baca_kata(gadai baca s, n + 0, jm_bt + 0)
@@ -5712,11 +5987,13 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         catat_fixup_bl(gadai ubah k, gadai baca nama, cur + 0)
         emit_op(gadai ubah k, enc_bl(0))
       }
+      k.expr_desimal = cari_fn_ret(gadai baca k, gadai baca nama) == "desimal"
       i = j
     } kalau tidak {
       sl := cari_slot(gadai baca k, gadai baca nama)
       kalau (sl != -1) {
         emit_ldr_slot(gadai ubah k, 0, sl + 0)
+        k.expr_desimal = apakah_desimal(gadai baca k, gadai baca nama)
         kalau (ea < n dan teks::byte_di(gadai baca s, ea) == 46) {
           ef := baca_kata(gadai baca s, n + 0, ea + 1)
           fnm := teks::potong(gadai baca s, ea + 1, ef)
@@ -5846,6 +6123,7 @@ f enc_lsl_pow2_x0(v: angka) hasil angka {
 
 f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
   i := emit_atom_dasar(gadai ubah k, gadai baca s, n + 0, mulai + 0)
+  lhs_des := k.expr_desimal
   i = lewati_h(gadai baca s, n + 0, i + 0)
   lagi := benar
   selama (i < n dan lagi) {
@@ -5864,6 +6142,9 @@ f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
     }
     kalau (cocok) {
       hc_lit := baca_lit_u64(gadai baca s, n + 0, i + 1)
+      kalau (lhs_des atau (hc_lit.indeks < n dan teks::byte_di(gadai baca s, hc_lit.indeks) == 46)) {
+        hc_lit.slot = 0 - 1
+      }
       cepat := salah
       kalau (b == 37 dan hc_lit.slot == 2) {
         emit_op(gadai ubah k, 4043309087)
@@ -5980,6 +6261,7 @@ f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         cepat = benar
       }
       kalau (cepat == salah) {
+        rhs_des := rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, i + 1)
         hv := baca_var_tunggal(gadai baca k, gadai baca s, n + 0, i + 1)
         kalau (hv.slot >= 0) {
           emit_ldr_slot(gadai ubah k, 1, hv.slot + 0)
@@ -5987,18 +6269,32 @@ f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         } kalau tidak {
           emit_op(gadai ubah k, 4162785248)
           i = emit_atom_dasar(gadai ubah k, gadai baca s, n + 0, i + 1)
+          rhs_des = k.expr_desimal
           emit_op(gadai ubah k, 2852127713)
           emit_op(gadai ubah k, 4165011424)
         }
-        kalau (b == 42) {
-          emit_op(gadai ubah k, 2600565760)
-        }
-        kalau (b == 47) {
-          emit_op(gadai ubah k, 2596342784)
-        }
-        kalau (b == 37) {
-          emit_op(gadai ubah k, 2596342786)
-          emit_op(gadai ubah k, 2600566848)
+        kalau (lhs_des atau rhs_des) {
+          kalau (lhs_des != rhs_des atau b == 37) {
+            diag_cetak(gadai baca s, i + 0, "VUE011", "desimal dicampur angka bulat atau modulo desimal", "ubah angka dengan desimal::dari_angka; modulo hanya angka bulat.")
+            k.galat = k.galat + 1
+          }
+          kalau (b == 47 atau b == 37) {
+            emit_desimal_binop(gadai ubah k, 505485312)
+          } kalau tidak {
+            emit_desimal_binop(gadai ubah k, 505481216)
+          }
+          lhs_des = benar
+        } kalau tidak {
+          kalau (b == 42) {
+            emit_op(gadai ubah k, 2600565760)
+          }
+          kalau (b == 47) {
+            emit_op(gadai ubah k, 2596342784)
+          }
+          kalau (b == 37) {
+            emit_op(gadai ubah k, 2596342786)
+            emit_op(gadai ubah k, 2600566848)
+          }
         }
       }
       i = lewati_h(gadai baca s, n + 0, i + 0)
@@ -6006,11 +6302,13 @@ f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
       lagi = salah
     }
   }
+  k.expr_desimal = lhs_des
   balik i
 }
 
 f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
   i := emit_kali_dasar(gadai ubah k, gadai baca s, n + 0, mulai + 0)
+  lhs_des := k.expr_desimal
   i = lewati_h(gadai baca s, n + 0, i + 0)
   lagi := benar
   selama (i < n dan lagi) {
@@ -6026,7 +6324,7 @@ f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mula
       kalau (kn < n) {
         bn = teks::byte_di(gadai baca s, kn)
       }
-      kalau (hc_lit.slot >= 0 dan bn != 42 dan bn != 47 dan bn != 37) {
+      kalau (lhs_des == salah dan hc_lit.slot >= 0 dan bn != 42 dan bn != 47 dan bn != 37 dan bn != 46) {
         kalau (hc_lit.slot > 0) {
           kalau (b == 43) {
             emit_op(gadai ubah k, 2432696320 + (hc_lit.slot * 1024))
@@ -6037,6 +6335,7 @@ f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mula
         }
         i = hc_lit.indeks
       } kalau tidak {
+        rhs_des := rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, i + 1)
         hv := baca_var_tunggal(gadai baca k, gadai baca s, n + 0, i + 1)
         knv := lewati_h(gadai baca s, n + 0, hv.indeks + 0)
         bnv := 0
@@ -6049,14 +6348,29 @@ f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mula
         } kalau tidak {
           emit_op(gadai ubah k, 4162785248)
           i = emit_kali_dasar(gadai ubah k, gadai baca s, n + 0, i + 1)
+          rhs_des = k.expr_desimal
           emit_op(gadai ubah k, 2852127713)
           emit_op(gadai ubah k, 4165011424)
         }
-        kalau (b == 43) {
-          emit_op(gadai ubah k, 2332098560)
-        }
-        kalau (b == 45) {
-          emit_op(gadai ubah k, 3405840384)
+        kalau (lhs_des atau rhs_des) {
+          kalau (lhs_des != rhs_des) {
+            diag_cetak(gadai baca s, i + 0, "VUE011", "desimal dicampur angka bulat", "ubah angka dengan desimal::dari_angka atau tulis literal desimal.")
+            k.galat = k.galat + 1
+          }
+          kalau (b == 43) {
+            emit_desimal_binop(gadai ubah k, 505489408)
+          }
+          kalau (b == 45) {
+            emit_desimal_binop(gadai ubah k, 505493504)
+          }
+          lhs_des = benar
+        } kalau tidak {
+          kalau (b == 43) {
+            emit_op(gadai ubah k, 2332098560)
+          }
+          kalau (b == 45) {
+            emit_op(gadai ubah k, 3405840384)
+          }
         }
       }
       i = lewati_h(gadai baca s, n + 0, i + 0)
@@ -6064,6 +6378,7 @@ f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mula
       lagi = salah
     }
   }
+  k.expr_desimal = lhs_des
   balik i
 }
 
@@ -6083,6 +6398,7 @@ f emit_atom(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka
 
 f emit_kali(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
   i := emit_atom(gadai ubah k, gadai baca s, n + 0, mulai + 0)
+  lhs_des := k.expr_desimal
   i = lewati_h(gadai baca s, n + 0, i + 0)
   lagi := benar
   selama (i < n dan lagi) {
@@ -6101,6 +6417,9 @@ f emit_kali(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka
     }
     kalau (cocok) {
       hc_lit := baca_lit_u64(gadai baca s, n + 0, i + 1)
+      kalau (lhs_des atau (hc_lit.indeks < n dan teks::byte_di(gadai baca s, hc_lit.indeks) == 46)) {
+        hc_lit.slot = 0 - 1
+      }
       cepat := salah
       kalau (b == 37 dan hc_lit.slot == 2) {
         emit_op(gadai ubah k, 4043309087)
@@ -6217,6 +6536,7 @@ f emit_kali(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka
         cepat = benar
       }
       kalau (cepat == salah) {
+        rhs_des := rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, i + 1)
         hv := baca_var_tunggal(gadai baca k, gadai baca s, n + 0, i + 1)
         kalau (hv.slot >= 0) {
           emit_ldr_slot(gadai ubah k, 1, hv.slot + 0)
@@ -6224,18 +6544,32 @@ f emit_kali(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka
         } kalau tidak {
           emit_op(gadai ubah k, 4162785248)
           i = emit_atom(gadai ubah k, gadai baca s, n + 0, i + 1)
+          rhs_des = k.expr_desimal
           emit_op(gadai ubah k, 2852127713)
           emit_op(gadai ubah k, 4165011424)
         }
-        kalau (b == 42) {
-          emit_op(gadai ubah k, 2600565760)
-        }
-        kalau (b == 47) {
-          emit_op(gadai ubah k, 2596342784)
-        }
-        kalau (b == 37) {
-          emit_op(gadai ubah k, 2596342786)
-          emit_op(gadai ubah k, 2600566848)
+        kalau (lhs_des atau rhs_des) {
+          kalau (lhs_des != rhs_des atau b == 37) {
+            diag_cetak(gadai baca s, i + 0, "VUE011", "desimal dicampur angka bulat atau modulo desimal", "ubah angka dengan desimal::dari_angka; modulo hanya angka bulat.")
+            k.galat = k.galat + 1
+          }
+          kalau (b == 47 atau b == 37) {
+            emit_desimal_binop(gadai ubah k, 505485312)
+          } kalau tidak {
+            emit_desimal_binop(gadai ubah k, 505481216)
+          }
+          lhs_des = benar
+        } kalau tidak {
+          kalau (b == 42) {
+            emit_op(gadai ubah k, 2600565760)
+          }
+          kalau (b == 47) {
+            emit_op(gadai ubah k, 2596342784)
+          }
+          kalau (b == 37) {
+            emit_op(gadai ubah k, 2596342786)
+            emit_op(gadai ubah k, 2600566848)
+          }
         }
       }
       i = lewati_h(gadai baca s, n + 0, i + 0)
@@ -6243,17 +6577,30 @@ f emit_kali(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka
       lagi = salah
     }
   }
+  k.expr_desimal = lhs_des
   balik i
 }
 
 f emit_tambah(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
   j_u := lewati_h(gadai baca s, n + 0, mulai + 0)
   mulai_u := mulai
+  neg_des := salah
   kalau (j_u < n dan teks::byte_di(gadai baca s, j_u) == 45) {
-    emit_mov_imm64(gadai ubah k, 0, 0)
-    mulai_u = j_u
+    kalau (rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j_u + 1)) {
+      neg_des = benar
+      mulai_u = j_u + 1
+    } kalau tidak {
+      emit_mov_imm64(gadai ubah k, 0, 0)
+      mulai_u = j_u
+    }
   }
   i := emit_kali(gadai ubah k, gadai baca s, n + 0, mulai_u + 0)
+  lhs_des := k.expr_desimal
+  kalau (neg_des) {
+    emit_mov_imm64(gadai ubah k, 1, 2147483648)
+    emit_op(gadai ubah k, 3389063168)
+    lhs_des = benar
+  }
   i = lewati_h(gadai baca s, n + 0, i + 0)
   lagi := benar
   selama (i < n dan lagi) {
@@ -6269,7 +6616,7 @@ f emit_tambah(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: ang
       kalau (kn < n) {
         bn = teks::byte_di(gadai baca s, kn)
       }
-      kalau (hc_lit.slot >= 0 dan bn != 42 dan bn != 47 dan bn != 37) {
+      kalau (lhs_des == salah dan hc_lit.slot >= 0 dan bn != 42 dan bn != 47 dan bn != 37 dan bn != 46) {
         kalau (hc_lit.slot > 0) {
           kalau (b == 43) {
             emit_op(gadai ubah k, 2432696320 + (hc_lit.slot * 1024))
@@ -6280,6 +6627,7 @@ f emit_tambah(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: ang
         }
         i = hc_lit.indeks
       } kalau tidak {
+        rhs_des := rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, i + 1)
         hv := baca_var_tunggal(gadai baca k, gadai baca s, n + 0, i + 1)
         knv := lewati_h(gadai baca s, n + 0, hv.indeks + 0)
         bnv := 0
@@ -6292,14 +6640,29 @@ f emit_tambah(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: ang
         } kalau tidak {
           emit_op(gadai ubah k, 4162785248)
           i = emit_kali(gadai ubah k, gadai baca s, n + 0, i + 1)
+          rhs_des = k.expr_desimal
           emit_op(gadai ubah k, 2852127713)
           emit_op(gadai ubah k, 4165011424)
         }
-        kalau (b == 43) {
-          emit_op(gadai ubah k, 2332098560)
-        }
-        kalau (b == 45) {
-          emit_op(gadai ubah k, 3405840384)
+        kalau (lhs_des atau rhs_des) {
+          kalau (lhs_des != rhs_des) {
+            diag_cetak(gadai baca s, i + 0, "VUE011", "desimal dicampur angka bulat", "ubah angka dengan desimal::dari_angka atau tulis literal desimal.")
+            k.galat = k.galat + 1
+          }
+          kalau (b == 43) {
+            emit_desimal_binop(gadai ubah k, 505489408)
+          }
+          kalau (b == 45) {
+            emit_desimal_binop(gadai ubah k, 505493504)
+          }
+          lhs_des = benar
+        } kalau tidak {
+          kalau (b == 43) {
+            emit_op(gadai ubah k, 2332098560)
+          }
+          kalau (b == 45) {
+            emit_op(gadai ubah k, 3405840384)
+          }
         }
       }
       i = lewati_h(gadai baca s, n + 0, i + 0)
@@ -6307,6 +6670,7 @@ f emit_tambah(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: ang
       lagi = salah
     }
   }
+  k.expr_desimal = lhs_des
   balik i
 }
 
@@ -7373,6 +7737,7 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
     }
     i = emit_tambah(gadai ubah k, gadai baca s, n + 0, jl + 0)
   }
+  lhs_des := k.expr_desimal
   i = lewati_h(gadai baca s, n + 0, i + 0)
   b1 := teks::byte_di(gadai baca s, i)
   b2 := teks::byte_di(gadai baca s, i + 1)
@@ -7427,6 +7792,11 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
         }
       }
     }
+    rhs_des := rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j_rhs + 0)
+    kalau ((lhs_des atau rhs_des) dan lhs_des != rhs_des) {
+      diag_cetak(gadai baca s, j_rhs + 0, "VUE011", "desimal dibandingkan dengan angka bulat", "ubah angka dengan desimal::dari_angka atau tulis literal desimal.")
+      k.galat = k.galat + 1
+    }
     lakukan_teks := salah
     kalau (op_eq > 0) {
       kalau (lhs_teks == benar atau rhs_teks == benar) {
@@ -7464,7 +7834,7 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
       kalau (kn < n) {
         bn = teks::byte_di(gadai baca s, kn)
       }
-      kalau (hc_lit.slot >= 0 dan bn != 43 dan bn != 45 dan bn != 42 dan bn != 47 dan bn != 37) {
+      kalau (lhs_des == salah dan rhs_des == salah dan hc_lit.slot >= 0 dan bn != 43 dan bn != 45 dan bn != 42 dan bn != 47 dan bn != 37 dan bn != 46) {
         emit_op(gadai ubah k, 4043309087 + (hc_lit.slot * 1024))
         i = hc_lit.indeks
       } kalau tidak {
@@ -7477,7 +7847,13 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
         kalau (hv.slot >= 0 dan bnv != 43 dan bnv != 45 dan bnv != 42 dan bnv != 47 dan bnv != 37) {
           emit_ldr_slot(gadai ubah k, 1, hv.slot + 0)
           i = hv.indeks + 0
-          emit_op(gadai ubah k, 3942711327)
+          kalau (lhs_des atau rhs_des) {
+            emit_op(gadai ubah k, 505872384)
+            emit_op(gadai ubah k, 505872417)
+            emit_op(gadai ubah k, 505487360)
+          } kalau tidak {
+            emit_op(gadai ubah k, 3942711327)
+          }
         } kalau tidak {
           jb_r := lewati_h(gadai baca s, n + 0, i + lewat)
           eb_r := jb_r
@@ -7542,7 +7918,7 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
               }
             }
           }
-          kalau (pos_lit_ok) {
+          kalau (pos_lit_ok dan lhs_des == salah dan rhs_des == salah) {
             emit_mov_imm64(gadai ubah k, 1, nv_r + 0)
             i = eb_r + 0
             emit_op(gadai ubah k, 3942711327)
@@ -7632,7 +8008,7 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
                 }
               }
             }
-            kalau (neg_ok) {
+            kalau (neg_ok dan lhs_des == salah dan rhs_des == salah) {
               emit_mov_imm64(gadai ubah k, 1, neg_val + 0)
               emit_op(gadai ubah k, 3405841377)
               i = neg_end + 0
@@ -7642,7 +8018,13 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
               i = emit_tambah(gadai ubah k, gadai baca s, n + 0, i + lewat)
               emit_op(gadai ubah k, 2852127713)
               emit_op(gadai ubah k, 4165011424)
-              emit_op(gadai ubah k, 3942711327)
+              kalau (lhs_des atau rhs_des atau k.expr_desimal) {
+                emit_op(gadai ubah k, 505872384)
+                emit_op(gadai ubah k, 505872417)
+                emit_op(gadai ubah k, 505487360)
+              } kalau tidak {
+                emit_op(gadai ubah k, 3942711327)
+              }
             }
           }
         }
@@ -9366,6 +9748,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     k.nvars = 0
     k.st_vars = ""
     k.teks_vars = ""
+    k.desimal_vars = ""
     leaf_ok := salah
     jp_l := lewati_h(gadai baca s, n + 0, ea + 0)
     kalau (jp_l < n dan teks::byte_di(gadai baca s, jp_l) == 40) {
@@ -9607,6 +9990,9 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
           kalau (tp == "teks") {
             tandai_teks(gadai ubah k, gadai baca pn)
           }
+          kalau (tp == "desimal") {
+            tandai_desimal(gadai ubah k, gadai baca pn)
+          }
           kalau (apakah_bentuk(gadai baca k, gadai baca tp)) {
             daftar_var_bentuk(gadai ubah k, gadai baca pn, gadai baca tp)
           }
@@ -9629,7 +10015,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       et2 := baca_kata(gadai baca s, n + 0, jt2 + 0)
       rt := teks::potong(gadai baca s, jt2, et2)
       k.f_ret_saat_ini = rt
-      kalau (apakah_bentuk(gadai baca k, gadai baca rt) atau rt == "teks") {
+      kalau (apakah_bentuk(gadai baca k, gadai baca rt) atau rt == "teks" atau rt == "desimal") {
         daftar_fn_ret(gadai ubah k, gadai baca fn_nama, gadai baca rt)
       }
     }
@@ -9646,6 +10032,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     k.nvars = 0
     k.st_vars = ""
     k.teks_vars = ""
+    k.desimal_vars = ""
     k.dalam_f = salah
     k.f_ret_saat_ini = ""
     k.indeks = lewati_sampai_buka(gadai baca s, n + 0, akhir + 0)
@@ -9800,6 +10187,10 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
           emit_op(gadai ubah k, 3556769793)
           k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end_t + 0)
         } kalau tidak {
+          kalau (rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j + 0)) {
+            diag_cetak(gadai baca s, j + 0, "VUE011", "desimal tidak dicetak sebagai angka bulat", "pakai desimal_cetak dari stdlib desimal atau desimal::ke_angka.")
+            k.galat = k.galat + 1
+          }
           p_end := emit_nilai_arm(gadai ubah k, gadai baca s, n + 0, j + 0)
           k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end + 0)
           emit_cetak_angka(gadai ubah k)
@@ -10065,6 +10456,9 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     b2 := teks::byte_di(gadai baca s, j + 1)
     kalau (b1 == 58 dan b2 == 61) {
       sl := daftar_slot(gadai ubah k, gadai baca kata)
+      kalau (rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j + 2)) {
+        tandai_desimal(gadai ubah k, gadai baca kata)
+      }
       jr := lewati_h(gadai baca s, n + 0, j + 2)
       er := baca_kata(gadai baca s, n + 0, jr + 0)
       rk := teks::potong(gadai baca s, jr, er)
@@ -10741,19 +11135,28 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       p_end := emit_tambah(gadai ubah k, gadai baca s, n + 0, j + 2)
       k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end + 0)
       emit_ldr_slot(gadai ubah k, 1, sl + 0)
-      emit_op(gadai ubah k, 2332098560)
+      kalau (apakah_desimal(gadai baca k, gadai baca kata) atau k.expr_desimal) {
+        emit_op(gadai ubah k, 2852127713)
+        emit_ldr_slot(gadai ubah k, 0, sl + 0)
+        emit_desimal_binop(gadai ubah k, 505489408)
+      } kalau tidak {
+        emit_op(gadai ubah k, 2332098560)
+      }
       emit_str_slot(gadai ubah k, 0, sl + 0)
       sudah = benar
     }
     kalau (sudah == salah dan b1 == 61) {
       sl := cari_slot(gadai baca k, gadai baca kata)
+      kalau (rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j + 1)) {
+        tandai_desimal(gadai ubah k, gadai baca kata)
+      }
       kalau (apakah_teks(gadai baca k, gadai baca kata)) {
         p_end := emit_teks_ekspresi(gadai ubah k, gadai baca s, n + 0, j + 1)
         k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end + 0)
         emit_str_slot(gadai ubah k, 0, sl + 0)
       } kalau tidak {
         acc_ok := salah
-        kalau (sl >= 0 dan sl < 6) {
+        kalau (sl >= 0 dan sl < 6 dan apakah_desimal(gadai baca k, gadai baca kata) == salah) {
           j_rh := lewati_h(gadai baca s, n + 0, j + 1)
           e_rh := baca_kata(gadai baca s, n + 0, j_rh + 0)
           w_rh := teks::potong(gadai baca s, j_rh, e_rh)
@@ -11046,11 +11449,8 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
                       n_dig = 1
                     }
                   }
-                  kalau (p_dig == 1) {
-                    kalau (n_dig == 1) {
-                      diag_cetak(gadai baca s, i + 0, "VUE007", "literal desimal belum didukung", "Vue-Lang memakai angka bulat; tulis nilai bulat atau skala manual, misalnya sen.")
-                      balik 1
-                    }
+                  kalau (p_dig == 1 dan n_dig == 1) {
+                    i = i + 1
                   }
                 }
               }
@@ -11256,7 +11656,9 @@ fu() hasil angka {
     bh22: 0,
     bh23: 0,
     fn_semua: ",",
-    kode_buf_n: 0
+    kode_buf_n: 0,
+    desimal_vars: "",
+    expr_desimal: salah
   }
   // Bagian G: pralintas nama semua fungsi agar panggilan tak
   // dikenal ditolak VUE015 di titik panggilan, bukan hanya galat

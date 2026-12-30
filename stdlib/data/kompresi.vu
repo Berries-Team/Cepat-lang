@@ -6,25 +6,9 @@
 // dan ukuran asli Batas masukan 16 MiB Membutuhkan masukan teks
 // mem bit dan penyangga dinamis
 masukan "../sistem/penyangga_dinamis.vu"
+masukan "../sistem/crc32_cepat.vu"
 f kz3_crc32(gadai baca s: teks) hasil angka {
-    crc := 4294967295
-    n := teks::panjang(gadai baca s)
-    i := 0
-    selama (i < n) {
-        crc = bit::xor(crc, teks::byte_di(gadai baca s, i))
-        k := 0
-        selama (k < 8) {
-            kalau (bit::and(crc, 1) == 1) {
-                crc = bit::xor(bit::geser_kanan(crc, 1), 3988292384)
-            } kalau tidak {
-                crc = bit::geser_kanan(crc, 1)
-            }
-            k = k + 1
-        }
-        crc = bit::and(crc, 4294967295)
-        i = i + 1
-    }
-    balik bit::and(bit::xor(crc, 4294967295), 4294967295)
+    balik crc32_hitung_teks(gadai baca s)
 }
 f kz3_balik_bit(nilai: angka, bit_jml: angka) hasil angka {
     hasil := 0
@@ -218,7 +202,10 @@ f kz3_deflate_tetap(gadai baca s: teks, p: angka) hasil angka {
                     maks = 258
                 }
                 panjang := 0
-                selama (panjang < maks dan teks::byte_di(gadai baca s, kandidat + panjang) == teks::byte_di(gadai baca s, pos + panjang)) {
+                kalau (cocok_panjang >= 3 dan cocok_panjang < maks dan teks::byte_di(gadai baca s, kandidat + cocok_panjang) != teks::byte_di(gadai baca s, pos + cocok_panjang)) {
+                    panjang = 0 - 1
+                }
+                selama (panjang >= 0 dan panjang < maks dan teks::byte_di(gadai baca s, kandidat + panjang) == teks::byte_di(gadai baca s, pos + panjang)) {
                     panjang = panjang + 1
                 }
                 kalau (panjang >= 3 dan panjang > cocok_panjang) {
@@ -342,88 +329,99 @@ f kz3_baca_bit(keadaan: angka, bit_jml: angka) hasil angka {
     balik nilai
 }
 f kz3_huffman_buat(panjang_ptr: angka, jumlah: angka, tabel: angka, kapasitas: angka) hasil angka {
-    zi := jumlah
-    selama (zi < kapasitas) {
-        za := tabel + zi * 16
-        zw0 := mem::tulis_u64(za, 0, 0)
-        zw1 := mem::tulis_u64(za, 8, 0)
-        zi = zi + 1
-    }
-    hitung := mem::alok(16 * 8)
-    kalau (hitung == 0) {
+    kalau (jumlah < 0 atau 128 + jumlah * 8 > kapasitas * 16) {
         balik 0 - 1
     }
     i := 0
     selama (i < 16) {
-        w := mem::tulis_u64(hitung, i * 8, 0)
+        w := mem::tulis_u64(tabel, i * 8, 0)
         i = i + 1
     }
     i = 0
     selama (i < jumlah) {
         pj := mem::baca_u64(panjang_ptr, i * 8)
-        kalau (pj > 15) {
-            b := mem::bebas(hitung, 16 * 8)
+        kalau (pj < 0 atau pj > 15) {
             balik 0 - 1
         }
-        lama := mem::baca_u64(hitung, pj * 8)
-        w2 := mem::tulis_u64(hitung, pj * 8, lama + 1)
+        kalau (pj > 0) {
+            lama := mem::baca_u64(tabel, pj * 8)
+            w2 := mem::tulis_u64(tabel, pj * 8, lama + 1)
+        }
         i = i + 1
     }
-    w3 := mem::tulis_u64(hitung, 0, 0)
-    kode_berikut := mem::alok(16 * 8)
-    kalau (kode_berikut == 0) {
-        b2 := mem::bebas(hitung, 16 * 8)
-        balik 0 - 1
-    }
-    kode := 0
+    sisa := 1
     bit := 1
     selama (bit <= 15) {
-        kode = bit::geser_kiri(kode + mem::baca_u64(hitung, (bit - 1) * 8), 1)
-        w4 := mem::tulis_u64(kode_berikut, bit * 8, kode)
+        sisa = sisa * 2 - mem::baca_u64(tabel, bit * 8)
+        kalau (sisa < 0) {
+            balik 0 - 1
+        }
+        bit = bit + 1
+    }
+    geser := mem::alok(16 * 8)
+    kalau (geser == 0) {
+        balik 0 - 1
+    }
+    posisi := 0
+    bit = 1
+    selama (bit <= 15) {
+        w3 := mem::tulis_u64(geser, bit * 8, posisi)
+        posisi = posisi + mem::baca_u64(tabel, bit * 8)
         bit = bit + 1
     }
     i = 0
     selama (i < jumlah) {
         pj2 := mem::baca_u64(panjang_ptr, i * 8)
-        alamat := tabel + i * 16
-        w5 := mem::tulis_u64(alamat, 0, pj2)
         kalau (pj2 > 0) {
-            k := mem::baca_u64(kode_berikut, pj2 * 8)
-            w6 := mem::tulis_u64(alamat, 8, k)
-            w7 := mem::tulis_u64(kode_berikut, pj2 * 8, k + 1)
-        } kalau tidak {
-            w8 := mem::tulis_u64(alamat, 8, 0)
+            ke := mem::baca_u64(geser, pj2 * 8)
+            w4 := mem::tulis_u64(tabel, 128 + ke * 8, i)
+            w5 := mem::tulis_u64(geser, pj2 * 8, ke + 1)
         }
         i = i + 1
     }
-    b3 := mem::bebas(kode_berikut, 16 * 8)
-    b4 := mem::bebas(hitung, 16 * 8)
+    bb := mem::bebas(geser, 16 * 8)
     balik 0
 }
 f kz3_huffman_baca(keadaan: angka, tabel: angka, jumlah: angka) hasil angka {
+    src := mem::baca_u64(keadaan, 0)
+    n := mem::baca_u64(keadaan, 8)
+    pos := mem::baca_u64(keadaan, 16)
+    penampung := mem::baca_u64(keadaan, 24)
+    bit_ada := mem::baca_u64(keadaan, 32)
     kode := 0
-    bit := 0
-    selama (bit < 15) {
-        b := kz3_baca_bit(keadaan, 1)
-        kalau (b < 0) {
-            balik 0 - 1
-        }
-        kode = bit::geser_kiri(kode, 1) + b
-        bit = bit + 1
-        i := 0
-        selama (i < jumlah) {
-            alamat := tabel + i * 16
-            pj := mem::baca_u64(alamat, 0)
-            kalau (pj == bit) {
-                kk := mem::baca_u64(alamat, 8)
-                kalau (kk == kode) {
-                    balik i
-                }
+    pertama := 0
+    indeks := 0
+    bit := 1
+    hasil := 0 - 1
+    selama (bit <= 15) {
+        kalau (bit_ada == 0) {
+            kalau (pos >= n) {
+                bit = 99
+            } kalau tidak {
+                penampung = mem::baca_u8(src, pos)
+                pos = pos + 1
+                bit_ada = 8
             }
-            i = i + 1
+        }
+        kalau (bit <= 15) {
+            kode = kode * 2 + bit::and(penampung, 1)
+            penampung = bit::geser_kanan(penampung, 1)
+            bit_ada = bit_ada - 1
+            hitung := mem::baca_u64(tabel, bit * 8)
+            kalau (kode - pertama < hitung) {
+                hasil = mem::baca_u64(tabel, 128 + (indeks + kode - pertama) * 8)
+                bit = 99
+            } kalau tidak {
+                indeks = indeks + hitung
+                pertama = (pertama + hitung) * 2
+                bit = bit + 1
+            }
         }
     }
-    balik 0 - 1
+    w0 := mem::tulis_u64(keadaan, 16, pos)
+    w1 := mem::tulis_u64(keadaan, 24, penampung)
+    w2 := mem::tulis_u64(keadaan, 32, bit_ada)
+    balik hasil
 }
 f kz3_inflate_blok(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak: angka) hasil angka {
     selama (1 == 1) {
@@ -433,11 +431,14 @@ f kz3_inflate_blok(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak: an
         }
         kalau (simbol < 256) {
             r := pd3_tambah_byte(out, simbol)
-            kalau (pd3_panjang(out) > 16777216) {
+            kalau (r != 0 atau mem::baca_u64(out, 8) > 16777216) {
                 balik 0 - 1
             }
         }
         kalau (simbol == 256) {
+            kalau (pd3_panjang(out) > 16777216) {
+                balik 0 - 1
+            }
             balik 0
         }
         kalau (simbol > 256) {
@@ -464,20 +465,23 @@ f kz3_inflate_blok(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak: an
                 jarak = jarak + ev2
             }
             kini := pd3_panjang(out)
-            kalau (jarak > kini) {
+            kalau (jarak > kini atau kini + panjang > 16777216) {
                 balik 0 - 1
             }
+            kalau (pd3_pastikan(out, kini + panjang) != 0) {
+                balik 0 - 1
+            }
+            data := pd3_data(out)
             k := 0
+            selama (k + 8 <= panjang dan jarak >= 8) {
+                wsalin := mem::tulis_u64(data, kini + k, mem::baca_u64(data, kini + k - jarak))
+                k = k + 8
+            }
             selama (k < panjang) {
-                data := pd3_data(out)
-                pj := pd3_panjang(out)
-                byte := mem::baca_u8(data, pj - jarak)
-                r2 := pd3_tambah_byte(out, byte)
+                wsalin2 := mem::tulis_u8(data, kini + k, mem::baca_u8(data, kini + k - jarak))
                 k = k + 1
             }
-            kalau (pd3_panjang(out) > 16777216) {
-                balik 0 - 1
-            }
+            atur := pd3_atur_panjang(out, kini + panjang)
         }
     }
     balik 0 - 1
@@ -564,6 +568,9 @@ f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil 
                     }
                     r2 := kz3_huffman_buat(panjang_lit, 288, tabel_lit, 288)
                     bk := mem::bebas(panjang_lit, 288 * 8)
+                    kalau (r2 != 0) {
+                        hasil = 0 - 1
+                    }
                     panjang_j := mem::alok(32 * 8)
                     kalau (panjang_j == 0) {
                         hasil = 0 - 1
@@ -575,7 +582,11 @@ f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil 
                         }
                         r3 := kz3_huffman_buat(panjang_j, 32, tabel_jarak, 32)
                         bk2 := mem::bebas(panjang_j, 32 * 8)
-                        hasil = kz3_inflate_blok(keadaan, out, tabel_lit, tabel_jarak)
+                        kalau (r3 != 0) {
+                            hasil = 0 - 1
+                        } kalau tidak {
+                            hasil = kz3_inflate_blok(keadaan, out, tabel_lit, tabel_jarak)
+                        }
                     }
                 }
             }
@@ -646,6 +657,12 @@ f kz3_inflate_dinamis(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak:
         balik 0 - 1
     }
     r := kz3_huffman_buat(panjang_kode, 19, tabel_kode, 19)
+    kalau (r != 0) {
+        b4b := mem::bebas(tabel_kode, 19 * 16)
+        b5b := mem::bebas(panjang_kode, 19 * 8)
+        b6b := mem::bebas(urutan, 19 * 8)
+        balik 0 - 1
+    }
     total := hlit + hdist
     panjang_semua := mem::alok(320 * 8)
     kalau (panjang_semua == 0) {
@@ -708,7 +725,10 @@ f kz3_inflate_dinamis(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak:
     }
     r2 := kz3_huffman_buat(panjang_semua, hlit, tabel_lit, 288)
     r3 := kz3_huffman_buat(panjang_semua + hlit * 8, hdist, tabel_jarak, 32)
-    hasil := kz3_inflate_blok(keadaan, out, tabel_lit, tabel_jarak)
+    hasil := 0 - 1
+    kalau (r2 == 0 dan r3 == 0) {
+        hasil = kz3_inflate_blok(keadaan, out, tabel_lit, tabel_jarak)
+    }
     b21 := mem::bebas(panjang_semua, 320 * 8)
     b22 := mem::bebas(tabel_kode, 19 * 16)
     b23 := mem::bebas(panjang_kode, 19 * 8)
@@ -765,16 +785,19 @@ f kz3_buka_gzip_kotak(gadai baca s: teks, kotak: angka) hasil teks {
         b := pd3_bebas(out)
         balik ""
     }
-    hasil := pd3_jadi_teks(out)
-    b2 := pd3_bebas(out)
     crc_harap := teks::byte_di(gadai baca s, n - 8) + teks::byte_di(gadai baca s, n - 7) * 256 + teks::byte_di(gadai baca s, n - 6) * 65536 + teks::byte_di(gadai baca s, n - 5) * 16777216
     ukuran_harap := teks::byte_di(gadai baca s, n - 4) + teks::byte_di(gadai baca s, n - 3) * 256 + teks::byte_di(gadai baca s, n - 2) * 65536 + teks::byte_di(gadai baca s, n - 1) * 16777216
-    kalau (kz3_crc32(gadai baca hasil) != crc_harap) {
+    pj_out := pd3_panjang(out)
+    crc_nyata := 0
+    kalau (pj_out > 0) {
+        crc_nyata = crc32_hitung_buf(pd3_data(out), pj_out)
+    }
+    kalau (crc_nyata != crc_harap atau bit::and(pj_out, 4294967295) != ukuran_harap) {
+        b2 := pd3_bebas(out)
         balik ""
     }
-    kalau (bit::and(teks::panjang(gadai baca hasil), 4294967295) != ukuran_harap) {
-        balik ""
-    }
+    hasil := pd3_jadi_teks(out)
+    b3 := pd3_bebas(out)
     kalau (kotak != 0) {
         w2 := mem::tulis_u64(kotak, 8, 0)
     }

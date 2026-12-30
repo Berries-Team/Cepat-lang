@@ -1,16 +1,16 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// SHA-512 (FIPS 180-4) untuk verifikasi Ed25519 (RFC 8032).
+// SHA-512 FIPS 180-4 untuk verifikasi Ed25519 RFC 8032.
 // Kata 64-bit diwakili pasangan hi/lo u32 agar tidak bergantung pada
-// literal >2^63 atau geser bertanda. Arena minimum 4096 byte:
-// +0 state (8 pasang), +128 blok, +256 K (80 pasang), +1536 W (80 pasang),
-// +2816 variabel kerja a..h/T (16 pasang).
-// Batas panjang data 268435456 byte (sama seperti sha256_hitung).
+// literal lebih2^63 atau geser bertanda. Arena minimum 4096 byte
+// tambah 0 state 8 pasang, tambah 128 blok, tambah 256 K 80 pasang, tambah 1536 W 80 pasang,
+// tambah 2816 variabel kerja a..h/T 16 pasang.
+// Batas panjang data 268435456 byte sama seperti sha256_hitung.
 
 f sha512_u32(x: angka) hasil angka {
     balik bit::and(x, 4294967295)
 }
 
-// rotr64 pada pasangan (hi,lo) di ptr+off, hasil ke dst+doff. n 1..63.
+// rotr64 pasangan hi lo
 f sha512_rotr(dst: angka, doff: angka, src: angka, soff: angka, n: angka) hasil angka {
     hi := mem::baca_u32(src, soff)
     lo_off := soff + 4
@@ -274,108 +274,68 @@ f sha512_isi_k(k_buf: angka) hasil angka {
     balik 0
 }
 
+f sha512_baca64(ptr: angka, off: angka) hasil angka {
+    balik bit::or(bit::geser_kiri(mem::baca_u32(ptr, off), 32), mem::baca_u32(ptr, off + 4))
+}
+f sha512_tulis64(ptr: angka, off: angka, v: angka) hasil angka {
+    w0 := mem::tulis_u32(ptr, off, bit::and(bit::geser_kanan(v, 32), 4294967295))
+    w1 := mem::tulis_u32(ptr, off + 4, bit::and(v, 4294967295))
+    balik 0
+}
 f sha512_kompres(st: angka, blk: angka, k_buf: angka, w_buf: angka, kerja: angka) hasil angka {
     i := 0
     selama (i < 16) {
-        boff := i * 8
-        hi := sha_baca_be32(blk, boff)
-        lo := sha_baca_be32(blk, boff + 4)
-        w0 := mem::tulis_u32(w_buf, boff, hi)
-        w1 := mem::tulis_u32(w_buf, boff + 4, lo)
+        w := mem::tulis_u64(w_buf, i * 8, bit::or(bit::geser_kiri(sha_baca_be32(blk, i * 8), 32), sha_baca_be32(blk, i * 8 + 4)))
         i = i + 1
     }
-    // kerja: +0 s0, +8 s1, +16 tmpA, +24 tmpB
     i = 16
     selama (i < 80) {
-        woff := i * 8
-        o15 := (i - 15) * 8
-        o2 := (i - 2) * 8
-        o16 := (i - 16) * 8
-        o7 := (i - 7) * 8
-        r1 := sha512_rotr(kerja, 16, w_buf, o15, 1)
-        r2 := sha512_rotr(kerja, 24, w_buf, o15, 8)
-        r3 := sha512_shr(kerja, 0, w_buf, o15, 7)
-        // s0 = rotr1 ^ rotr8 ^ shr7 ; tmpA=rotr1 tmpB=rotr8 kerja+0=shr7 -> hasil ke kerja+0 perlu urutan aman:
-        x1 := sha512_xor3(kerja, 0, kerja, 16, kerja, 24, kerja, 0)
-        r4 := sha512_rotr(kerja, 16, w_buf, o2, 19)
-        r5 := sha512_rotr(kerja, 24, w_buf, o2, 61)
-        r6 := sha512_shr(kerja, 8, w_buf, o2, 6)
-        x2 := sha512_xor3(kerja, 8, kerja, 16, kerja, 24, kerja, 8)
-        cp := sha512_salin(w_buf, woff, w_buf, o16)
-        ad1 := sha512_tambah(w_buf, woff, kerja, 0)
-        ad2 := sha512_tambah(w_buf, woff, w_buf, o7)
-        ad3 := sha512_tambah(w_buf, woff, kerja, 8)
+        w15 := mem::baca_u64(w_buf, (i - 15) * 8)
+        w2 := mem::baca_u64(w_buf, (i - 2) * 8)
+        s0 := bit::xor(bit::xor(bit::or(bit::geser_kanan(w15, 1), bit::geser_kiri(w15, 63)), bit::or(bit::geser_kanan(w15, 8), bit::geser_kiri(w15, 56))), bit::geser_kanan(w15, 7))
+        s1 := bit::xor(bit::xor(bit::or(bit::geser_kanan(w2, 19), bit::geser_kiri(w2, 45)), bit::or(bit::geser_kanan(w2, 61), bit::geser_kiri(w2, 3))), bit::geser_kanan(w2, 6))
+        w16 := mem::baca_u64(w_buf, (i - 16) * 8)
+        w7 := mem::baca_u64(w_buf, (i - 7) * 8)
+        wn := w16 + s0 + w7 + s1
+        ww := mem::tulis_u64(w_buf, i * 8, wn)
         i = i + 1
     }
-    // a..h di kerja+32..+96 (8 pasang), S0 +96, S1 +104, ch +112, maj +120, t1 +128, t2 +136, tmp +144, tmp2 +152
+    a := sha512_baca64(st, 0)
+    b := sha512_baca64(st, 8)
+    c := sha512_baca64(st, 16)
+    d := sha512_baca64(st, 24)
+    e := sha512_baca64(st, 32)
+    f_v := sha512_baca64(st, 40)
+    g := sha512_baca64(st, 48)
+    h := sha512_baca64(st, 56)
     j := 0
-    selama (j < 8) {
-        cp2 := sha512_salin(kerja, 32 + j * 8, st, j * 8)
-        j = j + 1
-    }
-    j = 0
     selama (j < 80) {
-        // S1 = rotr14(e)^rotr18(e)^rotr41(e); e di +64
-        r1 := sha512_rotr(kerja, 144, kerja, 64, 14)
-        r2 := sha512_rotr(kerja, 152, kerja, 64, 18)
-        r3 := sha512_rotr(kerja, 104, kerja, 64, 41)
-        x1 := sha512_xor3(kerja, 104, kerja, 144, kerja, 152, kerja, 104)
-        // ch = (e&f)^(~e&g); f +72, g +80
-        ehi := mem::baca_u32(kerja, 64)
-        elo := mem::baca_u32(kerja, 68)
-        fhi := mem::baca_u32(kerja, 72)
-        flo := mem::baca_u32(kerja, 76)
-        ghi := mem::baca_u32(kerja, 80)
-        glo := mem::baca_u32(kerja, 84)
-        ch_hi := bit::xor(bit::and(ehi, fhi), bit::and(bit::not(ehi), ghi))
-        ch_lo := bit::xor(bit::and(elo, flo), bit::and(bit::not(elo), glo))
-        wc0 := mem::tulis_u32(kerja, 112, bit::and(ch_hi, 4294967295))
-        wc1 := mem::tulis_u32(kerja, 116, bit::and(ch_lo, 4294967295))
-        // t1 = h + S1 + ch + K[j] + W[j]; h +88
-        ct := sha512_salin(kerja, 128, kerja, 88)
-        at1 := sha512_tambah(kerja, 128, kerja, 104)
-        at2 := sha512_tambah(kerja, 128, kerja, 112)
-        at3 := sha512_tambah(kerja, 128, k_buf, j * 8)
-        at4 := sha512_tambah(kerja, 128, w_buf, j * 8)
-        // S0 = rotr28(a)^rotr34(a)^rotr39(a); a +32
-        r4 := sha512_rotr(kerja, 144, kerja, 32, 28)
-        r5 := sha512_rotr(kerja, 152, kerja, 32, 34)
-        r6 := sha512_rotr(kerja, 96, kerja, 32, 39)
-        x2 := sha512_xor3(kerja, 96, kerja, 144, kerja, 152, kerja, 96)
-        // maj = (a&b)^(a&c)^(b&c); b +40, c +48
-        ahi := mem::baca_u32(kerja, 32)
-        alo := mem::baca_u32(kerja, 36)
-        bhi := mem::baca_u32(kerja, 40)
-        blo := mem::baca_u32(kerja, 44)
-        chi2 := mem::baca_u32(kerja, 48)
-        clo2 := mem::baca_u32(kerja, 52)
-        mj_hi := bit::xor(bit::xor(bit::and(ahi, bhi), bit::and(ahi, chi2)), bit::and(bhi, chi2))
-        mj_lo := bit::xor(bit::xor(bit::and(alo, blo), bit::and(alo, clo2)), bit::and(blo, clo2))
-        wm0 := mem::tulis_u32(kerja, 120, bit::and(mj_hi, 4294967295))
-        wm1 := mem::tulis_u32(kerja, 124, bit::and(mj_lo, 4294967295))
-        ct2 := sha512_salin(kerja, 136, kerja, 96)
-        at5 := sha512_tambah(kerja, 136, kerja, 120)
-        // geser register: h=g g=f f=e e=d+t1 d=c c=b b=a a=t1+t2
-        s_h := sha512_salin(kerja, 88, kerja, 80)
-        s_g := sha512_salin(kerja, 80, kerja, 72)
-        s_f := sha512_salin(kerja, 72, kerja, 64)
-        s_e := sha512_salin(kerja, 64, kerja, 56)
-        ae := sha512_tambah(kerja, 64, kerja, 128)
-        s_d := sha512_salin(kerja, 56, kerja, 48)
-        s_c := sha512_salin(kerja, 48, kerja, 40)
-        s_b := sha512_salin(kerja, 40, kerja, 32)
-        s_a := sha512_salin(kerja, 32, kerja, 128)
-        aa := sha512_tambah(kerja, 32, kerja, 136)
+        bs1 := bit::xor(bit::xor(bit::or(bit::geser_kanan(e, 14), bit::geser_kiri(e, 50)), bit::or(bit::geser_kanan(e, 18), bit::geser_kiri(e, 46))), bit::or(bit::geser_kanan(e, 41), bit::geser_kiri(e, 23)))
+        ch := bit::xor(g, bit::and(e, bit::xor(f_v, g)))
+        t1 := h + bs1 + ch + sha512_baca64(k_buf, j * 8) + mem::baca_u64(w_buf, j * 8)
+        bs0 := bit::xor(bit::xor(bit::or(bit::geser_kanan(a, 28), bit::geser_kiri(a, 36)), bit::or(bit::geser_kanan(a, 34), bit::geser_kiri(a, 30))), bit::or(bit::geser_kanan(a, 39), bit::geser_kiri(a, 25)))
+        mj := bit::xor(bit::and(a, b), bit::and(c, bit::xor(a, b)))
+        t2 := bs0 + mj
+        h = g
+        g = f_v
+        f_v = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + t2
         j = j + 1
     }
-    j = 0
-    selama (j < 8) {
-        ad := sha512_tambah(st, j * 8, kerja, 32 + j * 8)
-        j = j + 1
-    }
+    o0 := sha512_tulis64(st, 0, sha512_baca64(st, 0) + a)
+    o1 := sha512_tulis64(st, 8, sha512_baca64(st, 8) + b)
+    o2 := sha512_tulis64(st, 16, sha512_baca64(st, 16) + c)
+    o3 := sha512_tulis64(st, 24, sha512_baca64(st, 24) + d)
+    o4 := sha512_tulis64(st, 32, sha512_baca64(st, 32) + e)
+    o5 := sha512_tulis64(st, 40, sha512_baca64(st, 40) + f_v)
+    o6 := sha512_tulis64(st, 48, sha512_baca64(st, 48) + g)
+    o7 := sha512_tulis64(st, 56, sha512_baca64(st, 56) + h)
     balik 0
 }
-
 f sha512_hitung(data: angka, panjang: angka, out: angka, arena: angka) hasil angka {
     kalau (data == 0 atau out == 0 atau arena == 0 atau panjang < 0 atau panjang > 268435456) {
         balik 0 - 1
@@ -405,20 +365,14 @@ f sha512_hitung(data: angka, panjang: angka, out: angka, arena: angka) hasil ang
     pos := 0
     sisa := panjang
     selama (sisa >= 128) {
-        bi := 0
-        selama (bi < 128) {
-            bv := mem::baca_u8(data, pos + bi)
-            rw := mem::tulis_u8(blk, bi, bv)
-            bi = bi + 1
-        }
-        rk := sha512_kompres(st, blk, k_buf, w_buf, kerja)
+        rk := sha512_kompres(st, data + pos, k_buf, w_buf, kerja)
         pos = pos + 128
         sisa = sisa - 128
     }
     z := 0
     selama (z < 128) {
-        rwz := mem::tulis_u8(blk, z, 0)
-        z = z + 1
+        rwz := mem::tulis_u64(blk, z, 0)
+        z = z + 8
     }
     m := 0
     selama (m < sisa) {
@@ -431,8 +385,8 @@ f sha512_hitung(data: angka, panjang: angka, out: angka, arena: angka) hasil ang
         rk2 := sha512_kompres(st, blk, k_buf, w_buf, kerja)
         z2 := 0
         selama (z2 < 128) {
-            rwz2 := mem::tulis_u8(blk, z2, 0)
-            z2 = z2 + 1
+            rwz2 := mem::tulis_u64(blk, z2, 0)
+            z2 = z2 + 8
         }
     }
     bit_len := panjang * 8

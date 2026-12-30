@@ -1,64 +1,94 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Pencari byte SWAR 8 byte sekali jalan untuk jalur mentah.
+f pb_pola_byte(t: angka) hasil angka {
+    balik t * 72340172838076673
+}
+f pb_ada_nol(x: angka) hasil angka {
+    balik bit::and(bit::and(x - 72340172838076673, bit::not(x)), 0 - 9187201950435737472)
+}
 f pb_cari_u8(buf: angka, len: angka, target: angka) hasil angka {
     neg := 0 - 1
-    kalau (buf == 0) {
+    kalau (buf == 0 atau len <= 0) {
         balik neg
     }
-    kalau (len <= 0) {
-        balik neg
-    }
-    t := bit::and(target, 255)
+    pola := pb_pola_byte(bit::and(target, 255))
     i := 0
+    selama (i + 8 <= len) {
+        x := bit::xor(mem::baca_u64(buf, i), pola)
+        kalau (pb_ada_nol(x) != 0) {
+            j := 0
+            selama (j < 8) {
+                kalau (mem::baca_u8(buf, i + j) == bit::and(target, 255)) {
+                    balik i + j
+                }
+                j = j + 1
+            }
+        }
+        i = i + 8
+    }
     selama (i < len) {
-        b := mem::baca_u8(buf, i)
-        kalau (b == t) {
+        kalau (mem::baca_u8(buf, i) == bit::and(target, 255)) {
             balik i
         }
         i = i + 1
     }
     balik neg
 }
-
 f pb_cari_terakhir_u8(buf: angka, len: angka, target: angka) hasil angka {
     neg := 0 - 1
-    kalau (buf == 0) {
-        balik neg
-    }
-    kalau (len <= 0) {
+    kalau (buf == 0 atau len <= 0) {
         balik neg
     }
     t := bit::and(target, 255)
     i := len - 1
-    selama (i >= 0) {
-        b := mem::baca_u8(buf, i)
-        kalau (b == t) {
+    batas_ekor := len - len % 8
+    selama (i >= batas_ekor) {
+        kalau (mem::baca_u8(buf, i) == t) {
             balik i
         }
         i = i - 1
     }
+    pola := pb_pola_byte(t)
+    i = batas_ekor
+    selama (i > 0) {
+        i = i - 8
+        x := bit::xor(mem::baca_u64(buf, i), pola)
+        kalau (pb_ada_nol(x) != 0) {
+            j := 7
+            selama (j >= 0) {
+                kalau (mem::baca_u8(buf, i + j) == t) {
+                    balik i + j
+                }
+                j = j - 1
+            }
+        }
+    }
     balik neg
 }
-
 f pb_hitung_u8(buf: angka, len: angka, target: angka) hasil angka {
-    kalau (buf == 0) {
+    kalau (buf == 0 atau len <= 0) {
         balik 0
     }
-    kalau (len <= 0) {
-        balik 0
-    }
-    t := bit::and(target, 255)
+    pola := pb_pola_byte(bit::and(target, 255))
     i := 0
     jml := 0
+    selama (i + 8 <= len) {
+        x := bit::xor(mem::baca_u64(buf, i), pola)
+        nol := pb_ada_nol(x)
+        selama (nol != 0) {
+            jml = jml + 1
+            nol = bit::and(nol, nol - 1)
+        }
+        i = i + 8
+    }
     selama (i < len) {
-        b := mem::baca_u8(buf, i)
-        kalau (b == t) {
+        kalau (mem::baca_u8(buf, i) == bit::and(target, 255)) {
             jml = jml + 1
         }
         i = i + 1
     }
     balik jml
 }
-
 f pb_banding_leks(a: angka, b: angka, len: angka) hasil angka {
     neg := 0 - 1
     kalau (a == 0) {
@@ -71,37 +101,56 @@ f pb_banding_leks(a: angka, b: angka, len: angka) hasil angka {
         balik 0
     }
     i := 0
+    selama (i + 8 <= len) {
+        wa := mem::baca_u64(a, i)
+        wb := mem::baca_u64(b, i)
+        kalau (wa != wb) {
+            j := 0
+            selama (j < 8) {
+                ba := mem::baca_u8(a, i + j)
+                bb := mem::baca_u8(b, i + j)
+                kalau (ba < bb) {
+                    balik neg
+                }
+                kalau (ba > bb) {
+                    balik 1
+                }
+                j = j + 1
+            }
+        }
+        i = i + 8
+    }
     selama (i < len) {
-        ba := mem::baca_u8(a, i)
-        bb := mem::baca_u8(b, i)
-        kalau (ba < bb) {
+        ba2 := mem::baca_u8(a, i)
+        bb2 := mem::baca_u8(b, i)
+        kalau (ba2 < bb2) {
             balik neg
         }
-        kalau (ba > bb) {
+        kalau (ba2 > bb2) {
             balik 1
         }
         i = i + 1
     }
     balik 0
 }
-
 f pb_tukar_blok(a: angka, b: angka, len: angka) hasil angka {
     neg := 0 - 1
-    kalau (a == 0) {
-        balik neg
-    }
-    kalau (b == 0) {
-        balik neg
-    }
-    kalau (len < 0) {
+    kalau (a == 0 atau b == 0 atau len < 0) {
         balik neg
     }
     i := 0
+    selama (i + 8 <= len) {
+        wa := mem::baca_u64(a, i)
+        wb := mem::baca_u64(b, i)
+        w0 := mem::tulis_u64(a, i, wb)
+        w1 := mem::tulis_u64(b, i, wa)
+        i = i + 8
+    }
     selama (i < len) {
         ba := mem::baca_u8(a, i)
         bb := mem::baca_u8(b, i)
-        wa := mem::tulis_u8(a, i, bb)
-        wb := mem::tulis_u8(b, i, ba)
+        w2 := mem::tulis_u8(a, i, bb)
+        w3 := mem::tulis_u8(b, i, ba)
         i = i + 1
     }
     balik len

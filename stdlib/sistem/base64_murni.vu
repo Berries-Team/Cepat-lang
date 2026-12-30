@@ -47,6 +47,9 @@ f b64_sandi_buf(src: angka, n: angka, dst: angka, dst_kap: angka) hasil angka {
     kalau (butuh < 0 atau butuh > dst_kap) {
         balik neg
     }
+    kalau (n >= 192) {
+        balik b64_sandi_tabel(src, n, dst)
+    }
     i := 0
     o := 0
     selama (i < n) {
@@ -96,5 +99,67 @@ f b64_sandi_buf(src: angka, n: angka, dst: angka, dst_kap: angka) hasil angka {
         i = i + 3
         o = o + 4
     }
+    balik o
+}
+
+f b64_sandi_tabel(src: angka, n: angka, dst: angka) hasil angka {
+    tabel := mem::alok(64)
+    kalau (tabel == 0) {
+        balik 0 - 1
+    }
+    t := 0
+    selama (t < 64) {
+        w := mem::tulis_u8(tabel, t, b64_peta_char(t))
+        t = t + 1
+    }
+    i := 0
+    o := 0
+    selama (i + 12 <= n) {
+        j := 0
+        selama (j < 4) {
+            v := mem::baca_u32(src, i)
+            b0 := bit::and(v, 255)
+            b1 := bit::and(bit::geser_kanan(v, 8), 255)
+            b2 := bit::and(bit::geser_kanan(v, 16), 255)
+            c0 := mem::baca_u8(tabel, bit::geser_kanan(b0, 2))
+            c1 := mem::baca_u8(tabel, bit::or(bit::geser_kiri(bit::and(b0, 3), 4), bit::geser_kanan(b1, 4)))
+            c2 := mem::baca_u8(tabel, bit::or(bit::geser_kiri(bit::and(b1, 15), 2), bit::geser_kanan(b2, 6)))
+            c3 := mem::baca_u8(tabel, bit::and(b2, 63))
+            wp := mem::tulis_u32(dst, o, bit::or(bit::or(c0, bit::geser_kiri(c1, 8)), bit::or(bit::geser_kiri(c2, 16), bit::geser_kiri(c3, 24))))
+            i = i + 3
+            o = o + 4
+            j = j + 1
+        }
+    }
+    selama (i + 3 <= n) {
+        b0 := mem::baca_u8(src, i)
+        b1 := mem::baca_u8(src, i + 1)
+        b2 := mem::baca_u8(src, i + 2)
+        c0 := mem::baca_u8(tabel, bit::geser_kanan(b0, 2))
+        c1 := mem::baca_u8(tabel, bit::or(bit::geser_kiri(bit::and(b0, 3), 4), bit::geser_kanan(b1, 4)))
+        c2 := mem::baca_u8(tabel, bit::or(bit::geser_kiri(bit::and(b1, 15), 2), bit::geser_kanan(b2, 6)))
+        c3 := mem::baca_u8(tabel, bit::and(b2, 63))
+        wp2 := mem::tulis_u32(dst, o, bit::or(bit::or(c0, bit::geser_kiri(c1, 8)), bit::or(bit::geser_kiri(c2, 16), bit::geser_kiri(c3, 24))))
+        i = i + 3
+        o = o + 4
+    }
+    kalau (i < n) {
+        b0 := mem::baca_u8(src, i)
+        b1 := 0
+        ada1 := 0
+        kalau (i + 1 < n) {
+            b1 = mem::baca_u8(src, i + 1)
+            ada1 = 1
+        }
+        c0 := mem::baca_u8(tabel, bit::geser_kanan(b0, 2))
+        c1 := mem::baca_u8(tabel, bit::or(bit::geser_kiri(bit::and(b0, 3), 4), bit::geser_kanan(b1, 4)))
+        c2 := 61
+        kalau (ada1 == 1) {
+            c2 = mem::baca_u8(tabel, bit::geser_kiri(bit::and(b1, 15), 2))
+        }
+        wp3 := mem::tulis_u32(dst, o, bit::or(bit::or(c0, bit::geser_kiri(c1, 8)), bit::or(bit::geser_kiri(c2, 16), bit::geser_kiri(61, 24))))
+        o = o + 4
+    }
+    bb := mem::bebas(tabel, 64)
     balik o
 }

@@ -74,28 +74,69 @@ f pd3_pastikan(p: angka, perlu: angka) hasil angka {
     }
     lama := mem::baca_u64(p, 0)
     pj := mem::baca_u64(p, 8)
-    i := 0
-    selama (i < pj) {
-        b := mem::baca_u8(lama, i)
-        w := mem::tulis_u8(baru, i, b)
-        i = i + 1
-    }
+    salin := pd3_salin_mem(baru, lama, pj)
     bebas_lama := mem::bebas(lama, kap)
     w0 := mem::tulis_u64(p, 0, baru)
     w1 := mem::tulis_u64(p, 16, baru_kap)
     balik 0
 }
-f pd3_tambah_byte(p: angka, b: angka) hasil angka {
-    pj := pd3_panjang(p)
-    kalau (pj < 0) {
+f pd3_salin_mem(dst: angka, src: angka, n: angka) hasil angka {
+    i := 0
+    selama (i + 32 <= n) {
+        w0 := mem::tulis_u64(dst, i, mem::baca_u64(src, i))
+        w1 := mem::tulis_u64(dst, i + 8, mem::baca_u64(src, i + 8))
+        w2 := mem::tulis_u64(dst, i + 16, mem::baca_u64(src, i + 16))
+        w3 := mem::tulis_u64(dst, i + 24, mem::baca_u64(src, i + 24))
+        i = i + 32
+    }
+    selama (i + 8 <= n) {
+        w4 := mem::tulis_u64(dst, i, mem::baca_u64(src, i))
+        i = i + 8
+    }
+    selama (i < n) {
+        w5 := mem::tulis_u8(dst, i, mem::baca_u8(src, i))
+        i = i + 1
+    }
+    balik 0
+}
+f pd3_atur_panjang(p: angka, n: angka) hasil angka {
+    kalau (p == 0 atau mem::baca_u64(p, 24) != 1347175507) {
         balik 0 - 1
     }
-    kalau (pd3_pastikan(p, pj + 1) != 0) {
+    kalau (n < 0 atau n > mem::baca_u64(p, 16)) {
         balik 0 - 1
+    }
+    w := mem::tulis_u64(p, 8, n)
+    balik 0
+}
+f pd3_tambah_byte(p: angka, b: angka) hasil angka {
+    kalau (p == 0 atau mem::baca_u64(p, 24) != 1347175507) {
+        balik 0 - 1
+    }
+    pj := mem::baca_u64(p, 8)
+    kalau (pj >= mem::baca_u64(p, 16)) {
+        kalau (pd3_pastikan(p, pj + 1) != 0) {
+            balik 0 - 1
+        }
     }
     data := mem::baca_u64(p, 0)
     w := mem::tulis_u8(data, pj, bit::and(b, 255))
     w2 := mem::tulis_u64(p, 8, pj + 1)
+    balik 0
+}
+f pd3_tambah_u64le(p: angka, v: angka) hasil angka {
+    kalau (p == 0 atau mem::baca_u64(p, 24) != 1347175507) {
+        balik 0 - 1
+    }
+    pj := mem::baca_u64(p, 8)
+    kalau (pj + 8 > mem::baca_u64(p, 16)) {
+        kalau (pd3_pastikan(p, pj + 8) != 0) {
+            balik 0 - 1
+        }
+    }
+    data := mem::baca_u64(p, 0)
+    w := mem::tulis_u64(data, pj, v)
+    w2 := mem::tulis_u64(p, 8, pj + 8)
     balik 0
 }
 f pd3_tambah_mem(p: angka, src: angka, n: angka) hasil angka {
@@ -110,13 +151,7 @@ f pd3_tambah_mem(p: angka, src: angka, n: angka) hasil angka {
         balik 0 - 1
     }
     data := mem::baca_u64(p, 0)
-    i := 0
-    selama (i < n) {
-        b := mem::baca_u8(src, i)
-        tujuan := pj + i
-        w := mem::tulis_u8(data, tujuan, b)
-        i = i + 1
-    }
+    salin := pd3_salin_mem(data + pj, src, n)
     w2 := mem::tulis_u64(p, 8, pj + n)
     balik 0
 }
@@ -131,44 +166,58 @@ f pd3_tambah_teks(p: angka, gadai baca s: teks) hasil angka {
     }
     data := mem::baca_u64(p, 0)
     i := 0
+    selama (i + 4 <= n) {
+        w0 := mem::tulis_u8(data, pj + i, teks::byte_di(gadai baca s, i))
+        w1 := mem::tulis_u8(data, pj + i + 1, teks::byte_di(gadai baca s, i + 1))
+        w2 := mem::tulis_u8(data, pj + i + 2, teks::byte_di(gadai baca s, i + 2))
+        w3 := mem::tulis_u8(data, pj + i + 3, teks::byte_di(gadai baca s, i + 3))
+        i = i + 4
+    }
     selama (i < n) {
-        b := teks::byte_di(gadai baca s, i)
-        tujuan := pj + i
-        w := mem::tulis_u8(data, tujuan, b)
+        w := mem::tulis_u8(data, pj + i, teks::byte_di(gadai baca s, i))
         i = i + 1
     }
     w2 := mem::tulis_u64(p, 8, pj + n)
     balik 0
 }
 f pd3_tambah_angka(p: angka, v: angka) hasil angka {
-    kalau (v == 0) {
-        balik pd3_tambah_byte(p, 48)
-    }
-    x := v
-    kalau (x < 0) {
-        r := pd3_tambah_byte(p, 45)
-        x = 0 - x
-    }
-    rev := pd3_buat(32)
-    kalau (rev == 0) {
+    kalau (p == 0 atau mem::baca_u64(p, 24) != 1347175507) {
         balik 0 - 1
     }
-    selama (x > 0) {
-        d := x % 10
-        r2 := pd3_tambah_byte(rev, 48 + d)
-        x = x / 10
+    x := v
+    neg := 0
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
     }
-    n := pd3_panjang(rev)
-    data := pd3_data(rev)
-    i := n - 1
-    hasil := 0
-    selama (i >= 0) {
-        b := mem::baca_u8(data, i)
-        hasil = pd3_tambah_byte(p, b)
-        i = i - 1
+    digit := 1
+    pembagi := 1
+    selama (x / pembagi >= 10) {
+        pembagi = pembagi * 10
+        digit = digit + 1
     }
-    bbs := pd3_bebas(rev)
-    balik hasil
+    pj := mem::baca_u64(p, 8)
+    perlu := pj + digit + neg
+    kalau (perlu > mem::baca_u64(p, 16)) {
+        kalau (pd3_pastikan(p, perlu) != 0) {
+            balik 0 - 1
+        }
+    }
+    data := mem::baca_u64(p, 0)
+    pos := pj
+    kalau (neg == 1) {
+        w0 := mem::tulis_u8(data, pos, 45)
+        pos = pos + 1
+    }
+    selama (pembagi > 0) {
+        d := x / pembagi
+        w := mem::tulis_u8(data, pos, 48 + d)
+        x = x - d * pembagi
+        pembagi = pembagi / 10
+        pos = pos + 1
+    }
+    w2 := mem::tulis_u64(p, 8, pos)
+    balik 0
 }
 f pd3_byte_di(p: angka, i: angka) hasil angka {
     pj := pd3_panjang(p)
@@ -186,9 +235,12 @@ f pd3_jadi_teks(p: angka) hasil teks {
     data := mem::baca_u64(p, 0)
     out := ""
     i := 0
+    selama (i + 8 <= pj) {
+        out = out + teks::dari_byte(mem::baca_u8(data, i)) + teks::dari_byte(mem::baca_u8(data, i + 1)) + teks::dari_byte(mem::baca_u8(data, i + 2)) + teks::dari_byte(mem::baca_u8(data, i + 3)) + teks::dari_byte(mem::baca_u8(data, i + 4)) + teks::dari_byte(mem::baca_u8(data, i + 5)) + teks::dari_byte(mem::baca_u8(data, i + 6)) + teks::dari_byte(mem::baca_u8(data, i + 7))
+        i = i + 8
+    }
     selama (i < pj) {
-        b := mem::baca_u8(data, i)
-        out = out + teks::dari_byte(b)
+        out = out + teks::dari_byte(mem::baca_u8(data, i))
         i = i + 1
     }
     balik out
