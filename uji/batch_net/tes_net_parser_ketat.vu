@@ -1,0 +1,294 @@
+// Regresi parser jaringan ketat: HTTP framing, chunked, WebSocket,
+// webhook HMAC, DNS, SSRF/static. Jalankan lewat alur Berries biasa
+// (termasuk Perify) agar masukan relatif dimuat; jangan lewati Perify.
+// Catatan: websocket_bingkai.vu tidak diimpor di sini karena nama
+// ws_baca_opcode bertabrakan dengan websocket.vu (sudah ada sebelum
+// patch ini); API buf-nya dicek harness invariant.
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <kripto>
+masukan <jaringan>
+masukan "../../stdlib/web/http.vu"
+masukan "../../stdlib/web/http_lanjut.vu"
+masukan "../../stdlib/web/statis.vu"
+masukan "../../stdlib/jaringan/websocket.vu"
+masukan "../../stdlib/jaringan/webhook.vu"
+masukan "../../stdlib/jaringan/klien.vu"
+masukan "../../stdlib/jaringan/dns.vu"
+masukan "../../stdlib/jaringan/dns_klien.vu"
+masukan "../../stdlib/jaringan/url.vu"
+masukan "../../stdlib/jaringan/ipv4_urai.vu"
+masukan "../../stdlib/jaringan/http_chunked.vu"
+masukan "../../stdlib/jaringan/http_kepala.vu"
+
+fu() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+
+    // --- HTTP framing ---
+    ok1 := "GET / HTTP/1.1" + nl + "Host: contoh.id" + nl + nl
+    kalau (http_framing_aman(gadai baca ok1) != 1) {
+        gagal = gagal + 1
+    }
+    ok2 := "POST /kirim HTTP/1.1" + nl + "Host: contoh.id" + nl
+    ok2 = ok2 + "Content-Length: 4" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca ok2) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (http_ambil_body(gadai baca ok2) != "data") {
+        gagal = gagal + 1
+    }
+    te_cl := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    te_cl = te_cl + "Transfer-Encoding: chunked" + nl
+    te_cl = te_cl + "Content-Length: 4" + nl + nl + "0" + nl + nl
+    kalau (http_framing_aman(gadai baca te_cl) != 0) {
+        gagal = gagal + 1
+    }
+    cl_ganda := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    cl_ganda = cl_ganda + "Content-Length: 4" + nl
+    cl_ganda = cl_ganda + "Content-Length: 4" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca cl_ganda) != 0) {
+        gagal = gagal + 1
+    }
+    kalau (http_ambil_content_length(gadai baca cl_ganda) != 0 - 1) {
+        gagal = gagal + 1
+    }
+    cl_invalid := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    cl_invalid = cl_invalid + "Content-Length: 4x" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca cl_invalid) != 0) {
+        gagal = gagal + 1
+    }
+    cl_koma := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    cl_koma = cl_koma + "Content-Length: 4, 4" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca cl_koma) != 0) {
+        gagal = gagal + 1
+    }
+    cl_besar := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    cl_besar = cl_besar + "Content-Length: 99999999999" + nl + nl
+    kalau (http_framing_aman(gadai baca cl_besar) != 0) {
+        gagal = gagal + 1
+    }
+    terpotong := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    terpotong = terpotong + "Content-Length: 10" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca terpotong) != 0) {
+        gagal = gagal + 1
+    }
+    pipelined := ok2 + "GET /lain HTTP/1.1" + nl + "Host: a" + nl + nl
+    kalau (http_framing_aman(gadai baca pipelined) != 0) {
+        gagal = gagal + 1
+    }
+    spasi_colon := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    spasi_colon = spasi_colon + "Content-Length : 4" + nl + nl + "data"
+    kalau (http_framing_aman(gadai baca spasi_colon) != 0) {
+        gagal = gagal + 1
+    }
+    bare_lf := "GET / HTTP/1.1" + teks::dari_byte(10)
+    bare_lf = bare_lf + "Host: a" + teks::dari_byte(10) + teks::dari_byte(10)
+    kalau (http_framing_aman(gadai baca bare_lf) != 0) {
+        gagal = gagal + 1
+    }
+    obs_fold := "GET / HTTP/1.1" + nl + "Host: a" + nl
+    obs_fold = obs_fold + " X-Lipat: 1" + nl + nl
+    kalau (http_framing_aman(gadai baca obs_fold) != 0) {
+        gagal = gagal + 1
+    }
+    host_ganda := "GET / HTTP/1.1" + nl + "Host: a" + nl + "Host: b" + nl + nl
+    kalau (http_framing_aman(gadai baca host_ganda) != 0) {
+        gagal = gagal + 1
+    }
+    te_asing := "POST / HTTP/1.1" + nl + "Host: a" + nl
+    te_asing = te_asing + "Transfer-Encoding: gzip" + nl + nl
+    kalau (http_framing_aman(gadai baca te_asing) != 0) {
+        gagal = gagal + 1
+    }
+
+    // --- Chunked ---
+    chunk_ok := "4" + nl + "data" + nl + "0" + nl + nl
+    kalau (http_chunked_valid(gadai baca chunk_ok) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (http_decode_chunked(gadai baca chunk_ok) != "data") {
+        gagal = gagal + 1
+    }
+    chunk_sisa := chunk_ok + "sisa"
+    kalau (http_chunked_valid(gadai baca chunk_sisa) != 0) {
+        gagal = gagal + 1
+    }
+    chunk_overflow := "fffffffff" + nl + "x" + nl + "0" + nl + nl
+    kalau (http_chunked_valid(gadai baca chunk_overflow) != 0) {
+        gagal = gagal + 1
+    }
+    chunk_bare := "4" + teks::dari_byte(10) + "data" + teks::dari_byte(10)
+    chunk_bare = chunk_bare + "0" + teks::dari_byte(10) + teks::dari_byte(10)
+    kalau (http_chunked_valid(gadai baca chunk_bare) != 0) {
+        gagal = gagal + 1
+    }
+    chunk_trailer_cl := "0" + nl + "Content-Length: 4" + nl + nl
+    kalau (http_chunked_valid(gadai baca chunk_trailer_cl) != 0) {
+        gagal = gagal + 1
+    }
+
+    // --- WebSocket ---
+    hs_ok := "GET /ws HTTP/1.1" + nl + "Host: 127.0.0.1" + nl
+    hs_ok = hs_ok + "Upgrade: websocket" + nl
+    hs_ok = hs_ok + "Connection: keep-alive, Upgrade" + nl
+    hs_ok = hs_ok + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" + nl
+    hs_ok = hs_ok + "Sec-WebSocket-Version: 13" + nl
+    hs_ok = hs_ok + "Origin: http://127.0.0.1" + nl + nl
+    kalau (ws_handshake_aman(gadai baca hs_ok, "http://127.0.0.1", "") != 1) {
+        gagal = gagal + 1
+    }
+    kalau (ws_handshake_aman(gadai baca hs_ok, "http://jahat.example", "") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (ws_handshake_aman(gadai baca hs_ok, "", "") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (ws_handshake_aman(gadai baca hs_ok, "http://127.0.0.1", "token-rahasia-uji-123") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (ws_respons_handshake("bukan-kunci") != "") {
+        gagal = gagal + 1
+    }
+    frame_mask := ws_frame_teks_mask("halo", 1, 2, 3, 4)
+    kalau (ws_frame_valid_klien(gadai baca frame_mask) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (ws_baca_payload_klien(gadai baca frame_mask) != "halo") {
+        gagal = gagal + 1
+    }
+    frame_pol := ws_frame_teks("halo")
+    kalau (ws_frame_valid_klien(gadai baca frame_pol) != 0) {
+        gagal = gagal + 1
+    }
+    frame_sisa := frame_mask + "x"
+    kalau (ws_frame_valid_klien(gadai baca frame_sisa) != 0) {
+        gagal = gagal + 1
+    }
+    ping_besar := ws_frame_mask_bangun(137, "123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456", 1, 2, 3, 4)
+    kalau (ping_besar != "") {
+        gagal = gagal + 1
+    }
+
+    // --- Webhook HMAC (vektor uji, bukan secret produksi) ---
+    secret_uji := "kunci-uji-webhook-0123456789"
+    tanda := "sha256=" + webhook_hmac_sha256_hex(gadai baca secret_uji, "isi-body")
+    kalau (webhook_verifikasi_hmac(gadai baca secret_uji, "isi-body", gadai baca tanda) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (webhook_verifikasi_hmac(gadai baca secret_uji, "isi-lain", gadai baca tanda) != 0) {
+        gagal = gagal + 1
+    }
+    kalau (webhook_verifikasi_hmac("pendek", "isi-body", gadai baca tanda) != 0) {
+        gagal = gagal + 1
+    }
+    kalau (webhook_timestamp_aman("1000", 1100, 300) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (webhook_timestamp_aman("1000", 2000, 300) != 0) {
+        gagal = gagal + 1
+    }
+    kalau (webhook_timestamp_aman("10x0", 1100, 300) != 0) {
+        gagal = gagal + 1
+    }
+
+    // --- DNS ---
+    kalau (dns_nama_domain_valid("contoh.id") != 1) {
+        gagal = gagal + 1
+    }
+    kalau (dns_nama_domain_valid("-contoh.id") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (dns_nama_domain_valid("contoh..id") != 0) {
+        gagal = gagal + 1
+    }
+    q := dns_buat_query_a(4660, "contoh.id")
+    kalau (dns_respons_aman(gadai baca q, 4660, "contoh.id") != 0) {
+        gagal = gagal + 1
+    }
+
+    // --- SSRF / statis ---
+    kalau (url_host_publik_aman("https://contoh.id/path") != 1) {
+        gagal = gagal + 1
+    }
+    kalau (url_host_publik_aman("https://127.0.0.1/admin") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (url_host_publik_aman("https://169.254.169.254/latest") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (url_host_publik_aman("https://2130706433/") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (url_host_publik_aman("https://pengguna@contoh.id/") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (url_host_publik_aman("file:///etc/passwd") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (klien_ip_publik_aman("8.8.8.8") != 1) {
+        gagal = gagal + 1
+    }
+    kalau (klien_ip_publik_aman("192.168.1.1") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (ip4_cek_privat(169, 254) != 1) {
+        gagal = gagal + 1
+    }
+    kalau (statis_path_aman("/aset/logo.svg") != 1) {
+        gagal = gagal + 1
+    }
+    kalau (statis_path_aman("/../etc/passwd") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (statis_path_aman("/.env") != 0) {
+        gagal = gagal + 1
+    }
+    kalau (statis_gabung_docroot("/srv/www", "/aset/logo.svg") != "/srv/www/aset/logo.svg") {
+        gagal = gagal + 1
+    }
+    kalau (statis_gabung_docroot("/srv/www", "/../rahasia") != "") {
+        gagal = gagal + 1
+    }
+
+    // --- buf API ---
+    buf := mem::alok(64)
+    kalau (buf == 0) {
+        gagal = gagal + 1
+    } kalau tidak {
+        teks_chk := "4" + nl + "data"
+        ci := 0
+        nchk := teks::panjang(gadai baca teks_chk)
+        selama (ci < nchk) {
+            w := mem::tulis_u8(buf, ci, teks::byte_di(gadai baca teks_chk, ci))
+            ci = ci + 1
+        }
+        kalau (chk_baca_ukuran(buf, 3) != 4) {
+            gagal = gagal + 1
+        }
+        kalau (chk_baca_ukuran(buf, 1) != 0 - 1) {
+            gagal = gagal + 1
+        }
+        w0 := mem::tulis_u8(buf, 0, 49)
+        w1 := mem::tulis_u8(buf, 1, 120)
+        w2 := mem::tulis_u8(buf, 2, 50)
+        kalau (hk_baca_angka_ascii(buf, 0, 3) != 0 - 1) {
+            gagal = gagal + 1
+        }
+        mem::bebas(buf)
+    }
+
+    kalau (rate_hitung_boleh(0, 10, 0 - 1, 0, 5) != 0) {
+        gagal = gagal + 1
+    }
+
+    kalau (gagal == 0) {
+        arus::baris("[OK] batch_net parser ketat")
+        balik 0
+    }
+    arus::baris("[GAGAL] batch_net parser ketat")
+    arus::baris(gagal)
+    balik 1
+}

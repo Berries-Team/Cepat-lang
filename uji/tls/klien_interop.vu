@@ -1,0 +1,387 @@
+// Klien TLS 1.3 uji interoperabilitas (dihasilkan harness uji).
+// Menghubungi server TLS asli lokal, memverifikasi Finished +
+// autentikasi X.509 ke anchor eksplisit, lalu hanya bila gerbang
+// terbuka mengirim data aplikasi dan memeriksa balasan.
+f baca_tepat(fd: angka, dst: angka, n: angka, kode_ars: angka) hasil angka {
+    nr := 0
+    kalau (kode_ars == 1) {
+        nr = 63
+    }
+    pos := 0
+    selama (pos < n) {
+        tujuan := dst + pos
+        r := sys::panggil3(nr, fd, tujuan, n - pos)
+        kalau (r <= 0) {
+            balik 0 - 1
+        }
+        pos = pos + r
+    }
+    balik 0
+}
+f tulis_semua(fd: angka, src: angka, n: angka, kode_ars: angka) hasil angka {
+    nr := 1
+    kalau (kode_ars == 1) {
+        nr = 64
+    }
+    pos := 0
+    selama (pos < n) {
+        sumber := src + pos
+        r := sys::panggil3(nr, fd, sumber, n - pos)
+        kalau (r <= 0) {
+            balik 0 - 1
+        }
+        pos = pos + r
+    }
+    balik 0
+}
+// Baca satu rekaman TLS ke dst; balik total panjang atau -1.
+f baca_rekaman(fd: angka, dst: angka, kode_ars: angka) hasil angka {
+    r := baca_tepat(fd, dst, 5, kode_ars)
+    kalau (r < 0) {
+        balik 0 - 1
+    }
+    isi_len := tls13_baca_be16(dst, 3)
+    kalau (isi_len < 1 atau isi_len > 18432) {
+        balik 0 - 1
+    }
+    r2 := baca_tepat(fd, dst + 5, isi_len, kode_ars)
+    kalau (r2 < 0) {
+        balik 0 - 1
+    }
+    balik 5 + isi_len
+}
+fu() hasil angka {
+    kode_ars := __KODE_ARS__
+    arena := mem::alok(262144)
+    buf := mem::alok(524288)
+    host := buf
+    anchor := buf + 128
+    tabel_anchor := buf + 16640
+    params := buf + 16704
+    sesi := buf + 16832
+    sk_c := buf + 17152
+    pk_c := buf + 17216
+    acak_c := buf + 17280
+    ch := buf + 17408
+    sh := buf + 18432
+    pub_srv := buf + 19456
+    cipher_out := buf + 19520
+    dh := buf + 19584
+    early := buf + 19648
+    th := buf + 19712
+    hs_str := buf + 19776
+    ap_str := buf + 20032
+    transkrip := buf + 20480
+    rekaman := buf + 86016
+    isi_rekaman := buf + 104448
+    aliran := buf + 122880
+    fin := buf + 188416
+    isi_app := buf + 188672
+    hasil_app := buf + 189184
+    rekaman_out := buf + 189696
+    hash_cert := buf + 208128
+    hash_fin := buf + 208192
+    hash_cv := buf + 208256
+    sockaddr := buf + 208320
+    st_kirim_hs := buf + 208448
+    st_terima_hs := buf + 208512
+    st_kirim_ap := buf + 208576
+    st_terima_ap := buf + 208640
+    tipe_out := buf + 208704
+    hxhost := isi_hex(host, "__HOST_HEX__")
+__ANCHOR_LINES__
+    // soket TCP ke 127.0.0.1:__PORT__
+    nr_socket := 41
+    nr_connect := 42
+    nr_close := 3
+    kalau (kode_ars == 1) {
+        nr_socket = 198
+        nr_connect = 203
+        nr_close = 57
+    }
+    fd := sys::panggil3(nr_socket, 2, 1, 0)
+    kalau (fd < 0) {
+        arus::baris("GAGAL soket")
+        balik 1
+    }
+    zi := 0
+    selama (zi < 16) {
+        wz := mem::tulis_u8(sockaddr, zi, 0)
+        zi = zi + 1
+    }
+    wa0 := mem::tulis_u8(sockaddr, 0, 2)
+    wa1 := mem::tulis_u8(sockaddr, 2, __PORT_HI__)
+    wa2 := mem::tulis_u8(sockaddr, 3, __PORT_LO__)
+    wa3 := mem::tulis_u8(sockaddr, 4, 127)
+    wa4 := mem::tulis_u8(sockaddr, 7, 1)
+    rc_conn := sys::panggil3(nr_connect, fd, sockaddr, 16)
+    kalau (rc_conn < 0) {
+        arus::baris("GAGAL sambung")
+        balik 1
+    }
+    ch_len := tls13_bangun_client_hello_aman(host, __HOST_LEN__, sk_c, pk_c, acak_c, ch, arena)
+    kalau (ch_len < 0) {
+        arus::baris("GAGAL clienthello")
+        balik 1
+    }
+    r_tr0 := tls13_transkrip_mulai(transkrip, 65536)
+    r_tr1 := tls13_transkrip_tambah_rekaman(transkrip, ch, ch_len)
+    r_kirim := tulis_semua(fd, ch, ch_len, kode_ars)
+    sh_len := baca_rekaman(fd, sh, kode_ars)
+    kalau (sh_len < 0) {
+        arus::baris("GAGAL baca serverhello")
+        balik 1
+    }
+    r_urai := tls13_urai_server_hello(sh, sh_len, pub_srv, cipher_out)
+    kalau (r_urai < 0) {
+        arus::baris("GAGAL urai serverhello")
+        balik 1
+    }
+    r_tr2 := tls13_transkrip_tambah_rekaman(transkrip, sh, sh_len)
+    r_trh := tls13_transkrip_hash(transkrip, th, arena)
+    r_dh := x25519_skalar(dh, sk_c, pub_srv, arena)
+    z_sk := tls13_nolkan_buf(sk_c, 32)
+    r_early := tls13_rahasia_awal(0, 0, early, arena)
+    r_hs := tls13_sesi_kunci_jabat_tangan(early, dh, th, hs_str, arena)
+    z_dh := tls13_nolkan_buf(dh, 32)
+    kalau (r_dh < 0 atau r_hs < 0) {
+        arus::baris("GAGAL kunci jabat tangan")
+        balik 1
+    }
+    s_kunci := hs_str + 140
+    s_iv := hs_str + 172
+    c_kunci := hs_str + 96
+    c_iv := hs_str + 128
+    s_hs := hs_str + 64
+    c_hs := hs_str + 32
+    r_st := tls_rekaman_state_mulai(st_terima_hs, s_kunci, s_iv)
+    // Terima flight server: EE, Certificate, CertificateVerify,
+    // Finished (boleh terfragmentasi/tergabung antar rekaman).
+    aliran_len := 0
+    parse_pos := 0
+    tahap_pesan := 0
+    cert_ptr := 0
+    cert_len := 0
+    cv_ptr := 0
+    cv_len := 0
+    selesai_flight := 0
+    putaran := 0
+    selama (selesai_flight == 0 dan putaran < 32) {
+        putaran = putaran + 1
+        total := baca_rekaman(fd, rekaman, kode_ars)
+        kalau (total < 0) {
+            arus::baris("GAGAL baca flight")
+            balik 1
+        }
+        tipe_rek := mem::baca_u8(rekaman, 0)
+        kalau (tipe_rek == 20) {
+            // ChangeCipherSpec kompatibilitas: tepat 1 byte 0x01
+            kalau (total != 6) {
+                arus::baris("GAGAL ccs")
+                balik 1
+            }
+            ccs_b := mem::baca_u8(rekaman, 5)
+            kalau (ccs_b != 1) {
+                arus::baris("GAGAL ccs isi")
+                balik 1
+            }
+        } kalau tidak {
+            kalau (tipe_rek != 23) {
+                arus::baris("GAGAL tipe rekaman flight")
+                balik 1
+            }
+            buka_len := tls_rekaman_state_buka(st_terima_hs, rekaman, total, 22, isi_rekaman, arena, 262144)
+            kalau (buka_len < 0) {
+                arus::baris("GAGAL buka flight")
+                balik 1
+            }
+            ci := 0
+            selama (ci < buka_len) {
+                bb := mem::baca_u8(isi_rekaman, ci)
+                wb := mem::tulis_u8(aliran, aliran_len + ci, bb)
+                ci = ci + 1
+            }
+            aliran_len = aliran_len + buka_len
+            // urai pesan handshake lengkap yang tersedia
+            lagi := 1
+            selama (lagi == 1) {
+                sisa := aliran_len - parse_pos
+                kalau (sisa < 4) {
+                    lagi = 0
+                } kalau tidak {
+                    pesan_ptr := aliran + parse_pos
+                    isi_pesan_len := tls13_baca_be24(pesan_ptr, 1)
+                    pesan_total := 4 + isi_pesan_len
+                    kalau (pesan_total > sisa) {
+                        lagi = 0
+                    } kalau tidak {
+                        tipe_pesan := mem::baca_u8(pesan_ptr, 0)
+                        kalau (tahap_pesan == 0) {
+                            kalau (tipe_pesan != 8) {
+                                arus::baris("GAGAL urutan ee")
+                                balik 1
+                            }
+                            r_ee := tls13_urai_encrypted_extensions(pesan_ptr, pesan_total)
+                            kalau (r_ee < 0) {
+                                arus::baris("GAGAL ee")
+                                balik 1
+                            }
+                            r_tp := tls13_transkrip_tambah_pesan(transkrip, pesan_ptr, pesan_total)
+                            tahap_pesan = 1
+                        } kalau tidak {
+                            kalau (tahap_pesan == 1) {
+                                kalau (tipe_pesan != 11) {
+                                    arus::baris("GAGAL urutan cert")
+                                    balik 1
+                                }
+                                cert_ptr = pesan_ptr
+                                cert_len = pesan_total
+                                r_tp2 := tls13_transkrip_tambah_pesan(transkrip, pesan_ptr, pesan_total)
+                                r_hc := tls13_transkrip_hash(transkrip, hash_cert, arena)
+                                tahap_pesan = 2
+                            } kalau tidak {
+                                kalau (tahap_pesan == 2) {
+                                    kalau (tipe_pesan != 15) {
+                                        arus::baris("GAGAL urutan cv")
+                                        balik 1
+                                    }
+                                    cv_ptr = pesan_ptr
+                                    cv_len = pesan_total
+                                    r_tp3 := tls13_transkrip_tambah_pesan(transkrip, pesan_ptr, pesan_total)
+                                    r_hcv := tls13_transkrip_hash(transkrip, hash_cv, arena)
+                                    tahap_pesan = 3
+                                } kalau tidak {
+                                    kalau (tipe_pesan != 20) {
+                                        arus::baris("GAGAL urutan finished")
+                                        balik 1
+                                    }
+                                    r_fin_v := tls13_verifikasi_finished(s_hs, hash_cv, pesan_ptr, pesan_total, arena)
+                                    kalau (r_fin_v < 0) {
+                                        arus::baris("GAGAL finished server")
+                                        balik 1
+                                    }
+                                    r_tp4 := tls13_transkrip_tambah_pesan(transkrip, pesan_ptr, pesan_total)
+                                    r_hf := tls13_transkrip_hash(transkrip, hash_fin, arena)
+                                    tahap_pesan = 4
+                                    selesai_flight = 1
+                                }
+                            }
+                        }
+                        parse_pos = parse_pos + pesan_total
+                    }
+                }
+            }
+        }
+    }
+    kalau (selesai_flight == 0) {
+        arus::baris("GAGAL flight tak lengkap")
+        balik 1
+    }
+    // Autentikasi X.509 ke anchor eksplisit.
+    wt0 := mem::tulis_u64(tabel_anchor, 0, anchor)
+    wt1 := mem::tulis_u64(tabel_anchor, 8, __ANCHOR_LEN__)
+    wp0 := mem::tulis_u64(params, 0, cert_ptr)
+    wp1 := mem::tulis_u64(params, 8, cert_len)
+    wp2 := mem::tulis_u64(params, 16, cv_ptr)
+    wp3 := mem::tulis_u64(params, 24, cv_len)
+    wp4 := mem::tulis_u64(params, 32, hash_cert)
+    wp5 := mem::tulis_u64(params, 40, host)
+    wp6 := mem::tulis_u64(params, 48, __HOST_LEN__)
+    wp7 := mem::tulis_u64(params, 56, tabel_anchor)
+    wp8 := mem::tulis_u64(params, 64, 1)
+    wp9 := mem::tulis_u64(params, 72, __NOW__)
+    r_sesi := tls13_sesi_mulai(sesi)
+    r_tandai := tls13_sesi_tandai_finished_server(sesi)
+    r_auth := tls13_sesi_autentikasi_server_x509(sesi, params, arena, 262144)
+    boleh := tls13_sesi_boleh_data_aplikasi(sesi)
+    kalau (__HARAP_SUKSES__ == 0) {
+        kalau (r_auth == 0 - 1 dan boleh == 0) {
+            arus::baris("__MARKER__")
+            rc_tutup := sys::panggil1(nr_close, fd)
+            balik 0
+        }
+        arus::baris("GAGAL autentikasi seharusnya ditolak")
+        balik 1
+    }
+    kalau (r_auth != 0 atau boleh != 1) {
+        arus::baris("GAGAL autentikasi x509")
+        arus::baris(r_auth)
+        balik 1
+    }
+    // Kunci aplikasi + Finished klien.
+    hs_secret := hs_str
+    r_ap := tls13_sesi_kunci_aplikasi(hs_secret, hash_fin, ap_str, arena)
+    kalau (r_ap < 0) {
+        arus::baris("GAGAL kunci aplikasi")
+        balik 1
+    }
+    r_fin_b := tls13_bangun_finished_dari_rahasia(c_hs, hash_fin, fin, arena)
+    r_stk := tls_rekaman_state_mulai(st_kirim_hs, c_kunci, c_iv)
+    total_fin := tls_rekaman_state_bungkus(st_kirim_hs, fin, 36, 22, rekaman_out, arena, 262144)
+    r_kirim_fin := tulis_semua(fd, rekaman_out, total_fin, kode_ars)
+    // Data aplikasi lewat gerbang sesi.
+    ap_c_kunci := ap_str + 96
+    ap_c_iv := ap_str + 128
+    ap_s_kunci := ap_str + 140
+    ap_s_iv := ap_str + 172
+    r_sta1 := tls_rekaman_state_mulai(st_kirim_ap, ap_c_kunci, ap_c_iv)
+    r_sta2 := tls_rekaman_state_mulai(st_terima_ap, ap_s_kunci, ap_s_iv)
+    hxisi := isi_hex(isi_app, "48414c4f2d5655450a")
+    total_app := tls13_bungkus_data_aplikasi(sesi, st_kirim_ap, isi_app, 9, rekaman_out, arena, 262144)
+    kalau (total_app < 0) {
+        arus::baris("GAGAL bungkus data aplikasi")
+        balik 1
+    }
+    r_kirim_app := tulis_semua(fd, rekaman_out, total_app, kode_ars)
+    // Terima balasan; lewati handshake pasca (NewSessionTicket),
+    // alert adalah fatal.
+    dapat := 0
+    putaran2 := 0
+    selama (dapat == 0 dan putaran2 < 16) {
+        putaran2 = putaran2 + 1
+        total2 := baca_rekaman(fd, rekaman, kode_ars)
+        kalau (total2 < 0) {
+            arus::baris("GAGAL baca balasan")
+            balik 1
+        }
+        buka2 := tls13_buka_rekaman_terautentikasi(sesi, st_terima_ap, rekaman, total2, hasil_app, arena, 262144, tipe_out)
+        kalau (buka2 < 0) {
+            arus::baris("GAGAL buka balasan")
+            balik 1
+        }
+        tipe_dalam := mem::baca_u64(tipe_out, 0)
+        kalau (tipe_dalam == 21) {
+            arus::baris("GAGAL alert server")
+            balik 1
+        }
+        kalau (tipe_dalam == 23) {
+            dapat = buka2
+        }
+    }
+    // balasan wajib "OK:HALO-VUE\n" (12 byte)
+    hxharap := isi_hex(isi_app, "4f4b3a48414c4f2d5655450a")
+    cocok := 1
+    kalau (dapat != 12) {
+        cocok = 0
+    }
+    ci2 := 0
+    selama (ci2 < 12) {
+        ba := mem::baca_u8(hasil_app, ci2)
+        bb2 := mem::baca_u8(isi_app, ci2)
+        kalau (ba != bb2) {
+            cocok = 0
+        }
+        ci2 = ci2 + 1
+    }
+    kalau (cocok == 0) {
+        arus::baris("GAGAL isi balasan")
+        arus::baris(dapat)
+        balik 1
+    }
+    arus::baris("__MARKER__")
+    rc_tutup2 := sys::panggil1(nr_close, fd)
+    z_sesi := tls13_sesi_tutup(sesi)
+    f1 := mem::bebas(buf, 524288)
+    f2 := mem::bebas(arena, 262144)
+    balik 0
+}

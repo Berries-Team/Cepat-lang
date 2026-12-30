@@ -1,0 +1,374 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+masukan <arus>
+f csum_rfc1071_buf(buf: angka, len: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (len < 0) {
+        balik 0
+    }
+    sum := 0
+    i := 0
+    selama (i < len) {
+        i1 := i + 1
+        hi := mem::baca_u8(buf, i)
+        lo := 0
+        kalau (i1 < len) {
+            lo = mem::baca_u8(buf, i1)
+        }
+        hs := bit::geser_kiri(hi, 8)
+        kata := bit::or(hs, lo)
+        sum = sum + kata
+        i = i + 2
+    }
+    selama (sum > 65535) {
+        carry := bit::geser_kanan(sum, 16)
+        bawah := bit::and(sum, 65535)
+        sum = bawah + carry
+    }
+    bawah2 := bit::and(sum, 65535)
+    balik bit::xor(bawah2, 65535)
+}
+
+f csum_rfc1071_cocok(buf: angka, len: angka) hasil angka {
+    h := csum_rfc1071_buf(buf, len)
+    kalau (h == 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f tlv_tulis_header(dst: angka, dst_kap: angka, off: angka, tag: angka, vlen: angka) hasil angka {
+    neg := 0 - 1
+    kalau (dst == 0) {
+        balik neg
+    }
+    kalau (off < 0) {
+        balik neg
+    }
+    kalau (vlen < 0) {
+        balik neg
+    }
+    kalau (vlen > 65535) {
+        balik neg
+    }
+    perlu := off + 3
+    perlu = perlu + vlen
+    kalau (perlu > dst_kap) {
+        balik neg
+    }
+    tb := bit::and(tag, 255)
+    s8 := bit::geser_kanan(vlen, 8)
+    lhi := bit::and(s8, 255)
+    llo := bit::and(vlen, 255)
+    o1 := off + 1
+    o2 := off + 2
+    w0 := mem::tulis_u8(dst, off, tb)
+    w1 := mem::tulis_u8(dst, o1, lhi)
+    w2 := mem::tulis_u8(dst, o2, llo)
+    balik off + 3
+}
+
+f tlv_baca_tag(buf: angka, len: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (off < 0) {
+        balik neg
+    }
+    perlu := off + 3
+    kalau (perlu > len) {
+        balik neg
+    }
+    balik mem::baca_u8(buf, off)
+}
+
+f tlv_baca_len(buf: angka, len: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (off < 0) {
+        balik neg
+    }
+    perlu := off + 3
+    kalau (perlu > len) {
+        balik neg
+    }
+    o1 := off + 1
+    o2 := off + 2
+    hi := mem::baca_u8(buf, o1)
+    lo := mem::baca_u8(buf, o2)
+    hs := bit::geser_kiri(hi, 8)
+    vlen := bit::or(hs, lo)
+    akhir := perlu + vlen
+    kalau (akhir > len) {
+        balik neg
+    }
+    balik vlen
+}
+
+f tlv_lewati(buf: angka, len: angka, off: angka) hasil angka {
+    neg := 0 - 1
+    vlen := tlv_baca_len(buf, len, off)
+    kalau (vlen < 0) {
+        balik neg
+    }
+    t := off + 3
+    balik t + vlen
+}
+
+f xs32_buka(st: angka, benih: angka) hasil angka {
+    kalau (st == 0) {
+        balik 0
+    }
+    mask32 := 4294967295
+    s := bit::and(benih, mask32)
+    kalau (s == 0) {
+        s = 2463534242
+    }
+    w := mem::tulis_u64(st, 0, s)
+    balik 1
+}
+
+f xs32_lanjut(st: angka) hasil angka {
+    kalau (st == 0) {
+        balik 0
+    }
+    mask32 := 4294967295
+    x := mem::baca_u64(st, 0)
+    x = bit::and(x, mask32)
+    kalau (x == 0) {
+        x = 2463534242
+    }
+    s13 := bit::geser_kiri(x, 13)
+    s13 = bit::and(s13, mask32)
+    x = bit::xor(x, s13)
+    s17 := bit::geser_kanan(x, 17)
+    x = bit::xor(x, s17)
+    s5 := bit::geser_kiri(x, 5)
+    s5 = bit::and(s5, mask32)
+    x = bit::xor(x, s5)
+    x = bit::and(x, mask32)
+    w := mem::tulis_u64(st, 0, x)
+    balik x
+}
+
+f xs32_rentang(st: angka, batas: angka) hasil angka {
+    kalau (batas <= 0) {
+        balik 0
+    }
+    v := xs32_lanjut(st)
+    balik v % batas
+}
+
+f bt_cari_baris(buf: angka, len: angka, awal: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (awal < 0) {
+        balik neg
+    }
+    i := awal
+    selama (i < len) {
+        b := mem::baca_u8(buf, i)
+        kalau (b == 10) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik neg
+}
+
+f bt_potong_cr(buf: angka, akhir: angka) hasil angka {
+    kalau (buf == 0) {
+        balik akhir
+    }
+    kalau (akhir <= 0) {
+        balik 0
+    }
+    idx := akhir - 1
+    b := mem::baca_u8(buf, idx)
+    kalau (b == 13) {
+        balik idx
+    }
+    balik akhir
+}
+
+f bt_banding_awalan(buf: angka, len: angka, pref: angka, plen: angka) hasil angka {
+    kalau (buf == 0) {
+        balik 0
+    }
+    kalau (pref == 0) {
+        balik 0
+    }
+    kalau (plen < 0) {
+        balik 0
+    }
+    kalau (len < plen) {
+        balik 0
+    }
+    i := 0
+    selama (i < plen) {
+        b0 := mem::baca_u8(buf, i)
+        b1 := mem::baca_u8(pref, i)
+        kalau (b0 != b1) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f bt_parse_u64_ascii(buf: angka, awal: angka, akhir: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0) {
+        balik neg
+    }
+    kalau (awal < 0) {
+        balik neg
+    }
+    kalau (akhir <= awal) {
+        balik neg
+    }
+    hasil_val := 0
+    i := awal
+    selama (i < akhir) {
+        b := mem::baca_u8(buf, i)
+        kalau (b < 48) {
+            balik neg
+        }
+        kalau (b > 57) {
+            balik neg
+        }
+        digit := b - 48
+        t := hasil_val * 10
+        hasil_val = t + digit
+        i = i + 1
+    }
+    balik hasil_val
+}
+
+fu() {
+    arus::baris("UJI_VUE27_0_0_0_41_SISTEM_MULAI")
+    lulus := 0
+    neg := 0 - 1
+
+    buf := mem::alok(32)
+    pref := mem::alok(8)
+    st_xs := mem::alok(16)
+    kalau (buf == 0) {
+        balik 1
+    }
+    kalau (pref == 0) {
+        z0 := mem::bebas(buf, 32)
+        balik 1
+    }
+    kalau (st_xs == 0) {
+        z0 := mem::bebas(buf, 32)
+        z1 := mem::bebas(pref, 8)
+        balik 1
+    }
+
+    c0 := mem::tulis_u8(buf, 0, 69)
+    c1 := mem::tulis_u8(buf, 1, 0)
+    c2 := mem::tulis_u8(buf, 2, 0)
+    c3 := mem::tulis_u8(buf, 3, 115)
+    c4 := mem::tulis_u8(buf, 4, 0)
+    c5 := mem::tulis_u8(buf, 5, 0)
+    c6 := mem::tulis_u8(buf, 6, 64)
+    c7 := mem::tulis_u8(buf, 7, 0)
+    c8 := mem::tulis_u8(buf, 8, 64)
+    c9 := mem::tulis_u8(buf, 9, 6)
+    c10 := mem::tulis_u8(buf, 10, 0)
+    c11 := mem::tulis_u8(buf, 11, 0)
+    c12 := mem::tulis_u8(buf, 12, 192)
+    c13 := mem::tulis_u8(buf, 13, 168)
+    c14 := mem::tulis_u8(buf, 14, 0)
+    c15 := mem::tulis_u8(buf, 15, 1)
+    c16 := mem::tulis_u8(buf, 16, 192)
+    c17 := mem::tulis_u8(buf, 17, 168)
+    c18 := mem::tulis_u8(buf, 18, 0)
+    c19 := mem::tulis_u8(buf, 19, 199)
+    cs := csum_rfc1071_buf(buf, 20)
+    s8 := bit::geser_kanan(cs, 8)
+    cshi := bit::and(s8, 255)
+    cslo := bit::and(cs, 255)
+    wc0 := mem::tulis_u8(buf, 10, cshi)
+    wc1 := mem::tulis_u8(buf, 11, cslo)
+    cs_ok := csum_rfc1071_cocok(buf, 20)
+    kalau (cs > 0) {
+        kalau (cs_ok == 1) {
+            lulus = lulus + 1
+        }
+    }
+
+    off_v := tlv_tulis_header(buf, 32, 0, 7, 4)
+    wv0 := mem::tulis_u8(buf, 3, 11)
+    wv1 := mem::tulis_u8(buf, 4, 22)
+    wv2 := mem::tulis_u8(buf, 5, 33)
+    wv3 := mem::tulis_u8(buf, 6, 44)
+    rt := tlv_baca_tag(buf, 32, 0)
+    rl := tlv_baca_len(buf, 32, 0)
+    rn := tlv_lewati(buf, 32, 0)
+    kalau (off_v == 3) {
+        kalau (rt == 7) {
+            kalau (rl == 4) {
+                kalau (rn == 7) {
+                    lulus = lulus + 1
+                }
+            }
+        }
+    }
+
+    x0 := xs32_buka(st_xs, 123456)
+    r1 := xs32_lanjut(st_xs)
+    r2 := xs32_lanjut(st_xs)
+    rg := xs32_rentang(st_xs, 100)
+    kalau (x0 == 1) {
+        kalau (r1 != r2) {
+            kalau (r1 > 0) {
+                kalau (rg >= 0) {
+                    kalau (rg < 100) {
+                        lulus = lulus + 1
+                    }
+                }
+            }
+        }
+    }
+
+    t0 := mem::tulis_u8(buf, 0, 52)
+    t1 := mem::tulis_u8(buf, 1, 50)
+    t2 := mem::tulis_u8(buf, 2, 13)
+    t3 := mem::tulis_u8(buf, 3, 10)
+    p0 := mem::tulis_u8(pref, 0, 52)
+    p1 := mem::tulis_u8(pref, 1, 50)
+    nl := bt_cari_baris(buf, 4, 0)
+    cr := bt_potong_cr(buf, nl)
+    pm := bt_banding_awalan(buf, 4, pref, 2)
+    pv := bt_parse_u64_ascii(buf, 0, cr)
+    kalau (nl == 3) {
+        kalau (cr == 2) {
+            kalau (pm == 1) {
+                kalau (pv == 42) {
+                    lulus = lulus + 1
+                }
+            }
+        }
+    }
+
+    zb1 := mem::bebas(buf, 32)
+    zb2 := mem::bebas(pref, 8)
+    zb3 := mem::bebas(st_xs, 16)
+
+    arus::baris(lulus)
+    kalau (lulus == 4) {
+        arus::baris("VUE27_0_0_0_41_SISTEM_OK")
+        arus::baris("UJI_VUE27_0_0_0_41_SISTEM_SELESAI")
+        balik 0
+    }
+    arus::baris("VUE27_0_0_0_41_SISTEM_GAGAL")
+    balik 1
+}

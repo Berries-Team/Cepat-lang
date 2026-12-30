@@ -1,0 +1,157 @@
+// Uji SHA-384, HMAC dan HKDF SHA-384, SHA-1 certID, dan ECDSA P-384
+// Vektor independen Python dan OpenSSL Lihat jalankan_bagian_c py
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <kripto>
+masukan "../../stdlib/kripto/hkdf_sha256.vu"
+masukan "../../stdlib/kripto/sha512.vu"
+masukan "../../stdlib/kripto/sha384.vu"
+masukan "../../stdlib/kripto/sha1.vu"
+masukan "../../stdlib/kripto/bignum.vu"
+masukan "../../stdlib/kripto/p384_ecdsa.vu"
+f nilai_hex(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) { balik b - 48 }
+    kalau (b >= 97 dan b <= 102) { balik b - 97 + 10 }
+    kalau (b >= 65 dan b <= 70) { balik b - 65 + 10 }
+    balik 0 - 1
+}
+
+// Dekode hex teks ke dst, abaikan spasi dan baris baru Balik
+// panjang byte atau -1
+f dekode_hex(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    pos := 0
+    i := 0
+    tinggi := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b == 10 atau b == 13 atau b == 32 atau b == 9) {
+            i = i + 1
+        } kalau tidak {
+            v := nilai_hex(b)
+            kalau (v < 0) {
+                balik 0 - 1
+            }
+            kalau (tinggi < 0) {
+                tinggi = v
+            } kalau tidak {
+                w := mem::tulis_u8(dst, pos, tinggi * 16 + v)
+                pos = pos + 1
+                tinggi = 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    kalau (tinggi >= 0) {
+        balik 0 - 1
+    }
+    balik pos
+}
+
+f baca_hex_berkas(dst: angka, path: teks) hasil angka {
+    isi := berkas::baca(path)
+    balik dekode_hex(dst, gadai baca isi)
+}
+
+f sama_buf(a: angka, b: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        kalau (mem::baca_u8(a, i) != mem::baca_u8(b, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f isi_rentang(dst: angka, awal: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, awal + i)
+        i = i + 1
+    }
+    balik 0
+}
+
+f isi_teks(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik n
+}
+
+fu() hasil angka {
+    arena := mem::alok(262144)
+    buf := mem::alok(262144)
+    kalau (arena == 0 atau buf == 0) {
+        arus::baris("GAGAL alok")
+        balik 1
+    }
+    gagal := 0
+    // Peta buffer
+    a := buf
+    b := buf + 4096
+    c := buf + 8192
+    d := buf + 12288
+    e := buf + 16384
+    fbuf := buf + 20480
+    g := buf + 24576
+    h := buf + 28672
+
+    // --- SHA-384, HMAC, HKDF, label TLS ---
+    n_abc := isi_teks(a, "abc")
+    r := sha384_hitung(a, 3, b, arena)
+    n_exp := dekode_hex(c, "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7")
+    kalau (r != 0 atau sama_buf(b, c, 48) != 1) { gagal = gagal + 1 arus::baris("GAGAL sha384") }
+    r := sha1_hitung(a, 3, b, arena)
+    n_exp = dekode_hex(c, "a9993e364706816aba3e25717850c26c9cd0d89d")
+    kalau (r != 0 atau sama_buf(b, c, 20) != 1) { gagal = gagal + 1 arus::baris("GAGAL sha1") }
+    nk := isi_teks(a, "kunci-uji")
+    np := isi_teks(d, "pesan-uji")
+    r = hmac_sha384_hitung(a, 9, d, 9, b, arena)
+    n_exp = dekode_hex(c, "9a74b1a6bbce4db04905b6c70613a04fad537e86d8bac9e4b6a55269ea4ea3cf9feb949d01fb5f0ab4649bea08d447ad")
+    kalau (r != 0 atau sama_buf(b, c, 48) != 1) { gagal = gagal + 1 arus::baris("GAGAL hmac384") }
+    z := isi_rentang(a, 0, 48)
+    zi := 0
+    selama (zi < 48) { wz := mem::tulis_u8(a, zi, 0) zi = zi + 1 }
+    z = isi_rentang(d, 0, 32)
+    r = hkdf384_ekstrak(a, 48, d, 32, b, arena)
+    n_exp = dekode_hex(c, "79faab675751f724f82634db3212fedb20fc76151305be0d12c946a7f62a9aac22af76ea232f604fb4a30c23e291fb53")
+    kalau (r != 0 atau sama_buf(b, c, 48) != 1) { gagal = gagal + 1 arus::baris("GAGAL hkdf384 ekstrak") }
+    ni := isi_teks(e, "info-uji")
+    r = hkdf384_kembang(b, e, 8, fbuf, 64, arena)
+    n_exp = dekode_hex(c, "bf2823df143697823665b232b0539a0cb3711994e1988967a2c666c92edc2f2c0c25225dd2a7c816a4730b89c602e4d79e32dc08fc8799f6ea7adbbad21184db")
+    kalau (r != 0 atau sama_buf(fbuf, c, 64) != 1) { gagal = gagal + 1 arus::baris("GAGAL hkdf384 kembang") }
+    z = isi_rentang(a, 0, 48)
+    nl := isi_teks(e, "c ap traffic")
+    nh := dekode_hex(d, "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7")
+    r = tls13_kembang_label384(a, e, 12, d, 48, b, 48, arena)
+    n_exp = dekode_hex(c, "9827e54dd3b67b37ca1646f7c2fc73472695b33436db0875b6ca19ae64449d828c35c5c63cc9f6f43d28eb581fc6c7cc")
+    kalau (r != 0 atau sama_buf(b, c, 48) != 1) { gagal = gagal + 1 arus::baris("GAGAL label384") }
+
+    // --- P-384 ECDSA positif dan negatif ---
+    n_pub := dekode_hex(a, "041fb25668baee5a2b26439f425a65d15cee31a2dbd9c7972afbfe43adc5df904f792ae9559d9574c0ce040b80a13ea624ed4819275e26ef97d2e66897668123897bb0a2c7b3e30bb516567c09f27f650abb62de73192b385302588b4f3e9a35bb")
+    n_r := dekode_hex(b, "c9c035ef18f13e69c69eeedb455cc5f1e86be06b7d6c4f2321ee6c540d6e98852580845f5e3f8bee5ffcdf31c28f77c8")
+    n_s := dekode_hex(c, "9001f739105cbca6f2035fe3958b297605969f509500430deb65912975eec885608f22dd7220b4ebe477224f6a9ae81f")
+    n_h := dekode_hex(d, "7b940b765cbe8c4897ce423f9f9331108d1bba0b26498a6084e40297c6884a8061b771fbdbf3f34f5443c27534b68df7")
+    r = p384_ecdsa_verifikasi(a, b, c, d, arena)
+    kalau (r != 0) { gagal = gagal + 1 arus::baris("GAGAL p384 sah") }
+    wb := mem::tulis_u8(c, 47, bit::xor(mem::baca_u8(c, 47), 1))
+    r = p384_ecdsa_verifikasi(a, b, c, d, arena)
+    kalau (r == 0) { gagal = gagal + 1 arus::baris("GAGAL p384 rusak diterima") }
+
+    mem::bebas(buf, 262144)
+    mem::bebas(arena, 262144)
+    kalau (gagal == 0) {
+        arus::baris("KRIPTO384_OK")
+        balik 0
+    }
+    arus::baris("KRIPTO384_OK_GAGAL")
+    balik 1
+}

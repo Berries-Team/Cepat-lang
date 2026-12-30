@@ -1,0 +1,238 @@
+// Uji registry pegangan Android, JNI dasar, dan FFI ABI
+// Lihat jalankan_bagian_c py
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <kripto>
+masukan "../../stdlib/android/pegangan.vu"
+masukan "../../stdlib/android/jni.vu"
+masukan "../../stdlib/sistem/ffi_abi.vu"
+f nilai_hex(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) { balik b - 48 }
+    kalau (b >= 97 dan b <= 102) { balik b - 97 + 10 }
+    kalau (b >= 65 dan b <= 70) { balik b - 65 + 10 }
+    balik 0 - 1
+}
+
+// Dekode hex teks ke dst, abaikan spasi dan baris baru Balik
+// panjang byte atau -1
+f dekode_hex(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    pos := 0
+    i := 0
+    tinggi := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b == 10 atau b == 13 atau b == 32 atau b == 9) {
+            i = i + 1
+        } kalau tidak {
+            v := nilai_hex(b)
+            kalau (v < 0) {
+                balik 0 - 1
+            }
+            kalau (tinggi < 0) {
+                tinggi = v
+            } kalau tidak {
+                w := mem::tulis_u8(dst, pos, tinggi * 16 + v)
+                pos = pos + 1
+                tinggi = 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    kalau (tinggi >= 0) {
+        balik 0 - 1
+    }
+    balik pos
+}
+
+f baca_hex_berkas(dst: angka, path: teks) hasil angka {
+    isi := berkas::baca(path)
+    balik dekode_hex(dst, gadai baca isi)
+}
+
+f sama_buf(a: angka, b: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        kalau (mem::baca_u8(a, i) != mem::baca_u8(b, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f isi_rentang(dst: angka, awal: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, awal + i)
+        i = i + 1
+    }
+    balik 0
+}
+
+f isi_teks(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik n
+}
+
+fu() hasil angka {
+    arena := mem::alok(262144)
+    buf := mem::alok(262144)
+    kalau (arena == 0 atau buf == 0) {
+        arus::baris("GAGAL alok")
+        balik 1
+    }
+    gagal := 0
+    // Peta buffer
+    a := buf
+    b := buf + 4096
+    c := buf + 8192
+    d := buf + 12288
+    e := buf + 16384
+    fbuf := buf + 20480
+    g := buf + 24576
+    h := buf + 28672
+
+    // --- Android pegangan id dan generasi ---
+    reg := buf + 147456
+    r := android_pegangan_mulai(reg, 4)
+    handle1 := b
+    handle2 := c
+    nilai_out := d
+    r = android_pegangan_buat(reg, android_jenis_aktivitas(), 123456, 0, handle1)
+    h1 := mem::baca_u64(handle1, 0)
+    kalau (r != 0 atau h1 == 0) { gagal = gagal + 1 arus::baris("GAGAL pegangan buat") }
+    r = android_pegangan_ambil(reg, h1, android_jenis_aktivitas(), nilai_out)
+    kalau (r != 0 atau mem::baca_u64(nilai_out, 0) != 123456) { gagal = gagal + 1 arus::baris("GAGAL pegangan ambil") }
+    r = android_pegangan_ambil(reg, h1, android_jenis_tampilan(), nilai_out)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan jenis salah") }
+    ref := android_pegangan_tambah_ref(reg, h1)
+    kalau (ref != 2) { gagal = gagal + 1 arus::baris("GAGAL pegangan tambah ref") }
+    ref = android_pegangan_kurangi_ref(reg, h1)
+    kalau (ref != 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan kurangi ref") }
+    r = android_pegangan_lepas(reg, h1)
+    kalau (r != 0) { gagal = gagal + 1 arus::baris("GAGAL pegangan lepas") }
+    r = android_pegangan_ambil(reg, h1, 0, nilai_out)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan basi diterima") }
+    // Slot dipakai ulang generasi naik, pegangan lama tetap basi
+    r = android_pegangan_buat(reg, android_jenis_aktivitas(), 654321, 0, handle2)
+    h2 := mem::baca_u64(handle2, 0)
+    kalau (h2 == h1) { gagal = gagal + 1 arus::baris("GAGAL pegangan generasi sama") }
+    r = android_pegangan_ambil(reg, h1, 0, nilai_out)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan ABA diterima") }
+    r = android_pegangan_ambil(reg, h2, 0, nilai_out)
+    kalau (r != 0 atau mem::baca_u64(nilai_out, 0) != 654321) { gagal = gagal + 1 arus::baris("GAGAL pegangan baru") }
+    // Registry penuh ditolak
+    hi := 0
+    selama (hi < 3) {
+        tmp_h := e
+        r = android_pegangan_buat(reg, android_jenis_tampilan(), 1000 + hi, 0, tmp_h)
+        hi = hi + 1
+    }
+    tmp_h2 := e
+    r = android_pegangan_buat(reg, android_jenis_tampilan(), 9999, 0, tmp_h2)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan penuh diterima") }
+    dilepas := android_pegangan_bersihkan(reg)
+    kalau (dilepas != 4 atau android_pegangan_aktif(reg) != 0) { gagal = gagal + 1 arus::baris("GAGAL pegangan bersihkan") }
+    r = android_pegangan_ambil(reg, h2, 0, nilai_out)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL pegangan sesudah bersih") }
+
+    // --- JNI dasar ---
+    kalau (jni_versi_sah(65544) != 1 atau jni_versi_sah(12345) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni versi") }
+    kalau (jni_indeks_fungsi(jni_kode_find_class()) != 6) { gagal = gagal + 1 arus::baris("GAGAL jni indeks findclass") }
+    kalau (jni_indeks_fungsi(jni_kode_register_natives()) != 216) { gagal = gagal + 1 arus::baris("GAGAL jni indeks register") }
+    kalau (jni_indeks_fungsi(jni_kode_exception_check()) != 229) { gagal = gagal + 1 arus::baris("GAGAL jni indeks exceptioncheck") }
+    tabel_jni := buf + 151552
+    wi := 0
+    selama (wi < 234) {
+        w := mem::tulis_u64(tabel_jni, wi * 8, 4096 + wi * 16)
+        wi = wi + 1
+    }
+    env := b
+    w = mem::tulis_u64(env, 0, tabel_jni)
+    kalau (jni_env_sah(env) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni env sah") }
+    fn_ptr := jni_ambil_fungsi(env, jni_kode_find_class())
+    kalau (fn_ptr != 4096 + 6 * 16) { gagal = gagal + 1 arus::baris("GAGAL jni ambil fungsi") }
+    w = mem::tulis_u64(tabel_jni, 6 * 8, 0)
+    kalau (jni_env_sah(env) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni tabel nol diterima") }
+    w = mem::tulis_u64(tabel_jni, 6 * 8, 4097)
+    kalau (jni_env_sah(env) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni tabel ganjil diterima") }
+    sig := c
+    n_sig := isi_teks(sig, "(ILjava/lang/String;[B)Ljava/lang/String;")
+    kalau (jni_tanda_tangan_metode_sah(sig, n_sig) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni tanda tangan sah") }
+    n_sig = isi_teks(sig, "(V)V")
+    kalau (jni_tanda_tangan_metode_sah(sig, n_sig) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni void arg diterima") }
+    n_sig = isi_teks(sig, "(Ljava.lang.String;)V")
+    kalau (jni_tanda_tangan_metode_sah(sig, n_sig) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni nama titik diterima") }
+    n_sig = isi_teks(sig, "Ljava/lang/String;")
+    kalau (jni_tanda_tangan_bidang_sah(sig, n_sig) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni bidang sah") }
+    n_sig = isi_teks(sig, "V")
+    kalau (jni_tanda_tangan_bidang_sah(sig, n_sig) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni bidang void diterima") }
+    keadaan := d
+    r = jni_keadaan_mulai(keadaan)
+    kalau (jni_boleh_panggil(keadaan, jni_kode_find_class()) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni boleh panggil") }
+    r = jni_keadaan_tandai_pengecualian(keadaan, 777)
+    kalau (jni_boleh_panggil(keadaan, jni_kode_find_class()) != 0) { gagal = gagal + 1 arus::baris("GAGAL jni pengecualian findclass") }
+    kalau (jni_boleh_panggil(keadaan, jni_kode_exception_clear()) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni pengecualian clear") }
+    kalau (jni_boleh_panggil(keadaan, jni_kode_delete_global_ref()) != 1) { gagal = gagal + 1 arus::baris("GAGAL jni pengecualian delete") }
+    r = jni_keadaan_bersihkan_pengecualian(keadaan)
+    // Referensi global lewat registry
+    r = android_pegangan_mulai(reg, 8)
+    ref_h := e
+    r = jni_ref_buat(reg, 2, 424242, ref_h)
+    hr := mem::baca_u64(ref_h, 0)
+    ref_out := fbuf
+    r = jni_ref_ambil(reg, hr, 2, ref_out)
+    kalau (r != 0 atau mem::baca_u64(ref_out, 0) != 424242) { gagal = gagal + 1 arus::baris("GAGAL jni ref global") }
+    r = jni_ref_ambil(reg, hr, 1, ref_out)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL jni ref jenis salah") }
+    r = jni_ref_lepas(reg, hr, 2, ref_out)
+    kalau (r != 0 atau mem::baca_u64(ref_out, 0) != 424242) { gagal = gagal + 1 arus::baris("GAGAL jni ref lepas") }
+
+    // --- FFI ABI ---
+    daftar := a
+    // struct  i8, i64, i32  offset 0, 8, 16 ukuran 24
+    w = mem::tulis_u8(daftar, 0, ffi_tipe_i8())
+    w = mem::tulis_u8(daftar, 1, ffi_tipe_i64())
+    w = mem::tulis_u8(daftar, 2, ffi_tipe_i32())
+    offset_out := b
+    hasil_layout := c
+    r = ffi_tata_letak_struct(daftar, 3, 0, offset_out, hasil_layout)
+    kalau (r != 0) { gagal = gagal + 1 arus::baris("GAGAL ffi layout") }
+    kalau (mem::baca_u64(offset_out, 0) != 0) { gagal = gagal + 1 arus::baris("GAGAL ffi offset0") }
+    kalau (mem::baca_u64(offset_out, 8) != 8) { gagal = gagal + 1 arus::baris("GAGAL ffi offset1") }
+    kalau (mem::baca_u64(offset_out, 16) != 16) { gagal = gagal + 1 arus::baris("GAGAL ffi offset2") }
+    kalau (mem::baca_u64(hasil_layout, 0) != 24) { gagal = gagal + 1 arus::baris("GAGAL ffi ukuran struct") }
+    r = ffi_tata_letak_struct(daftar, 3, 1, offset_out, hasil_layout)
+    kalau (r != 0 atau mem::baca_u64(hasil_layout, 0) != 24) { gagal = gagal + 1 arus::baris("GAGAL ffi layout arm") }
+    // 8 argumen integer x86 6 register, 2 tumpukan
+    ai := 0
+    selama (ai < 8) { w = mem::tulis_u8(daftar, ai, ffi_tipe_i64()) ai = ai + 1 }
+    rencana := d
+    r = ffi_rencana_panggilan(daftar, 8, 0, rencana)
+    kalau (mem::baca_u64(rencana, 0) != 6) { gagal = gagal + 1 arus::baris("GAGAL ffi reg x86") }
+    kalau (mem::baca_u64(rencana, 16) != 2) { gagal = gagal + 1 arus::baris("GAGAL ffi tumpukan x86") }
+    r = ffi_rencana_panggilan(daftar, 8, 1, rencana)
+    kalau (mem::baca_u64(rencana, 0) != 8) { gagal = gagal + 1 arus::baris("GAGAL ffi reg arm") }
+    kalau (mem::baca_u64(rencana, 16) != 0) { gagal = gagal + 1 arus::baris("GAGAL ffi tumpukan arm") }
+    w = mem::tulis_u8(daftar, 0, 99)
+    r = ffi_tata_letak_struct(daftar, 1, 0, offset_out, hasil_layout)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL ffi tipe rusak diterima") }
+
+    mem::bebas(buf, 262144)
+    mem::bebas(arena, 262144)
+    kalau (gagal == 0) {
+        arus::baris("ANDROID_FFI_OK")
+        balik 0
+    }
+    arus::baris("ANDROID_FFI_OK_GAGAL")
+    balik 1
+}

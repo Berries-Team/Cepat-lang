@@ -1,0 +1,725 @@
+// Regresi keamanan TLS 1.3 / kripto (K-04, K-05, K-06, T-17, T-18, S-25).
+// Mengimpor modul stdlib asli lewat resolver Berries; jangan salin-tempel
+// isi stdlib ke berkas ini. Jalankan lewat uji/tls/jalankan_uji_tls.py
+// yang menjalankan Perify (guard penuh + perify-v4) sebelum kompilasi.
+// Vektor key schedule dihitung independen dengan Python hashlib/hmac
+// (RFC 8446 Bagian 7.1) untuk DH=01..20 dan pesan transkrip tetap di
+// bawah; vektor X25519 dari RFC 7748.
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <kripto>
+masukan "../../stdlib/kripto/chacha20.vu"
+masukan "../../stdlib/kripto/poly1305.vu"
+masukan "../../stdlib/kripto/aead_chacha_poly.vu"
+masukan "../../stdlib/kripto/hkdf_sha256.vu"
+masukan "../../stdlib/kripto/sha512.vu"
+masukan "../../stdlib/kripto/bignum.vu"
+masukan "../../stdlib/kripto/rsa_verifikasi.vu"
+masukan "../../stdlib/kripto/p256_ecdsa.vu"
+masukan "../../stdlib/kripto/ed25519_verifikasi.vu"
+masukan "../../stdlib/kripto/x25519.vu"
+masukan "../../stdlib/kripto/csprng.vu"
+masukan "../../stdlib/kripto/tls13_kunci.vu"
+masukan "../../stdlib/jaringan/jabat_tangan_tls13.vu"
+masukan "../../stdlib/jaringan/rekaman_tls.vu"
+masukan "../../stdlib/jaringan/selesai_tls13.vu"
+masukan "../../stdlib/jaringan/der_x509.vu"
+masukan "../../stdlib/jaringan/x509_verifikasi.vu"
+masukan "../../stdlib/jaringan/sesi_tls13.vu"
+
+f harap(kondisi: angka, nama: teks) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris(nama)
+        balik 0
+    }
+    arus::baris("GAGAL")
+    arus::baris(nama)
+    balik 1
+}
+
+f sama_buf(a: angka, b: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        ba := mem::baca_u8(a, i)
+        bb := mem::baca_u8(b, i)
+        kalau (ba != bb) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f cek32a(ptr: angka, e0: angka, e1: angka, e2: angka, e3: angka) hasil angka {
+    c0 := mem::baca_u32(ptr, 0)
+    c1 := mem::baca_u32(ptr, 4)
+    c2 := mem::baca_u32(ptr, 8)
+    c3 := mem::baca_u32(ptr, 12)
+    kalau (c0 == e0 dan c1 == e1 dan c2 == e2 dan c3 == e3) {
+        balik 1
+    }
+    balik 0
+}
+
+f cek32b(ptr: angka, e4: angka, e5: angka, e6: angka, e7: angka) hasil angka {
+    c4 := mem::baca_u32(ptr, 16)
+    c5 := mem::baca_u32(ptr, 20)
+    c6 := mem::baca_u32(ptr, 24)
+    c7 := mem::baca_u32(ptr, 28)
+    kalau (c4 == e4 dan c5 == e5 dan c6 == e6 dan c7 == e7) {
+        balik 1
+    }
+    balik 0
+}
+
+f isi_pola(ptr: angka, awal: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(ptr, i, awal + i)
+        i = i + 1
+    }
+    balik 0
+}
+
+fu() hasil angka {
+    gagal := 0
+    kond := 0
+    neg := 0 - 1
+    arena := mem::alok(65536)
+    buf := mem::alok(32768)
+    kalau (arena == 0 atau buf == 0) {
+        arus::baris("GAGAL alok")
+        balik 1
+    }
+    dh := buf
+    hash2 := buf + 64
+    early := buf + 128
+    th := buf + 192
+    th2 := buf + 256
+    pesan_a := buf + 320
+    pesan_b := buf + 384
+    rek_ch := buf + 448
+    rek_sh := buf + 640
+    hs_str := buf + 832
+    ap_str := buf + 1088
+    sesi := buf + 1344
+    st_kirim_c := buf + 1664
+    st_terima_c := buf + 1792
+    st_kirim_s := buf + 1856
+    st_terima_s := buf + 1920
+    isi := buf + 2048
+    hasil := buf + 2560
+    rekaman := buf + 3200
+    rekaman2 := buf + 5376
+    sk_c := buf + 7552
+    pk_c := buf + 7616
+    sk_s := buf + 7680
+    pk_s := buf + 7744
+    dh_c := buf + 7808
+    dh_s := buf + 7872
+    acak1 := buf + 7936
+    acak2 := buf + 8000
+    host := buf + 8064
+    sh_buf := buf + 8192
+    pub_out := buf + 8704
+    cipher_out := buf + 8768
+    fin := buf + 8832
+    ee := buf + 8960
+    cert := buf + 9024
+    cv := buf + 9536
+    meta := buf + 10176
+    cv_isi := buf + 10240
+    der_buf := buf + 10560
+    der_meta := buf + 10880
+    transkrip := buf + 11008
+    ch_out := buf + 19200
+    sk_eph := buf + 20480
+    pk_eph := buf + 20544
+    acak_eph := buf + 20608
+    tmp32 := buf + 20672
+
+    // --- X25519 RFC 7748 + small-order reject (K-06) ---
+    k_buf := buf + 20736
+    u_buf := buf + 20864
+    out_buf := buf + 20992
+    wk0 := mem::tulis_u32(k_buf, 0, 1810056869)
+    wk1 := mem::tulis_u32(k_buf, 4, 2642170608)
+    wk2 := mem::tulis_u32(k_buf, 8, 1259673147)
+    wk3 := mem::tulis_u32(k_buf, 12, 3713943170)
+    wk4 := mem::tulis_u32(k_buf, 16, 172758114)
+    wk5 := mem::tulis_u32(k_buf, 20, 408616129)
+    wk6 := mem::tulis_u32(k_buf, 24, 1143106128)
+    wk7 := mem::tulis_u32(k_buf, 28, 3298444474)
+    wu0 := mem::tulis_u32(u_buf, 0, 1734925286)
+    wu1 := mem::tulis_u32(u_buf, 4, 3677368408)
+    wu2 := mem::tulis_u32(u_buf, 8, 2764149813)
+    wu3 := mem::tulis_u32(u_buf, 12, 2086646052)
+    wu4 := mem::tulis_u32(u_buf, 16, 3961808498)
+    wu5 := mem::tulis_u32(u_buf, 20, 993375014)
+    wu6 := mem::tulis_u32(u_buf, 24, 2785257744)
+    wu7 := mem::tulis_u32(u_buf, 28, 1276947408)
+    rx := x25519_skalar(out_buf, k_buf, u_buf, arena)
+    ok_x := 0
+    kalau (rx == 0 dan cek32a(out_buf, 928373443, 2428955037, 1307219086, 1325960690) == 1) {
+        kalau (cek32b(out_buf, 63958066, 4151385161, 1426568276, 1384489591) == 1) {
+            ok_x = 1
+        }
+    }
+    gagal = gagal + harap(ok_x, "OK_X25519_RFC7748")
+    z_u := tls13_nolkan_buf(u_buf, 32)
+    isi_pola(out_buf, 77, 32)
+    rx0 := x25519_skalar(out_buf, k_buf, u_buf, arena)
+    ok_z := 0
+    kalau (rx0 == neg dan x25519_hasil_nol(out_buf) == 1) {
+        ok_z = 1
+    }
+    gagal = gagal + harap(ok_z, "OK_X25519_U_NOL_DITOLAK")
+    wu_1 := mem::tulis_u8(u_buf, 0, 1)
+    rx1 := x25519_skalar(out_buf, k_buf, u_buf, arena)
+    kond = 0
+    kalau (rx1 == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_X25519_U_SATU_DITOLAK")
+
+    // --- CSPRNG fail-closed + ephemeral (K-06) ---
+    r_a1 := kripto_acak_isi(acak1, 32)
+    r_a2 := kripto_acak_isi(acak2, 32)
+    ok_cs := 0
+    kalau (r_a1 == 0 dan r_a2 == 0 dan sama_buf(acak1, acak2, 32) == 0) {
+        kalau (x25519_hasil_nol(acak1) == 0 dan kripto_acak_isi(acak1, 0) == neg) {
+            ok_cs = 1
+        }
+    }
+    gagal = gagal + harap(ok_cs, "OK_CSPRNG")
+    r_e1 := kripto_kunci_ephemeral_x25519(sk_c, pk_c, arena)
+    r_e2 := kripto_kunci_ephemeral_x25519(sk_s, pk_s, arena)
+    r_d1 := x25519_skalar(dh_c, sk_c, pk_s, arena)
+    r_d2 := x25519_skalar(dh_s, sk_s, pk_c, arena)
+    ok_eph := 0
+    kalau (r_e1 == 0 dan r_e2 == 0 dan r_d1 == 0 dan r_d2 == 0) {
+        kalau (sama_buf(dh_c, dh_s, 32) == 1 dan x25519_hasil_nol(dh_c) == 0) {
+            ok_eph = 1
+        }
+    }
+    gagal = gagal + harap(ok_eph, "OK_EPHEMERAL_DH")
+
+    // --- Transkrip + key schedule vektor (K-05) ---
+    isi_pola(dh, 1, 32)
+    wa0 := mem::tulis_u8(pesan_a, 0, 1)
+    wa1 := mem::tulis_u8(pesan_a, 1, 0)
+    wa2 := mem::tulis_u8(pesan_a, 2, 0)
+    wa3 := mem::tulis_u8(pesan_a, 3, 4)
+    isi_pola(pesan_a + 4, 10, 4)
+    isi_pola(pesan_a + 5, 20, 1)
+    isi_pola(pesan_a + 6, 30, 1)
+    isi_pola(pesan_a + 7, 40, 1)
+    wb0 := mem::tulis_u8(pesan_b, 0, 2)
+    wb1 := mem::tulis_u8(pesan_b, 1, 0)
+    wb2 := mem::tulis_u8(pesan_b, 2, 0)
+    wb3 := mem::tulis_u8(pesan_b, 3, 4)
+    isi_pola(pesan_b + 4, 50, 1)
+    isi_pola(pesan_b + 5, 60, 1)
+    isi_pola(pesan_b + 6, 70, 1)
+    isi_pola(pesan_b + 7, 80, 1)
+    r_th := tls13_hash_dua_pesan(pesan_a, 8, pesan_b, 8, th, arena)
+    ok_th := 0
+    kalau (r_th == 0 dan cek32a(th, 3882092983, 1326315418, 3834940381, 3921898294) == 1) {
+        kalau (cek32b(th, 1753106459, 1761358632, 3870143298, 808925988) == 1) {
+            ok_th = 1
+        }
+    }
+    gagal = gagal + harap(ok_th, "OK_TRANSKRIP_HASH")
+    // rekaman CH/SH: header tidak ikut hash
+    wr0 := mem::tulis_u8(rek_ch, 0, 22)
+    wr1 := mem::tulis_u8(rek_ch, 1, 3)
+    wr2 := mem::tulis_u8(rek_ch, 2, 1)
+    wr3 := tls13_tulis_be16(rek_ch, 3, 8)
+    salin_i := 0
+    selama (salin_i < 8) {
+        b_a := mem::baca_u8(pesan_a, salin_i)
+        w_a := mem::tulis_u8(rek_ch, 5 + salin_i, b_a)
+        b_b := mem::baca_u8(pesan_b, salin_i)
+        w_b := mem::tulis_u8(rek_sh, 5 + salin_i, b_b)
+        salin_i = salin_i + 1
+    }
+    ws0 := mem::tulis_u8(rek_sh, 0, 22)
+    ws1 := mem::tulis_u8(rek_sh, 1, 3)
+    ws2 := mem::tulis_u8(rek_sh, 2, 3)
+    ws3 := tls13_tulis_be16(rek_sh, 3, 8)
+    r_hcs := tls13_hash_ch_sh(rek_ch, 13, rek_sh, 13, th2, arena)
+    kond = 0
+    kalau (r_hcs == 0 dan sama_buf(th, th2, 32) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_HASH_CH_SH_TANPA_HEADER")
+    r_tr0 := tls13_transkrip_mulai(transkrip, 8192)
+    r_tr1 := tls13_transkrip_tambah_rekaman(transkrip, rek_ch, 13)
+    r_tr2 := tls13_transkrip_tambah_rekaman(transkrip, rek_sh, 13)
+    r_tr3 := tls13_transkrip_hash(transkrip, th2, arena)
+    kond = 0
+    kalau (r_tr0 == 0 dan r_tr1 == 0 dan r_tr2 == 0 dan r_tr3 == 0 dan sama_buf(th, th2, 32) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_TRANSKRIP_INKREMENTAL")
+    r_hrr0 := tls13_transkrip_mulai(transkrip, 8192)
+    r_hrr1 := tls13_transkrip_tambah_pesan(transkrip, pesan_a, 8)
+    r_hrr2 := tls13_transkrip_ganti_hrr(transkrip, arena)
+    r_hrr3 := tls13_transkrip_hash(transkrip, th2, arena)
+    ok_hrr := 0
+    kalau (r_hrr0 == 0 dan r_hrr1 == 0 dan r_hrr2 == 0 dan r_hrr3 == 0) {
+        kalau (cek32a(th2, 3631083282, 1878093831, 1191162046, 4245558909) == 1) {
+            kalau (cek32b(th2, 928059683, 1456668591, 3340223236, 2632933456) == 1) {
+                ok_hrr = 1
+            }
+        }
+    }
+    gagal = gagal + harap(ok_hrr, "OK_TRANSKRIP_HRR_SINTETIS")
+
+    r_early := tls13_rahasia_awal(0, 0, early, arena)
+    ok_early := 0
+    kalau (r_early == 0 dan cek32a(early, 470461747, 1002471008, 2563630601, 3792464019) == 1) {
+        kalau (cek32b(early, 15969552, 1613111210, 271495905, 720990449) == 1) {
+            ok_early = 1
+        }
+    }
+    gagal = gagal + harap(ok_early, "OK_EARLY_SECRET")
+    r_hs := tls13_sesi_kunci_jabat_tangan(early, dh, th, hs_str, arena)
+    c_hs := hs_str + 32
+    s_hs := hs_str + 64
+    c_kunci := hs_str + 96
+    c_iv := hs_str + 128
+    s_kunci := hs_str + 140
+    s_iv := hs_str + 172
+    ok_hs := 0
+    kalau (r_hs == 0 dan cek32a(hs_str, 3182890890, 2063794687, 1828488617, 1258363904) == 1) {
+        kalau (cek32b(hs_str, 3008993233, 888986014, 4079034436, 1651143218) == 1) {
+            kalau (cek32a(c_hs, 729784564, 2660103328, 4082064993, 3651012076) == 1) {
+                kalau (cek32a(s_hs, 4090864021, 2305935272, 3541714250, 4103750831) == 1) {
+                    ok_hs = 1
+                }
+            }
+        }
+    }
+    gagal = gagal + harap(ok_hs, "OK_HS_TRAFFIC_SECRET")
+    ok_kiv := 0
+    kalau (cek32a(c_kunci, 3107298716, 1470601018, 775145400, 3972835651) == 1) {
+        kalau (cek32a(s_kunci, 3780893663, 223946061, 1120212978, 2361406719) == 1) {
+            kalau (sama_buf(c_kunci, s_kunci, 32) == 0 dan sama_buf(c_iv, s_iv, 12) == 0) {
+                ok_kiv = 1
+            }
+        }
+    }
+    gagal = gagal + harap(ok_kiv, "OK_KUNCI_IV_PER_ARAH")
+
+    // DH nol tidak boleh masuk key schedule
+    z_dh := tls13_nolkan_buf(tmp32, 32)
+    r_zdh := tls13_sesi_kunci_jabat_tangan(early, tmp32, th, ap_str, arena)
+    kond = 0
+    kalau (r_zdh == neg dan x25519_hasil_nol(ap_str) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_DH_NOL_DITOLAK_SCHEDULE")
+    // API lama fail-closed
+    isi_pola(tmp32, 9, 32)
+    r_lama := tls13_sesi_kunci_dari_dh(early, dh, tmp32, c_kunci, c_iv, arena)
+    kond = 0
+    kalau (r_lama == neg dan x25519_hasil_nol(tmp32) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_API_LAMA_FAIL_CLOSED")
+    // pulihkan kunci klien untuk uji rekaman
+    r_pulih := tls13_kunci_lalu_lintas(c_hs, c_kunci, c_iv, arena)
+
+    // --- Finished ---
+    r_fin_b := tls13_bangun_finished_dari_rahasia(s_hs, th, fin, arena)
+    ok_fin := 0
+    kalau (r_fin_b == 36 dan cek32a(fin + 4, 2593421251, 4193193350, 3656573195, 1513987151) == 1) {
+        kalau (cek32b(fin + 4, 3253138449, 2063117676, 2803740219, 1205389056) == 1) {
+            ok_fin = 1
+        }
+    }
+    gagal = gagal + harap(ok_fin, "OK_FINISHED_VEKTOR")
+    r_fin_v := tls13_verifikasi_finished(s_hs, th, fin, 36, arena)
+    kond = 0
+    kalau (r_fin_v == 0) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_FINISHED_VERIFIKASI")
+    fin_b := mem::baca_u8(fin, 10)
+    w_fin_rusak := mem::tulis_u8(fin, 10, bit::xor(fin_b, 1))
+    r_fin_rusak := tls13_verifikasi_finished(s_hs, th, fin, 36, arena)
+    w_fin_pulih := mem::tulis_u8(fin, 10, fin_b)
+    r_fin_pendek := tls13_verifikasi_finished(s_hs, th, fin, 35, arena)
+    kond = 0
+    kalau (r_fin_rusak == neg dan r_fin_pendek == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_FINISHED_RUSAK_DITOLAK")
+
+    // --- Application traffic secret ---
+    hi2 := 0
+    selama (hi2 < 32) {
+        w_h2 := mem::tulis_u8(hash2, hi2, 200 - hi2)
+        hi2 = hi2 + 1
+    }
+    r_ap := tls13_sesi_kunci_aplikasi(hs_str, hash2, ap_str, arena)
+    c_ap := ap_str + 32
+    s_ap := ap_str + 64
+    c_ap_kunci := ap_str + 96
+    s_ap_kunci := ap_str + 140
+    ok_ap := 0
+    kalau (r_ap == 0 dan cek32a(ap_str, 2568829476, 917811662, 1472437660, 933418508) == 1) {
+        kalau (cek32a(c_ap, 267410939, 600488276, 2279958732, 2510854329) == 1) {
+            kalau (cek32a(s_ap, 1127557050, 3663225113, 3107206449, 2286024327) == 1) {
+                kalau (sama_buf(c_ap_kunci, s_ap_kunci, 32) == 0 dan sama_buf(c_ap_kunci, c_kunci, 32) == 0) {
+                    ok_ap = 1
+                }
+            }
+        }
+    }
+    gagal = gagal + harap(ok_ap, "OK_MASTER_DAN_AP_TRAFFIC")
+
+    // --- Rekaman state: nonce per arah, replay, tipe ---
+    isi_pola(isi, 65, 10)
+    r_st1 := tls_rekaman_state_mulai(st_kirim_c, c_kunci, c_iv)
+    r_st2 := tls_rekaman_state_mulai(st_terima_c, c_kunci, c_iv)
+    r_st3 := tls_rekaman_state_mulai(st_kirim_s, s_kunci, s_iv)
+    r_st4 := tls_rekaman_state_mulai(st_terima_s, s_kunci, s_iv)
+    tot_c := tls_rekaman_state_bungkus(st_kirim_c, isi, 10, 22, rekaman, arena, 32768)
+    tot_s := tls_rekaman_state_bungkus(st_kirim_s, isi, 10, 22, rekaman2, arena, 32768)
+    ok_nonce := 0
+    kalau (tot_c == 32 dan tot_s == 32 dan sama_buf(rekaman, rekaman2, 32) == 0) {
+        ok_nonce = 1
+    }
+    gagal = gagal + harap(ok_nonce, "OK_NONCE_DUA_ARAH_BEDA")
+    buka_len := tls_rekaman_state_buka(st_terima_c, rekaman, tot_c, 22, hasil, arena, 32768)
+    kond = 0
+    kalau (buka_len == 10 dan sama_buf(isi, hasil, 10) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_REKAMAN_HANDSHAKE")
+    replay := tls_rekaman_state_buka(st_terima_c, rekaman, tot_c, 22, hasil, arena, 32768)
+    kond = 0
+    kalau (replay == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_REPLAY_DITOLAK")
+    sesudah := tls_rekaman_state_buka(st_terima_c, rekaman, tot_c, 22, hasil, arena, 32768)
+    kond = 0
+    kalau (sesudah == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_STATE_MATI_SETELAH_GAGAL")
+    tipe_salah := tls_rekaman_state_buka(st_terima_s, rekaman2, tot_s, 23, hasil, arena, 32768)
+    kond = 0
+    kalau (tipe_salah == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_TIPE_DALAM_SALAH_DITOLAK")
+    kap_kecil := tls_rekaman_state_bungkus(st_kirim_c, isi, 10, 22, rekaman, arena, 1024)
+    kond = 0
+    kalau (kap_kecil == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_ARENA_KECIL_DITOLAK")
+
+    // --- ServerHello ketat (T-17) ---
+    pos := 0
+    w_sh0 := mem::tulis_u8(sh_buf, 0, 22)
+    w_sh1 := mem::tulis_u8(sh_buf, 1, 3)
+    w_sh2 := mem::tulis_u8(sh_buf, 2, 3)
+    w_sh5 := mem::tulis_u8(sh_buf, 5, 2)
+    w_sh9 := tls13_tulis_be16(sh_buf, 9, 771)
+    isi_pola(sh_buf + 11, 100, 32)
+    w_sid := mem::tulis_u8(sh_buf, 43, 0)
+    w_cs := tls13_tulis_be16(sh_buf, 44, 4867)
+    w_comp := mem::tulis_u8(sh_buf, 46, 0)
+    w_extlen := tls13_tulis_be16(sh_buf, 47, 46)
+    w_e43 := tls13_tulis_be16(sh_buf, 49, 43)
+    w_e43l := tls13_tulis_be16(sh_buf, 51, 2)
+    w_e43v := tls13_tulis_be16(sh_buf, 53, 772)
+    w_e51 := tls13_tulis_be16(sh_buf, 55, 51)
+    w_e51l := tls13_tulis_be16(sh_buf, 57, 36)
+    w_grup := tls13_tulis_be16(sh_buf, 59, 29)
+    w_klen := tls13_tulis_be16(sh_buf, 61, 32)
+    isi_pola(sh_buf + 63, 50, 32)
+    sh_total := 95
+    w_reclen := tls13_tulis_be16(sh_buf, 3, 90)
+    w_hslen := tls13_tulis_be24(sh_buf, 6, 86)
+    r_sh_ok := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    cipher_val := mem::baca_u32(cipher_out, 0)
+    kond = 0
+    kalau (r_sh_ok == 0 dan cipher_val == 4867 dan sama_buf(pub_out, sh_buf + 63, 32) == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SERVERHELLO_SAH")
+    w_cs_rusak := tls13_tulis_be16(sh_buf, 44, 4865)
+    r_sh_cs := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    w_cs_pulih := tls13_tulis_be16(sh_buf, 44, 4867)
+    kond = 0
+    kalau (r_sh_cs == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_CIPHER_TAK_DITAWARKAN_DITOLAK")
+    w_sid_rusak := mem::tulis_u8(sh_buf, 43, 1)
+    r_sh_sid := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    w_sid_pulih := mem::tulis_u8(sh_buf, 43, 0)
+    kond = 0
+    kalau (r_sh_sid == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_SID_BUKAN_ECHO_DITOLAK")
+    w_e43_rusak := tls13_tulis_be16(sh_buf, 49, 23)
+    r_sh_ext := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    w_e43_pulih := tls13_tulis_be16(sh_buf, 49, 43)
+    kond = 0
+    kalau (r_sh_ext == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_EKSTENSI_TAK_DIKENAL_DITOLAK")
+    w_ver_rusak := tls13_tulis_be16(sh_buf, 53, 771)
+    r_sh_ver := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    w_ver_pulih := tls13_tulis_be16(sh_buf, 53, 772)
+    kond = 0
+    kalau (r_sh_ver == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_VERSI_DITOLAK")
+    // sentinel downgrade DOWNGRD\x01 di random[24..32]
+    dg_i := 0
+    selama (dg_i < 8) {
+        simpan_dg := mem::baca_u8(sh_buf, 35 + dg_i)
+        w_dg_simpan := mem::tulis_u8(tmp32, dg_i, simpan_dg)
+        dg_i = dg_i + 1
+    }
+    w_dg0 := mem::tulis_u8(sh_buf, 35, 68)
+    w_dg1 := mem::tulis_u8(sh_buf, 36, 79)
+    w_dg2 := mem::tulis_u8(sh_buf, 37, 87)
+    w_dg3 := mem::tulis_u8(sh_buf, 38, 78)
+    w_dg4 := mem::tulis_u8(sh_buf, 39, 71)
+    w_dg5 := mem::tulis_u8(sh_buf, 40, 82)
+    w_dg6 := mem::tulis_u8(sh_buf, 41, 68)
+    w_dg7 := mem::tulis_u8(sh_buf, 42, 1)
+    r_sh_dg := tls13_urai_server_hello(sh_buf, sh_total, pub_out, cipher_out)
+    dg_j := 0
+    selama (dg_j < 8) {
+        pulih_dg := mem::baca_u8(tmp32, dg_j)
+        w_dg_pulih := mem::tulis_u8(sh_buf, 35 + dg_j, pulih_dg)
+        dg_j = dg_j + 1
+    }
+    kond = 0
+    kalau (r_sh_dg == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_DOWNGRADE_DITOLAK")
+    r_sh_potong := tls13_urai_server_hello(sh_buf, sh_total - 1, pub_out, cipher_out)
+    kond = 0
+    kalau (r_sh_potong == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SH_POTONG_DITOLAK")
+
+    // --- ClientHello aman + host ---
+    isi_pola(host, 0, 16)
+    wh0 := mem::tulis_u8(host, 0, 118)
+    wh1 := mem::tulis_u8(host, 1, 117)
+    wh2 := mem::tulis_u8(host, 2, 101)
+    wh3 := mem::tulis_u8(host, 3, 46)
+    wh4 := mem::tulis_u8(host, 4, 105)
+    wh5 := mem::tulis_u8(host, 5, 100)
+    ch_len := tls13_bangun_client_hello_aman(host, 6, sk_eph, pk_eph, acak_eph, ch_out, arena)
+    ch_tipe := mem::baca_u8(ch_out, 0)
+    ok_ch := 0
+    kalau (ch_len > 100 dan ch_tipe == 22 dan x25519_hasil_nol(sk_eph) == 0) {
+        kalau (x25519_hasil_nol(pk_eph) == 0 dan x25519_hasil_nol(acak_eph) == 0) {
+            ok_ch = 1
+        }
+    }
+    gagal = gagal + harap(ok_ch, "OK_CLIENTHELLO_CSPRNG")
+    wh_rusak := mem::tulis_u8(host, 3, 95)
+    kond = 0
+    kalau (tls13_host_sah(host, 6) == 0) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_HOST_UNDERSCORE_DITOLAK")
+    wh_pulih := mem::tulis_u8(host, 3, 46)
+    isi_pola(host, 0, 16)
+    wh_ip0 := mem::tulis_u8(host, 0, 49)
+    wh_ip1 := mem::tulis_u8(host, 1, 50)
+    wh_ip2 := mem::tulis_u8(host, 2, 55)
+    wh_ip3 := mem::tulis_u8(host, 3, 46)
+    wh_ip4 := mem::tulis_u8(host, 4, 48)
+    wh_ip5 := mem::tulis_u8(host, 5, 46)
+    wh_ip6 := mem::tulis_u8(host, 6, 48)
+    wh_ip7 := mem::tulis_u8(host, 7, 46)
+    wh_ip8 := mem::tulis_u8(host, 8, 49)
+    kond = 0
+    kalau (tls13_host_sah(host, 9) == 0) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_HOST_IPV4_DITOLAK")
+
+    // --- EncryptedExtensions / Certificate / CertificateVerify ---
+    we0 := mem::tulis_u8(ee, 0, 8)
+    we1 := tls13_tulis_be24(ee, 1, 2)
+    we2 := tls13_tulis_be16(ee, 4, 0)
+    r_ee := tls13_urai_encrypted_extensions(ee, 6)
+    kond = 0
+    kalau (r_ee == 0) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_EE_KOSONG")
+    we3 := tls13_tulis_be24(ee, 1, 6)
+    we4 := tls13_tulis_be16(ee, 4, 4)
+    we5 := tls13_tulis_be16(ee, 6, 16)
+    we6 := tls13_tulis_be16(ee, 8, 0)
+    r_ee_alpn := tls13_urai_encrypted_extensions(ee, 10)
+    kond = 0
+    kalau (r_ee_alpn == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_EE_TAK_DITAWARKAN_DITOLAK")
+
+    wc0 := mem::tulis_u8(cert, 0, 11)
+    wc1 := tls13_tulis_be24(cert, 1, 13)
+    wc2 := mem::tulis_u8(cert, 4, 0)
+    wc3 := tls13_tulis_be24(cert, 5, 9)
+    wc4 := tls13_tulis_be24(cert, 8, 4)
+    wc5 := mem::tulis_u8(cert, 11, 48)
+    wc6 := mem::tulis_u8(cert, 12, 2)
+    wc7 := mem::tulis_u8(cert, 13, 2)
+    wc8 := mem::tulis_u8(cert, 14, 1)
+    wc9 := tls13_tulis_be16(cert, 15, 0)
+    r_cert := tls13_urai_sertifikat(cert, 17, meta)
+    leaf_len := mem::baca_u64(meta, 8)
+    jumlah_cert := mem::baca_u64(meta, 16)
+    kond = 0
+    kalau (r_cert == 0 dan leaf_len == 4 dan jumlah_cert == 1) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SERTIFIKAT_STRUKTURAL")
+    r_cert_potong := tls13_urai_sertifikat(cert, 16, meta)
+    kond = 0
+    kalau (r_cert_potong == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_SERTIFIKAT_POTONG_DITOLAK")
+
+    wv0 := mem::tulis_u8(cv, 0, 15)
+    wv1 := tls13_tulis_be24(cv, 1, 68)
+    wv2 := tls13_tulis_be16(cv, 4, 2055)
+    wv3 := tls13_tulis_be16(cv, 6, 64)
+    isi_pola(cv + 8, 33, 64)
+    r_cv := tls13_urai_verifikasi_sertifikat(cv, 72, meta)
+    cv_alg := mem::baca_u64(meta, 0)
+    kond = 0
+    kalau (r_cv == 0 dan cv_alg == 2055) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_CV_STRUKTURAL")
+    wv_rusak := tls13_tulis_be16(cv, 4, 1025)
+    r_cv_alg := tls13_urai_verifikasi_sertifikat(cv, 72, meta)
+    wv_pulih := tls13_tulis_be16(cv, 4, 2055)
+    kond = 0
+    kalau (r_cv_alg == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_CV_ALG_TAK_DITAWARKAN_DITOLAK")
+    r_isi_cv := tls13_isi_tanda_tangan_cv(th, cv_isi, 256)
+    cv_b0 := mem::baca_u8(cv_isi, 0)
+    cv_b64 := mem::baca_u8(cv_isi, 64)
+    cv_b97 := mem::baca_u8(cv_isi, 97)
+    ok_isi_cv := 0
+    kalau (r_isi_cv == 130 dan cv_b0 == 32 dan cv_b64 == 84 dan cv_b97 == 0) {
+        kalau (sama_buf(cv_isi + 98, th, 32) == 1) {
+            ok_isi_cv = 1
+        }
+    }
+    gagal = gagal + harap(ok_isi_cv, "OK_CV_ISI_TANDA_TANGAN")
+
+    // --- DER ketat ---
+    wd0 := mem::tulis_u8(der_buf, 0, 48)
+    wd1 := mem::tulis_u8(der_buf, 1, 3)
+    wd2 := mem::tulis_u8(der_buf, 2, 2)
+    wd3 := mem::tulis_u8(der_buf, 3, 1)
+    wd4 := mem::tulis_u8(der_buf, 4, 5)
+    r_der := der_baca_tlv(der_buf, 5, 0, der_meta)
+    der_tag := mem::baca_u64(der_meta, 0)
+    kond = 0
+    kalau (r_der == 0 dan der_tag == 48) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_DER_SAH")
+    wd_rusak := mem::tulis_u8(der_buf, 1, 129)
+    wd_rusak2 := mem::tulis_u8(der_buf, 2, 3)
+    r_der_nm := der_baca_tlv(der_buf, 5, 0, der_meta)
+    kond = 0
+    kalau (r_der_nm == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_DER_NONMINIMAL_DITOLAK")
+    wd_inf := mem::tulis_u8(der_buf, 1, 128)
+    r_der_inf := der_baca_tlv(der_buf, 5, 0, der_meta)
+    kond = 0
+    kalau (r_der_inf == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_DER_INDEFINITE_DITOLAK")
+    wd_tag := mem::tulis_u8(der_buf, 0, 31)
+    wd_len := mem::tulis_u8(der_buf, 1, 0)
+    r_der_tag := der_baca_tlv(der_buf, 5, 0, der_meta)
+    kond = 0
+    kalau (r_der_tag == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_DER_TAG_MULTIBYTE_DITOLAK")
+
+    // --- Gerbang autentikasi fail-closed (K-04) ---
+    isi_pola(host, 0, 16)
+    wg0 := mem::tulis_u8(host, 0, 118)
+    wg1 := mem::tulis_u8(host, 1, 117)
+    wg2 := mem::tulis_u8(host, 2, 101)
+    wg3 := mem::tulis_u8(host, 3, 46)
+    wg4 := mem::tulis_u8(host, 4, 105)
+    wg5 := mem::tulis_u8(host, 5, 100)
+    r_sesi := tls13_sesi_mulai(sesi)
+    boleh0 := tls13_sesi_boleh_data_aplikasi(sesi)
+    bungkus0 := tls13_bungkus_data_aplikasi(sesi, st_kirim_c, isi, 10, rekaman, arena, 32768)
+    kond = 0
+    kalau (r_sesi == 0 dan boleh0 == 0 dan bungkus0 == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_GERBANG_AWAL_TERTUTUP")
+    r_fin_tandai := tls13_sesi_tandai_finished_server(sesi)
+    boleh1 := tls13_sesi_boleh_data_aplikasi(sesi)
+    kond = 0
+    kalau (r_fin_tandai == 0 dan boleh1 == 0) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_FINISHED_BUKAN_AUTENTIKASI")
+    r_auth := tls13_sesi_autentikasi_server(sesi, cert, 17, cv, 72, host, 6, arena)
+    boleh2 := tls13_sesi_boleh_data_aplikasi(sesi)
+    buka_app := tls13_buka_data_aplikasi(sesi, st_terima_s, rekaman2, tot_s, hasil, arena, 32768)
+    kond = 0
+    kalau (r_auth == neg dan boleh2 == 0 dan buka_app == neg) {
+        kond = 1
+    }
+    gagal = gagal + harap(kond, "OK_AUTENTIKASI_FAIL_CLOSED")
+
+    z_sk := tls13_nolkan_buf(sk_c, 32)
+    z_sk2 := tls13_nolkan_buf(sk_s, 32)
+    z_sk3 := tls13_nolkan_buf(sk_eph, 32)
+    z_sesi := tls13_sesi_tutup(sesi)
+    f1 := mem::bebas(buf, 32768)
+    f2 := mem::bebas(arena, 65536)
+    kalau (gagal == 0) {
+        arus::baris("TLS13_KEAMANAN_OK")
+        balik 0
+    }
+    arus::baris("TLS13_KEAMANAN_GAGAL")
+    arus::baris(gagal)
+    balik 1
+}

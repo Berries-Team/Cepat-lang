@@ -1,0 +1,156 @@
+masukan <arus>
+masukan <mem>
+
+// [TEST_INCLUDE_PL]
+
+fu() hasil angka {
+    // VDK-FB-01 inisialisasi rantai fallback multi-backend
+    p := vdk_mf_init()
+    kalau (p == 0) {
+        arus::baris("FAIL:VDK-FB-01 alok")
+        balik 1
+    }
+    vb := mem::baca_u64(p, 8)
+    eb := mem::baca_u64(p, 16)
+    kalau (vb != 0) {
+        arus::baris("FAIL:VDK-FB-01 vk mask")
+        balik 1
+    }
+    kalau (eb != 0) {
+        arus::baris("FAIL:VDK-FB-01 egl mask")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-01 init rantai fallback Vulkan GLES CPU")
+
+    // VDK-FB-02 validasi ukuran surface sebelum render
+    nol := 0
+    sw := 1080
+    sh := 2400
+    r0 := vdk_mf_set_surface(p, nol, sh)
+    kalau (r0 >= 0) {
+        arus::baris("FAIL:VDK-FB-02 tolak nol")
+        balik 1
+    }
+    r1 := vdk_mf_set_surface(p, sw, sh)
+    kalau (r1 != 0) {
+        arus::baris("FAIL:VDK-FB-02 set valid")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-02 validasi ukuran surface 1080x2400 aman")
+
+    // VDK-FB-03 auto mode memilih Vulkan saat probe sukses
+    satu := 1
+    m0 := 0
+    _t := vdk_mf_set_pref(p, m0)
+    b1 := vdk_mf_probe_pilih(p, satu, satu)
+    kalau (b1 != 3) {
+        arus::baris("FAIL:VDK-FB-03 pilih vulkan")
+        balik 1
+    }
+    fb1 := mem::baca_u64(p, 48)
+    kalau (fb1 != 0) {
+        arus::baris("FAIL:VDK-FB-03 fb count")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-03 auto mode memilih Vulkan tanpa fallback")
+
+    // VDK-FB-04 auto mode fallback Vulkan ke OpenGL ES 2.0
+    neg1 := 0 - 1
+    b2 := vdk_mf_probe_pilih(p, neg1, satu)
+    kalau (b2 != 2) {
+        arus::baris("FAIL:VDK-FB-04 fallback gles")
+        balik 1
+    }
+    fb2 := mem::baca_u64(p, 48)
+    al2 := mem::baca_u64(p, 56)
+    kalau (fb2 != 1) {
+        arus::baris("FAIL:VDK-FB-04 fb count 1")
+        balik 1
+    }
+    kalau (al2 != 10) {
+        arus::baris("FAIL:VDK-FB-04 alasan 10")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-04 fallback otomatis Vulkan ke OpenGL ES 2.0")
+
+    // VDK-FB-05 auto mode fallback ganda ke CPU saat GPU ditolak
+    b3 := vdk_mf_probe_pilih(p, neg1, neg1)
+    kalau (b3 != 1) {
+        arus::baris("FAIL:VDK-FB-05 fallback cpu")
+        balik 1
+    }
+    fb3 := mem::baca_u64(p, 48)
+    al3 := mem::baca_u64(p, 56)
+    kalau (fb3 != 2) {
+        arus::baris("FAIL:VDK-FB-05 fb count 2")
+        balik 1
+    }
+    kalau (al3 != 20) {
+        arus::baris("FAIL:VDK-FB-05 alasan 20")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-05 fallback ganda otomatis ke CPU ANativeWindow")
+
+    // VDK-FB-06 mode paksa CPU tetap memilih CPU walau GPU OK
+    _t = vdk_mf_set_pref(p, satu)
+    b4 := vdk_mf_probe_pilih(p, satu, satu)
+    kalau (b4 != 1) {
+        arus::baris("FAIL:VDK-FB-06 paksa cpu")
+        balik 1
+    }
+    al4 := mem::baca_u64(p, 56)
+    kalau (al4 != 30) {
+        arus::baris("FAIL:VDK-FB-06 alasan 30")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-06 mode paksa CPU mengabaikan GPU sesuai opsi")
+
+    // VDK-FB-07 mode prefer GLES dan prefer Vulkan fallback ke CPU
+    m2 := 2
+    _t = vdk_mf_set_pref(p, m2)
+    b5 := vdk_mf_probe_pilih(p, satu, neg1)
+    kalau (b5 != 1) {
+        arus::baris("FAIL:VDK-FB-07 gles->cpu")
+        balik 1
+    }
+    m3 := 3
+    _t = vdk_mf_set_pref(p, m3)
+    b6 := vdk_mf_probe_pilih(p, neg1, satu)
+    kalau (b6 != 1) {
+        arus::baris("FAIL:VDK-FB-07 vk->cpu")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-07 mode prefer GLES dan Vulkan fallback ke CPU")
+
+    // VDK-FB-08 pencatatan warna latar dan penghitung frame aman
+    clr := 4278229247
+    _t = vdk_mf_set_clear_color(p, clr)
+    f1 := vdk_mf_step_frame(p)
+    f2 := vdk_mf_step_frame(p)
+    kalau (f1 != 1) {
+        arus::baris("FAIL:VDK-FB-08 frame 1")
+        balik 1
+    }
+    kalau (f2 != 2) {
+        arus::baris("FAIL:VDK-FB-08 frame 2")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-08 clear color dan step frame deterministik")
+
+    // VDK-FB-09 pelaporan jujur linker64 belum terverifikasi dan draw GPU pending
+    jj := vdk_mf_status_jujur(p)
+    kalau (jj != 1) {
+        arus::baris("FAIL:VDK-FB-09 jujur")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-09 status jujur linker64 belum terverifikasi draw GPU pending")
+
+    // VDK-FB-10 pembersihan memori state fallback aman
+    kalau (vdk_mf_tutup(p) != 0) {
+        arus::baris("FAIL:VDK-FB-10 tutup")
+        balik 1
+    }
+    arus::baris("OK:VDK-FB-10 pembersihan memori fallback aman")
+
+    balik 0
+}

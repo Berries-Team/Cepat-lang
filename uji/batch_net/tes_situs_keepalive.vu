@@ -1,0 +1,67 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Cherry fase 1 sistem: negosiasi keep-alive situs (murni, tanpa soket).
+// Backlog 1024 + TCP_NODELAY ada di runtime jaringan compiler
+// (elf-x86_64.vu/elf-arm64.vu) dan diuji lewat benchmark situs nyata,
+// bukan di berkas ini. Jalankan lewat alur Berries biasa (Perify ikut).
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan "../../stdlib/situs/situs.vu"
+
+fu() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+
+    // HTTP/1.1 bawaan keep-alive.
+    r1 := "GET / HTTP/1.1" + nl + "Host: x" + nl + nl
+    kalau (situs_minta_keep(gadai baca r1) != 1) {
+        gagal = gagal + 1
+    }
+    // Connection: close menang, tanpa peka huruf.
+    r2 := "GET / HTTP/1.1" + nl + "Host: x" + nl + "Connection: Close" + nl + nl
+    kalau (situs_minta_keep(gadai baca r2) != 0) {
+        gagal = gagal + 1
+    }
+    // HTTP/1.0 bawaan tutup, eksplisit keep-alive dihormati.
+    r3 := "GET / HTTP/1.0" + nl + "Host: x" + nl + nl
+    kalau (situs_minta_keep(gadai baca r3) != 0) {
+        gagal = gagal + 1
+    }
+    r4 := "GET / HTTP/1.0" + nl + "Host: x" + nl + "Connection: keep-alive" + nl + nl
+    kalau (situs_minta_keep(gadai baca r4) != 1) {
+        gagal = gagal + 1
+    }
+    // "http/1.0" di badan tidak boleh mengubah negosiasi baris request.
+    r5 := "POST / HTTP/1.1" + nl + "Host: x" + nl + "Content-Length: 8" + nl + nl + "http/1.0"
+    kalau (situs_minta_keep(gadai baca r5) != 1) {
+        gagal = gagal + 1
+    }
+    // Kepala respons mengikuti flag; pembangun lama tetap close.
+    resp_ka := situs_respons_ka(200, "text/plain", "halo", "", 1)
+    nr := teks::panjang(gadai baca resp_ka)
+    kalau (situs_mengandung_ci(gadai baca resp_ka, "connection: keep-alive", nr) != 1) {
+        gagal = gagal + 1
+    }
+    resp_lama := situs_json(200, "{}")
+    nr2 := teks::panjang(gadai baca resp_lama)
+    kalau (situs_mengandung_ci(gadai baca resp_lama, "connection: close", nr2) != 1) {
+        gagal = gagal + 1
+    }
+    // Batas pencarian dihormati.
+    kalau (situs_mengandung_ci("abcdef", "cd", 3) != 0) {
+        gagal = gagal + 1
+    }
+    kalau (situs_mengandung_ci("abcdef", "cd", 6) != 1) {
+        gagal = gagal + 1
+    }
+
+    kalau (gagal == 0) {
+        arus::baris("TES_SITUS_KEEPALIVE:ok")
+        balik 0
+    }
+    arus::baris("TES_SITUS_KEEPALIVE:gagal")
+    balik 1
+}

@@ -1,0 +1,149 @@
+masukan <arus>
+masukan <mem>
+
+// [TEST_INCLUDE_VIR]
+
+f uji_arg_expr(a: angka, b: angka) hasil angka {
+    c := a + b
+    balik c
+}
+
+f uji_nested_kalau(x: angka) hasil angka {
+    hsl := 0
+    kalau (x > 10) {
+        kalau (x > 20) {
+            hsl = 3
+        } kalau tidak {
+            hsl = 2
+        }
+    } kalau tidak {
+        hsl = 1
+    }
+    balik hsl
+}
+
+fu() hasil angka {
+    // VDK-CMP-01 parser argumen ekspresi dan nested kalau
+    r1 := uji_arg_expr(4 + 5, 6 * 2)
+    kalau (r1 != 21) {
+        arus::baris("FAIL:VDK-CMP-01")
+        balik 1
+    }
+    n1 := uji_nested_kalau(5)
+    n2 := uji_nested_kalau(15)
+    n3 := uji_nested_kalau(25)
+    kalau (n1 != 1) {
+        arus::baris("FAIL:VDK-CMP-01")
+        balik 1
+    }
+    kalau (n2 != 2) {
+        arus::baris("FAIL:VDK-CMP-01")
+        balik 1
+    }
+    kalau (n3 != 3) {
+        arus::baris("FAIL:VDK-CMP-01")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-01 nested kalau dan argumen ekspresi")
+
+    // VDK-CMP-02 buat IR dan validasi kapasitas
+    bad := vir_buat(0)
+    kalau (bad != 0) {
+        arus::baris("FAIL:VDK-CMP-02")
+        balik 1
+    }
+    h := vir_buat(16)
+    kalau (h == 0) {
+        arus::baris("FAIL:VDK-CMP-02")
+        balik 1
+    }
+    nb := vir_tambah_blok(h)
+    kalau (nb != 2) {
+        arus::baris("FAIL:VDK-CMP-02")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-02 ir init dan blok dasar")
+
+    // VDK-CMP-03 emit instruksi dan verifikasi semantik bersih
+    e1 := vir_emit(h, 3, 1, 0, 10, 32, 1)
+    e2 := vir_emit(h, 5, 1, 1, 6, 7, 1)
+    e3 := vir_emit(h, 6, 1, 2, 100, 0, 1)
+    e4 := vir_emit(h, 12, 1, 0, 0, 0, 0)
+    e5 := vir_emit(h, 1, 1, 3, 999, 0, 1)
+    ev := vir_verifikasi(h)
+    kalau (ev != 0) {
+        arus::baris("FAIL:VDK-CMP-03")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-03 emit ir dan verifikasi semantik")
+
+    // VDK-CMP-04 optimasi constant folding dan proteksi bagi nol
+    nf := vir_lipat_konstanta(h)
+    kalau (nf != 2) {
+        arus::baris("FAIL:VDK-CMP-04")
+        balik 1
+    }
+    arr := mem::baca_u64(h, 32)
+    op0 := mem::baca_u64(arr, 0)
+    v0 := mem::baca_u64(arr, 24)
+    v1 := mem::baca_u64(arr, 72)
+    kalau (op0 != 1) {
+        arus::baris("FAIL:VDK-CMP-04")
+        balik 1
+    }
+    kalau (v0 != 42) {
+        arus::baris("FAIL:VDK-CMP-04")
+        balik 1
+    }
+    kalau (v1 != 42) {
+        arus::baris("FAIL:VDK-CMP-04")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-04 constant folding dan proteksi bagi nol")
+
+    // VDK-CMP-05 dead code elimination setelah RET
+    nd := vir_hapus_mati(h)
+    kalau (nd != 1) {
+        arus::baris("FAIL:VDK-CMP-05")
+        balik 1
+    }
+    op4 := mem::baca_u64(arr, 192)
+    kalau (op4 != 0) {
+        arus::baris("FAIL:VDK-CMP-05")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-05 dead code elimination")
+
+    // VDK-CMP-06 deteksi eror semantik opcode tidak valid
+    h2 := vir_buat(4)
+    e_bad := vir_emit(h2, 99, 1, 0, 0, 0, 0)
+    ev2 := vir_verifikasi(h2)
+    kalau (ev2 != 1) {
+        arus::baris("FAIL:VDK-CMP-06")
+        balik 1
+    }
+    d2 := vir_tutup(h2)
+    arus::baris("OK:VDK-CMP-06 deteksi semantik opcode invalid")
+
+    // VDK-CMP-07 determinisme sidik jari IR
+    fp1 := vir_sidik_jari(h)
+    fp2 := vir_sidik_jari(h)
+    kalau (fp1 != fp2) {
+        arus::baris("FAIL:VDK-CMP-07")
+        balik 1
+    }
+    kalau (fp1 == 0) {
+        arus::baris("FAIL:VDK-CMP-07")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-07 sidik jari ir deterministik")
+
+    // VDK-CMP-08 cleanup aman tanpa double free
+    d1 := vir_tutup(h)
+    kalau (d1 != 0) {
+        arus::baris("FAIL:VDK-CMP-08")
+        balik 1
+    }
+    arus::baris("OK:VDK-CMP-08 cleanup ir aman")
+    balik 0
+}
