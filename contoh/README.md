@@ -1,11 +1,36 @@
 # contoh
 
+## Terverifikasi jalan (Bagian D, x86_64, Vue-Lang 3.1)
+
+Dikompilasi dengan `bin/vue-elf64-x86_64` dan dijalankan; output teramati:
+
+| Berkas | Output |
+| --- | --- |
+| `dasar/helo.vu` | `helo` |
+| `dasar/fungsi.vu` | `Selamat datang di Vue!` / `halo, dunia!` |
+| `dasar/percabangan.vu` | `jalur benar` |
+| `dasar/percabangan-tanpa-else.vu` | `lanjut` |
+| `dasar/nilai-fungsi.vu` | `dari fungsi` |
+| `dasar/mandiri.vu` | `Memulai sistem Arsitek...` / `Selamat datang di Vue!` |
+| `dasar/gadai-ubah.vu` | `gadai ubah sudah dikenali` |
+| `dasar/gadai-baca-ganda.vu` | `bisa dibaca dua kali` (2×) |
+| `dasar/input.vu` (stdin `halo`/`dunia`) | `Kata: halo` / `dunia`, stderr `input diterima` |
+| `dasar/tanpa-arus.vu`, `dasar/uji-hitung.vu` | tanpa output, keluar 0 |
+| `halo-3.1/` (proyek Berries) | `halo dari Vue-Lang 3.1 (contoh)` / `jumlah 1..5 = 15` |
+
+Catatan jujur: `proyek/main.vu` **gagal** dikompilasi bila disalin apa
+adanya ke jalur compiler mentah karena `masukan "apkgokil/anjai.vu"`
+dihitung dari akar proyek, bukan folder berkasnya — jangan klaim contoh
+itu jalan tanpa jalur proyek yang benar. Contoh lain di bawah belum
+dijalankan ulang oleh Bagian D dan tidak diklaim terverifikasi di sini.
+
 Kumpulan contoh program Vue Lang untuk pembelajaran dan pengujian.
 
 Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
 
 ## Subfolder
 
+- [`halo-3.1/`](halo-3.1/README.md) — contoh proyek 3.1 terverifikasi
 - [`Dashboard/`](Dashboard/README.md)
 - [`bench/`](bench/README.md)
 - [`berry_demo/`](berry_demo/README.md)

@@ -165,7 +165,7 @@ f vg_validasi_ukuran(lebar: angka, tinggi: angka) hasil angka {
 }
 
 f vg_cek_siap_gambar(ctx: angka) hasil angka {
-    kalau (ctx == 0) {
+    kalau (ctx <= 0) {
         balik -1
     }
     st := mem::baca_u64(ctx, 24)
@@ -186,13 +186,46 @@ f vg_cek_siap_gambar(ctx: angka) hasil angka {
         balik -24
     }
     aktif_c := mem::baca_u64(ctx, 8)
-    kalau (aktif_c == 1) {
-        fb_c := mem::baca_u64(ctx, 96)
-        fb_sz_c := mem::baca_u64(ctx, 104)
-        perlu_c := lebar_c * tinggi_c * 4
-        kalau (fb_c <= 0 atau fb_sz_c < perlu_c atau fb_sz_c > perlu_c + 8) {
+    // Bagian G: cek framebuffer dulu hanya jalan bila aktif == 1.
+    // vg_tulis boleh mengubah lebar, tinggi, dan aktif, sehingga
+    // konteks aktif 0 dengan ukuran membengkak lolos cek lalu
+    // vg_cpu_clear menulis jauh melewati framebuffer dan segfault
+    // lewat rq_eksekusi_cpu. Perbaikan awalnya membuat cek generik
+    // ini khusus CPU sehingga konteks GLES sah ikut ditolak.
+    // Sekarang validasi per backend: CPU wajib framebuffer yang
+    // ukurannya persis menampung lebar kali tinggi, GLES wajib
+    // state EGL terpasang, backend lain ditolak fail-closed.
+    // Jalur tulis CPU memakai vg_cek_siap_cpu yang lebih ketat.
+    kalau (aktif_c == 2) {
+        egl_c := mem::baca_u64(ctx, 112)
+        kalau (egl_c <= 0) {
             balik -25
         }
+        balik 0
+    }
+    kalau (aktif_c != 1) {
+        balik -25
+    }
+    fb_c := mem::baca_u64(ctx, 96)
+    fb_sz_c := mem::baca_u64(ctx, 104)
+    perlu_c := lebar_c * tinggi_c * 4
+    kalau (fb_c <= 0 atau fb_sz_c < perlu_c atau fb_sz_c > perlu_c + 8) {
+        balik -25
+    }
+    balik 0
+}
+
+// Cek khusus jalur framebuffer CPU. Konteks GLES yang sah untuk
+// vg_mulai_frame tetap ditolak di sini agar vg_cpu_clear dan
+// vg_cpu_draw_rect tidak menulis lewat pointer framebuffer yang
+// tidak ada, termasuk bila aktif diubah lewat vg_tulis.
+f vg_cek_siap_cpu(ctx: angka) hasil angka {
+    cek := vg_cek_siap_gambar(ctx)
+    kalau (cek != 0) {
+        balik cek
+    }
+    kalau (mem::baca_u64(ctx, 8) != 1) {
+        balik -25
     }
     balik 0
 }

@@ -8,12 +8,14 @@
 // 32 arg3 tinggi
 // 40 arg4 warna RGBA8888
 
-// Header antrean ukuran 40 byte
+// Header antrean ukuran 48 byte
 // 0 kapasitas perintah
 // 8 jumlah perintah aktif
 // 16 pointer buffer perintah
 // 24 ukuran buffer byte
 // 32 total perintah dieksekusi
+// 40 penanda ajaib antrean render, dinolkan saat ditutup agar
+//    handle basi atau memori yang dipakai ulang ditolak
 
 f rq_buat(kapasitas: angka) hasil angka {
     kalau (kapasitas <= 0) {
@@ -22,14 +24,14 @@ f rq_buat(kapasitas: angka) hasil angka {
     kalau (kapasitas > 4096) {
         balik 0
     }
-    hdr := mem::alok(40)
+    hdr := mem::alok(48)
     kalau (hdr == 0) {
         balik 0
     }
     buf_sz := kapasitas * 48
     buf := mem::alok(buf_sz)
     kalau (buf == 0) {
-        sz_h := 40
+        sz_h := 48
         _bh := mem::bebas(hdr, sz_h)
         balik 0
     }
@@ -39,11 +41,16 @@ f rq_buat(kapasitas: angka) hasil angka {
     _t3 := mem::tulis_u64(hdr, 16, buf)
     _t4 := mem::tulis_u64(hdr, 24, buf_sz)
     _t5 := mem::tulis_u64(hdr, 32, nol)
+    ajaib := 1382377041
+    _t6 := mem::tulis_u64(hdr, 40, ajaib)
     balik hdr
 }
 
 f _rq_valid(q: angka) hasil angka {
     kalau (q <= 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(q, 40) != 1382377041) {
         balik 0
     }
     kap_v := mem::baca_u64(q, 0)
@@ -83,7 +90,12 @@ f rq_tambah(q: angka, op: angka, a0: angka, a1: angka, a2: angka, a3: angka, a4:
     kalau (op < 1 atau op > 4) {
         balik -1
     }
-    kalau (op == 2 dan (a2 < 0 atau a2 > 8192 atau a3 < 0 atau a3 > 8192)) {
+    // Opcode 3 CLIP_SET belum didukung backend CPU. Dulu diterima
+    // lalu diam-diam tidak dieksekusi; sekarang fail-closed.
+    kalau (op == 3) {
+        balik -1
+    }
+    kalau (op == 2 dan (a0 < 0 - 4096 atau a0 > 8192 atau a1 < 0 - 4096 atau a1 > 8192 atau a2 < 0 atau a2 > 8192 atau a3 < 0 atau a3 > 8192)) {
         balik -1
     }
     kap := mem::baca_u64(q, 0)
@@ -130,7 +142,7 @@ f rq_eksekusi_cpu(q: angka, ctx: angka) hasil angka {
     kalau (_rq_valid(q) == 0) {
         balik -1
     }
-    cek := vg_cek_siap_gambar(ctx)
+    cek := vg_cek_siap_cpu(ctx)
     kalau (cek != 0) {
         balik cek
     }
@@ -153,15 +165,21 @@ f rq_eksekusi_cpu(q: angka, ctx: angka) hasil angka {
         a4 := mem::baca_u64(buf, o5)
         kalau (op == 1) {
             _rc := vg_cpu_clear(ctx, a4)
-            eks = eks + 1
+            kalau (_rc == 0) {
+                eks = eks + 1
+            }
         }
         kalau (op == 2) {
             _rr := vg_cpu_draw_rect(ctx, a0, a1, a2, a3, a4)
-            eks = eks + 1
+            kalau (_rr == 0) {
+                eks = eks + 1
+            }
         }
         kalau (op == 4) {
             _rp := vg_present(ctx)
-            eks = eks + 1
+            kalau (_rp == 0) {
+                eks = eks + 1
+            }
         }
         i = i + 1
     }
@@ -172,7 +190,10 @@ f rq_eksekusi_cpu(q: angka, ctx: angka) hasil angka {
 }
 
 f rq_sidik_jari_fb(ctx: angka) hasil angka {
-    kalau (ctx == 0) {
+    kalau (ctx <= 0) {
+        balik 0
+    }
+    kalau (vg_cek_siap_cpu(ctx) != 0) {
         balik 0
     }
     fb := mem::baca_u64(ctx, 96)
@@ -206,8 +227,11 @@ f rq_tutup(q: angka) hasil angka {
     _z1 := mem::tulis_u64(q, 16, nol_z)
     _z2 := mem::tulis_u64(q, 24, nol_z)
     _z3 := mem::tulis_u64(q, 0, nol_z)
+    _z4 := mem::tulis_u64(q, 8, nol_z)
+    _z5 := mem::tulis_u64(q, 32, nol_z)
+    _z6 := mem::tulis_u64(q, 40, nol_z)
     _bb := mem::bebas(buf, buf_sz)
-    sz_h := 40
+    sz_h := 48
     _bh := mem::bebas(q, sz_h)
     balik 0
 }
