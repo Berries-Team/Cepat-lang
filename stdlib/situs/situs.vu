@@ -562,7 +562,7 @@ f situs_baca_request(fd: angka) hasil teks {
         }
         hdr_akhir := http_akhir_header(gadai baca buf)
         kalau (hdr_akhir >= 0 dan nb == hdr_akhir) {
-            kalau (http_framing_aman(gadai baca buf) == 1) {
+            kalau (http_framing_aman_hdr(gadai baca buf, hdr_akhir) == 1) {
                 balik buf
             }
         }
@@ -570,7 +570,7 @@ f situs_baca_request(fd: angka) hasil teks {
             cl_s := http_ambil_header(gadai baca buf, "content-length")
             te_s := http_ambil_header(gadai baca buf, "transfer-encoding")
             kalau (teks::panjang(gadai baca cl_s) == 0 dan teks::panjang(gadai baca te_s) == 0) {
-                kalau (http_framing_aman(gadai baca buf) == 1) {
+                kalau (http_framing_aman_hdr(gadai baca buf, hdr_akhir) == 1) {
                     balik buf
                 }
                 balik ""
@@ -583,14 +583,14 @@ f situs_baca_request(fd: angka) hasil teks {
                 target := hdr_akhir + cl
                 kalau (nb >= target) {
                     pot := teks::potong(gadai baca buf, 0, target)
-                    kalau (http_framing_aman(gadai baca pot) == 1) {
+                    kalau (http_framing_aman_hdr(gadai baca pot, hdr_akhir) == 1) {
                         balik pot
                     }
                     balik ""
                 }
             } kalau tidak {
                 // chunked: framing_aman memvalidasi body chunked utuh
-                kalau (http_framing_aman(gadai baca buf) == 1) {
+                kalau (http_framing_aman_hdr(gadai baca buf, hdr_akhir) == 1) {
                     balik buf
                 }
             }
@@ -684,14 +684,14 @@ f situs_minta_keep(gadai baca req: teks) hasil angka {
 // berkas yang sama isi dibaca sekali oleh pemanggil dan disimpan
 // cache memori proses native bukan dibaca dari disk per request
 // Cherry fase 1 sistem: keep-alive terbatas. Server sekuensial satu
-// utas, jadi koneksi ditahan maks 8 request lalu ditutup bergiliran
+// utas, jadi koneksi ditahan maks 16 request lalu ditutup bergiliran
 // (adil ke antrean backlog, hemat accept/connect per request), dan
 // request berikutnya ditunggu maks 5 ms sebelum koneksi ditutup dan
 // klien berikutnya diterima (anti penahanan idle/slowloris).
 f situs_atur_keep(s: angka, gadai baca req: teks) hasil angka {
     hitung := mem::baca_u64(s, 56)
     ka := 0
-    kalau (situs_minta_keep(gadai baca req) == 1 dan hitung + 1 < 8) {
+    kalau (situs_minta_keep(gadai baca req) == 1 dan hitung + 1 < 16) {
         ka = 1
     }
     w := mem::tulis_u64(s, 48, ka)

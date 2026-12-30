@@ -1,0 +1,185 @@
+// Uji Cherry fase 3 ECS arketipe SoA dan aset 2D native
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan "../stdlib/cherry/ecs.vu"
+masukan "../stdlib/cherry/aset2d.vu"
+
+f cek(nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+fu() hasil angka {
+    gagal := 0
+    dunia := ecs_buat(1000)
+    gagal = gagal + cek("dunia dibuat", ecs_sah(dunia), 1)
+    gagal = gagal + cek("kapasitas nol ditolak", ecs_buat(0), 0)
+    gagal = gagal + cek("kapasitas raksasa ditolak", ecs_buat(1000001), 0)
+
+    // Arketipe dibuat sesuai perlu saja
+    gagal = gagal + cek("belum ada arketipe", ecs_arketipe_jumlah(dunia), 0)
+    a := ecs_entitas_baru(dunia, 7)
+    b := ecs_entitas_baru(dunia, 7)
+    c := ecs_entitas_baru(dunia, 5)
+    gagal = gagal + cek("dua arketipe sesuai perlu", ecs_arketipe_jumlah(dunia), 2)
+    gagal = gagal + cek("jumlah hidup tiga", ecs_jumlah(dunia), 3)
+    gagal = gagal + cek("query posisi sprite", ecs_query_jumlah(dunia, 5, 0), 3)
+    gagal = gagal + cek("query gerak", ecs_query_jumlah(dunia, 3, 0), 2)
+    gagal = gagal + cek("query tolak kecepatan", ecs_query_jumlah(dunia, 5, 2), 1)
+    gagal = gagal + cek("mask tidak sah ditolak", ecs_entitas_baru(dunia, 32), 0 - 1)
+
+    r0 := ecs_atur(dunia, a, 1, 100000)
+    r1 := ecs_atur(dunia, a, 2, 50000)
+    r2 := ecs_atur(dunia, a, 3, 120000)
+    r3 := ecs_atur(dunia, a, 4, 0 - 60000)
+    r4 := ecs_atur(dunia, a, 5, 3)
+    gagal = gagal + cek("atur ambil x", ecs_ambil(dunia, a, 1), 100000)
+    gagal = gagal + cek("field tanpa komponen ditolak", ecs_atur(dunia, a, 8, 10), 0 - 1)
+
+    // Sistem gerak hanya arketipe posisi tambah kecepatan
+    bersih := ecs_kotor_bersihkan(dunia)
+    diproses := ecs_sistem_gerak(dunia, 250, 720000, 405000)
+    gagal = gagal + cek("gerak memproses dua", diproses, 2)
+    gagal = gagal + cek("x maju dt", ecs_ambil(dunia, a, 1), 130000)
+    gagal = gagal + cek("y mundur dt", ecs_ambil(dunia, a, 2), 35000)
+    gagal = gagal + cek("kotor sesudah gerak", ecs_kotor_jumlah(dunia), 2)
+    gagal = gagal + cek("dt nol tidak jalan", ecs_sistem_gerak(dunia, 0, 720000, 405000), 0)
+
+    // Pantul batas membalik kecepatan
+    r5 := ecs_atur(dunia, a, 1, 719000)
+    r6 := ecs_atur(dunia, a, 3, 120000)
+    p := ecs_sistem_gerak(dunia, 100, 720000, 405000)
+    gagal = gagal + cek("pantul x", ecs_ambil(dunia, a, 1), 709000)
+    gagal = gagal + cek("pantul vx", ecs_ambil(dunia, a, 3), 0 - 120000)
+
+    // Migrasi tambah dan hapus komponen menjaga nilai bersama
+    m0 := ecs_tambah_komponen(dunia, c, 10)
+    gagal = gagal + cek("migrasi mask", ecs_mask_entitas(dunia, c), 15)
+    gagal = gagal + cek("nyawa awal nol", ecs_ambil(dunia, c, 8), 0)
+    r7 := ecs_atur(dunia, c, 8, 50)
+    m1 := ecs_hapus_komponen(dunia, c, 2)
+    gagal = gagal + cek("hapus komponen mask", ecs_mask_entitas(dunia, c), 13)
+    gagal = gagal + cek("nyawa terjaga migrasi", ecs_ambil(dunia, c, 8), 50)
+    gagal = gagal + cek("jumlah tetap sesudah migrasi", ecs_jumlah(dunia), 3)
+
+    // Hapus tukar dan generasi menolak pegangan lama
+    r8 := ecs_atur(dunia, b, 1, 424242)
+    h0 := ecs_hapus(dunia, a)
+    gagal = gagal + cek("pegangan lama ditolak", ecs_pegangan_sah(dunia, a), 0)
+    gagal = gagal + cek("yang dipindah utuh", ecs_ambil(dunia, b, 1), 424242)
+    gagal = gagal + cek("jumlah sesudah hapus", ecs_jumlah(dunia), 2)
+    d := ecs_entitas_baru(dunia, 7)
+    gagal = gagal + cek("id daur ulang generasi beda", ecs_pegangan_sah(dunia, d), 1)
+    gagal = gagal + cek("pegangan lama tetap ditolak", ecs_pegangan_sah(dunia, a), 0)
+
+    // Animasi hanya menulis bingkai yang berubah
+    bersih2 := ecs_kotor_bersihkan(dunia)
+    berubah := ecs_sistem_animasi(dunia, 120, 120, 8)
+    gagal = gagal + cek("animasi mengubah sprite", berubah, 3)
+    berubah2 := ecs_sistem_animasi(dunia, 0, 120, 8)
+    gagal = gagal + cek("animasi diam tanpa dt", berubah2, 0)
+
+    // Kemas sprite dan kemas kotor
+    penyangga := mem::alok(1000 * 32)
+    dikemas := ecs_kemas_sprite(dunia, penyangga, 1000)
+    gagal = gagal + cek("kemas tiga sprite", dikemas, 3)
+    bersih3 := ecs_kotor_bersihkan(dunia)
+    gagal = gagal + cek("kemas kotor kosong", ecs_kemas_sprite_kotor(dunia, penyangga, 1000), 0)
+    r9 := ecs_atur(dunia, b, 1, 111000)
+    gagal = gagal + cek("kemas kotor satu", ecs_kemas_sprite_kotor(dunia, penyangga, 1000), 1)
+    gagal = gagal + cek("kotor bersih sesudah kemas", ecs_kotor_jumlah(dunia), 0)
+    bebas1 := mem::bebas(penyangga, 1000 * 32)
+
+    // Rusak menghapus yang nyawanya habis
+    r10 := ecs_atur(dunia, c, 8, 10)
+    mati := ecs_sistem_rusak(dunia, 10)
+    gagal = gagal + cek("rusak membunuh satu", mati, 1)
+    gagal = gagal + cek("jumlah sesudah rusak", ecs_jumlah(dunia), 2)
+
+    // Tabrak AABB
+    e := ecs_entitas_baru(dunia, 21)
+    f := ecs_entitas_baru(dunia, 21)
+    s0 := ecs_atur(dunia, e, 1, 0)
+    s1 := ecs_atur(dunia, e, 2, 0)
+    s2 := ecs_atur(dunia, e, 9, 28000)
+    s3 := ecs_atur(dunia, e, 10, 28000)
+    s4 := ecs_atur(dunia, f, 1, 20000)
+    s5 := ecs_atur(dunia, f, 2, 20000)
+    s6 := ecs_atur(dunia, f, 9, 28000)
+    s7 := ecs_atur(dunia, f, 10, 28000)
+    gagal = gagal + cek("tabrak tumpang tindih", ecs_tabrak_pasangan(dunia, e, f), 1)
+    s8 := ecs_atur(dunia, f, 1, 100000)
+    gagal = gagal + cek("tabrak terpisah", ecs_tabrak_pasangan(dunia, e, f), 0)
+
+    // Spawn banyak deterministik dan kapasitas penuh
+    dunia2 := ecs_buat(100)
+    dibuat := ecs_entitas_baru_banyak(dunia2, 15, 80, 42, 720000, 405000, 120000)
+    gagal = gagal + cek("spawn banyak delapan puluh", dibuat, 80)
+    gagal = gagal + cek("query spawn banyak", ecs_query_jumlah(dunia2, 15, 0), 80)
+    dibuat2 := ecs_entitas_baru_banyak(dunia2, 5, 50, 7, 720000, 405000, 0)
+    gagal = gagal + cek("spawn berhenti di kapasitas", dibuat2, 20)
+    gagal = gagal + cek("penuh tepat kapasitas", ecs_jumlah(dunia2), 100)
+    gagal = gagal + cek("entitas baru saat penuh ditolak", ecs_entitas_baru(dunia2, 5), 0 - 1)
+    hancur2 := ecs_hancur(dunia2)
+    hancur1 := ecs_hancur(dunia)
+
+    // Aset tekstur atlas sprite
+    daftar := aset_buat()
+    gagal = gagal + cek("daftar aset dibuat", aset_sah(daftar), 1)
+    tek := aset_tekstur_daftar(daftar, 256, 256, 0)
+    gagal = gagal + cek("tekstur pertama", tek, 0)
+    gagal = gagal + cek("byte tekstur", aset_tekstur_byte(daftar, tek), 262144)
+    gagal = gagal + cek("mip tekstur", aset_tekstur_mip(daftar, tek), 9)
+    gagal = gagal + cek("tekstur raksasa ditolak", aset_tekstur_daftar(daftar, 16384, 16, 0), 0 - 1)
+    gagal = gagal + cek("format asing ditolak", aset_tekstur_daftar(daftar, 16, 16, 9), 0 - 1)
+    atlas := aset_atlas_daftar(daftar, tek, 8, 8, 1)
+    gagal = gagal + cek("atlas pertama", atlas, 0)
+    gagal = gagal + cek("sel atlas", aset_atlas_sel_jumlah(daftar, atlas), 64)
+    gagal = gagal + cek("atlas tidak membagi ditolak", aset_atlas_daftar(daftar, tek, 7, 8, 1), 0 - 1)
+    gagal = gagal + cek("uv u0 sel sembilan", aset_atlas_uv(daftar, atlas, 9, 0), 1289)
+    gagal = gagal + cek("uv v0 sel sembilan", aset_atlas_uv(daftar, atlas, 9, 1), 1289)
+    gagal = gagal + cek("uv u1 sel sembilan", aset_atlas_uv(daftar, atlas, 9, 2), 2460)
+    gagal = gagal + cek("uv sel di luar ditolak", aset_atlas_uv(daftar, atlas, 64, 0), 0 - 1)
+    spr := aset_sprite_daftar(daftar, atlas, 8, 8, 120, 0, 28, 28)
+    gagal = gagal + cek("sprite pertama", spr, 0)
+    gagal = gagal + cek("bingkai loop", aset_sprite_bingkai_pada(daftar, spr, 1200), 2)
+    gagal = gagal + cek("sel sprite", aset_sprite_sel(daftar, spr, 2), 10)
+    spr2 := aset_sprite_daftar(daftar, atlas, 0, 4, 100, 1, 28, 28)
+    gagal = gagal + cek("bingkai pingpong", aset_sprite_bingkai_pada(daftar, spr2, 500), 1)
+    spr3 := aset_sprite_daftar(daftar, atlas, 16, 4, 100, 2, 28, 28)
+    gagal = gagal + cek("bingkai sekali berhenti", aset_sprite_bingkai_pada(daftar, spr3, 99999), 3)
+    gagal = gagal + cek("sprite keluar atlas ditolak", aset_sprite_daftar(daftar, atlas, 60, 8, 120, 0, 28, 28), 0 - 1)
+    tabel := mem::alok(64 * 24)
+    entri := aset_bangun_tabel_uv(daftar, tabel, 64)
+    gagal = gagal + cek("tabel uv entri", entri, 16)
+    bebas2 := mem::bebas(tabel, 64 * 24)
+
+    // Anggaran byte menolak tekstur berlebih
+    atur_anggaran := aset_anggaran_atur(daftar, 262144)
+    gagal = gagal + cek("anggaran penuh menolak", aset_tekstur_daftar(daftar, 16, 16, 0), 0 - 1)
+
+    // Pola tekstur prosedural RGBA nyata
+    piksel := mem::alok(256 * 256 * 4)
+    byte_pola := aset_tekstur_buat_pola(piksel, 256, 256, 8, 8)
+    gagal = gagal + cek("byte pola atlas", byte_pola, 262144)
+    tengah_alpha := mem::baca_u8(piksel, (16 * 256 + 16) * 4 + 3)
+    gagal = gagal + cek("tengah sel pertama buram", tengah_alpha, 255)
+    sudut_alpha := mem::baca_u8(piksel, 3)
+    gagal = gagal + cek("sudut sel lingkaran bening", sudut_alpha, 0)
+    bebas3 := mem::bebas(piksel, 256 * 256 * 4)
+    hancur3 := aset_hancur(daftar)
+
+    kalau (gagal > 0) {
+        arus::baris("UJI CHERRY ECS ASET2D GAGAL")
+        balik 1
+    }
+    arus::baris("UJI CHERRY ECS ASET2D LOLOS SEMUA")
+    balik 0
+}

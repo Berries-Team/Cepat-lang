@@ -1,0 +1,498 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 3 aset 2D native tekstur atlas dan sprite
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Daftar aset adalah registri tetap tanpa GC tekstur dan atlas dan
+// sprite hanya menempati slot saat didaftarkan sesuai perlu
+// UV memakai basis poin 0 sampai 10000 supaya host GPU dan CPU sama
+// sisip adalah gutter piksel di tepi sel untuk mencegah warna bocor
+// Format tekstur 0 RGBA8 1 RGB8 2 ALFA8
+// Mode animasi sprite 0 loop 1 pingpong 2 sekali
+
+f aset_ajaib() hasil angka {
+    balik 987654322
+}
+
+f aset_buat() hasil angka {
+    p := mem::alok(28672)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 28672) {
+        w := mem::tulis_u8(p, i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(p, 0, aset_ajaib())
+    w1 := mem::tulis_u64(p, 32, 67108864)
+    balik p
+}
+
+f aset_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != aset_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f aset_hancur(p: angka) hasil angka {
+    kalau (aset_sah(p) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, 28672)
+}
+
+f aset_anggaran_atur(p: angka, byte_maks: angka) hasil angka {
+    kalau (aset_sah(p) == 0 atau byte_maks < 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(p, 32, byte_maks)
+    balik 0
+}
+
+f aset_byte_terpakai(p: angka) hasil angka {
+    kalau (aset_sah(p) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, 40)
+}
+
+f aset_format_byte(format: angka) hasil angka {
+    kalau (format == 0) {
+        balik 4
+    }
+    kalau (format == 1) {
+        balik 3
+    }
+    kalau (format == 2) {
+        balik 1
+    }
+    balik 0
+}
+
+f aset_mip_jumlah(lebar: angka, tinggi: angka) hasil angka {
+    sisi := lebar
+    kalau (tinggi > sisi) {
+        sisi = tinggi
+    }
+    mip := 1
+    selama (sisi > 1) {
+        sisi = sisi / 2
+        mip = mip + 1
+    }
+    balik mip
+}
+
+f aset_tekstur_dasar(idx: angka) hasil angka {
+    balik 1024 + idx * 48
+}
+
+f aset_atlas_dasar(idx: angka) hasil angka {
+    balik 4096 + idx * 64
+}
+
+f aset_sprite_dasar(idx: angka) hasil angka {
+    balik 8192 + idx * 80
+}
+
+f aset_tekstur_daftar(p: angka, lebar: angka, tinggi: angka, format: angka) hasil angka {
+    kalau (aset_sah(p) == 0) {
+        balik 0 - 1
+    }
+    kalau (lebar < 1 atau lebar > 8192 atau tinggi < 1 atau tinggi > 8192) {
+        balik 0 - 1
+    }
+    bpp := aset_format_byte(format)
+    kalau (bpp == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 8)
+    kalau (jumlah >= 64) {
+        balik 0 - 1
+    }
+    byte := lebar * tinggi * bpp
+    terpakai := mem::baca_u64(p, 40)
+    kalau (terpakai + byte > mem::baca_u64(p, 32)) {
+        balik 0 - 1
+    }
+    dasar := aset_tekstur_dasar(jumlah)
+    w0 := mem::tulis_u64(p, dasar, lebar)
+    w1 := mem::tulis_u64(p, dasar + 8, tinggi)
+    w2 := mem::tulis_u64(p, dasar + 16, format)
+    w3 := mem::tulis_u64(p, dasar + 24, byte)
+    w4 := mem::tulis_u64(p, dasar + 32, aset_mip_jumlah(lebar, tinggi))
+    w5 := mem::tulis_u64(p, dasar + 40, 1)
+    w6 := mem::tulis_u64(p, 8, jumlah + 1)
+    w7 := mem::tulis_u64(p, 40, terpakai + byte)
+    balik jumlah
+}
+
+f aset_tekstur_hidup(p: angka, idx: angka) hasil angka {
+    kalau (aset_sah(p) == 0 atau idx < 0 atau idx >= mem::baca_u64(p, 8)) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_tekstur_dasar(idx) + 40)
+}
+
+f aset_tekstur_lebar(p: angka, idx: angka) hasil angka {
+    kalau (aset_tekstur_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_tekstur_dasar(idx))
+}
+
+f aset_tekstur_tinggi(p: angka, idx: angka) hasil angka {
+    kalau (aset_tekstur_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_tekstur_dasar(idx) + 8)
+}
+
+f aset_tekstur_byte(p: angka, idx: angka) hasil angka {
+    kalau (aset_tekstur_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_tekstur_dasar(idx) + 24)
+}
+
+f aset_tekstur_mip(p: angka, idx: angka) hasil angka {
+    kalau (aset_tekstur_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_tekstur_dasar(idx) + 32)
+}
+
+f aset_atlas_daftar(p: angka, tekstur: angka, kolom: angka, baris: angka, sisip: angka) hasil angka {
+    kalau (aset_tekstur_hidup(p, tekstur) == 0) {
+        balik 0 - 1
+    }
+    lebar := aset_tekstur_lebar(p, tekstur)
+    tinggi := aset_tekstur_tinggi(p, tekstur)
+    kalau (kolom < 1 atau kolom > 256 atau baris < 1 atau baris > 256) {
+        balik 0 - 1
+    }
+    kalau (lebar % kolom != 0 atau tinggi % baris != 0) {
+        balik 0 - 1
+    }
+    sel_lebar := lebar / kolom
+    sel_tinggi := tinggi / baris
+    kalau (sisip < 0 atau sisip * 2 >= sel_lebar atau sisip * 2 >= sel_tinggi) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 16)
+    kalau (jumlah >= 64) {
+        balik 0 - 1
+    }
+    dasar := aset_atlas_dasar(jumlah)
+    w0 := mem::tulis_u64(p, dasar, tekstur)
+    w1 := mem::tulis_u64(p, dasar + 8, kolom)
+    w2 := mem::tulis_u64(p, dasar + 16, baris)
+    w3 := mem::tulis_u64(p, dasar + 24, sel_lebar)
+    w4 := mem::tulis_u64(p, dasar + 32, sel_tinggi)
+    w5 := mem::tulis_u64(p, dasar + 40, sisip)
+    w6 := mem::tulis_u64(p, dasar + 48, 1)
+    w7 := mem::tulis_u64(p, dasar + 56, kolom * baris)
+    w8 := mem::tulis_u64(p, 16, jumlah + 1)
+    balik jumlah
+}
+
+f aset_atlas_hidup(p: angka, idx: angka) hasil angka {
+    kalau (aset_sah(p) == 0 atau idx < 0 atau idx >= mem::baca_u64(p, 16)) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_atlas_dasar(idx) + 48)
+}
+
+f aset_atlas_sel_jumlah(p: angka, idx: angka) hasil angka {
+    kalau (aset_atlas_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_atlas_dasar(idx) + 56)
+}
+
+f aset_atlas_kolom(p: angka, idx: angka) hasil angka {
+    kalau (aset_atlas_hidup(p, idx) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_atlas_dasar(idx) + 8)
+}
+
+f aset_atlas_uv(p: angka, atlas: angka, sel: angka, saluran: angka) hasil angka {
+    kalau (aset_atlas_hidup(p, atlas) == 0) {
+        balik 0 - 1
+    }
+    dasar := aset_atlas_dasar(atlas)
+    kolom := mem::baca_u64(p, dasar + 8)
+    baris := mem::baca_u64(p, dasar + 16)
+    sel_lebar := mem::baca_u64(p, dasar + 24)
+    sel_tinggi := mem::baca_u64(p, dasar + 32)
+    sisip := mem::baca_u64(p, dasar + 40)
+    tekstur := mem::baca_u64(p, dasar)
+    lebar := aset_tekstur_lebar(p, tekstur)
+    tinggi := aset_tekstur_tinggi(p, tekstur)
+    kalau (sel < 0 atau sel >= kolom * baris) {
+        balik 0 - 1
+    }
+    kol := sel % kolom
+    bar := sel / kolom
+    kalau (saluran == 0) {
+        balik (kol * sel_lebar + sisip) * 10000 / lebar
+    }
+    kalau (saluran == 1) {
+        balik (bar * sel_tinggi + sisip) * 10000 / tinggi
+    }
+    kalau (saluran == 2) {
+        balik ((kol + 1) * sel_lebar - sisip) * 10000 / lebar
+    }
+    kalau (saluran == 3) {
+        balik ((bar + 1) * sel_tinggi - sisip) * 10000 / tinggi
+    }
+    balik 0 - 1
+}
+
+f aset_sprite_daftar(p: angka, atlas: angka, bingkai_awal: angka, jumlah_bingkai: angka, durasi_ms: angka, mode: angka, lebar: angka, tinggi: angka) hasil angka {
+    kalau (aset_atlas_hidup(p, atlas) == 0) {
+        balik 0 - 1
+    }
+    kalau (bingkai_awal < 0 atau jumlah_bingkai < 1 atau bingkai_awal + jumlah_bingkai > aset_atlas_sel_jumlah(p, atlas)) {
+        balik 0 - 1
+    }
+    kalau (durasi_ms < 16 atau durasi_ms > 10000 atau mode < 0 atau mode > 2) {
+        balik 0 - 1
+    }
+    kalau (lebar < 1 atau lebar > 1024 atau tinggi < 1 atau tinggi > 1024) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 24)
+    kalau (jumlah >= 256) {
+        balik 0 - 1
+    }
+    dasar := aset_sprite_dasar(jumlah)
+    w0 := mem::tulis_u64(p, dasar, atlas)
+    w1 := mem::tulis_u64(p, dasar + 8, bingkai_awal)
+    w2 := mem::tulis_u64(p, dasar + 16, jumlah_bingkai)
+    w3 := mem::tulis_u64(p, dasar + 24, durasi_ms)
+    w4 := mem::tulis_u64(p, dasar + 32, mode)
+    w5 := mem::tulis_u64(p, dasar + 40, lebar)
+    w6 := mem::tulis_u64(p, dasar + 48, tinggi)
+    w7 := mem::tulis_u64(p, dasar + 56, 500)
+    w8 := mem::tulis_u64(p, dasar + 64, 500)
+    w9 := mem::tulis_u64(p, dasar + 72, 1)
+    w10 := mem::tulis_u64(p, 24, jumlah + 1)
+    balik jumlah
+}
+
+f aset_sprite_hidup(p: angka, idx: angka) hasil angka {
+    kalau (aset_sah(p) == 0 atau idx < 0 atau idx >= mem::baca_u64(p, 24)) {
+        balik 0
+    }
+    balik mem::baca_u64(p, aset_sprite_dasar(idx) + 72)
+}
+
+f aset_sprite_jangkar_atur(p: angka, idx: angka, x_milli: angka, y_milli: angka) hasil angka {
+    kalau (aset_sprite_hidup(p, idx) == 0 atau x_milli < 0 atau x_milli > 1000 atau y_milli < 0 atau y_milli > 1000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, aset_sprite_dasar(idx) + 56, x_milli)
+    w1 := mem::tulis_u64(p, aset_sprite_dasar(idx) + 64, y_milli)
+    balik 0
+}
+
+f aset_sprite_bingkai_pada(p: angka, idx: angka, waktu_ms: angka) hasil angka {
+    kalau (aset_sprite_hidup(p, idx) == 0 atau waktu_ms < 0) {
+        balik 0 - 1
+    }
+    dasar := aset_sprite_dasar(idx)
+    jumlah := mem::baca_u64(p, dasar + 16)
+    durasi := mem::baca_u64(p, dasar + 24)
+    mode := mem::baca_u64(p, dasar + 32)
+    langkah := waktu_ms / durasi
+    kalau (mode == 0) {
+        balik langkah % jumlah
+    }
+    kalau (mode == 2) {
+        kalau (langkah >= jumlah) {
+            balik jumlah - 1
+        }
+        balik langkah
+    }
+    kalau (jumlah == 1) {
+        balik 0
+    }
+    periode := jumlah * 2 - 2
+    sisa := langkah % periode
+    kalau (sisa < jumlah) {
+        balik sisa
+    }
+    balik periode - sisa
+}
+
+f aset_sprite_sel(p: angka, idx: angka, bingkai: angka) hasil angka {
+    kalau (aset_sprite_hidup(p, idx) == 0) {
+        balik 0 - 1
+    }
+    dasar := aset_sprite_dasar(idx)
+    jumlah := mem::baca_u64(p, dasar + 16)
+    kalau (bingkai < 0 atau bingkai >= jumlah) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, dasar + 8) + bingkai
+}
+
+f aset_bangun_tabel_uv(p: angka, penyangga: angka, maks_entri: angka) hasil angka {
+    kalau (aset_sah(p) == 0 atau penyangga == 0 atau maks_entri <= 0) {
+        balik 0
+    }
+    ditulis := 0
+    s := 0
+    selama (s < mem::baca_u64(p, 24) dan ditulis < maks_entri) {
+        dasar := aset_sprite_dasar(s)
+        atlas := mem::baca_u64(p, dasar)
+        jumlah := mem::baca_u64(p, dasar + 16)
+        b := 0
+        selama (b < jumlah dan ditulis < maks_entri) {
+            sel := aset_sprite_sel(p, s, b)
+            tujuan := penyangga + ditulis * 24
+            w0 := mem::tulis_u32(tujuan, 0, aset_atlas_uv(p, atlas, sel, 0))
+            w1 := mem::tulis_u32(tujuan, 4, aset_atlas_uv(p, atlas, sel, 1))
+            w2 := mem::tulis_u32(tujuan, 8, aset_atlas_uv(p, atlas, sel, 2))
+            w3 := mem::tulis_u32(tujuan, 12, aset_atlas_uv(p, atlas, sel, 3))
+            w4 := mem::tulis_u32(tujuan, 16, atlas)
+            w5 := mem::tulis_u32(tujuan, 20, sel)
+            ditulis = ditulis + 1
+            b = b + 1
+        }
+        s = s + 1
+    }
+    balik ditulis
+}
+
+f aset_warna_palet(indeks: angka, saluran: angka) hasil angka {
+    i := indeks % 8
+    kalau (i < 0) {
+        i = i + 8
+    }
+    r := 167
+    g := 139
+    b := 250
+    kalau (i == 1) {
+        r = 56
+        g = 189
+        b = 248
+    }
+    kalau (i == 2) {
+        r = 52
+        g = 211
+        b = 153
+    }
+    kalau (i == 3) {
+        r = 251
+        g = 191
+        b = 36
+    }
+    kalau (i == 4) {
+        r = 244
+        g = 114
+        b = 182
+    }
+    kalau (i == 5) {
+        r = 248
+        g = 113
+        b = 113
+    }
+    kalau (i == 6) {
+        r = 163
+        g = 230
+        b = 53
+    }
+    kalau (i == 7) {
+        r = 226
+        g = 232
+        b = 240
+    }
+    kalau (saluran == 0) {
+        balik r
+    }
+    kalau (saluran == 1) {
+        balik g
+    }
+    balik b
+}
+
+f aset_tekstur_buat_pola(penyangga: angka, lebar: angka, tinggi: angka, kolom: angka, baris: angka) hasil angka {
+    kalau (penyangga == 0 atau lebar < 8 atau lebar > 2048 atau tinggi < 8 atau tinggi > 2048) {
+        balik 0 - 1
+    }
+    kalau (kolom < 1 atau baris < 1 atau lebar % kolom != 0 atau tinggi % baris != 0) {
+        balik 0 - 1
+    }
+    sel_lebar := lebar / kolom
+    sel_tinggi := tinggi / baris
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            kol := x / sel_lebar
+            bar := y / sel_tinggi
+            sel := bar * kolom + kol
+            lx := x % sel_lebar
+            ly := y % sel_tinggi
+            cx := lx * 2 - sel_lebar + 1
+            cy := ly * 2 - sel_tinggi + 1
+            bentuk := sel % 4
+            di_dalam := 0
+            kalau (bentuk == 0) {
+                r2 := sel_lebar * sel_lebar
+                kalau (cx * cx + cy * cy <= r2) {
+                    di_dalam = 1
+                }
+            }
+            kalau (bentuk == 1) {
+                ax := cx
+                kalau (ax < 0) {
+                    ax = 0 - ax
+                }
+                ay := cy
+                kalau (ay < 0) {
+                    ay = 0 - ay
+                }
+                kalau (ax + ay <= sel_lebar) {
+                    di_dalam = 1
+                }
+            }
+            kalau (bentuk == 2) {
+                tepi := sel_lebar / 6
+                kalau (lx >= tepi dan lx < sel_lebar - tepi dan ly >= tepi dan ly < sel_tinggi - tepi) {
+                    di_dalam = 1
+                }
+            }
+            kalau (bentuk == 3) {
+                kalau (ly >= sel_tinggi / 8 dan cx * cx <= ly * ly) {
+                    di_dalam = 1
+                }
+            }
+            tujuan := penyangga + (y * lebar + x) * 4
+            kalau (di_dalam == 1) {
+                naungan := 200 + ly * 55 / sel_tinggi
+                r := aset_warna_palet(sel, 0) * naungan / 255
+                g := aset_warna_palet(sel, 1) * naungan / 255
+                b := aset_warna_palet(sel, 2) * naungan / 255
+                w0 := mem::tulis_u8(tujuan, 0, r)
+                w1 := mem::tulis_u8(tujuan, 1, g)
+                w2 := mem::tulis_u8(tujuan, 2, b)
+                w3 := mem::tulis_u8(tujuan, 3, 255)
+            } kalau tidak {
+                w0 := mem::tulis_u8(tujuan, 0, 0)
+                w1 := mem::tulis_u8(tujuan, 1, 0)
+                w2 := mem::tulis_u8(tujuan, 2, 0)
+                w3 := mem::tulis_u8(tujuan, 3, 0)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik lebar * tinggi * 4
+}

@@ -65,3 +65,15 @@ Buka `http://127.0.0.1:18091/`. Rute: `/` dan `/index.html`
 (no-cache + ETag), `/utama.wasm` (`application/wasm`, immutable
 1 hari + ETag, `If-None-Match` → 304 tanpa badan), `/api/sehat`,
 `/api/skor`. Argumen server: `<port> <maks_layani> <folder_hasil>`.
+
+## Fase 3 uji bertahap browser host
+
+Lihat `LAPORAN-FASE3-BROWSER.md`. Ringkas: bangkitkan
+`hasil-web/{utama.wasm,index.html}` (salinan segar hanya punya
+wasm basi, itu akar server kosong), jalankan
+`br jalankan periksa-web.vu hasil-web` (kosong/rusak gagal
+berisik), sajikan `server.vu`, lalu buka `/?tahap=0` sampai
+`/?tahap=5` (clearColor, segitiga, kubus, instancing,
+tekstur/model, klik-seret-cubit-profiler). Galat tampil di
+layar lewat div `#galat`, hasil uji di div `#uji` dan
+`window.__ujiBertahap`.

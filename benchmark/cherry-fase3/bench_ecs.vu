@@ -1,0 +1,92 @@
+// Benchmark Cherry fase 3 ECS native arketipe SoA
+// Campuran arketipe sama jalur WASM 80 persen gerak sprite
+// 15 persen sprite statis 5 persen gerak sprite nyawa
+// Satu langkah adalah sistem gerak tambah kemas batch sprite
+// Keluaran CSV ke arus pembanding fase 2 di LAPORAN folder ini
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan <sistem>
+masukan "../../stdlib/cherry/ecs.vu"
+masukan "../../stdlib/cherry/aset2d.vu"
+
+f ukur_langkah(dunia: angka, penyangga: angka, maks: angka, persen: angka) hasil angka {
+    iterasi := 0
+    mulai := sistem::waktu_ms()
+    berlalu := 0
+    selama (berlalu < 200) {
+        kalau (persen >= 100) {
+            a := ecs_sistem_gerak(dunia, 16, 720000, 405000)
+            b := ecs_kemas_sprite(dunia, penyangga, maks)
+        } kalau tidak {
+            a := ecs_sistem_gerak_rentang(dunia, 16, 720000, 405000, 0, persen)
+            b := ecs_kemas_sprite_kotor(dunia, penyangga, maks)
+        }
+        iterasi = iterasi + 1
+        berlalu = sistem::waktu_ms() - mulai
+    }
+    // mikrodetik per langkah
+    balik berlalu * 1000 / iterasi
+}
+
+f bench_skala(jumlah: angka) hasil angka {
+    dunia := ecs_buat(jumlah)
+    a := ecs_entitas_baru_banyak(dunia, 7, jumlah * 80 / 100, 42, 720000, 405000, 120000)
+    b := ecs_entitas_baru_banyak(dunia, 5, jumlah * 15 / 100, 43, 720000, 405000, 0)
+    c := ecs_entitas_baru_banyak(dunia, 15, jumlah - jumlah * 80 / 100 - jumlah * 15 / 100, 44, 720000, 405000, 120000)
+    penyangga := mem::alok(jumlah * 32)
+    bersih := ecs_kotor_bersihkan(dunia)
+    penuh := ukur_langkah(dunia, penyangga, jumlah, 100)
+    bersih2 := ecs_kotor_bersihkan(dunia)
+    kotor := ukur_langkah(dunia, penyangga, jumlah, 10)
+    arus::baris("ecs_native_langkah_penuh")
+    arus::baris(jumlah)
+    arus::baris(penuh)
+    arus::baris("ecs_native_langkah_kotor10")
+    arus::baris(jumlah)
+    arus::baris(kotor)
+    arus::baris("ecs_native_kolom_byte")
+    arus::baris(jumlah)
+    arus::baris(ecs_stat_kolom_byte(dunia))
+    bebas := mem::bebas(penyangga, jumlah * 32)
+    hancur := ecs_hancur(dunia)
+    balik penuh
+}
+
+fu() hasil angka {
+    arus::baris("kategori jumlah mikro_per_langkah")
+    a := bench_skala(5000)
+    b := bench_skala(20000)
+    c := bench_skala(100000)
+
+    // Spawn dan migrasi dan query skala kecil
+    dunia := ecs_buat(20000)
+    mulai := sistem::waktu_ms()
+    dibuat := ecs_entitas_baru_banyak(dunia, 7, 20000, 42, 720000, 405000, 120000)
+    arus::baris("ecs_native_spawn_20000_ms")
+    arus::baris(sistem::waktu_ms() - mulai)
+    mulai2 := sistem::waktu_ms()
+    total_query := 0
+    i := 0
+    selama (i < 10000) {
+        total_query = total_query + ecs_query_jumlah(dunia, 7, 0)
+        i = i + 1
+    }
+    arus::baris("ecs_native_query_10000_ms")
+    arus::baris(sistem::waktu_ms() - mulai2)
+    arus::baris(total_query)
+    hancur := ecs_hancur(dunia)
+
+    // Atlas prosedural 256x256 dan tabel UV
+    piksel := mem::alok(256 * 256 * 4)
+    mulai3 := sistem::waktu_ms()
+    j := 0
+    selama (j < 20) {
+        byte := aset_tekstur_buat_pola(piksel, 256, 256, 8, 8)
+        j = j + 1
+    }
+    arus::baris("aset_native_atlas_256_20x_ms")
+    arus::baris(sistem::waktu_ms() - mulai3)
+    bebas := mem::bebas(piksel, 256 * 256 * 4)
+    balik 0
+}

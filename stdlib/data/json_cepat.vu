@@ -131,6 +131,55 @@ f jc_pindai_teks(doc: angka, src: angka, n: angka, pos: angka) hasil angka {
     balik 0 - 1
 }
 
+// Pindai teks polos SWAR delapan byte sekali mulai kutip pembuka
+// Hasil kemas akhir isi tambah posisi sesudah kutip kali dua pangkat 32
+// Negatif dua berarti ada escape kontrol atau byte tinggi sehingga
+// pemanggil memakai jc_pindai_teks penuh Negatif satu tidak tertutup
+// Topeng gabungan kutip garis miring kontrol dan byte tinggi bendera
+// pertama tidak pernah melewati byte khusus pertama
+f jc_pindai_polos(src: angka, n: angka, pos: angka) hasil angka {
+    p := pos + 1
+    satu := 72340172838076673
+    tinggi := bit::geser_kiri(satu, 7)
+    selama (p + 8 <= n) {
+        w := mem::baca_u64(src, p)
+        x1 := bit::xor(w, satu * 34)
+        x2 := bit::xor(w, satu * 92)
+        m := bit::or(bit::or(bit::and(bit::and(x1 - satu, bit::not(x1)), tinggi), bit::and(bit::and(x2 - satu, bit::not(x2)), tinggi)), bit::or(bit::and(bit::and(w - satu * 32, bit::not(w)), tinggi), bit::and(w, tinggi)))
+        kalau (m == 0) {
+            p = p + 8
+        } kalau tidak {
+            geser := 0
+            kalau (bit::and(m, 9259542123273814144) == 0) {
+                geser = 4
+                m = bit::geser_kanan(m, 32)
+            }
+            kalau (bit::and(m, 32896) == 0) {
+                geser = geser + 2
+                m = bit::geser_kanan(m, 16)
+            }
+            kalau (bit::and(m, 128) == 0) {
+                geser = geser + 1
+            }
+            kalau (mem::baca_u8(src, p + geser) == 34) {
+                balik p + geser + (p + geser + 1) * 4294967296
+            }
+            balik 0 - 2
+        }
+    }
+    selama (p < n) {
+        b := mem::baca_u8(src, p)
+        kalau (b == 34) {
+            balik p + (p + 1) * 4294967296
+        }
+        kalau (b < 32 atau b == 92 atau b >= 128) {
+            balik 0 - 2
+        }
+        p = p + 1
+    }
+    balik 0 - 1
+}
+
 f jc_pindai_angka(src: angka, n: angka, pos: angka) hasil angka {
     p := pos
     kalau (p < n dan mem::baca_u8(src, p) == 45) { p = p + 1 }
@@ -250,15 +299,23 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                 kb0 := mem::baca_u8(src, k_awal)
                 kb1 := mem::baca_u8(src, k_awal + 1)
                 kb2 := mem::baca_u8(src, k_awal + 2)
+                kalau (kb1 == 34 dan kb0 >= 32 dan kb0 != 34 dan kb0 != 92 dan kb0 < 128) {
+                    k_akhir = k_awal + 1
+                    ketemu_kunci = 1
+                } kalau tidak {
                 kalau (kb2 == 34 dan kb0 >= 32 dan kb0 != 34 dan kb0 != 92 dan kb0 < 128 dan kb1 >= 32 dan kb1 != 34 dan kb1 != 92 dan kb1 < 128) {
                     k_akhir = k_awal + 2
                     ketemu_kunci = 1
                 }
+                }
             }
-            selama (k_akhir < n dan ketemu_kunci == 0) {
-                bb_kunci := mem::baca_u8(src, k_akhir)
-                kalau (bb_kunci == 34) { ketemu_kunci = 1 } kalau tidak {
-                    kalau (bb_kunci < 32 atau bb_kunci == 92 atau bb_kunci >= 128) { ketemu_kunci = 2 } kalau tidak { k_akhir = k_akhir + 1 }
+            kalau (ketemu_kunci == 0) {
+                kemas_polos_kunci := jc_pindai_polos(src, n, p)
+                kalau (kemas_polos_kunci >= 0) {
+                    k_akhir = bit::and(kemas_polos_kunci, 4294967295)
+                    ketemu_kunci = 1
+                } kalau tidak {
+                    ketemu_kunci = 2
                 }
             }
             kalau (ketemu_kunci == 1) {
@@ -290,11 +347,17 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             }
             terakhir = anak
             jml = jml + 1
-            kalau (p < n dan mem::baca_u8(src, p) <= 32) { p = jc_lewati(src, n, p) }
-            kalau (p < n dan mem::baca_u8(src, p) == 44) {
+            b_akhir_idx := 0
+            kalau (p < n) { b_akhir_idx = mem::baca_u8(src, p) }
+            kalau (b_akhir_idx <= 32 dan p < n) {
+                p = jc_lewati(src, n, p)
+                b_akhir_idx = 0
+                kalau (p < n) { b_akhir_idx = mem::baca_u8(src, p) }
+            }
+            kalau (b_akhir_idx == 44) {
                 p = p + 1
             } kalau tidak {
-                kalau (p < n dan mem::baca_u8(src, p) == 125) {
+                kalau (b_akhir_idx == 125) {
                     w10 := mem::tulis_u64(a, 8, p + 1 + bit::geser_kanan(mem::baca_u64(a, 8), 32) * 4294967296)
                     lama5 := mem::baca_u64(a, 24)
                     w11 := mem::tulis_u64(a, 24, bit::and(lama5, 4294967295) + jml * 4294967296)
@@ -336,11 +399,17 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             }
             terakhir2 = anak2
             jml2 = jml2 + 1
-            kalau (p < n dan mem::baca_u8(src, p) <= 32) { p = jc_lewati(src, n, p) }
-            kalau (p < n dan mem::baca_u8(src, p) == 44) {
+            b_akhir_idx2 := 0
+            kalau (p < n) { b_akhir_idx2 = mem::baca_u8(src, p) }
+            kalau (b_akhir_idx2 <= 32 dan p < n) {
+                p = jc_lewati(src, n, p)
+                b_akhir_idx2 = 0
+                kalau (p < n) { b_akhir_idx2 = mem::baca_u8(src, p) }
+            }
+            kalau (b_akhir_idx2 == 44) {
                 p = p + 1
             } kalau tidak {
-                kalau (p < n dan mem::baca_u8(src, p) == 93) {
+                kalau (b_akhir_idx2 == 93) {
                     w20 := mem::tulis_u64(a2, 8, p + 1 + bit::geser_kanan(mem::baca_u64(a2, 8), 32) * 4294967296)
                     lama8 := mem::baca_u64(a2, 24)
                     w21 := mem::tulis_u64(a2, 24, bit::and(lama8, 4294967295) + jml2 * 4294967296)
@@ -358,6 +427,10 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             tb1 := mem::baca_u8(src, akhir + 1)
             tb2 := mem::baca_u8(src, akhir + 2)
             tb3 := mem::baca_u8(src, akhir + 3)
+            kalau (tb1 == 34 dan tb0 >= 32 dan tb0 != 34 dan tb0 != 92 dan tb0 < 128) {
+                akhir = akhir + 1
+                ketemu_teks = 1
+            } kalau tidak {
             kalau (tb3 == 34 dan tb0 >= 32 dan tb0 != 34 dan tb0 != 92 dan tb0 < 128 dan tb1 >= 32 dan tb1 != 34 dan tb1 != 92 dan tb1 < 128 dan tb2 >= 32 dan tb2 != 34 dan tb2 != 92 dan tb2 < 128) {
                 akhir = akhir + 3
                 ketemu_teks = 1
@@ -367,11 +440,15 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                     ketemu_teks = 1
                 }
             }
+            }
         }
-        selama (akhir < n dan ketemu_teks == 0) {
-            bb_teks := mem::baca_u8(src, akhir)
-            kalau (bb_teks == 34) { ketemu_teks = 1 } kalau tidak {
-                kalau (bb_teks < 32 atau bb_teks == 92 atau bb_teks >= 128) { ketemu_teks = 2 } kalau tidak { akhir = akhir + 1 }
+        kalau (ketemu_teks == 0) {
+            kemas_polos_teks := jc_pindai_polos(src, n, p)
+            kalau (kemas_polos_teks >= 0) {
+                akhir = bit::and(kemas_polos_teks, 4294967295)
+                ketemu_teks = 1
+            } kalau tidak {
+                ketemu_teks = 2
             }
         }
         sesudah := akhir + 1
@@ -800,6 +877,14 @@ f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: an
 f jc_salin_irisan(src: angka, n: angka, awal: angka, akhir: angka, out: angka, pos: angka) hasil angka {
     panjang := akhir - awal
     kalau (panjang <= 0) { balik pos }
+    kalau (panjang < 8) {
+        i3 := 0
+        selama (i3 < panjang) {
+            w4 := mem::tulis_u8(out, pos + i3, mem::baca_u8(src, awal + i3))
+            i3 = i3 + 1
+        }
+        balik pos + panjang
+    }
     kalau (awal + 8 <= n) {
         i := 0
         selama (i + 8 <= panjang) {

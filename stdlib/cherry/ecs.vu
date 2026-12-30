@@ -1,0 +1,980 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 3 ECS native entitas komponen sistem arketipe SoA
+// Pemanggil wajib masukan bit dan mem sebelum berkas ini
+// Semua posisi dan kecepatan memakai milli satuan tetap 1000 per piksel
+// Kecepatan adalah milli per detik sistem gerak menerima dt milidetik
+// Smart On Demand arketipe dan kolom hanya dibuat saat pertama dipakai
+// sistem hanya menyentuh arketipe yang cocok dan rentang kotor dicatat
+// per arketipe supaya kemas dan unggah cukup pada bagian yang berubah
+//
+// Komponen adalah bitmask
+//   1 posisi    kolom x dan y
+//   2 kecepatan kolom vx dan vy
+//   4 sprite    kolom sprite bingkai warna dan lapisan
+//   8 nyawa     kolom nyawa
+//   16 tabrak   kolom lebar dan tinggi kotak
+// Kolom field 0 entitas 1 x 2 y 3 vx 4 vy 5 sprite 6 bingkai
+// 7 warna 8 nyawa 9 lebar 10 tinggi 11 lapisan
+// Pegangan entitas adalah generasi kali 1048576 tambah id
+// generasi naik tiap entitas dihapus jadi pegangan lama tertolak
+
+f ecs_ajaib() hasil angka {
+    balik 987654321
+}
+
+f ecs_mask_sah(mask: angka) hasil angka {
+    kalau (mask <= 0) {
+        balik 0
+    }
+    kalau (bit::and(mask, 0 - 32) != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f ecs_field_komponen(field: angka) hasil angka {
+    kalau (field == 1 atau field == 2) {
+        balik 1
+    }
+    kalau (field == 3 atau field == 4) {
+        balik 2
+    }
+    kalau (field == 5 atau field == 6 atau field == 7 atau field == 11) {
+        balik 4
+    }
+    kalau (field == 8) {
+        balik 8
+    }
+    kalau (field == 9 atau field == 10) {
+        balik 16
+    }
+    balik 0
+}
+
+f ecs_sah(dunia: angka) hasil angka {
+    kalau (dunia == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(dunia, 0) != ecs_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f ecs_kapasitas(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 8)
+}
+
+f ecs_jumlah(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 16)
+}
+
+f ecs_arketipe_jumlah(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 24)
+}
+
+f ecs_tick(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 48)
+}
+
+f ecs_ark_dasar(ark: angka) hasil angka {
+    balik 64 + ark * 160
+}
+
+f ecs_ark_mask(dunia: angka, ark: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau ark < 0 atau ark >= mem::baca_u64(dunia, 24)) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, ecs_ark_dasar(ark))
+}
+
+f ecs_ark_jumlah_baris(dunia: angka, ark: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau ark < 0 atau ark >= mem::baca_u64(dunia, 24)) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, ecs_ark_dasar(ark) + 8)
+}
+
+f ecs_ark_kapasitas_baris(dunia: angka, ark: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau ark < 0 atau ark >= mem::baca_u64(dunia, 24)) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, ecs_ark_dasar(ark) + 16)
+}
+
+f ecs_kolom_ptr(dunia: angka, ark: angka, field: angka) hasil angka {
+    kalau (field < 0 atau field > 11) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, ecs_ark_dasar(ark) + 40 + field * 8)
+}
+
+f ecs_baca_i32(ptr: angka, baris: angka) hasil angka {
+    v := mem::baca_u32(ptr, baris * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f ecs_tulis_i32(ptr: angka, baris: angka, nilai: angka) hasil angka {
+    balik mem::tulis_u32(ptr, baris * 4, nilai)
+}
+
+f ecs_buat(kapasitas: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > 1000000) {
+        balik 0
+    }
+    total := 4096 + kapasitas * 20
+    dunia := mem::alok(total)
+    kalau (dunia == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 4096) {
+        w := mem::tulis_u8(dunia, i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(dunia, 0, ecs_ajaib())
+    w1 := mem::tulis_u64(dunia, 8, kapasitas)
+    balik dunia
+}
+
+f ecs_hancur(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    nark := mem::baca_u64(dunia, 24)
+    a := 0
+    selama (a < nark) {
+        kap := ecs_ark_kapasitas_baris(dunia, a)
+        f := 0
+        selama (f < 12) {
+            ptr := ecs_kolom_ptr(dunia, a, f)
+            kalau (ptr != 0) {
+                b := mem::bebas(ptr, kap * 4)
+            }
+            f = f + 1
+        }
+        a = a + 1
+    }
+    kapasitas := mem::baca_u64(dunia, 8)
+    w := mem::tulis_u64(dunia, 0, 0)
+    balik mem::bebas(dunia, 4096 + kapasitas * 20)
+}
+
+f ecs_tabel_dasar(dunia: angka, kolom: angka) hasil angka {
+    balik 4096 + kolom * mem::baca_u64(dunia, 8) * 4
+}
+
+f ecs_id_dari_pegangan(pegangan: angka) hasil angka {
+    kalau (pegangan < 0) {
+        balik 0 - 1
+    }
+    balik pegangan % 1048576
+}
+
+f ecs_generasi_dari_pegangan(pegangan: angka) hasil angka {
+    kalau (pegangan < 0) {
+        balik 0 - 1
+    }
+    balik pegangan / 1048576
+}
+
+f ecs_pegangan_sah(dunia: angka, pegangan: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    kalau (id < 0 atau id >= mem::baca_u64(dunia, 8)) {
+        balik 0
+    }
+    hidup := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 3) + id * 4)
+    kalau (hidup != 1) {
+        balik 0
+    }
+    generasi := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 2) + id * 4)
+    kalau (generasi != ecs_generasi_dari_pegangan(pegangan)) {
+        balik 0
+    }
+    balik 1
+}
+
+f ecs_ark_cari(dunia: angka, mask: angka) hasil angka {
+    nark := mem::baca_u64(dunia, 24)
+    a := 0
+    selama (a < nark) {
+        kalau (ecs_ark_mask(dunia, a) == mask) {
+            balik a
+        }
+        a = a + 1
+    }
+    balik 0 - 1
+}
+
+f ecs_ark_buat(dunia: angka, mask: angka) hasil angka {
+    ada := ecs_ark_cari(dunia, mask)
+    kalau (ada >= 0) {
+        balik ada
+    }
+    nark := mem::baca_u64(dunia, 24)
+    kalau (nark >= 16) {
+        balik 0 - 1
+    }
+    dasar := ecs_ark_dasar(nark)
+    w0 := mem::tulis_u64(dunia, dasar, mask)
+    w1 := mem::tulis_u64(dunia, dasar + 8, 0)
+    w2 := mem::tulis_u64(dunia, dasar + 16, 0)
+    w3 := mem::tulis_u64(dunia, dasar + 24, 0)
+    w4 := mem::tulis_u64(dunia, dasar + 32, 0)
+    f := 0
+    selama (f < 12) {
+        w := mem::tulis_u64(dunia, dasar + 40 + f * 8, 0)
+        f = f + 1
+    }
+    w5 := mem::tulis_u64(dunia, 24, nark + 1)
+    balik nark
+}
+
+f ecs_ark_tumbuh(dunia: angka, ark: angka, perlu: angka) hasil angka {
+    kap := ecs_ark_kapasitas_baris(dunia, ark)
+    kalau (kap >= perlu) {
+        balik 1
+    }
+    baru := kap * 2
+    kalau (baru < 64) {
+        baru = 64
+    }
+    selama (baru < perlu) {
+        baru = baru * 2
+    }
+    mask := ecs_ark_mask(dunia, ark)
+    jumlah := ecs_ark_jumlah_baris(dunia, ark)
+    f := 0
+    selama (f < 12) {
+        perlu_kolom := 0
+        kalau (f == 0) {
+            perlu_kolom = 1
+        }
+        komp := ecs_field_komponen(f)
+        kalau (komp != 0 dan bit::and(mask, komp) != 0) {
+            perlu_kolom = 1
+        }
+        kalau (perlu_kolom == 1) {
+            ptr_baru := mem::alok(baru * 4)
+            kalau (ptr_baru == 0) {
+                balik 0
+            }
+            ptr_lama := ecs_kolom_ptr(dunia, ark, f)
+            i := 0
+            selama (i < jumlah) {
+                w := ecs_tulis_i32(ptr_baru, i, ecs_baca_i32(ptr_lama, i))
+                i = i + 1
+            }
+            selama (i < baru) {
+                w := ecs_tulis_i32(ptr_baru, i, 0)
+                i = i + 1
+            }
+            kalau (ptr_lama != 0) {
+                b := mem::bebas(ptr_lama, kap * 4)
+            }
+            w := mem::tulis_u64(dunia, ecs_ark_dasar(ark) + 40 + f * 8, ptr_baru)
+        }
+        f = f + 1
+    }
+    w := mem::tulis_u64(dunia, ecs_ark_dasar(ark) + 16, baru)
+    balik 1
+}
+
+f ecs_kotor_tandai(dunia: angka, ark: angka, awal: angka, akhir: angka) hasil angka {
+    kalau (akhir <= awal) {
+        balik 0
+    }
+    dasar := ecs_ark_dasar(ark)
+    lama_awal := mem::baca_u64(dunia, dasar + 24)
+    lama_akhir := mem::baca_u64(dunia, dasar + 32)
+    kalau (lama_akhir <= lama_awal) {
+        w0 := mem::tulis_u64(dunia, dasar + 24, awal)
+        w1 := mem::tulis_u64(dunia, dasar + 32, akhir)
+    } kalau tidak {
+        kalau (awal < lama_awal) {
+            w0 := mem::tulis_u64(dunia, dasar + 24, awal)
+        }
+        kalau (akhir > lama_akhir) {
+            w1 := mem::tulis_u64(dunia, dasar + 32, akhir)
+        }
+    }
+    total := mem::baca_u64(dunia, 56)
+    w := mem::tulis_u64(dunia, 56, total + akhir - awal)
+    balik akhir - awal
+}
+
+f ecs_kotor_jumlah(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    total := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        dasar := ecs_ark_dasar(a)
+        awal := mem::baca_u64(dunia, dasar + 24)
+        akhir := mem::baca_u64(dunia, dasar + 32)
+        kalau (akhir > awal) {
+            total = total + akhir - awal
+        }
+        a = a + 1
+    }
+    balik total
+}
+
+f ecs_kotor_total(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(dunia, 56)
+}
+
+f ecs_kotor_bersihkan(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0 - 1
+    }
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        dasar := ecs_ark_dasar(a)
+        w0 := mem::tulis_u64(dunia, dasar + 24, 0)
+        w1 := mem::tulis_u64(dunia, dasar + 32, 0)
+        a = a + 1
+    }
+    w := mem::tulis_u64(dunia, 56, 0)
+    balik 0
+}
+
+f ecs_baris_tambah(dunia: angka, ark: angka, id: angka) hasil angka {
+    jumlah := ecs_ark_jumlah_baris(dunia, ark)
+    kalau (ecs_ark_tumbuh(dunia, ark, jumlah + 1) == 0) {
+        balik 0 - 1
+    }
+    ptr_id := ecs_kolom_ptr(dunia, ark, 0)
+    w := ecs_tulis_i32(ptr_id, jumlah, id)
+    f := 1
+    selama (f < 12) {
+        ptr := ecs_kolom_ptr(dunia, ark, f)
+        kalau (ptr != 0) {
+            w2 := ecs_tulis_i32(ptr, jumlah, 0)
+        }
+        f = f + 1
+    }
+    w3 := mem::tulis_u64(dunia, ecs_ark_dasar(ark) + 8, jumlah + 1)
+    t := ecs_kotor_tandai(dunia, ark, jumlah, jumlah + 1)
+    balik jumlah
+}
+
+f ecs_baris_hapus_tukar(dunia: angka, ark: angka, baris: angka) hasil angka {
+    jumlah := ecs_ark_jumlah_baris(dunia, ark)
+    kalau (baris < 0 atau baris >= jumlah) {
+        balik 0 - 1
+    }
+    akhir := jumlah - 1
+    kalau (baris != akhir) {
+        f := 0
+        selama (f < 12) {
+            ptr := ecs_kolom_ptr(dunia, ark, f)
+            kalau (ptr != 0) {
+                w := ecs_tulis_i32(ptr, baris, ecs_baca_i32(ptr, akhir))
+            }
+            f = f + 1
+        }
+        ptr_id := ecs_kolom_ptr(dunia, ark, 0)
+        id_pindah := ecs_baca_i32(ptr_id, baris)
+        w := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 1) + id_pindah * 4, baris)
+    }
+    w2 := mem::tulis_u64(dunia, ecs_ark_dasar(ark) + 8, akhir)
+    t := ecs_kotor_tandai(dunia, ark, baris, akhir)
+    balik 0
+}
+
+f ecs_entitas_baru(dunia: angka, mask: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau ecs_mask_sah(mask) == 0) {
+        balik 0 - 1
+    }
+    kapasitas := mem::baca_u64(dunia, 8)
+    hidup := mem::baca_u64(dunia, 16)
+    kalau (hidup >= kapasitas) {
+        balik 0 - 1
+    }
+    ark := ecs_ark_buat(dunia, mask)
+    kalau (ark < 0) {
+        balik 0 - 1
+    }
+    jumlah_bebas := mem::baca_u64(dunia, 40)
+    id := 0
+    kalau (jumlah_bebas > 0) {
+        jumlah_bebas = jumlah_bebas - 1
+        id = mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 4) + jumlah_bebas * 4)
+        w := mem::tulis_u64(dunia, 40, jumlah_bebas)
+    } kalau tidak {
+        id = mem::baca_u64(dunia, 32)
+        w := mem::tulis_u64(dunia, 32, id + 1)
+    }
+    baris := ecs_baris_tambah(dunia, ark, id)
+    kalau (baris < 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4, ark)
+    w1 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4, baris)
+    w3 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 3) + id * 4, 1)
+    generasi := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 2) + id * 4)
+    w4 := mem::tulis_u64(dunia, 16, hidup + 1)
+    balik generasi * 1048576 + id
+}
+
+f ecs_hapus(dunia: angka, pegangan: angka) hasil angka {
+    kalau (ecs_pegangan_sah(dunia, pegangan) == 0) {
+        balik 0 - 1
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    ark := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4)
+    baris := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4)
+    r := ecs_baris_hapus_tukar(dunia, ark, baris)
+    generasi := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 2) + id * 4)
+    w0 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 2) + id * 4, generasi + 1)
+    w3 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 3) + id * 4, 0)
+    jumlah_bebas := mem::baca_u64(dunia, 40)
+    w4 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 4) + jumlah_bebas * 4, id)
+    w5 := mem::tulis_u64(dunia, 40, jumlah_bebas + 1)
+    hidup := mem::baca_u64(dunia, 16)
+    w6 := mem::tulis_u64(dunia, 16, hidup - 1)
+    balik 0
+}
+
+f ecs_mask_entitas(dunia: angka, pegangan: angka) hasil angka {
+    kalau (ecs_pegangan_sah(dunia, pegangan) == 0) {
+        balik 0
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    ark := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4)
+    balik ecs_ark_mask(dunia, ark)
+}
+
+f ecs_punya(dunia: angka, pegangan: angka, komponen: angka) hasil angka {
+    mask := ecs_mask_entitas(dunia, pegangan)
+    kalau (mask == 0) {
+        balik 0
+    }
+    kalau (bit::and(mask, komponen) == komponen) {
+        balik 1
+    }
+    balik 0
+}
+
+f ecs_ambil(dunia: angka, pegangan: angka, field: angka) hasil angka {
+    kalau (ecs_pegangan_sah(dunia, pegangan) == 0) {
+        balik 0
+    }
+    komp := ecs_field_komponen(field)
+    kalau (komp == 0 atau ecs_punya(dunia, pegangan, komp) == 0) {
+        balik 0
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    ark := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4)
+    baris := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4)
+    ptr := ecs_kolom_ptr(dunia, ark, field)
+    balik ecs_baca_i32(ptr, baris)
+}
+
+f ecs_atur(dunia: angka, pegangan: angka, field: angka, nilai: angka) hasil angka {
+    kalau (ecs_pegangan_sah(dunia, pegangan) == 0) {
+        balik 0 - 1
+    }
+    komp := ecs_field_komponen(field)
+    kalau (komp == 0 atau ecs_punya(dunia, pegangan, komp) == 0) {
+        balik 0 - 1
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    ark := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4)
+    baris := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4)
+    ptr := ecs_kolom_ptr(dunia, ark, field)
+    w := ecs_tulis_i32(ptr, baris, nilai)
+    t := ecs_kotor_tandai(dunia, ark, baris, baris + 1)
+    balik 0
+}
+
+f ecs_migrasi(dunia: angka, pegangan: angka, mask_baru: angka) hasil angka {
+    kalau (ecs_pegangan_sah(dunia, pegangan) == 0 atau ecs_mask_sah(mask_baru) == 0) {
+        balik 0 - 1
+    }
+    id := ecs_id_dari_pegangan(pegangan)
+    ark_lama := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4)
+    baris_lama := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4)
+    kalau (ecs_ark_mask(dunia, ark_lama) == mask_baru) {
+        balik 0
+    }
+    ark_baru := ecs_ark_buat(dunia, mask_baru)
+    kalau (ark_baru < 0) {
+        balik 0 - 1
+    }
+    baris_baru := ecs_baris_tambah(dunia, ark_baru, id)
+    kalau (baris_baru < 0) {
+        balik 0 - 1
+    }
+    f := 1
+    selama (f < 12) {
+        ptr_lama := ecs_kolom_ptr(dunia, ark_lama, f)
+        ptr_baru := ecs_kolom_ptr(dunia, ark_baru, f)
+        kalau (ptr_lama != 0 dan ptr_baru != 0) {
+            w := ecs_tulis_i32(ptr_baru, baris_baru, ecs_baca_i32(ptr_lama, baris_lama))
+        }
+        f = f + 1
+    }
+    r := ecs_baris_hapus_tukar(dunia, ark_lama, baris_lama)
+    w0 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 0) + id * 4, ark_baru)
+    w1 := mem::tulis_u32(dunia, ecs_tabel_dasar(dunia, 1) + id * 4, baris_baru)
+    balik 0
+}
+
+f ecs_tambah_komponen(dunia: angka, pegangan: angka, komponen: angka) hasil angka {
+    mask := ecs_mask_entitas(dunia, pegangan)
+    kalau (mask == 0 atau ecs_mask_sah(komponen) == 0) {
+        balik 0 - 1
+    }
+    balik ecs_migrasi(dunia, pegangan, bit::or(mask, komponen))
+}
+
+f ecs_hapus_komponen(dunia: angka, pegangan: angka, komponen: angka) hasil angka {
+    mask := ecs_mask_entitas(dunia, pegangan)
+    kalau (mask == 0) {
+        balik 0 - 1
+    }
+    baru := bit::and(mask, bit::not(komponen))
+    kalau (baru == 0) {
+        balik 0 - 1
+    }
+    balik ecs_migrasi(dunia, pegangan, baru)
+}
+
+f ecs_query_jumlah(dunia: angka, wajib: angka, tolak: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    total := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, wajib) == wajib dan bit::and(mask, tolak) == 0) {
+            total = total + ecs_ark_jumlah_baris(dunia, a)
+        }
+        a = a + 1
+    }
+    balik total
+}
+
+f ecs_query_arketipe_jumlah(dunia: angka, wajib: angka, tolak: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    total := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, wajib) == wajib dan bit::and(mask, tolak) == 0) {
+            total = total + 1
+        }
+        a = a + 1
+    }
+    balik total
+}
+
+f ecs_acak_berikut(gadai ubah keadaan: angka) hasil angka {
+    keadaan = bit::and(keadaan * 1103515245 + 12345, 2147483647)
+    balik keadaan
+}
+
+f ecs_entitas_baru_banyak(dunia: angka, mask: angka, jumlah: angka, benih: angka, lebar: angka, tinggi: angka, kecepatan: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau jumlah < 0 atau lebar <= 0 atau tinggi <= 0 atau kecepatan < 0) {
+        balik 0 - 1
+    }
+    keadaan := benih
+    kalau (keadaan <= 0) {
+        keadaan = 42
+    }
+    dibuat := 0
+    i := 0
+    selama (i < jumlah) {
+        pegangan := ecs_entitas_baru(dunia, mask)
+        kalau (pegangan < 0) {
+            balik dibuat
+        }
+        r1 := ecs_acak_berikut(gadai ubah keadaan)
+        r2 := ecs_acak_berikut(gadai ubah keadaan)
+        r3 := ecs_acak_berikut(gadai ubah keadaan)
+        r4 := ecs_acak_berikut(gadai ubah keadaan)
+        kalau (bit::and(mask, 1) != 0) {
+            a := ecs_atur(dunia, pegangan, 1, r1 % lebar)
+            b := ecs_atur(dunia, pegangan, 2, r2 % tinggi)
+        }
+        kalau (bit::and(mask, 2) != 0 dan kecepatan > 0) {
+            a := ecs_atur(dunia, pegangan, 3, r3 % (kecepatan * 2) - kecepatan)
+            b := ecs_atur(dunia, pegangan, 4, r4 % (kecepatan * 2) - kecepatan)
+        }
+        kalau (bit::and(mask, 4) != 0) {
+            a := ecs_atur(dunia, pegangan, 5, i % 8)
+            b := ecs_atur(dunia, pegangan, 7, i % 8)
+            c := ecs_atur(dunia, pegangan, 11, i % 3)
+        }
+        kalau (bit::and(mask, 8) != 0) {
+            a := ecs_atur(dunia, pegangan, 8, 100)
+        }
+        kalau (bit::and(mask, 16) != 0) {
+            a := ecs_atur(dunia, pegangan, 9, 28000)
+            b := ecs_atur(dunia, pegangan, 10, 28000)
+        }
+        dibuat = dibuat + 1
+        i = i + 1
+    }
+    balik dibuat
+}
+
+f ecs_sistem_gerak_rentang(dunia: angka, dt_ms: angka, lebar: angka, tinggi: angka, mulai_persen: angka, persen: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    dt := dt_ms
+    kalau (dt < 0) {
+        dt = 0
+    }
+    kalau (dt > 250) {
+        dt = 250
+    }
+    kalau (dt == 0 atau persen <= 0) {
+        balik 0
+    }
+    diproses := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, 3) == 3) {
+            jumlah := ecs_ark_jumlah_baris(dunia, a)
+            awal := jumlah * mulai_persen / 100
+            akhir := jumlah * (mulai_persen + persen) / 100
+            kalau (awal < 0) {
+                awal = 0
+            }
+            kalau (akhir > jumlah) {
+                akhir = jumlah
+            }
+            ptr_x := ecs_kolom_ptr(dunia, a, 1)
+            ptr_y := ecs_kolom_ptr(dunia, a, 2)
+            ptr_vx := ecs_kolom_ptr(dunia, a, 3)
+            ptr_vy := ecs_kolom_ptr(dunia, a, 4)
+            i := awal
+            selama (i < akhir) {
+                geser := i * 4
+                x := mem::baca_u32(ptr_x, geser)
+                kalau (x >= 2147483648) {
+                    x = x - 4294967296
+                }
+                y := mem::baca_u32(ptr_y, geser)
+                kalau (y >= 2147483648) {
+                    y = y - 4294967296
+                }
+                vx := mem::baca_u32(ptr_vx, geser)
+                kalau (vx >= 2147483648) {
+                    vx = vx - 4294967296
+                }
+                vy := mem::baca_u32(ptr_vy, geser)
+                kalau (vy >= 2147483648) {
+                    vy = vy - 4294967296
+                }
+                x = x + vx * dt / 1000
+                y = y + vy * dt / 1000
+                kalau (lebar > 0) {
+                    kalau (x < 0) {
+                        x = 0 - x
+                        vx = 0 - vx
+                    }
+                    kalau (x > lebar) {
+                        x = lebar * 2 - x
+                        vx = 0 - vx
+                    }
+                    kalau (x < 0) {
+                        x = 0
+                    }
+                    kalau (x > lebar) {
+                        x = lebar
+                    }
+                }
+                kalau (tinggi > 0) {
+                    kalau (y < 0) {
+                        y = 0 - y
+                        vy = 0 - vy
+                    }
+                    kalau (y > tinggi) {
+                        y = tinggi * 2 - y
+                        vy = 0 - vy
+                    }
+                    kalau (y < 0) {
+                        y = 0
+                    }
+                    kalau (y > tinggi) {
+                        y = tinggi
+                    }
+                }
+                w0 := mem::tulis_u32(ptr_x, geser, x)
+                w1 := mem::tulis_u32(ptr_y, geser, y)
+                w2 := mem::tulis_u32(ptr_vx, geser, vx)
+                w3 := mem::tulis_u32(ptr_vy, geser, vy)
+                i = i + 1
+            }
+            kalau (akhir > awal) {
+                t := ecs_kotor_tandai(dunia, a, awal, akhir)
+                diproses = diproses + akhir - awal
+            }
+        }
+        a = a + 1
+    }
+    balik diproses
+}
+
+f ecs_sistem_gerak(dunia: angka, dt_ms: angka, lebar: angka, tinggi: angka) hasil angka {
+    balik ecs_sistem_gerak_rentang(dunia, dt_ms, lebar, tinggi, 0, 100)
+}
+
+f ecs_sistem_animasi(dunia: angka, dt_ms: angka, durasi_ms: angka, jumlah_bingkai: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau durasi_ms <= 0 atau jumlah_bingkai <= 0) {
+        balik 0
+    }
+    dt := dt_ms
+    kalau (dt < 0) {
+        dt = 0
+    }
+    tick := mem::baca_u64(dunia, 48) + dt
+    w := mem::tulis_u64(dunia, 48, tick)
+    langkah := tick / durasi_ms
+    berubah := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, 4) != 0) {
+            jumlah := ecs_ark_jumlah_baris(dunia, a)
+            ptr_id := ecs_kolom_ptr(dunia, a, 0)
+            ptr_bingkai := ecs_kolom_ptr(dunia, a, 6)
+            awal_berubah := jumlah
+            akhir_berubah := 0
+            i := 0
+            selama (i < jumlah) {
+                id := ecs_baca_i32(ptr_id, i)
+                baru := (langkah + id) % jumlah_bingkai
+                kalau (ecs_baca_i32(ptr_bingkai, i) != baru) {
+                    w2 := ecs_tulis_i32(ptr_bingkai, i, baru)
+                    berubah = berubah + 1
+                    kalau (i < awal_berubah) {
+                        awal_berubah = i
+                    }
+                    akhir_berubah = i + 1
+                }
+                i = i + 1
+            }
+            kalau (akhir_berubah > awal_berubah) {
+                t := ecs_kotor_tandai(dunia, a, awal_berubah, akhir_berubah)
+            }
+        }
+        a = a + 1
+    }
+    balik berubah
+}
+
+f ecs_sistem_rusak(dunia: angka, jumlah_rusak: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau jumlah_rusak <= 0) {
+        balik 0
+    }
+    mati := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, 8) != 0) {
+            ptr_nyawa := ecs_kolom_ptr(dunia, a, 8)
+            i := ecs_ark_jumlah_baris(dunia, a) - 1
+            selama (i >= 0) {
+                nyawa := ecs_baca_i32(ptr_nyawa, i) - jumlah_rusak
+                w := ecs_tulis_i32(ptr_nyawa, i, nyawa)
+                kalau (nyawa <= 0) {
+                    ptr_id := ecs_kolom_ptr(dunia, a, 0)
+                    id := ecs_baca_i32(ptr_id, i)
+                    generasi := mem::baca_u32(dunia, ecs_tabel_dasar(dunia, 2) + id * 4)
+                    r := ecs_hapus(dunia, generasi * 1048576 + id)
+                    mati = mati + 1
+                }
+                i = i - 1
+            }
+        }
+        a = a + 1
+    }
+    balik mati
+}
+
+f ecs_tabrak_pasangan(dunia: angka, pegangan_a: angka, pegangan_b: angka) hasil angka {
+    kalau (ecs_punya(dunia, pegangan_a, 17) == 0 atau ecs_punya(dunia, pegangan_b, 17) == 0) {
+        balik 0
+    }
+    ax := ecs_ambil(dunia, pegangan_a, 1)
+    ay := ecs_ambil(dunia, pegangan_a, 2)
+    aw := ecs_ambil(dunia, pegangan_a, 9)
+    ah := ecs_ambil(dunia, pegangan_a, 10)
+    bx := ecs_ambil(dunia, pegangan_b, 1)
+    by := ecs_ambil(dunia, pegangan_b, 2)
+    bw := ecs_ambil(dunia, pegangan_b, 9)
+    bh := ecs_ambil(dunia, pegangan_b, 10)
+    kalau (ax + aw <= bx atau bx + bw <= ax atau ay + ah <= by atau by + bh <= ay) {
+        balik 0
+    }
+    balik 1
+}
+
+f ecs_kemas_satu(dunia: angka, ark: angka, baris: angka, penyangga: angka, indeks_batch: angka, posisi_tulis: angka) hasil angka {
+    dasar := penyangga + posisi_tulis * 32
+    ptr_x := ecs_kolom_ptr(dunia, ark, 1)
+    ptr_y := ecs_kolom_ptr(dunia, ark, 2)
+    ptr_sprite := ecs_kolom_ptr(dunia, ark, 5)
+    ptr_bingkai := ecs_kolom_ptr(dunia, ark, 6)
+    ptr_warna := ecs_kolom_ptr(dunia, ark, 7)
+    ptr_lapisan := ecs_kolom_ptr(dunia, ark, 11)
+    w0 := mem::tulis_u32(dasar, 0, ecs_baca_i32(ptr_x, baris))
+    w1 := mem::tulis_u32(dasar, 4, ecs_baca_i32(ptr_y, baris))
+    w2 := mem::tulis_u32(dasar, 8, ecs_baca_i32(ptr_sprite, baris))
+    w3 := mem::tulis_u32(dasar, 12, ecs_baca_i32(ptr_bingkai, baris))
+    w4 := mem::tulis_u32(dasar, 16, ecs_baca_i32(ptr_warna, baris))
+    w5 := mem::tulis_u32(dasar, 20, ecs_baca_i32(ptr_lapisan, baris))
+    w6 := mem::tulis_u32(dasar, 24, indeks_batch)
+    nyawa := 0
+    ptr_nyawa := ecs_kolom_ptr(dunia, ark, 8)
+    kalau (ptr_nyawa != 0) {
+        nyawa = ecs_baca_i32(ptr_nyawa, baris)
+    }
+    w7 := mem::tulis_u32(dasar, 28, nyawa)
+    balik 1
+}
+
+f ecs_kemas_sprite(dunia: angka, penyangga: angka, maks: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau penyangga == 0 atau maks <= 0) {
+        balik 0
+    }
+    ditulis := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24) dan ditulis < maks) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, 5) == 5) {
+            jumlah := ecs_ark_jumlah_baris(dunia, a)
+            ptr_x := ecs_kolom_ptr(dunia, a, 1)
+            ptr_y := ecs_kolom_ptr(dunia, a, 2)
+            ptr_sprite := ecs_kolom_ptr(dunia, a, 5)
+            ptr_bingkai := ecs_kolom_ptr(dunia, a, 6)
+            ptr_warna := ecs_kolom_ptr(dunia, a, 7)
+            ptr_lapisan := ecs_kolom_ptr(dunia, a, 11)
+            ptr_nyawa := ecs_kolom_ptr(dunia, a, 8)
+            i := 0
+            selama (i < jumlah dan ditulis < maks) {
+                geser := i * 4
+                dasar := penyangga + ditulis * 32
+                w0 := mem::tulis_u32(dasar, 0, mem::baca_u32(ptr_x, geser))
+                w1 := mem::tulis_u32(dasar, 4, mem::baca_u32(ptr_y, geser))
+                w2 := mem::tulis_u32(dasar, 8, mem::baca_u32(ptr_sprite, geser))
+                w3 := mem::tulis_u32(dasar, 12, mem::baca_u32(ptr_bingkai, geser))
+                w4 := mem::tulis_u32(dasar, 16, mem::baca_u32(ptr_warna, geser))
+                w5 := mem::tulis_u32(dasar, 20, mem::baca_u32(ptr_lapisan, geser))
+                w6 := mem::tulis_u32(dasar, 24, ditulis)
+                nyawa := 0
+                kalau (ptr_nyawa != 0) {
+                    nyawa = mem::baca_u32(ptr_nyawa, geser)
+                }
+                w7 := mem::tulis_u32(dasar, 28, nyawa)
+                ditulis = ditulis + 1
+                i = i + 1
+            }
+        }
+        a = a + 1
+    }
+    balik ditulis
+}
+
+f ecs_kemas_sprite_kotor(dunia: angka, penyangga: angka, maks: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0 atau penyangga == 0 atau maks <= 0) {
+        balik 0
+    }
+    ditulis := 0
+    indeks_batch := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        mask := ecs_ark_mask(dunia, a)
+        kalau (bit::and(mask, 5) == 5) {
+            jumlah := ecs_ark_jumlah_baris(dunia, a)
+            dasar_ark := ecs_ark_dasar(a)
+            awal := mem::baca_u64(dunia, dasar_ark + 24)
+            akhir := mem::baca_u64(dunia, dasar_ark + 32)
+            kalau (akhir > jumlah) {
+                akhir = jumlah
+            }
+            ptr_x := ecs_kolom_ptr(dunia, a, 1)
+            ptr_y := ecs_kolom_ptr(dunia, a, 2)
+            ptr_sprite := ecs_kolom_ptr(dunia, a, 5)
+            ptr_bingkai := ecs_kolom_ptr(dunia, a, 6)
+            ptr_warna := ecs_kolom_ptr(dunia, a, 7)
+            ptr_lapisan := ecs_kolom_ptr(dunia, a, 11)
+            ptr_nyawa := ecs_kolom_ptr(dunia, a, 8)
+            i := awal
+            selama (i < akhir dan ditulis < maks) {
+                geser := i * 4
+                dasar := penyangga + ditulis * 32
+                w0 := mem::tulis_u32(dasar, 0, mem::baca_u32(ptr_x, geser))
+                w1 := mem::tulis_u32(dasar, 4, mem::baca_u32(ptr_y, geser))
+                w2 := mem::tulis_u32(dasar, 8, mem::baca_u32(ptr_sprite, geser))
+                w3 := mem::tulis_u32(dasar, 12, mem::baca_u32(ptr_bingkai, geser))
+                w4 := mem::tulis_u32(dasar, 16, mem::baca_u32(ptr_warna, geser))
+                w5 := mem::tulis_u32(dasar, 20, mem::baca_u32(ptr_lapisan, geser))
+                w6 := mem::tulis_u32(dasar, 24, indeks_batch + i)
+                nyawa := 0
+                kalau (ptr_nyawa != 0) {
+                    nyawa = mem::baca_u32(ptr_nyawa, geser)
+                }
+                w7 := mem::tulis_u32(dasar, 28, nyawa)
+                ditulis = ditulis + 1
+                i = i + 1
+            }
+            indeks_batch = indeks_batch + jumlah
+        }
+        a = a + 1
+    }
+    b := ecs_kotor_bersihkan(dunia)
+    balik ditulis
+}
+
+f ecs_stat_kolom_byte(dunia: angka) hasil angka {
+    kalau (ecs_sah(dunia) == 0) {
+        balik 0
+    }
+    total := 0
+    a := 0
+    selama (a < mem::baca_u64(dunia, 24)) {
+        kap := ecs_ark_kapasitas_baris(dunia, a)
+        f := 0
+        selama (f < 12) {
+            kalau (ecs_kolom_ptr(dunia, a, f) != 0) {
+                total = total + kap * 4
+            }
+            f = f + 1
+        }
+        a = a + 1
+    }
+    balik total
+}
