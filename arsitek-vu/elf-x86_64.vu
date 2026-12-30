@@ -2,6 +2,8 @@
 masukan <arus>
 masukan <teks>
 masukan <berkas>
+masukan <sistem>
+masukan "arsitek-vu/token-bersama.vu"
 
 bentuk KeadaanX64 {
     kode: teks,
@@ -33,7 +35,10 @@ bentuk KeadaanX64 {
     fn_ht_off: angka,
     fn_ht_val: angka,
     ret_ht_off: angka,
-    ret_ht_val: angka
+    ret_ht_val: angka,
+    henti_kepala: angka,
+    lanjut_target: angka,
+    dalam_loop: angka
 }
 
 // Hasil pindai atom sederhana untuk peephole codegen (jalur C 2.1.6):
@@ -190,6 +195,241 @@ f lewati_all(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
     balik i
 }
 
+// Diagnostik kode galat stabil VUE001-VUE016, posisi baris/kolom
+// 1-based, pesan dan saran berbahasa Indonesia. Backend hanya tahu nama
+// masukan sementara; wrapper Berries memetakan ke berkas sumber asli.
+f diag_cetak(gadai baca s: teks, idx: angka, gadai baca kode: teks, gadai baca pesan: teks, gadai baca saran: teks) hasil nol {
+    baris := 1
+    kolom := 1
+    i := 0
+    batas := idx
+    kalau (batas < 0) {
+        batas = 0
+    }
+    selama (i < batas) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c == 10) {
+            baris = baris + 1
+            kolom = 1
+        } kalau tidak {
+            kolom = kolom + 1
+        }
+        i = i + 1
+    }
+    arus::baris("[" + kode + "] sementara/v5_masukan.vu:" + angka_ke_teks(baris) + ":" + angka_ke_teks(kolom) + ": galat: " + pesan)
+    arus::baris("saran: " + saran)
+}
+
+// 3.1 Bagian G: diagnostik pernyataan asing dan salah ketik kata
+// kunci. Sebelumnya kata tak dikenal dilewati diam-diam per byte
+// (fail-open) dan bentuk seperti untuk (i < 3) masuk jalur panggilan
+// fungsi tak dikenal lalu compiler segfault. Sekarang fail-closed:
+// VUE013 pernyataan tidak dikenal dengan saran kata kunci terdekat,
+// VUE014 untuk yang belum didukung, VUE015 nama tidak dikenal, dan
+// VUE016 argumen atau blok yang tidak sah.
+f jarak_sunting(gadai baca a: teks, gadai baca b: teks) hasil angka {
+    na := teks::panjang(gadai baca a)
+    nb := teks::panjang(gadai baca b)
+    kalau (na > 24 atau nb > 24) {
+        balik 99
+    }
+    prev := larik::baru(25)
+    cur := larik::baru(25)
+    j := 0
+    selama (j <= nb) {
+        larik::ubah(prev, j, j)
+        j = j + 1
+    }
+    i := 1
+    selama (i <= na) {
+        larik::ubah(cur, 0, i)
+        j = 1
+        selama (j <= nb) {
+            biaya := 1
+            kalau (teks::byte_di(gadai baca a, i - 1) == teks::byte_di(gadai baca b, j - 1)) {
+                biaya = 0
+            }
+            v := larik::ambil(prev, j) + 1
+            w := larik::ambil(cur, j - 1) + 1
+            kalau (w < v) {
+                v = w
+            }
+            w = larik::ambil(prev, j - 1) + biaya
+            kalau (w < v) {
+                v = w
+            }
+            larik::ubah(cur, j, v)
+            j = j + 1
+        }
+        tmp := prev
+        prev = cur
+        cur = tmp
+        i = i + 1
+    }
+    balik larik::ambil(prev, nb)
+}
+
+f saran_kata_kunci(gadai baca kata: teks) hasil teks {
+    daftar := "kalau selama balik tidak lain masukan bentuk benar salah dan atau hasil gadai kurir galat arus fu"
+    nd := teks::panjang(gadai baca daftar)
+    terbaik := 3
+    calon := ""
+    i := 0
+    selama (i < nd) {
+        j := i
+        selama (j < nd dan teks::byte_di(gadai baca daftar, j) != 32) {
+            j = j + 1
+        }
+        kw := teks::potong(gadai baca daftar, i, j)
+        d := jarak_sunting(gadai baca kata, gadai baca kw)
+        kalau (d < terbaik) {
+            terbaik = d
+            calon = kw
+        }
+        i = j + 1
+    }
+    kalau (terbaik <= 2) {
+        balik calon
+    }
+    balik ""
+}
+
+f diag_asing(gadai baca s: teks, idx: angka, gadai baca kata: teks) hasil nol {
+    kalau (teks::panjang(gadai baca kata) == 0) {
+        diag_cetak(gadai baca s, idx + 0, "VUE013", "pernyataan tidak dikenal", "pernyataan sah diawali kalau, selama, balik, nama := nilai, atau panggilan fungsi.")
+        balik
+    }
+    saran := saran_kata_kunci(gadai baca kata)
+    kalau (teks::panjang(gadai baca saran) > 0) {
+        diag_cetak(gadai baca s, idx + 0, "VUE013", "pernyataan tidak dikenal: " + kata, "mungkin maksudnya " + saran + "? periksa ejaan kata kunci.")
+        balik
+    }
+    diag_cetak(gadai baca s, idx + 0, "VUE013", "pernyataan tidak dikenal: " + kata, "periksa ejaan; pernyataan sah diawali kalau, selama, balik, nama := nilai, atau panggilan fungsi.")
+}
+
+f diag_untuk(gadai baca s: teks, idx: angka) hasil nol {
+    diag_cetak(gadai baca s, idx + 0, "VUE014", "untuk belum didukung di Vue-Lang", "gunakan selama (kondisi) { ... } dengan variabel penghitung yang diubah di dalam blok.")
+}
+
+// Bagian G: invalidasi hanya target keluaran compiler dan berkas
+// sementaranya sendiri. Berkas pengguna lain tidak disentuh.
+f invalidasi_keluaran() hasil nol {
+    _h1 := berkas::hapus("sementara/v5_keluaran.elf")
+    _h2 := berkas::hapus("sementara/v5_keluaran.elf.tmp")
+}
+
+f lewati_akhir_baris(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
+    i := mulai
+    selama (i < n dan teks::byte_di(gadai baca s, i) != 10) {
+        i = i + 1
+    }
+    balik i
+}
+
+// Lewati sisa konstruk asing sampai akhir baris, atau sampai akhir
+// blok kurawal di kedalaman kurung nol bila ada, agar isi bloknya
+// tidak memicu diagnostik beruntun. Selalu maju atau berhenti di n.
+f lewati_konstruk(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
+    i := mulai
+    dalam := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c == 34) {
+            i = i + 1
+            selama (i < n dan teks::byte_di(gadai baca s, i) != 34 dan teks::byte_di(gadai baca s, i) != 10) {
+                kalau (teks::byte_di(gadai baca s, i) == 92) {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+        }
+        kalau (i >= n) {
+            balik n
+        }
+        c = teks::byte_di(gadai baca s, i)
+        kalau (c == 40 atau c == 91) {
+            dalam = dalam + 1
+        }
+        kalau (c == 41 atau c == 93) {
+            kalau (dalam > 0) {
+                dalam = dalam - 1
+            }
+        }
+        kalau (dalam == 0 dan c == 123) {
+            balik cari_blok_akhir(gadai baca s, n + 0, i + 0) + 1
+        }
+        kalau (dalam == 0 dan c == 10) {
+            balik i
+        }
+        kalau (dalam == 0 dan c == 125) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik i
+}
+
+// Lewati isi kurung sampai kurung tutup pasangannya, menghormati
+// literal teks dan komentar. mulai berada di dalam kurung buka.
+f lewati_sampai_tutup_kurung(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
+    i := mulai
+    dalam := 1
+    selama (i < n dan dalam > 0) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c == 34) {
+            i = i + 1
+            selama (i < n dan teks::byte_di(gadai baca s, i) != 34) {
+                kalau (teks::byte_di(gadai baca s, i) == 92) {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+        }
+        kalau (c == 47 dan i + 1 < n dan teks::byte_di(gadai baca s, i + 1) == 47) {
+            i = lewati_akhir_baris(gadai baca s, n + 0, i + 0)
+        }
+        kalau (i < n) {
+            c = teks::byte_di(gadai baca s, i)
+            kalau (c == 40) {
+                dalam = dalam + 1
+            }
+            kalau (c == 41) {
+                dalam = dalam - 1
+            }
+            i = i + 1
+        }
+    }
+    balik i
+}
+
+// Benar bila kata diikuti bentuk pengenal biasa: deklarasi :=,
+// penugasan = tunggal, akses field ., dan panggilan ( bila diizinkan.
+// Dipakai agar variabel bernama lain, tidak, atau untuk yang sah
+// tidak ditolak sebagai kelanjutan cabang atau konstruk asing.
+f apakah_pengenal_lanjut(gadai baca s: teks, n: angka, ea: angka, boleh_panggil: logika) hasil logika {
+    j := lewati_h(gadai baca s, n + 0, ea + 0)
+    kalau (j >= n) {
+        balik salah
+    }
+    c := teks::byte_di(gadai baca s, j)
+    kalau (c == 46) {
+        balik benar
+    }
+    kalau (boleh_panggil dan c == 40) {
+        balik benar
+    }
+    kalau (c == 58 dan j + 1 < n dan teks::byte_di(gadai baca s, j + 1) == 61) {
+        balik benar
+    }
+    kalau (c == 61) {
+        kalau (j + 1 < n dan teks::byte_di(gadai baca s, j + 1) == 61) {
+            balik salah
+        }
+        balik benar
+    }
+    balik salah
+}
+
 f baca_kata(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
     i := mulai
     selama (i < n dan apakah_nama(teks::byte_di(gadai baca s, i))) {
@@ -237,14 +477,62 @@ f eu64(gadai ubah k: KeadaanX64, v: angka) hasil nol {
     k.kode = k.kode + u64le(v)
 }
 
+// Patch in-place 3.1. Cara lama menyalin seluruh k.kode lewat
+// potong dan konkatenasi pada setiap patch. Heap teks adalah bump
+// allocator yang tidak membebaskan salinan lama, sehingga program
+// besar dengan ribuan lompatan menghabiskan heap 512 MiB lalu
+// segfault di dalam compiler. Buffer k.kode selalu hasil
+// konkatenasi heap yang dapat ditulis dan field kode adalah field
+// pertama KeadaanX64. Pasangan teks berisi ptr data lalu panjang.
 f patch_u32(gadai ubah k: KeadaanX64, pos: angka, val: angka) hasil nol {
     tot := teks::panjang(gadai baca k.kode)
-    k.kode = teks::potong(gadai baca k.kode, 0, pos) + u32le(val) + teks::potong(gadai baca k.kode, pos + 4, tot)
+    kalau (pos < 0 atau pos + 4 > tot) {
+        k.galat = k.galat + 1
+        balik
+    }
+    pasangan := mem::baca_u64(k, 0)
+    data := mem::baca_u64(pasangan, 0)
+    x := val % 4294967296
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    i := 0
+    selama (i < 4) {
+        w := mem::tulis_u8(data, pos + i, x % 256)
+        x = x / 256
+        i = i + 1
+    }
 }
 
 f patch_u64(gadai ubah k: KeadaanX64, pos: angka, val: angka) hasil nol {
     tot := teks::panjang(gadai baca k.kode)
-    k.kode = teks::potong(gadai baca k.kode, 0, pos) + u64le(val) + teks::potong(gadai baca k.kode, pos + 8, tot)
+    kalau (pos < 0 atau pos + 8 > tot) {
+        k.galat = k.galat + 1
+        balik
+    }
+    pasangan := mem::baca_u64(k, 0)
+    data := mem::baca_u64(pasangan, 0)
+    lo := val % 4294967296
+    kalau (lo < 0) {
+        lo = lo + 4294967296
+    }
+    hi := (val - lo) / 4294967296
+    hi = hi % 4294967296
+    kalau (hi < 0) {
+        hi = hi + 4294967296
+    }
+    i := 0
+    selama (i < 4) {
+        w := mem::tulis_u8(data, pos + i, lo % 256)
+        lo = lo / 256
+        i = i + 1
+    }
+    i = 0
+    selama (i < 4) {
+        w2 := mem::tulis_u8(data, pos + 4 + i, hi % 256)
+        hi = hi / 256
+        i = i + 1
+    }
 }
 
 f tambah_data(gadai ubah k: KeadaanX64, gadai baca s: teks) hasil angka {
@@ -265,6 +553,9 @@ f catat_call(gadai ubah k: KeadaanX64, disp_pos: angka, gadai baca fn_nama: teks
     k.ncall = k.ncall + 1
 }
 
+// Tabel hash nama fungsi dan tipe balik kini 65536 slot di 3.1.
+// Sebelumnya 8192 sehingga program besar gagal tanpa diagnostik.
+// Nama fungsi dipertahankan agar diff minimal.
 f hash_nama_8192(gadai baca nama: teks) hasil angka {
     h := 2166136261
     n := teks::panjang(gadai baca nama)
@@ -274,7 +565,7 @@ f hash_nama_8192(gadai baca nama: teks) hasil angka {
         h = ((h * 16777619) % 2147483647) + c
         i = i + 1
     }
-    balik h % 8192
+    balik h % 65536
 }
 
 f daftar_fn(gadai ubah k: KeadaanX64, gadai baca nama: teks, pos: angka) hasil nol {
@@ -291,14 +582,14 @@ f daftar_fn(gadai ubah k: KeadaanX64, gadai baca nama: teks, pos: angka) hasil n
         idx := hash_nama_8192(gadai baca nama)
         step := 0
         masuk_ht := 0
-        selama (step < 8192) {
+        selama (step < 65536) {
             kalau (larik::ambil(k.fn_ht_val, idx) == 0) {
                 larik::ubah(k.fn_ht_off, idx, nama_off)
                 larik::ubah(k.fn_ht_val, idx, pos + 1)
                 masuk_ht = 1
-                step = 8192
+                step = 65536
             } kalau tidak {
-                idx = (idx + 1) % 8192
+                idx = (idx + 1) % 65536
                 step = step + 1
             }
         }
@@ -345,7 +636,7 @@ f cari_fn_pos(gadai baca k: KeadaanX64, gadai baca nama: teks) hasil angka {
         nn := teks::panjang(gadai baca nama)
         idx := hash_nama_8192(gadai baca nama)
         step := 0
-        selama (step < 8192) {
+        selama (step < 65536) {
             v := larik::ambil(k.fn_ht_val, idx)
             kalau (v == 0) {
                 balik 0 - 1
@@ -356,7 +647,7 @@ f cari_fn_pos(gadai baca k: KeadaanX64, gadai baca nama: teks) hasil angka {
                     balik v - 1
                 }
             }
-            idx = (idx + 1) % 8192
+            idx = (idx + 1) % 65536
             step = step + 1
         }
         balik 0 - 1
@@ -419,14 +710,14 @@ f daftar_fn_ret(gadai ubah k: KeadaanX64, gadai baca nama: teks, gadai baca tp: 
         idx := hash_nama_8192(gadai baca nama)
         step := 0
         masuk_ht := 0
-        selama (step < 8192) {
+        selama (step < 65536) {
             kalau (larik::ambil(k.ret_ht_val, idx) == 0) {
                 larik::ubah(k.ret_ht_off, idx, key_off)
                 larik::ubah(k.ret_ht_val, idx, val_off + 1)
                 masuk_ht = 1
-                step = 8192
+                step = 65536
             } kalau tidak {
-                idx = (idx + 1) % 8192
+                idx = (idx + 1) % 65536
                 step = step + 1
             }
         }
@@ -442,7 +733,7 @@ f cari_fn_ret(gadai baca k: KeadaanX64, gadai baca nama: teks) hasil teks {
         nn := teks::panjang(gadai baca nama)
         idx := hash_nama_8192(gadai baca nama)
         step := 0
-        selama (step < 8192) {
+        selama (step < 65536) {
             v := larik::ambil(k.ret_ht_val, idx)
             kalau (v == 0) {
                 balik ""
@@ -458,7 +749,7 @@ f cari_fn_ret(gadai baca k: KeadaanX64, gadai baca nama: teks) hasil teks {
                     balik teks::potong(gadai baca k.fn_rets, j, e)
                 }
             }
-            idx = (idx + 1) % 8192
+            idx = (idx + 1) % 65536
             step = step + 1
         }
         balik ""
@@ -951,6 +1242,20 @@ f emit_rt_berkas_baca(gadai ubah k: KeadaanX64) hasil nol {
     e(gadai ubah k, 195)
 }
 
+// Bagian G: hapus dan ganti nama berkas native untuk keluaran
+// compiler atomik. Masukan rdi pasangan teks jalur, hasil rax 0
+// atau -errno dari unlink. Jalur disalin ke tumpukan dengan NUL.
+f emit_rt_berkas_hapus(gadai ubah k: KeadaanX64) hasil nol {
+    e_hex(gadai ubah k, "53488b37488b4f084881f9a00f0000760748c7c1a00f00004881ec001000004889e74889fbfcf3a4c607004889dfb8570000000f054881c4001000005bc3")
+}
+
+// Masukan rdi pasangan teks lama, rsi pasangan teks baru, hasil
+// rax 0 atau -errno dari rename. Rename dalam direktori yang sama
+// atomik: target lama hanya terganti bila berkas sementara utuh.
+f emit_rt_berkas_ganti_nama(gadai ubah k: KeadaanX64) hasil nol {
+    e_hex(gadai ubah k, "5341544881ec002000004989f4488b37488b4f084881f9a00f0000760748c7c1a00f0000488d3c244889fbfcf3a4c60700498b3424498b4c24084881f9a00f0000760748c7c1a00f0000488dbc2400100000fcf3a4c60700488db424001000004889dfb8520000000f054881c400200000415c5bc3")
+}
+
 f emit_rt_arus_baca(gadai ubah k: KeadaanX64) hasil nol {
     e4(gadai ubah k, 83, 65, 85, 65)
     e4(gadai ubah k, 86, 77, 141, 108)
@@ -1073,6 +1378,28 @@ f emit_rt_arus_ambil_baris(gadai ubah k: KeadaanX64) hasil nol {
     e4(gadai ubah k, 228, 248, 65, 95)
     e4(gadai ubah k, 65, 94, 65, 93)
     e2(gadai ubah k, 91, 195)
+}
+
+// 3.1 Bagian E: baca satu byte stdin mentah, hasil 0 sampai 255
+// atau minus satu saat EOF. Membaca tepat satu byte per syscall
+// tanpa buffer bersama karena buffer stdin baca dan ambil_baris
+// tumpang tindih dengan tabel cache concat sehingga byte yang
+// belum terbaca bisa rusak oleh konkatenasi. Karena itu jangan
+// campur baca_byte dengan baca atau ambil_baris dalam satu
+// program. Dibutuhkan LSP Vue murni untuk framing persis byte.
+f emit_rt_arus_baca_byte(gadai ubah k: KeadaanX64) hasil nol {
+    e4(gadai ubah k, 72, 131, 236, 16)
+    e4(gadai ubah k, 49, 255, 72, 137)
+    e4(gadai ubah k, 230, 186, 1, 0)
+    e4(gadai ubah k, 0, 0, 49, 192)
+    e4(gadai ubah k, 15, 5, 72, 131)
+    e4(gadai ubah k, 248, 1, 117, 10)
+    e4(gadai ubah k, 72, 15, 182, 4)
+    e4(gadai ubah k, 36, 72, 131, 196)
+    e4(gadai ubah k, 16, 195, 72, 199)
+    e4(gadai ubah k, 192, 255, 255, 255)
+    e4(gadai ubah k, 255, 72, 131, 196)
+    e2(gadai ubah k, 16, 195)
 }
 
 f emit_rt_kripto_sha256(gadai ubah k: KeadaanX64) hasil nol {
@@ -1519,6 +1846,8 @@ f emit_rt_kripto_acak_byte(gadai ubah k: KeadaanX64) hasil nol {
     e2(gadai ubah k, 91, 195)
 }
 
+// Optimasi 3.0 imm negatif yang muat imm32 memakai mov rax,imm32
+// (48 C7 C0, tanda diperluas, 7 byte) bukan movabs 10 byte.
 f emit_mov_rax_imm(gadai ubah k: KeadaanX64, v: angka) hasil nol {
     kalau (v == 0) {
         e2(gadai ubah k, 49, 192)
@@ -1527,8 +1856,14 @@ f emit_mov_rax_imm(gadai ubah k: KeadaanX64, v: angka) hasil nol {
             e(gadai ubah k, 184)
             eu32(gadai ubah k, v)
         } kalau tidak {
-            e2(gadai ubah k, 72, 184)
-            eu64(gadai ubah k, v)
+            neg32 := 0 - 2147483648
+            kalau (v >= neg32 dan v < 0) {
+                e3(gadai ubah k, 72, 199, 192)
+                eu32(gadai ubah k, v)
+            } kalau tidak {
+                e2(gadai ubah k, 72, 184)
+                eu64(gadai ubah k, v)
+            }
         }
     }
 }
@@ -1608,11 +1943,20 @@ f emit_add_reg_imm(gadai ubah k: KeadaanX64, sl: angka, imm: angka, is_sub: logi
         modrm = modrm + 40
     }
     neg128 := 0 - 128
-    kalau (imm >= neg128 dan imm <= 127) {
-        e4(gadai ubah k, rex, 131, modrm, imm)
+    kalau (imm == 1) {
+        // inc/dec reg64 (REX FF /0|/1): modrm dasar 192+reg, /1 = +8
+        rm_inc := modrm
+        kalau (is_sub) {
+            rm_inc = modrm - 32
+        }
+        e3(gadai ubah k, rex, 255, rm_inc)
     } kalau tidak {
-        e3(gadai ubah k, rex, 129, modrm)
-        eu32(gadai ubah k, imm)
+        kalau (imm >= neg128 dan imm <= 127) {
+            e4(gadai ubah k, rex, 131, modrm, imm)
+        } kalau tidak {
+            e3(gadai ubah k, rex, 129, modrm)
+            eu32(gadai ubah k, imm)
+        }
     }
 }
 
@@ -1665,11 +2009,21 @@ f emit_cmp_reg_imm_jfalse(gadai ubah k: KeadaanX64, sl: angka, imm: angka, op: a
         rm = 248 + 3
     }
     neg128 := 0 - 128
-    kalau (imm >= neg128 dan imm <= 127) {
-        e4(gadai ubah k, rex, 131, rm, imm)
+    kalau (imm == 0) {
+        // test reg,reg: REX 85 modrm(11 reg rm), reg=rm
+        rm_t := rm - 248
+        rex_t := rex
+        kalau (sl <= 2) {
+            rex_t = rex_t + 4
+        }
+        e3(gadai ubah k, rex_t, 133, 192 + rm_t * 9)
     } kalau tidak {
-        e3(gadai ubah k, rex, 129, rm)
-        eu32(gadai ubah k, imm)
+        kalau (imm >= neg128 dan imm <= 127) {
+            e4(gadai ubah k, rex, 131, rm, imm)
+        } kalau tidak {
+            e3(gadai ubah k, rex, 129, rm)
+            eu32(gadai ubah k, imm)
+        }
     }
     jcc := 133
     kalau (op == 2) {
@@ -1906,7 +2260,8 @@ f emit_imul_rcx_slot(gadai ubah k: KeadaanX64, sl: angka) hasil nol {
     }
 }
 
-// rcx = rcx * imm (imm i64 apa pun)
+// rcx  rcx * imm (imm i64 apa pun). Optimasi 3.0 pangkat dua kecil
+// memakai shl (latensi lebih rendah dari imul), -1 memakai neg.
 f emit_imul_rcx_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
     kalau (iv == 0) {
         e2(gadai ubah k, 49, 201)
@@ -1914,6 +2269,23 @@ f emit_imul_rcx_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
         kalau (iv == 1) {
             e2(gadai ubah k, 102, 144)
         } kalau tidak {
+            geser := 0 - 1
+            kalau (iv == 2) { geser = 1 }
+            kalau (iv == 4) { geser = 2 }
+            kalau (iv == 8) { geser = 3 }
+            kalau (iv == 16) { geser = 4 }
+            kalau (iv == 32) { geser = 5 }
+            kalau (iv == 64) { geser = 6 }
+            kalau (iv == 128) { geser = 7 }
+            kalau (iv == 256) { geser = 8 }
+            kalau (geser > 0) {
+                e4(gadai ubah k, 72, 193, 225, geser)
+                balik
+            }
+            kalau (iv == 0 - 1) {
+                e3(gadai ubah k, 72, 247, 217)
+                balik
+            }
             neg128 := 0 - 128
             kalau (iv >= neg128 dan iv <= 127) {
                 e4(gadai ubah k, 72, 107, 201, iv)
@@ -1932,7 +2304,8 @@ f emit_imul_rcx_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
     }
 }
 
-// rax = rax * imm (imm i64 apa pun)
+// rax  rax * imm (imm i64 apa pun). Optimasi 3.0 pangkat dua kecil
+// memakai shl (latensi lebih rendah dari imul), -1 memakai neg.
 f emit_imul_rax_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
     kalau (iv == 0) {
         e2(gadai ubah k, 49, 192)
@@ -1940,6 +2313,23 @@ f emit_imul_rax_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
         kalau (iv == 1) {
             e2(gadai ubah k, 102, 144)
         } kalau tidak {
+            geser := 0 - 1
+            kalau (iv == 2) { geser = 1 }
+            kalau (iv == 4) { geser = 2 }
+            kalau (iv == 8) { geser = 3 }
+            kalau (iv == 16) { geser = 4 }
+            kalau (iv == 32) { geser = 5 }
+            kalau (iv == 64) { geser = 6 }
+            kalau (iv == 128) { geser = 7 }
+            kalau (iv == 256) { geser = 8 }
+            kalau (geser > 0) {
+                e4(gadai ubah k, 72, 193, 224, geser)
+                balik
+            }
+            kalau (iv == 0 - 1) {
+                e3(gadai ubah k, 72, 247, 216)
+                balik
+            }
             neg128 := 0 - 128
             kalau (iv >= neg128 dan iv <= 127) {
                 e4(gadai ubah k, 72, 107, 192, iv)
@@ -1979,8 +2369,14 @@ f emit_mov_rdi_imm(gadai ubah k: KeadaanX64, iv: angka) hasil nol {
             e(gadai ubah k, 191)
             eu32(gadai ubah k, iv)
         } kalau tidak {
-            e2(gadai ubah k, 72, 191)
-            eu64(gadai ubah k, iv)
+            neg32 := 0 - 2147483648
+            kalau (iv >= neg32 dan iv < 0) {
+                e3(gadai ubah k, 72, 199, 199)
+                eu32(gadai ubah k, iv)
+            } kalau tidak {
+                e2(gadai ubah k, 72, 191)
+                eu64(gadai ubah k, iv)
+            }
         }
     }
 }
@@ -2927,7 +3323,7 @@ f emit_str_lit_rax(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, qstar
                                     kalau (cn == 48) {
                                         lit = lit + b(0)
                                     } kalau tidak {
-                                        arus::baris("GALAT_SINTAKS: escape teks tidak dikenal")
+                                        diag_cetak(gadai baca s, q2 + 0, "VUE002", "escape teks tidak dikenal", "escape yang sah hanya \\n \\t \\r \\\\ \\\" dan \\0.")
                                         k.galat = k.galat + 1
                                         lit = lit + b(cn)
                                     }
@@ -2969,7 +3365,7 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
     }
     c := teks::byte_di(gadai baca s, i)
     kalau (c == 40) {
-        i = emit_expr(gadai ubah k, gadai baca s, n + 0, i + 1)
+        i = emit_cond_or(gadai ubah k, gadai baca s, n + 0, i + 1)
         i = lewati_h(gadai baca s, n + 0, i + 0)
         kalau (i < n dan teks::byte_di(gadai baca s, i) == 41) {
             i = i + 1
@@ -3011,6 +3407,29 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
             k.expr_teks = salah
             balik ea
         }
+        kalau (nm == "bukan") {
+            // Konteks nilai misalnya penugasan dan argumen.
+            // Operand adalah perbandingan berikutnya.
+            jo_ba := lewati_h(gadai baca s, n + 0, ea + 0)
+            cb_ba := 0
+            kalau (jo_ba < n) {
+                cb_ba = teks::byte_di(gadai baca s, jo_ba)
+            }
+            kalau (jo_ba >= n atau cb_ba == 34 atau cb_ba == 41 atau cb_ba == 123 atau cb_ba == 125 atau cb_ba == 10 atau cb_ba == 44) {
+                diag_cetak(gadai baca s, i + 0, "VUE013", "bukan wajib operand logika", "tulis bukan diikuti nilai logika atau perbandingan.")
+                k.galat = k.galat + 1
+                emit_mov_rax_imm(gadai ubah k, 0)
+                k.expr_teks = salah
+                balik ea
+            }
+            res_ba := emit_cmp_val(gadai ubah k, gadai baca s, n + 0, jo_ba + 0)
+            kalau (k.expr_teks) {
+                diag_cetak(gadai baca s, jo_ba + 0, "VUE013", "bukan hanya untuk operand logika", "operand bukan tidak boleh teks.")
+                k.galat = k.galat + 1
+            }
+            emit_negasi_rax(gadai ubah k)
+            balik res_ba
+        }
         kalau (ea + 1 < n dan teks::byte_di(gadai baca s, ea) == 58 dan teks::byte_di(gadai baca s, ea + 1) == 58) {
             jm := ea + 2
             em := baca_kata(gadai baca s, n + 0, jm + 0)
@@ -3032,7 +3451,7 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
             kalau (nm == "arus" dan (mn == "baca" atau mn == "ambil_baris")) {
                 k.expr_teks = benar
             }
-            kalau (nm == "kripto" dan (mn == "sha256" atau mn == "hex_encode" atau mn == "acak_byte")) {
+            kalau (nm == "kripto" dan (mn == "sha256" atau mn == "sandi_heksa" atau mn == "hex_encode" atau mn == "acak_byte")) {
                 k.expr_teks = benar
             }
             kalau (nm == "sistem" dan mn == "arg_ambil") {
@@ -3055,6 +3474,7 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
                 k.expr_teks = apakah_field_teks(gadai baca k, gadai baca st, gadai baca fnm)
                 balik ef
             }
+            diag_cetak(gadai baca s, i + 0, "VUE015", "field tidak dikenal: " + nm + "." + fnm, "periksa nama variabel bentuk dan field-nya.")
             k.galat = k.galat + 1
             balik ef
         }
@@ -3083,7 +3503,14 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
                     kalau (j < n dan teks::byte_di(gadai baca s, j) == 58) {
                         j = j + 1
                     }
-                    j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+                    j_awal_fld := j
+                    j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
+                    j_cek_fld := lewati_all(gadai baca s, n + 0, j + 0)
+                    kalau (j_cek_fld < n dan teks::byte_di(gadai baca s, j_cek_fld) != 44 dan teks::byte_di(gadai baca s, j_cek_fld) != 125) {
+                        diag_cetak(gadai baca s, j_awal_fld + 0, "VUE016", "nilai field bentuk tidak sah", "operator perbandingan hanya sah di kondisi kalau atau selama; simpan hasil antara ke variabel lebih dulu.")
+                        k.galat = k.galat + 1
+                        j = lewati_konstruk(gadai baca s, n + 0, j_cek_fld + 0)
+                    }
                     foff := cari_field_info(gadai baca k, gadai baca nm, gadai baca fnn)
                     e4(gadai ubah k, 72, 139, 12, 36)
                     e3(gadai ubah k, 72, 137, 129)
@@ -3099,6 +3526,15 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
             balik j
         }
         kalau (j < n dan teks::byte_di(gadai baca s, j) == 40) {
+            kalau (cari_fn_ret(gadai baca k, gadai baca nm) == "") {
+                saran_nm := saran_kata_kunci(gadai baca nm)
+                kalau (teks::panjang(gadai baca saran_nm) > 0) {
+                    diag_cetak(gadai baca s, i + 0, "VUE015", "fungsi tidak dikenal: " + nm, "mungkin maksudnya " + saran_nm + "? periksa ejaan kata kunci atau nama fungsi.")
+                } kalau tidak {
+                    diag_cetak(gadai baca s, i + 0, "VUE015", "fungsi tidak dikenal: " + nm, "periksa ejaan, atau definisikan fungsi ini dengan f " + nm + "(...) hasil angka { ... }.")
+                }
+                k.galat = k.galat + 1
+            }
             j = j + 1
             pv_call := PindaiX64 { pos: 0, slot: 0 - 1, nilai: 0, jenis: 0 }
             pindai_sederhana(gadai ubah k, gadai baca s, n + 0, j + 0, gadai ubah pv_call)
@@ -3140,8 +3576,21 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
                     j = j + 1
                     lagi_a = salah
                 } kalau tidak {
-                    j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+                    j_awal_arg := j
+                    j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
                     j = lewati_h(gadai baca s, n + 0, j + 0)
+                    kalau (j >= n atau (teks::byte_di(gadai baca s, j) != 41 dan teks::byte_di(gadai baca s, j) != 44)) {
+                        // Bagian G: dulu loop ini tidak menjamin
+                        // kemajuan. Argumen berisi operator
+                        // perbandingan atau titik koma membuat
+                        // emit_expr berhenti di tempat yang sama,
+                        // loop mengulang sambil emit push sampai
+                        // heap habis dan compiler segfault.
+                        diag_cetak(gadai baca s, j_awal_arg + 0, "VUE016", "argumen panggilan tidak sah", "operator perbandingan dan dan/atau hanya sah di kondisi kalau atau selama; simpan hasil antara ke variabel lebih dulu.")
+                        k.galat = k.galat + 1
+                        j = lewati_sampai_tutup_kurung(gadai baca s, n + 0, j + 0)
+                        lagi_a = salah
+                    } kalau tidak {
                     kalau (narg == 0 dan j < n dan teks::byte_di(gadai baca s, j) == 41) {
                         e3(gadai ubah k, 72, 137, 199)
                         j = j + 1
@@ -3152,6 +3601,7 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
                         kalau (j < n dan teks::byte_di(gadai baca s, j) == 44) {
                             j = j + 1
                         }
+                    }
                     }
                 }
             }
@@ -3228,6 +3678,7 @@ f emit_atom(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
             k.expr_teks = apakah_teks(gadai baca k, gadai baca nm)
             balik ea
         }
+        diag_cetak(gadai baca s, i + 0, "VUE015", "nama tidak dikenal: " + nm, "periksa ejaan, atau deklarasikan dulu dengan " + nm + " := nilai.")
         k.galat = k.galat + 1
         balik ea
     }
@@ -3239,6 +3690,7 @@ f lewati_tutup(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, j: angka)
     kalau (x < n dan teks::byte_di(gadai baca s, x) == 41) {
         x = x + 1
     } kalau tidak {
+        diag_cetak(gadai baca s, x + 0, "VUE016", "argumen panggilan tidak sah", "operator perbandingan dan dan/atau hanya sah di kondisi kalau atau selama; pisahkan argumen dengan koma dan tutup dengan kurung.")
         k.galat = k.galat + 1
     }
     balik x
@@ -3249,6 +3701,7 @@ f lewati_koma(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, j: angka) 
     kalau (x < n dan teks::byte_di(gadai baca s, x) == 44) {
         x = x + 1
     } kalau tidak {
+        diag_cetak(gadai baca s, x + 0, "VUE016", "argumen panggilan tidak sah", "operator perbandingan dan dan/atau hanya sah di kondisi kalau atau selama; pisahkan argumen dengan koma.")
         k.galat = k.galat + 1
     }
     balik x
@@ -3304,7 +3757,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "tidur_ms") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 185)
             eu32(gadai ubah k, 1000)
@@ -3330,7 +3783,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
     }
     kalau (modn == "matematika") {
         kalau (fnm == "abs") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 133, 192)
             e2(gadai ubah k, 121, 3)
@@ -3338,10 +3791,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "min" atau fnm == "max") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 89)
             e3(gadai ubah k, 72, 57, 193)
@@ -3354,13 +3807,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "klem") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 194)
             e(gadai ubah k, 89)
@@ -3372,10 +3825,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "pangkat") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 193)
             e(gadai ubah k, 88)
@@ -3393,7 +3846,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "akar") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 133, 192)
             e2(gadai ubah k, 127, 4)
@@ -3453,6 +3906,15 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         k.butuh_heap = benar
         balik j
     }
+    kalau (modn == "arus" dan fnm == "baca_byte") {
+        j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
+        e(gadai ubah k, 232)
+        catat_call(gadai ubah k, teks::panjang(gadai baca k.kode), "__arus_baca_byte")
+        eu32(gadai ubah k, 0)
+        k.butuh_heap = benar
+        k.expr_teks = salah
+        balik j
+    }
     kalau (modn == "arus" dan fnm == "ambil_baris") {
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 232)
@@ -3467,7 +3929,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             is_lb = benar
         }
         kalau (fnm == "baru") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e2(gadai ubah k, 72, 61)
             eu32(gadai ubah k, 100000000)
@@ -3511,7 +3973,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     balik jt_lp + 1
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 139, 0)
             k.expr_teks = salah
@@ -3533,10 +3995,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     }
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 193)
             e(gadai ubah k, 88)
@@ -3567,7 +4029,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     pindai_sederhana(gadai ubah k, gadai baca s, n + 0, jk_lu + 1, gadai ubah pv_lui)
                     jt_lu := lewati_h(gadai baca s, n + 0, pv_lui.pos + 0)
                     kalau (pv_lui.jenis == 1 dan pv_lui.slot < 4 dan jt_lu < n dan teks::byte_di(gadai baca s, jt_lu) == 44) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_lu + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_lu + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_larik_ubah_slot(gadai ubah k, pv_lua.slot + 0, pv_lui.slot + 0, is_lb)
                         k.expr_teks = salah
@@ -3575,13 +4037,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     }
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 194)
             e(gadai ubah k, 89)
@@ -3629,17 +4091,17 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     balik jt_kp + 1
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 139, 0)
             k.expr_teks = salah
             balik j
         }
         kalau (fnm == "dorong") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 193)
             e(gadai ubah k, 88)
@@ -3714,10 +4176,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     }
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 193)
             e(gadai ubah k, 88)
@@ -3743,7 +4205,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     pindai_sederhana(gadai ubah k, gadai baca s, n + 0, jk_ku + 1, gadai ubah pv_kui)
                     jt_ku := lewati_h(gadai baca s, n + 0, pv_kui.pos + 0)
                     kalau (pv_kui.jenis == 1 dan pv_kui.slot < 4 dan jt_ku < n dan teks::byte_di(gadai baca s, jt_ku) == 44) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_ku + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_ku + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_koleksi_ubah_slot(gadai ubah k, pv_kua.slot + 0, pv_kui.slot + 0)
                         k.expr_teks = salah
@@ -3751,13 +4213,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                     }
                 }
             }
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 194)
             e(gadai ubah k, 89)
@@ -3776,7 +4238,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "hapus_akhir") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 139, 16)
             e3(gadai ubah k, 72, 133, 210)
@@ -3795,17 +4257,17 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
     }
     kalau (modn == "teks") {
         kalau (fnm == "panjang") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e4(gadai ubah k, 72, 139, 64, 8)
             k.expr_teks = salah
             balik j
         }
         kalau (fnm == "byte_di") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 193)
             e(gadai ubah k, 88)
@@ -3820,13 +4282,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "potong") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 194)
             e(gadai ubah k, 94)
@@ -3838,7 +4300,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "dari_byte") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 199)
             e(gadai ubah k, 232)
@@ -3865,7 +4327,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sistem" dan fnm == "arg_ambil") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3876,7 +4338,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "server_buka") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3886,7 +4348,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "terima") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3896,7 +4358,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "baca") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3907,10 +4369,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "kirim") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -3921,10 +4383,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "sambung") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -3935,10 +4397,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "tunggu_siap") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -3949,7 +4411,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "udp_buka") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3959,10 +4421,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "udp_sambung") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -3973,7 +4435,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "jaringan" dan fnm == "tutup") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -3983,10 +4445,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sys" dan fnm == "panggil1") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 88)
@@ -3995,16 +4457,16 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sys" dan fnm == "panggil3") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 194)
         e(gadai ubah k, 94)
@@ -4015,25 +4477,25 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sys" dan fnm == "panggil6") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 73, 137, 193)
         e2(gadai ubah k, 65, 88)
@@ -4047,7 +4509,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "mem" dan fnm == "alok") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4057,10 +4519,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "mem" dan fnm == "bebas") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -4093,10 +4555,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e4(gadai ubah k, 15, 182, 4, 7)
@@ -4126,10 +4588,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 139, 4, 7)
@@ -4159,10 +4621,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e4(gadai ubah k, 72, 139, 4, 7)
@@ -4180,14 +4642,14 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 jt_t8 := lewati_h(gadai baca s, n + 0, pv_t8o.pos + 0)
                 kalau (jt_t8 < n dan teks::byte_di(gadai baca s, jt_t8) == 44) {
                     kalau (pv_t8o.jenis == 2 dan pv_t8o.nilai >= 0 dan pv_t8o.nilai <= 2147483647) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t8 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t8 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_imm(gadai ubah k, pv_t8p.slot + 0, pv_t8o.nilai + 0, 1)
                         k.expr_teks = salah
                         balik j
                     }
                     kalau (pv_t8o.jenis == 1 dan pv_t8o.slot < 4) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t8 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t8 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_slot(gadai ubah k, pv_t8p.slot + 0, pv_t8o.slot + 0, 1)
                         k.expr_teks = salah
@@ -4196,13 +4658,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 94)
         e(gadai ubah k, 95)
@@ -4222,14 +4684,14 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 jt_t32 := lewati_h(gadai baca s, n + 0, pv_t32o.pos + 0)
                 kalau (jt_t32 < n dan teks::byte_di(gadai baca s, jt_t32) == 44) {
                     kalau (pv_t32o.jenis == 2 dan pv_t32o.nilai >= 0 dan pv_t32o.nilai <= 2147483647) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t32 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t32 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_imm(gadai ubah k, pv_t32p.slot + 0, pv_t32o.nilai + 0, 4)
                         k.expr_teks = salah
                         balik j
                     }
                     kalau (pv_t32o.jenis == 1 dan pv_t32o.slot < 4) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t32 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t32 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_slot(gadai ubah k, pv_t32p.slot + 0, pv_t32o.slot + 0, 4)
                         k.expr_teks = salah
@@ -4238,13 +4700,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 94)
         e(gadai ubah k, 95)
@@ -4264,14 +4726,14 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 jt_t64 := lewati_h(gadai baca s, n + 0, pv_t64o.pos + 0)
                 kalau (jt_t64 < n dan teks::byte_di(gadai baca s, jt_t64) == 44) {
                     kalau (pv_t64o.jenis == 2 dan pv_t64o.nilai >= 0 dan pv_t64o.nilai <= 2147483647) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t64 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t64 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_imm(gadai ubah k, pv_t64p.slot + 0, pv_t64o.nilai + 0, 8)
                         k.expr_teks = salah
                         balik j
                     }
                     kalau (pv_t64o.jenis == 1 dan pv_t64o.slot < 4) {
-                        j = emit_expr(gadai ubah k, gadai baca s, n + 0, jt_t64 + 1)
+                        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, jt_t64 + 1)
                         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
                         emit_mem_tulis_slot_slot(gadai ubah k, pv_t64p.slot + 0, pv_t64o.slot + 0, 8)
                         k.expr_teks = salah
@@ -4280,13 +4742,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
                 }
             }
         }
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 94)
         e(gadai ubah k, 95)
@@ -4295,51 +4757,51 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         k.expr_teks = salah
         balik j
     }
-    kalau (modn == "bit" dan fnm == "and") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+    kalau (modn == "bit" dan (fnm == "dan" atau fnm == "and")) {
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 72, 33, 248)
         k.expr_teks = salah
         balik j
     }
-    kalau (modn == "bit" dan fnm == "or") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+    kalau (modn == "bit" dan (fnm == "atau" atau fnm == "or")) {
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 72, 9, 248)
         k.expr_teks = salah
         balik j
     }
-    kalau (modn == "bit" dan fnm == "xor") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+    kalau (modn == "bit" dan (fnm == "xatau" atau fnm == "xor")) {
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 72, 49, 248)
         k.expr_teks = salah
         balik j
     }
-    kalau (modn == "bit" dan fnm == "not") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+    kalau (modn == "bit" dan (fnm == "bukan" atau fnm == "not")) {
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 247, 208)
         k.expr_teks = salah
         balik j
     }
     kalau (modn == "bit" dan fnm == "geser_kiri") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 72, 137, 193)
@@ -4349,10 +4811,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "bit" dan fnm == "geser_kanan") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 95)
         e3(gadai ubah k, 72, 137, 193)
@@ -4362,7 +4824,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sistem" dan fnm == "buat_dir") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4372,7 +4834,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sistem" dan fnm == "ada_berkas") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4382,7 +4844,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sistem" dan fnm == "ukuran_berkas") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4392,7 +4854,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "sistem" dan fnm == "jalankan") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4402,10 +4864,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         balik j
     }
     kalau (modn == "berkas" dan fnm == "tulis") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 198)
         e(gadai ubah k, 95)
@@ -4415,8 +4877,32 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         k.expr_teks = salah
         balik j
     }
-    kalau (modn == "berkas" dan (fnm == "baca" atau fnm == "baca_teks")) {
+    kalau (modn == "berkas" dan fnm == "hapus") {
         j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
+        e3(gadai ubah k, 72, 137, 199)
+        e(gadai ubah k, 232)
+        catat_call(gadai ubah k, teks::panjang(gadai baca k.kode), "__berkas_hapus")
+        eu32(gadai ubah k, 0)
+        k.expr_teks = salah
+        balik j
+    }
+    kalau (modn == "berkas" dan fnm == "ganti_nama") {
+        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        e(gadai ubah k, 80)
+        j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
+        e3(gadai ubah k, 72, 137, 198)
+        e(gadai ubah k, 95)
+        e(gadai ubah k, 232)
+        catat_call(gadai ubah k, teks::panjang(gadai baca k.kode), "__berkas_ganti_nama")
+        eu32(gadai ubah k, 0)
+        k.expr_teks = salah
+        balik j
+    }
+    kalau (modn == "berkas" dan (fnm == "baca" atau fnm == "baca_teks")) {
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 199)
         e(gadai ubah k, 232)
@@ -4427,7 +4913,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
     }
     kalau (modn == "kripto") {
         kalau (fnm == "sha256") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 199)
             e(gadai ubah k, 232)
@@ -4437,8 +4923,8 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             k.expr_teks = benar
             balik j
         }
-        kalau (fnm == "hex_encode") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        kalau (fnm == "sandi_heksa" atau fnm == "hex_encode") {
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 199)
             e(gadai ubah k, 232)
@@ -4449,7 +4935,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "acak_byte") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 199)
             e(gadai ubah k, 232)
@@ -4460,10 +4946,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
         kalau (fnm == "banding_aman") {
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             e(gadai ubah k, 80)
             j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-            j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+            j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 137, 198)
             e(gadai ubah k, 95)
@@ -4475,10 +4961,10 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         }
     }
     kalau (modn == "json") {
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         e(gadai ubah k, 80)
         j = lewati_koma(gadai ubah k, gadai baca s, n + 0, j + 0)
-        j = emit_expr(gadai ubah k, gadai baca s, n + 0, j + 0)
+        j = emit_cond_or(gadai ubah k, gadai baca s, n + 0, j + 0)
         j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
         e3(gadai ubah k, 72, 137, 193)
         e(gadai ubah k, 88)
@@ -4645,12 +5131,52 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             balik j
         }
     }
+    diag_cetak(gadai baca s, j0 + 0, "VUE015", "nama tidak dikenal: " + modn + "::" + fnm, "periksa ejaan ruang dan fungsi bawaan pada katalog Docs.")
     k.galat = k.galat + 1
+    kalau (j0 > 0 dan teks::byte_di(gadai baca s, j0 - 1) == 40) {
+        balik lewati_sampai_tutup_kurung(gadai baca s, n + 0, j + 0)
+    }
     balik j
+}
+
+// 3.1 Bagian H negasi logika bukan menghasilkan satu bila
+// operand nol dan nol bila operand bukan nol.
+f emit_negasi_rax(gadai ubah k: KeadaanX64) hasil nol {
+    e3(gadai ubah k, 72, 133, 192)
+    e3(gadai ubah k, 15, 148, 192)
+    e4(gadai ubah k, 72, 15, 182, 192)
+    k.expr_teks = salah
 }
 
 f emit_cmp_val(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
     i := lewati_h(gadai baca s, n + 0, mulai + 0)
+    kalau (i < n dan apakah_huruf(teks::byte_di(gadai baca s, i))) {
+        ebk := baca_kata(gadai baca s, n + 0, i + 0)
+        kalau (teks::potong(gadai baca s, i, ebk) == "bukan") {
+            // bukan mengikat operand perbandingan berikutnya
+            // lebih kuat daripada dan dan atau. Operand teks
+            // atau operand kosong ditolak fail-closed.
+            jo_bk := lewati_h(gadai baca s, n + 0, ebk + 0)
+            cb_bk := 0
+            kalau (jo_bk < n) {
+                cb_bk = teks::byte_di(gadai baca s, jo_bk)
+            }
+            kalau (jo_bk >= n atau cb_bk == 34 atau cb_bk == 41 atau cb_bk == 123 atau cb_bk == 125 atau cb_bk == 10 atau cb_bk == 44) {
+                diag_cetak(gadai baca s, i + 0, "VUE013", "bukan wajib operand logika", "tulis bukan diikuti nilai logika atau perbandingan.")
+                k.galat = k.galat + 1
+                emit_mov_rax_imm(gadai ubah k, 0)
+                k.expr_teks = salah
+                balik ebk
+            }
+            i = emit_cmp_val(gadai ubah k, gadai baca s, n + 0, jo_bk + 0)
+            kalau (k.expr_teks) {
+                diag_cetak(gadai baca s, jo_bk + 0, "VUE013", "bukan hanya untuk operand logika", "operand bukan tidak boleh teks.")
+                k.galat = k.galat + 1
+            }
+            emit_negasi_rax(gadai ubah k)
+            balik i
+        }
+    }
     kalau (i < n dan teks::byte_di(gadai baca s, i) == 40) {
         d_par := 1
         j_scan := i + 1
@@ -5034,12 +5560,48 @@ f cari_blok_akhir(gadai baca s: teks, n: angka, buka: angka) hasil angka {
 }
 
 f akhir_stmt(gadai baca s: teks, akhir: angka, pos: angka) hasil logika {
+    // 3.1 Bagian F. Pernyataan satu baris juga berakhir sebelum kata
+    // kunci pernyataan berikut atau nama yang diikuti deklarasi
+    // penetapan panggilan atau modul. Kata dan serta atau adalah
+    // kelanjutan ekspresi dan tidak pernah mengakhiri pernyataan.
     j := lewati_h(gadai baca s, akhir + 0, pos + 0)
     kalau (j >= akhir) {
         balik benar
     }
     c := teks::byte_di(gadai baca s, j)
-    balik c == 10 atau c == 125
+    kalau (c == 10 atau c == 125) {
+        balik benar
+    }
+    kalau (apakah_huruf(c + 0) == salah) {
+        balik salah
+    }
+    ek := baca_kata(gadai baca s, akhir + 0, j + 0)
+    kata := teks::potong(gadai baca s, j, ek)
+    jenis := token_jenis_kata(gadai baca kata)
+    kalau (jenis == 6 atau jenis == 7 atau jenis == 8) {
+        balik benar
+    }
+    kalau (jenis != 0) {
+        balik salah
+    }
+    jt := lewati_h(gadai baca s, akhir + 0, ek + 0)
+    kalau (jt >= akhir) {
+        balik salah
+    }
+    ct := teks::byte_di(gadai baca s, jt)
+    kalau (ct == 40 atau ct == 46) {
+        balik benar
+    }
+    kalau (ct == 58 dan jt + 1 < akhir dan teks::byte_di(gadai baca s, jt + 1) == 58) {
+        balik benar
+    }
+    kalau (ct == 58 dan jt + 1 < akhir dan teks::byte_di(gadai baca s, jt + 1) == 61) {
+        balik benar
+    }
+    kalau (ct == 61 dan (jt + 1 >= akhir atau teks::byte_di(gadai baca s, jt + 1) != 61)) {
+        balik benar
+    }
+    balik salah
 }
 
 // dst slot register (0..3) = rcx
@@ -5242,19 +5804,167 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
         kalau (i < akhir) {
             ea := baca_kata(gadai baca s, akhir + 0, i + 0)
             kata := teks::potong(gadai baca s, i, ea)
-            kalau (kata == "balik") {
-                j := emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, ea + 0)
+            // 3.1 Bagian H kata kunci henti dan lanjut serta
+            // penolakan untuk dan pilih. lanjut hanya diklaim
+            // bila berdiri sendiri agar variabel lama bernama
+            // lanjut tetap sah. pilih hanya diklaim pada pola
+            // blok pilihan agar variabel lama bernama pilih
+            // dan panggilan fungsi tetap sah.
+            j_next_h := lewati_h(gadai baca s, akhir + 0, ea + 0)
+            c_next_h := 0
+            kalau (j_next_h < akhir) {
+                c_next_h = teks::byte_di(gadai baca s, j_next_h)
+            }
+            sendiri_h := salah
+            kalau (j_next_h >= akhir atau c_next_h == 10 atau c_next_h == 125) {
+                sendiri_h = benar
+            }
+            kalau (c_next_h == 47 dan j_next_h + 1 < akhir dan teks::byte_di(gadai baca s, j_next_h + 1) == 47) {
+                sendiri_h = benar
+            }
+            pos_blok_pilih_h := 0 - 1
+            kalau (kata == "pilih" dan c_next_h == 40) {
+                d_par_h := 1
+                j_par_h := j_next_h + 1
+                selama (j_par_h < akhir dan d_par_h > 0) {
+                    cb_par_h := teks::byte_di(gadai baca s, j_par_h)
+                    kalau (cb_par_h == 34) {
+                        j_par_h = j_par_h + 1
+                        selama (j_par_h < akhir dan teks::byte_di(gadai baca s, j_par_h) != 34) {
+                            kalau (teks::byte_di(gadai baca s, j_par_h) == 92) {
+                                j_par_h = j_par_h + 1
+                            }
+                            j_par_h = j_par_h + 1
+                        }
+                    }
+                    kalau (cb_par_h == 47 dan j_par_h + 1 < akhir dan teks::byte_di(gadai baca s, j_par_h + 1) == 47) {
+                        selama (j_par_h < akhir dan teks::byte_di(gadai baca s, j_par_h) != 10) {
+                            j_par_h = j_par_h + 1
+                        }
+                    }
+                    kalau (j_par_h < akhir dan teks::byte_di(gadai baca s, j_par_h) == 40) {
+                        d_par_h = d_par_h + 1
+                    }
+                    kalau (j_par_h < akhir dan teks::byte_di(gadai baca s, j_par_h) == 41) {
+                        d_par_h = d_par_h - 1
+                    }
+                    j_par_h = j_par_h + 1
+                }
+                j_blok_h := lewati_all(gadai baca s, akhir + 0, j_par_h + 0)
+                kalau (d_par_h == 0 dan j_blok_h < akhir dan teks::byte_di(gadai baca s, j_blok_h) == 123) {
+                    pos_blok_pilih_h = j_blok_h
+                }
+            }
+            klaim_h := salah
+            kalau (kata == "henti" atau kata == "untuk") {
+                klaim_h = benar
+            }
+            kalau (kata == "lanjut" dan sendiri_h) {
+                klaim_h = benar
+            }
+            kalau (kata == "pilih" dan pos_blok_pilih_h >= 0) {
+                klaim_h = benar
+            }
+            kalau (klaim_h) {
+                kalau (kata == "henti") {
+                    kalau (sendiri_h == salah) {
+                        diag_cetak(gadai baca s, i + 0, "VUE013", "henti wajib berdiri sendiri", "tulis henti sendiri pada satu baris di dalam selama.")
+                        k.galat = k.galat + 1
+                    } kalau tidak {
+                        kalau (k.dalam_loop <= 0) {
+                            diag_cetak(gadai baca s, i + 0, "VUE013", "henti hanya di dalam selama", "henti menghentikan selama terdekat yang melingkupinya.")
+                            k.galat = k.galat + 1
+                        } kalau tidak {
+                            e(gadai ubah k, 233)
+                            p_henti := teks::panjang(gadai baca k.kode)
+                            eu32(gadai ubah k, k.henti_kepala)
+                            k.henti_kepala = p_henti
+                        }
+                    }
+                    i = ea
+                }
+                kalau (kata == "lanjut") {
+                    kalau (k.dalam_loop <= 0) {
+                        diag_cetak(gadai baca s, i + 0, "VUE013", "lanjut hanya di dalam selama", "lanjut melompat ke pemeriksaan kondisi selama terdekat.")
+                        k.galat = k.galat + 1
+                    } kalau tidak {
+                        e(gadai ubah k, 233)
+                        p_lanjut := teks::panjang(gadai baca k.kode)
+                        eu32(gadai ubah k, k.lanjut_target - (p_lanjut + 4))
+                    }
+                    i = ea
+                }
+                kalau (kata == "untuk") {
+                    diag_cetak(gadai baca s, i + 0, "VUE014", "untuk belum didukung Vue-Lang", "pakai selama dengan inisialisasi dan langkah manual.")
+                    k.galat = k.galat + 1
+                    j_untuk := ea
+                    selama (j_untuk < akhir dan teks::byte_di(gadai baca s, j_untuk) != 123 dan teks::byte_di(gadai baca s, j_untuk) != 125) {
+                        j_untuk = j_untuk + 1
+                    }
+                    kalau (j_untuk < akhir dan teks::byte_di(gadai baca s, j_untuk) == 123) {
+                        i = cari_blok_akhir(gadai baca s, akhir + 0, j_untuk + 0) + 1
+                    } kalau tidak {
+                        i = ea
+                    }
+                }
+                kalau (kata == "pilih") {
+                    diag_cetak(gadai baca s, i + 0, "VUE013", "pilih belum didukung Vue-Lang", "pakai rantai kalau dan tidak kalau dan lain.")
+                    k.galat = k.galat + 1
+                    i = cari_blok_akhir(gadai baca s, akhir + 0, pos_blok_pilih_h + 0) + 1
+                }
+            } kalau tidak {
+            kalau (((kata == "tidak" atau kata == "lain") dan apakah_pengenal_lanjut(gadai baca s, akhir + 0, ea + 0, benar) == salah) atau (kata == "untuk" dan apakah_pengenal_lanjut(gadai baca s, akhir + 0, ea + 0, salah) == salah)) {
+                // 3.1 Bagian E: tidak kalau dan lain hanya sah
+                // sebagai kelanjutan cabang kalau. Berdiri sendiri
+                // sebelumnya dilewati diam-diam sehingga cabang
+                // berikutnya jalan sebagai pernyataan bebas.
+                // Bagian G: variabel bernama lain atau tidak yang
+                // diikuti :=, =, ., atau ( tetap sah, dan untuk
+                // ditolak VUE014 sebelum masuk jalur panggilan yang
+                // dulu membuat compiler segfault.
+                kalau (kata == "untuk") {
+                    diag_untuk(gadai baca s, i + 0)
+                } kalau tidak {
+                    diag_cetak(gadai baca s, i + 0, "VUE012", "tidak kalau dan lain hanya kelanjutan cabang kalau", "tulis kalau (kondisi) { ... } tidak kalau (kondisi) { ... } lain { ... }.")
+                }
+                k.galat = k.galat + 1
+                i = lewati_konstruk(gadai baca s, akhir + 0, ea + 0)
+            } kalau tidak {
+            jenis_kata := token_jenis_kata(gadai baca kata)
+            kalau (jenis_kata == 6) {
+                // 3.1 paritas ARM64. Bentuk balik kurir nilai
+                // mengembalikan bentuk by-value dan kata kurir
+                // bukan identifier. Tanpa ini sumber ARM64 dan
+                // program pengguna yang sama ditolak di x86_64.
+                ea_b := ea
+                jk := lewati_h(gadai baca s, akhir + 0, ea + 0)
+                kalau (jk + 5 <= akhir dan teks::potong(gadai baca s, jk, jk + 5) == "kurir") {
+                    kalau (jk + 5 >= akhir atau apakah_nama(teks::byte_di(gadai baca s, jk + 5)) == salah) {
+                        ea_b = jk + 5
+                    }
+                }
+                j := emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, ea_b + 0)
                 kalau (k.expr_teks) {
                     rtp_b := cari_fn_ret(gadai baca k, gadai baca k.fn_nama)
                     kalau (rtp_b == "angka") {
-                        arus::baris("GALAT_TIPE: balik teks di fungsi angka")
+                        diag_cetak(gadai baca s, i + 0, "VUE011", "balik teks di fungsi hasil angka", "ubah hasil fungsi menjadi teks, atau balik nilai angka.")
                         k.galat = k.galat + 1
                     }
                 }
                 emit_epilogue(gadai ubah k)
                 i = j
             } kalau tidak {
-                kalau (kata == "kalau") {
+                kalau (jenis_kata == 7) {
+                    // 3.1 Bagian E: rantai cabang kalau /
+                    // tidak kalau / lain, plus bentuk lama
+                    // kalau tidak { } dan kalau tidak kalau.
+                    // Hanya cabang pertama yang terpenuhi jalan:
+                    // tiap cabang yang selesai melompat ke akhir
+                    // rantai. Placeholder lompatan akhir dirantai
+                    // sebagai daftar tertaut di dalam kode (nilai
+                    // awalnya posisi placeholder sebelumnya) agar
+                    // rantai sepanjang apa pun tidak butuh tumpukan
+                    // tambahan dan tidak rekursi per cabang.
                     j := lewati_h(gadai baca s, akhir + 0, ea + 0)
                     kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 40) {
                         j = j + 1
@@ -5262,36 +5972,115 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                     j = emit_cond_jfalse(gadai ubah k, gadai baca s, akhir + 0, j + 0)
                     p_jf := teks::panjang(gadai baca k.kode)
                     eu32(gadai ubah k, 0)
-                    selama (j < akhir dan teks::byte_di(gadai baca s, j) != 123) {
-                        j = j + 1
-                    }
-                    tutup := cari_blok_akhir(gadai baca s, akhir + 0, j + 0)
-                    compile_blok(gadai ubah k, gadai baca s, j + 1, tutup)
-                    j2 := lewati_all(gadai baca s, akhir + 0, tutup + 1)
-                    kalau (j2 + 5 <= akhir dan teks::potong(gadai baca s, j2, j2 + 5) == "kalau") {
-                        j3 := lewati_h(gadai baca s, akhir + 0, j2 + 5)
-                        kalau (j3 + 5 <= akhir dan teks::potong(gadai baca s, j3, j3 + 5) == "tidak") {
-                            e(gadai ubah k, 233)
-                            p_end := teks::panjang(gadai baca k.kode)
-                            eu32(gadai ubah k, 0)
-                            patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
-                            selama (j3 < akhir dan teks::byte_di(gadai baca s, j3) != 123) {
-                                j3 = j3 + 1
+                    kepala_akhir := 0
+                    lagi_rantai := benar
+                    wajib_blok := salah
+                    selama (lagi_rantai) {
+                        jj := lewati_all(gadai baca s, akhir + 0, j + 0)
+                        kalau (jj < akhir dan teks::byte_di(gadai baca s, jj) == 41) {
+                            jj = lewati_all(gadai baca s, akhir + 0, jj + 1)
+                        }
+                        kalau (wajib_blok dan (jj >= akhir atau teks::byte_di(gadai baca s, jj) != 123)) {
+                            diag_cetak(gadai baca s, jj + 0, "VUE012", "tidak kalau wajib diikuti blok kurawal", "tulis tidak kalau (kondisi) { ... }.")
+                            k.galat = k.galat + 1
+                        }
+                        selama (j < akhir dan teks::byte_di(gadai baca s, j) != 123) {
+                            j = j + 1
+                        }
+                        tutup := cari_blok_akhir(gadai baca s, akhir + 0, j + 0)
+                        compile_blok(gadai ubah k, gadai baca s, j + 1, tutup)
+                        j2 := lewati_all(gadai baca s, akhir + 0, tutup + 1)
+                        jenis_lanjut := 0
+                        pos_kond := 0
+                        pos_blok := 0
+                        e2k := baca_kata(gadai baca s, akhir + 0, j2 + 0)
+                        w1 := teks::potong(gadai baca s, j2, e2k)
+                        kalau (w1 == "tidak") {
+                            j3 := lewati_all(gadai baca s, akhir + 0, e2k + 0)
+                            e3k := baca_kata(gadai baca s, akhir + 0, j3 + 0)
+                            kalau (teks::potong(gadai baca s, j3, e3k) == "kalau") {
+                                jenis_lanjut = 2
+                                pos_kond = e3k
                             }
-                            t2 := cari_blok_akhir(gadai baca s, akhir + 0, j3 + 0)
-                            compile_blok(gadai ubah k, gadai baca s, j3 + 1, t2)
-                            patch_u32(gadai ubah k, p_end, teks::panjang(gadai baca k.kode) - (p_end + 4))
-                            i = t2 + 1
                         } kalau tidak {
+                            kalau (w1 == "lain") {
+                                pb := lewati_all(gadai baca s, akhir + 0, e2k + 0)
+                                kalau (pb < akhir dan teks::byte_di(gadai baca s, pb) == 123) {
+                                    jenis_lanjut = 1
+                                    pos_blok = pb
+                                }
+                            } kalau tidak {
+                                kalau (w1 == "kalau") {
+                                    j3 := lewati_all(gadai baca s, akhir + 0, e2k + 0)
+                                    e3k := baca_kata(gadai baca s, akhir + 0, j3 + 0)
+                                    kalau (teks::potong(gadai baca s, j3, e3k) == "tidak") {
+                                        j4 := lewati_all(gadai baca s, akhir + 0, e3k + 0)
+                                        e4k := baca_kata(gadai baca s, akhir + 0, j4 + 0)
+                                        kalau (teks::potong(gadai baca s, j4, e4k) == "kalau") {
+                                            jenis_lanjut = 2
+                                            pos_kond = e4k
+                                        } kalau tidak {
+                                            kalau (j4 < akhir dan teks::byte_di(gadai baca s, j4) == 123) {
+                                                jenis_lanjut = 1
+                                                pos_blok = j4
+                                            } kalau tidak {
+                                                diag_cetak(gadai baca s, j3 + 0, "VUE012", "kalau tidak wajib diikuti blok kurawal atau kalau", "tulis kalau tidak { ... } atau tidak kalau (kondisi) { ... }.")
+                                                k.galat = k.galat + 1
+                                                jenis_lanjut = 3
+                                                pos_blok = j4
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        kalau (jenis_lanjut == 0) {
                             patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
                             i = tutup + 1
+                            lagi_rantai = salah
                         }
-                    } kalau tidak {
-                        patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
-                        i = tutup + 1
+                        kalau (jenis_lanjut == 3) {
+                            patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
+                            i = pos_blok
+                            lagi_rantai = salah
+                        }
+                        kalau (jenis_lanjut == 1) {
+                            e(gadai ubah k, 233)
+                            p_end := teks::panjang(gadai baca k.kode)
+                            eu32(gadai ubah k, kepala_akhir)
+                            kepala_akhir = p_end
+                            patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
+                            t2 := cari_blok_akhir(gadai baca s, akhir + 0, pos_blok + 0)
+                            compile_blok(gadai ubah k, gadai baca s, pos_blok + 1, t2)
+                            i = t2 + 1
+                            lagi_rantai = salah
+                        }
+                        kalau (jenis_lanjut == 2) {
+                            e(gadai ubah k, 233)
+                            p_end := teks::panjang(gadai baca k.kode)
+                            eu32(gadai ubah k, kepala_akhir)
+                            kepala_akhir = p_end
+                            patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
+                            j = lewati_all(gadai baca s, akhir + 0, pos_kond + 0)
+                            kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 40) {
+                                j = j + 1
+                            } kalau tidak {
+                                diag_cetak(gadai baca s, j + 0, "VUE012", "tidak kalau wajib kondisi dalam kurung", "tulis tidak kalau (kondisi) { ... }.")
+                                k.galat = k.galat + 1
+                            }
+                            j = emit_cond_jfalse(gadai ubah k, gadai baca s, akhir + 0, j + 0)
+                            p_jf = teks::panjang(gadai baca k.kode)
+                            eu32(gadai ubah k, 0)
+                            wajib_blok = benar
+                        }
+                    }
+                    selama (kepala_akhir > 0) {
+                        prev_akhir := teks::byte_di(gadai baca k.kode, kepala_akhir) + (teks::byte_di(gadai baca k.kode, kepala_akhir + 1) * 256) + (teks::byte_di(gadai baca k.kode, kepala_akhir + 2) * 65536) + (teks::byte_di(gadai baca k.kode, kepala_akhir + 3) * 16777216)
+                        patch_u32(gadai ubah k, kepala_akhir, teks::panjang(gadai baca k.kode) - (kepala_akhir + 4))
+                        kepala_akhir = prev_akhir
                     }
                 } kalau tidak {
-                    kalau (kata == "selama") {
+                    kalau (jenis_kata == 8) {
                         j := lewati_h(gadai baca s, akhir + 0, ea + 0)
                         kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 40) {
                             j = j + 1
@@ -5304,19 +6093,38 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                             j = j + 1
                         }
                         tutup := cari_blok_akhir(gadai baca s, akhir + 0, j + 0)
+                        // Bagian H konteks loop terdekat disimpan
+                        // dan dipulihkan agar loop bersarang benar.
+                        // Kepala henti adalah daftar tertaut di
+                        // dalam kode seperti rantai akhir cabang.
+                        simpan_henti_h := k.henti_kepala
+                        simpan_lanjut_h := k.lanjut_target
+                        k.henti_kepala = 0
+                        k.lanjut_target = lp_top
+                        k.dalam_loop = k.dalam_loop + 1
                         compile_blok(gadai ubah k, gadai baca s, j + 1, tutup)
+                        k.dalam_loop = k.dalam_loop - 1
                         e(gadai ubah k, 233)
                         p_back := teks::panjang(gadai baca k.kode)
                         eu32(gadai ubah k, lp_top - (p_back + 4))
                         patch_u32(gadai ubah k, p_jf, teks::panjang(gadai baca k.kode) - (p_jf + 4))
+                        kepala_henti_h := k.henti_kepala
+                        selama (kepala_henti_h > 0) {
+                            prev_henti_h := teks::byte_di(gadai baca k.kode, kepala_henti_h) + (teks::byte_di(gadai baca k.kode, kepala_henti_h + 1) * 256) + (teks::byte_di(gadai baca k.kode, kepala_henti_h + 2) * 65536) + (teks::byte_di(gadai baca k.kode, kepala_henti_h + 3) * 16777216)
+                            patch_u32(gadai ubah k, kepala_henti_h, teks::panjang(gadai baca k.kode) - (kepala_henti_h + 4))
+                            kepala_henti_h = prev_henti_h
+                        }
+                        k.henti_kepala = simpan_henti_h
+                        k.lanjut_target = simpan_lanjut_h
                         i = tutup + 1
                     } kalau tidak {
-                        kalau (kata == "galat") {
+                        j_galat := lewati_h(gadai baca s, akhir + 0, ea + 0)
+                        kalau (kata == "galat" dan j_galat < akhir dan teks::byte_di(gadai baca s, j_galat) == 40) {
                             j := ea
                             selama (j < akhir dan teks::byte_di(gadai baca s, j) != 40) {
                                 j = j + 1
                             }
-                            j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j + 1)
+                            j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j + 1)
                             j = lewati_tutup(gadai ubah k, gadai baca s, akhir + 0, j + 0)
                             e3(gadai ubah k, 72, 137, 199)
                             e(gadai ubah k, 184)
@@ -5329,6 +6137,7 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                             em := baca_kata(gadai baca s, akhir + 0, jm + 0)
                             am := teks::potong(gadai baca s, jm, em)
                             kalau (am != "baris" dan am != "cetak" dan am != "salah" dan am != "kuras") {
+                                diag_cetak(gadai baca s, i + 0, "VUE015", "nama tidak dikenal: arus::" + am, "fungsi arus yang sah sebagai pernyataan: baris, cetak, salah, kuras.")
                                 k.galat = k.galat + 1
                             }
                             j := em
@@ -5349,7 +6158,7 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                         is_t = benar
                                     }
                                 }
-                                j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j + 0)
+                                j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j + 0)
                                 j = lewati_tutup(gadai ubah k, gadai baca s, akhir + 0, j + 0)
                                 kalau (am == "cetak") {
                                     kalau (is_t atau k.expr_teks) {
@@ -5378,7 +6187,7 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                 ef := baca_kata(gadai baca s, akhir + 0, jf + 0)
                                 fnn := teks::potong(gadai baca s, jf, ef)
                                 j_eq := lewati_h(gadai baca s, akhir + 0, ef + 0)
-                                kalau (j_eq < akhir dan teks::byte_di(gadai baca s, j_eq) == 61) {
+                                kalau (j_eq < akhir dan teks::byte_di(gadai baca s, j_eq) == 61 dan (j_eq + 1 >= akhir atau teks::byte_di(gadai baca s, j_eq + 1) != 61)) {
                                     fast_f := salah
                                     sl_f := cari_slot(gadai baca k, gadai baca kata)
                                     st_f := cari_var_struct(gadai baca k, gadai baca kata)
@@ -5415,10 +6224,10 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                     kalau (fast_f == salah) {
                                         kalau (sl_f < 0 atau off_f1 < 0) {
                                             k.galat = k.galat + 1
-                                            j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j_eq + 1)
+                                            j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j_eq + 1)
                                             i = j
                                         } kalau tidak {
-                                            j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j_eq + 1)
+                                            j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j_eq + 1)
                                             e(gadai ubah k, 80)
                                             emit_ldr_slot_rax(gadai ubah k, sl_f)
                                             e(gadai ubah k, 89)
@@ -5428,7 +6237,11 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                         }
                                     }
                                 } kalau tidak {
-                                    i = ef
+                                    // Akses field tanpa penugasan
+                                    // bukan pernyataan sah.
+                                    diag_asing(gadai baca s, i + 0, gadai baca kata)
+                                    k.galat = k.galat + 1
+                                    i = lewati_konstruk(gadai baca s, akhir + 0, ef + 0)
                                 }
                             } kalau tidak {
                                 kalau (j + 1 < akhir dan teks::byte_di(gadai baca s, j) == 58 dan teks::byte_di(gadai baca s, j + 1) == 61) {
@@ -5436,6 +6249,26 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                     ea_r := baca_kata(gadai baca s, akhir + 0, j_rhs + 0)
                                     rn := teks::potong(gadai baca s, j_rhs, ea_r)
                                     is_st := apakah_struct(gadai baca k, gadai baca rn)
+                                    // 3.1 paritas ARM64: variabel dari panggilan
+                                    // fungsi hasil bentuk dan
+                                    // alias variabel bentuk wajib
+                                    // terdaftar tipenya, bukan hanya literal
+                                    // bentuk; tanpa ini akses field ditolak galat.
+                                    st_nama := rn
+                                    kalau (is_st == salah) {
+                                        ret_st := cari_fn_ret(gadai baca k, gadai baca rn)
+                                        jr_st := lewati_h(gadai baca s, akhir + 0, ea_r + 0)
+                                        kalau (jr_st < akhir dan teks::byte_di(gadai baca s, jr_st) == 40 dan apakah_struct(gadai baca k, gadai baca ret_st)) {
+                                            is_st = benar
+                                            st_nama = ret_st
+                                        } kalau tidak {
+                                            alias_st := cari_var_struct(gadai baca k, gadai baca rn)
+                                            kalau (teks::panjang(gadai baca alias_st) > 0) {
+                                                is_st = benar
+                                                st_nama = alias_st
+                                            }
+                                        }
+                                    }
                                     j_cepat := 0 - 1
                                     kalau (is_st == salah) {
                                         j_cepat = coba_assign_cepat(gadai ubah k, gadai baca s, akhir + 0, j_rhs + 0, gadai baca kata)
@@ -5443,19 +6276,19 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                     kalau (j_cepat >= 0) {
                                         i = j_cepat
                                     } kalau tidak {
-                                        j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j_rhs + 0)
+                                        j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j_rhs + 0)
                                         sl := daftar_slot(gadai ubah k, gadai baca kata)
                                         emit_str_slot_rax(gadai ubah k, sl)
                                         kalau (k.expr_teks) {
                                             tandai_teks(gadai ubah k, gadai baca kata)
                                         }
                                         kalau (is_st) {
-                                            daftar_var_struct(gadai ubah k, gadai baca kata, gadai baca rn)
+                                            daftar_var_struct(gadai ubah k, gadai baca kata, gadai baca st_nama)
                                         }
                                         i = j
                                     }
                                 } kalau tidak {
-                                    kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 61) {
+                                    kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 61 dan (j + 1 >= akhir atau teks::byte_di(gadai baca s, j + 1) != 61)) {
                                         fast_ok := salah
                                         sl_dst := cari_slot(gadai baca k, gadai baca kata)
                                         kalau (sl_dst >= 0 dan sl_dst <= 3 dan apakah_teks(gadai baca k, gadai baca kata) == salah) {
@@ -5509,20 +6342,73 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                                             kalau (j_cepat2 >= 0) {
                                                 i = j_cepat2
                                             } kalau tidak {
-                                                j = emit_expr(gadai ubah k, gadai baca s, akhir + 0, j + 1)
+                                                // 3.1 penugasan ulang dari literal
+                                                // bentuk/panggilan hasil bentuk/
+                                                // alias juga mendaftarkan tipe.
+                                                jr2 := lewati_h(gadai baca s, akhir + 0, j + 1)
+                                                er2 := baca_kata(gadai baca s, akhir + 0, jr2 + 0)
+                                                rn2 := teks::potong(gadai baca s, jr2, er2)
+                                                st2 := ""
+                                                kalau (apakah_struct(gadai baca k, gadai baca rn2)) {
+                                                    st2 = rn2
+                                                } kalau tidak {
+                                                    ret2 := cari_fn_ret(gadai baca k, gadai baca rn2)
+                                                    jp2 := lewati_h(gadai baca s, akhir + 0, er2 + 0)
+                                                    kalau (jp2 < akhir dan teks::byte_di(gadai baca s, jp2) == 40 dan apakah_struct(gadai baca k, gadai baca ret2)) {
+                                                        st2 = ret2
+                                                    } kalau tidak {
+                                                        st2 = cari_var_struct(gadai baca k, gadai baca rn2)
+                                                    }
+                                                }
+                                                j = emit_cond_or(gadai ubah k, gadai baca s, akhir + 0, j + 1)
                                                 sl := daftar_slot(gadai ubah k, gadai baca kata)
                                                 emit_str_slot_rax(gadai ubah k, sl)
                                                 kalau (k.expr_teks) {
                                                     tandai_teks(gadai ubah k, gadai baca kata)
+                                                }
+                                                kalau (teks::panjang(gadai baca st2) > 0) {
+                                                    daftar_var_struct(gadai ubah k, gadai baca kata, gadai baca st2)
                                                 }
                                                 i = j
                                             }
                                         }
                                     } kalau tidak {
                                         kalau ((j < akhir dan teks::byte_di(gadai baca s, j) == 40) atau (ea + 1 < akhir dan teks::byte_di(gadai baca s, ea) == 58 dan teks::byte_di(gadai baca s, ea + 1) == 58)) {
-                                            i = emit_atom(gadai ubah k, gadai baca s, akhir + 0, i + 0)
+                                            // Salah ketik kata kunci yang
+                                            // diikuti blok, misalnya
+                                            // selamaa (i < 3) { ... },
+                                            // ditolak sebagai satu
+                                            // konstruk asing agar isi
+                                            // bloknya tidak beruntun.
+                                            saran_stmt := ""
+                                            kalau (j < akhir dan teks::byte_di(gadai baca s, j) == 40 dan cari_fn_ret(gadai baca k, gadai baca kata) == "") {
+                                                saran_stmt = saran_kata_kunci(gadai baca kata)
+                                            }
+                                            kalau (teks::panjang(gadai baca saran_stmt) > 0) {
+                                                diag_asing(gadai baca s, i + 0, gadai baca kata)
+                                                k.galat = k.galat + 1
+                                                i = lewati_konstruk(gadai baca s, akhir + 0, ea + 0)
+                                            } kalau tidak {
+                                                i = emit_atom(gadai ubah k, gadai baca s, akhir + 0, i + 0)
+                                            }
                                         } kalau tidak {
-                                            i = i + 1
+                                            // 3.1 Bagian G: pernyataan asing
+                                            // dulu dilewati diam-diam per
+                                            // byte. Blok bebas { } dan ;
+                                            // tetap sah; selain itu
+                                            // fail-closed VUE013 dengan
+                                            // saran kata kunci terdekat.
+                                            c_asing := teks::byte_di(gadai baca s, i)
+                                            kalau (c_asing == 123 atau c_asing == 59) {
+                                                i = i + 1
+                                            } kalau tidak {
+                                                diag_asing(gadai baca s, i + 0, gadai baca kata)
+                                                k.galat = k.galat + 1
+                                                i = lewati_konstruk(gadai baca s, akhir + 0, ea + 0)
+                                                kalau (i <= ea) {
+                                                    i = ea + 1
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -5532,25 +6418,208 @@ f compile_blok(gadai ubah k: KeadaanX64, gadai baca s: teks, mulai: angka, akhir
                 }
             }
         }
+            }
     }
                         }
+            }
     balik 0
+}
+
+// Resolver masukan berkas 3.1 Bagian F. Baris masukan dengan jalur
+// relatif root proyek diperluas di tempat oleh backend sendiri tanpa
+// alat luar. Jalur dengan komponen titik titik tetap wilayah resolver
+// runner lama dan dibiarkan apa adanya. Jalur absolut jalur bukan vu
+// berkas hilang siklus dan kedalaman berlebih ditolak ditolak demi keamanan.
+// Komentar sengaja tanpa simbol agar lolos Perify ARM64.
+bentuk KeadaanResolusiF {
+    daftar: teks,
+    galat: angka
+}
+
+f resolusi_f_ada_sub(gadai baca s: teks, gadai baca sub: teks) hasil logika {
+    n := teks::panjang(gadai baca s)
+    m := teks::panjang(gadai baca sub)
+    kalau (m == 0 atau m > n) {
+        balik salah
+    }
+    i := 0
+    selama (i + m <= n) {
+        sama := benar
+        j := 0
+        selama (j < m) {
+            kalau (teks::byte_di(gadai baca s, i + j) != teks::byte_di(gadai baca sub, j)) {
+                sama = salah
+            }
+            j = j + 1
+        }
+        kalau (sama) {
+            balik benar
+        }
+        i = i + 1
+    }
+    balik salah
+}
+
+f resolusi_f_jalur_lama(gadai baca jalur: teks) hasil logika {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n >= 3 dan teks::potong(gadai baca jalur, 0, 3) == "../") {
+        balik benar
+    }
+    kalau (resolusi_f_ada_sub(gadai baca jalur, "/../")) {
+        balik benar
+    }
+    balik salah
+}
+
+f resolusi_f_jalur_sah(gadai baca jalur: teks) hasil logika {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n < 4 atau n > 300) {
+        balik salah
+    }
+    kalau (teks::potong(gadai baca jalur, n - 3, n) != ".vu") {
+        balik salah
+    }
+    kalau (teks::byte_di(gadai baca jalur, 0) == 47) {
+        balik salah
+    }
+    kalau (resolusi_f_ada_sub(gadai baca jalur, "//")) {
+        balik salah
+    }
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca jalur, i)
+        ok := salah
+        kalau (c >= 65 dan c <= 90) {
+            ok = benar
+        }
+        kalau (c >= 97 dan c <= 122) {
+            ok = benar
+        }
+        kalau (c >= 48 dan c <= 57) {
+            ok = benar
+        }
+        kalau (c == 95 atau c == 46 atau c == 47 atau c == 45) {
+            ok = benar
+        }
+        kalau (ok == salah) {
+            balik salah
+        }
+        i = i + 1
+    }
+    balik benar
+}
+
+f resolusi_f_sudah(gadai baca daftar: teks, gadai baca jalur: teks) hasil logika {
+    kunci := ";" + jalur + ";"
+    balik resolusi_f_ada_sub(gadai baca daftar, gadai baca kunci)
+}
+
+f resolusi_f_ekspansi(gadai baca isi: teks, kedalaman: angka, gadai ubah kr: KeadaanResolusiF) hasil teks {
+    kalau (kedalaman > 8) {
+        kr.galat = 1
+        balik ""
+    }
+    n := teks::panjang(gadai baca isi)
+    kalau (n > 16777216) {
+        kr.galat = 1
+        balik ""
+    }
+    out := ""
+    seg := 0
+    i := 0
+    selama (i < n) {
+        awal_baris := i
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca isi, j) != 10) {
+            j = j + 1
+        }
+        p := awal_baris
+        selama (p < j dan (teks::byte_di(gadai baca isi, p) == 32 atau teks::byte_di(gadai baca isi, p) == 9)) {
+            p = p + 1
+        }
+        cocok := salah
+        jalur := ""
+        kalau (p + 9 <= j dan teks::potong(gadai baca isi, p, p + 7) == "masukan") {
+            q := p + 7
+            selama (q < j dan (teks::byte_di(gadai baca isi, q) == 32 atau teks::byte_di(gadai baca isi, q) == 9)) {
+                q = q + 1
+            }
+            kalau (q < j dan teks::byte_di(gadai baca isi, q) == 34) {
+                r := q + 1
+                selama (r < j dan teks::byte_di(gadai baca isi, r) != 34) {
+                    r = r + 1
+                }
+                kalau (r < j) {
+                    t := r + 1
+                    selama (t < j dan (teks::byte_di(gadai baca isi, t) == 32 atau teks::byte_di(gadai baca isi, t) == 9 atau teks::byte_di(gadai baca isi, t) == 13)) {
+                        t = t + 1
+                    }
+                    kalau (t == j) {
+                        cocok = benar
+                        jalur = teks::potong(gadai baca isi, q + 1, r)
+                    }
+                } kalau tidak {
+                    kr.galat = 1
+                }
+            }
+        }
+        kalau (cocok dan resolusi_f_jalur_lama(gadai baca jalur) == salah) {
+            kalau (resolusi_f_jalur_sah(gadai baca jalur) == salah) {
+                kr.galat = 1
+            } kalau tidak {
+                out = out + teks::potong(gadai baca isi, seg, awal_baris)
+                kalau (resolusi_f_sudah(gadai baca kr.daftar, gadai baca jalur) == salah) {
+                    kr.daftar = kr.daftar + jalur + ";"
+                    jalur_nyata := jalur
+                    kalau (sistem::ada_berkas(jalur_nyata) == 0) {
+                        jalur_nyata = "arsitek-vu/" + jalur
+                    }
+                    kalau (sistem::ada_berkas(jalur_nyata) == 0) {
+                        kr.galat = 1
+                    } kalau tidak {
+                        sub_isi := berkas::baca(gadai baca jalur_nyata)
+                        sub_out := resolusi_f_ekspansi(gadai baca sub_isi, kedalaman + 1, gadai ubah kr)
+                        out = out + sub_out
+                        out = out + teks::dari_byte(10)
+                    }
+                }
+                seg = j + 1
+                kalau (seg > n) {
+                    seg = n
+                }
+            }
+        }
+        i = j + 1
+    }
+    out = out + teks::potong(gadai baca isi, seg, n)
+    kalau (teks::panjang(gadai baca out) > 16777216) {
+        kr.galat = 1
+    }
+    balik out
+}
+
+f resolusi_f_mulai(gadai baca isi: teks, gadai ubah kr: KeadaanResolusiF) hasil teks {
+    balik resolusi_f_ekspansi(gadai baca isi, 0, gadai ubah kr)
 }
 
 // Hardening ELF 2.2.0: ENDBR64 (CET IBT) di setiap pintu fungsi dan
 // stack canary acak per-proses (diisi getrandom di entry stub, disimpan
 // di slot global runtime 0x60000290) pada [rbp-8], diperiksa di epilog.
 f emit_prologue(gadai ubah k: KeadaanX64) hasil nol {
+    // 3.1 Bagian F. Canary didorong langsung dari slot global ke
+    // tumpukan sehingga satu instruksi lebih sedikit per panggilan
+    // dan rax tidak disentuh. Canary tetap di rbp kurang delapan
+    // dan tetap diperiksa di epilog ditolak demi keamanan.
     e4(gadai ubah k, 243, 15, 30, 250)
     e(gadai ubah k, 85)
     e3(gadai ubah k, 72, 137, 229)
+    e_hex(gadai ubah k, "ff342590020060")
     e3(gadai ubah k, 72, 129, 236)
     eu32(gadai ubah k, 512)
     e2(gadai ubah k, 65, 85)
     e2(gadai ubah k, 65, 86)
     e2(gadai ubah k, 65, 87)
     e(gadai ubah k, 83)
-    e_hex(gadai ubah k, "488b042590020060488945f8")
 }
 
 f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
@@ -5571,13 +6640,13 @@ f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
         k.frame_val = k.frame_val + ","
     }
     k.frame_pos = k.frame_pos + angka_ke_teks(sub_pos)
-    k.frame_val = k.frame_val + angka_ke_teks(fval)
+    k.frame_val = k.frame_val + angka_ke_teks(fval - 8)
     k.nframe = k.nframe + 1
 }
 
 f emit_epilogue(gadai ubah k: KeadaanX64) hasil nol {
     // Periksa canary: rcx = [rbp-8]; cmp rcx,[0x60000290]; je ok;
-    // gagal -> exit_group(134) fail-closed (rax hasil tidak disentuh).
+    // gagal -> exit_group(134) ditolak demi keamanan (rax hasil tidak disentuh).
     e_hex(gadai ubah k, "488b4df8483b0c2590020060740cbf86000000b8e70000000f05")
     e(gadai ubah k, 91)
     e2(gadai ubah k, 65, 95)
@@ -5590,7 +6659,7 @@ f emit_epilogue(gadai ubah k: KeadaanX64) hasil nol {
 
 f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
     kalau (n < 0 atau n > 16777216) {
-        arus::baris("GALAT_SINTAKS: ukuran sumber melebihi batas 16 MiB")
+        diag_cetak(gadai baca s, 0, "VUE001", "ukuran sumber melebihi batas 16 MiB", "pecah sumber menjadi modul lebih kecil lewat masukan \"...\".")
         balik 1
     }
     i := 0
@@ -5598,6 +6667,7 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
     dalam_cmt := 0
     kurawal := 0
     kurung := 0
+    str_mulai := 0
     selama (i < n) {
         c := teks::byte_di(gadai baca s, i)
         kalau (c == 10) {
@@ -5613,7 +6683,7 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
                         kalau (i1 < n) {
                             cn_v := teks::byte_di(gadai baca s, i1)
                             kalau (cn_v != 110 dan cn_v != 116 dan cn_v != 114 dan cn_v != 92 dan cn_v != 34 dan cn_v != 48) {
-                                arus::baris("GALAT_SINTAKS: escape teks tidak dikenal")
+                                diag_cetak(gadai baca s, i + 0, "VUE002", "escape teks tidak dikenal", "escape yang sah hanya \\n \\t \\r \\\\ \\\" dan \\0.")
                                 balik 1
                             }
                             i = i + 2
@@ -5642,32 +6712,33 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
                     kalau (is_cmt == 0) {
                         kalau (c == 34) {
                             dalam_str = 1
+                            str_mulai = i
                         }
                         kalau (c == 123) {
                             kurawal = kurawal + 1
                             kalau (kurawal > 128) {
-                                arus::baris("GALAT_SINTAKS: kedalaman blok melebihi batas 128")
+                                diag_cetak(gadai baca s, i + 0, "VUE003", "kedalaman blok melebihi batas 128", "kurangi sarang blok; pisahkan sebagian logika ke fungsi tersendiri.")
                                 balik 1
                             }
                         }
                         kalau (c == 125) {
                             kurawal = kurawal - 1
                             kalau (kurawal < 0) {
-                                arus::baris("GALAT_SINTAKS: kurung kurawal penutup muncul tanpa pembuka")
+                                diag_cetak(gadai baca s, i + 0, "VUE004", "kurung kurawal penutup muncul tanpa pembuka", "hapus kurung kurawal penutup ini atau tambahkan pembuka yang sepadan sebelumnya.")
                                 balik 1
                             }
                         }
                         kalau (c == 40) {
                             kurung = kurung + 1
                             kalau (kurung > 256) {
-                                arus::baris("GALAT_SINTAKS: kedalaman kurung/ekspresi melebihi batas 256")
+                                diag_cetak(gadai baca s, i + 0, "VUE005", "kedalaman kurung/ekspresi melebihi batas 256", "sederhanakan ekspresi atau simpan hasil antara ke variabel.")
                                 balik 1
                             }
                         }
                         kalau (c == 41) {
                             kurung = kurung - 1
                             kalau (kurung < 0) {
-                                arus::baris("GALAT_SINTAKS: kurung penutup muncul tanpa pembuka")
+                                diag_cetak(gadai baca s, i + 0, "VUE006", "kurung penutup muncul tanpa pembuka", "hapus kurung penutup ini atau tambahkan pembuka yang sepadan sebelumnya.")
                                 balik 1
                             }
                         }
@@ -5691,7 +6762,7 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
                                     }
                                     kalau (p_dig == 1) {
                                         kalau (n_dig == 1) {
-                                            arus::baris("GALAT_SINTAKS: literal desimal belum didukung")
+                                            diag_cetak(gadai baca s, i + 0, "VUE007", "literal desimal belum didukung", "Vue-Lang memakai angka bulat; tulis nilai bulat atau skala manual, misalnya sen.")
                                             balik 1
                                         }
                                     }
@@ -5705,38 +6776,45 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
         }
     }
     kalau (dalam_str == 1) {
-        arus::baris("GALAT_SINTAKS: teks tidak ditutup dengan tanda kutip")
+        diag_cetak(gadai baca s, str_mulai + 0, "VUE008", "teks tidak ditutup dengan tanda kutip", "tambahkan tanda kutip penutup pada akhir literal teks ini.")
         balik 1
     }
     kalau (kurawal != 0) {
-        arus::baris("GALAT_SINTAKS: kurung kurawal tidak seimbang")
+        diag_cetak(gadai baca s, n + 0, "VUE009", "kurung kurawal tidak seimbang", "periksa setiap blok { mempunyai pasangan } yang sepadan.")
         balik 1
     }
     kalau (kurung != 0) {
-        arus::baris("GALAT_SINTAKS: kurung biasa tidak seimbang")
+        diag_cetak(gadai baca s, n + 0, "VUE010", "kurung biasa tidak seimbang", "periksa setiap kurung ( mempunyai pasangan ) yang sepadan.")
         balik 1
     }
     balik 0
 }
 
 fu() hasil angka {
-    src := berkas::baca("sementara/v5_masukan.vu")
+    src_mentah := berkas::baca("sementara/v5_masukan.vu")
+    kr := KeadaanResolusiF { daftar: ";", galat: 0 }
+    src := resolusi_f_mulai(gadai baca src_mentah, gadai ubah kr)
+    kalau (kr.galat != 0) {
+        arus::baris("[eror] masukan berkas tidak dapat diselesaikan ditolak demi keamanan")
+        balik 1
+    }
     n := teks::panjang(gadai baca src)
     vs := validasi_sumber_dasar(gadai baca src, n + 0)
     kalau (vs != 0) {
+        invalidasi_keluaran()
         balik 1
     }
-    _ht_fo := larik::baru(8192)
-    _ht_fv := larik::baru(8192)
-    _ht_ro := larik::baru(8192)
-    _ht_rv := larik::baru(8192)
+    _ht_fo := larik::baru(65536)
+    _ht_fv := larik::baru(65536)
+    _ht_ro := larik::baru(65536)
+    _ht_rv := larik::baru(65536)
     _hi := 0
-    selama (_hi < 8192) {
+    selama (_hi < 65536) {
         larik::ubah(_ht_fv, _hi, 0)
         larik::ubah(_ht_rv, _hi, 0)
         _hi = _hi + 1
     }
-    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv }
+    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv, henti_kepala: 0, lanjut_target: 0, dalam_loop: 0 }
 
     e4(gadai ubah k, 243, 15, 30, 250)
     e_hex(gadai ubah k, "4c8b34244c8d7c2408")
@@ -5764,7 +6842,7 @@ fu() hasil angka {
     e_hex(gadai ubah k, "4c8970084c8978104f8d5cf7084c895818")
     // Canary acak per-proses: getrandom(0x60000290, 8, 0); wajib tepat
     // 8 byte, byte rendah dinolkan (terminator), bit 8 diset agar tidak
-    // pernah nol. Gagal -> exit_group(70) fail-closed, tanpa fallback.
+    // pernah nol. Gagal -> exit_group(70) ditolak demi keamanan, tanpa fallback.
     e_hex(gadai ubah k, "bf90020060be0800000031d2b83e0100000f054883f808751e488b042590020060482500ffffff480d000100004889042590020060eb0abf46000000b8e70000000f05")
     e(gadai ubah k, 232)
     catat_call(gadai ubah k, teks::panjang(gadai baca k.kode), "fu")
@@ -5798,12 +6876,21 @@ fu() hasil angka {
     daftar_fn(gadai ubah k, "__berkas_baca", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_berkas_baca(gadai ubah k)
+    daftar_fn(gadai ubah k, "__berkas_hapus", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_rt_berkas_hapus(gadai ubah k)
+    daftar_fn(gadai ubah k, "__berkas_ganti_nama", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_rt_berkas_ganti_nama(gadai ubah k)
     daftar_fn(gadai ubah k, "__arus_baca", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_arus_baca(gadai ubah k)
     daftar_fn(gadai ubah k, "__arus_ambil_baris", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_arus_ambil_baris(gadai ubah k)
+    daftar_fn(gadai ubah k, "__arus_baca_byte", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_rt_arus_baca_byte(gadai ubah k)
     daftar_fn(gadai ubah k, "__kripto_sha256", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_kripto_sha256(gadai ubah k)
@@ -5871,7 +6958,7 @@ fu() hasil angka {
         kalau (p1 < n) {
             ea1 := baca_kata(gadai baca src, n + 0, p1 + 0)
             kt1 := teks::potong(gadai baca src, p1, ea1)
-            kalau (kt1 == "bentuk") {
+            kalau (token_jenis_kata(gadai baca kt1) == 2) {
                 jn := lewati_h(gadai baca src, n + 0, ea1 + 0)
                 en := baca_kata(gadai baca src, n + 0, jn + 0)
                 snm := teks::potong(gadai baca src, jn, en)
@@ -5910,7 +6997,7 @@ fu() hasil angka {
                 daftar_struct_def(gadai ubah k, gadai baca snm, gadai baca fstr)
                 p1 = t1 + 1
             } kalau tidak {
-                kalau (kt1 == "f") {
+                kalau (token_jenis_kata(gadai baca kt1) == 4) {
                     jf := lewati_h(gadai baca src, n + 0, ea1 + 0)
                     ef := baca_kata(gadai baca src, n + 0, jf + 0)
                     fnm := teks::potong(gadai baca src, jf, ef)
@@ -5924,13 +7011,19 @@ fu() hasil angka {
                         et := baca_kata(gadai baca src, n + 0, jt + 0)
                         rtp := teks::potong(gadai baca src, jt, et)
                         daftar_fn_ret(gadai ubah k, gadai baca fnm, gadai baca rtp)
+                    } kalau tidak {
+                        // Bagian G: daftarkan juga fungsi tanpa
+                        // hasil agar panggilan fungsi tak dikenal
+                        // bisa ditolak VUE015 di titik panggilan.
+                        daftar_fn_ret(gadai ubah k, gadai baca fnm, "nol")
                     }
                     selama (jr < n dan teks::byte_di(gadai baca src, jr) != 123) {
                         jr = jr + 1
                     }
                     p1 = cari_blok_akhir(gadai baca src, n + 0, jr + 0) + 1
                 } kalau tidak {
-                    kalau (kt1 == "fu") {
+                    kalau (token_jenis_kata(gadai baca kt1) == 5) {
+                        daftar_fn_ret(gadai ubah k, "fu", "angka")
                         jr := ea1
                         selama (jr < n dan teks::byte_di(gadai baca src, jr) != 123) {
                             jr = jr + 1
@@ -5953,18 +7046,19 @@ fu() hasil angka {
         kalau (i < n) {
             ea := baca_kata(gadai baca src, n + 0, i + 0)
             kata := teks::potong(gadai baca src, i, ea)
-            kalau (kata == "masukan") {
+            jenis_kata := token_jenis_kata(gadai baca kata)
+            kalau (jenis_kata == 1) {
                 selama (i < n dan teks::byte_di(gadai baca src, i) != 10) {
                     i = i + 1
                 }
             } kalau tidak {
-                kalau (kata == "bentuk") {
+                kalau (jenis_kata == 2) {
                     selama (i < n dan teks::byte_di(gadai baca src, i) != 123) {
                         i = i + 1
                     }
                     i = cari_blok_akhir(gadai baca src, n + 0, i + 0) + 1
                 } kalau tidak {
-                    kalau (kata == "fu") {
+                    kalau (jenis_kata == 5) {
                         k.vars = ""
                         k.teks_vars = ""
                         k.struct_vars = ""
@@ -5979,12 +7073,12 @@ fu() hasil angka {
                         }
                         tutup := cari_blok_akhir(gadai baca src, n + 0, j + 0)
                         compile_blok(gadai ubah k, gadai baca src, j + 1, tutup)
-                        patch_frame_sz(gadai ubah k, fu_pos + 11)
+                        patch_frame_sz(gadai ubah k, fu_pos + 18)
                         emit_mov_rax_imm(gadai ubah k, 0)
                         emit_epilogue(gadai ubah k)
                         i = tutup + 1
                     } kalau tidak {
-                        kalau (kata == "f") {
+                        kalau (jenis_kata == 4) {
                             j := lewati_h(gadai baca src, n + 0, ea + 0)
                             ef := baca_kata(gadai baca src, n + 0, j + 0)
                             fnm := teks::potong(gadai baca src, j, ef)
@@ -6020,29 +7114,49 @@ fu() hasil angka {
                                     kalau (apakah_struct(gadai baca k, gadai baca ptp)) {
                                         daftar_var_struct(gadai ubah k, gadai baca pnm, gadai baca ptp)
                                     }
-                                    kalau (np == 0) {
-                                        e3(gadai ubah k, 72, 137, 248)
-                                    }
+                                    // 3.1 Bagian F. Parameter register
+                                    // langsung ke register slot tanpa
+                                    // singgah di rax. Satu instruksi
+                                    // lebih sedikit per panggilan.
+                                    param_reg := 7
                                     kalau (np == 1) {
-                                        e3(gadai ubah k, 72, 137, 240)
+                                        param_reg = 6
                                     }
                                     kalau (np == 2) {
-                                        e3(gadai ubah k, 72, 137, 208)
+                                        param_reg = 2
                                     }
                                     kalau (np == 3) {
-                                        e3(gadai ubah k, 72, 137, 200)
+                                        param_reg = 1
                                     }
                                     kalau (np == 4) {
-                                        e3(gadai ubah k, 76, 137, 192)
+                                        param_reg = 8
                                     }
                                     kalau (np == 5) {
-                                        e3(gadai ubah k, 76, 137, 200)
+                                        param_reg = 9
                                     }
-                                    kalau (np >= 6) {
-                                        e3(gadai ubah k, 72, 139, 133)
-                                        eu32(gadai ubah k, 16 + (np - 6) * 8)
+                                    kalau (sl < 4 dan np < 6) {
+                                        rex_p := 72
+                                        kalau (param_reg >= 8) {
+                                            rex_p = rex_p + 4
+                                        }
+                                        kalau (sl < 3) {
+                                            rex_p = rex_p + 1
+                                        }
+                                        e3(gadai ubah k, rex_p, 137, 192 + (param_reg % 8) * 8 + (slot_reg_id(sl) % 8))
+                                    } kalau tidak {
+                                        kalau (np < 6) {
+                                            rex_q := 72
+                                            kalau (param_reg >= 8) {
+                                                rex_q = 76
+                                            }
+                                            e3(gadai ubah k, rex_q, 137, 192 + (param_reg % 8) * 8)
+                                        }
+                                        kalau (np >= 6) {
+                                            e3(gadai ubah k, 72, 139, 133)
+                                            eu32(gadai ubah k, 16 + (np - 6) * 8)
+                                        }
+                                        emit_str_slot_rax(gadai ubah k, sl)
                                     }
-                                    emit_str_slot_rax(gadai ubah k, sl)
                                     np = np + 1
                                 }
                                 selama (j < n dan teks::byte_di(gadai baca src, j) != 44 dan teks::byte_di(gadai baca src, j) != 41) {
@@ -6057,12 +7171,28 @@ fu() hasil angka {
                             }
                             tutup := cari_blok_akhir(gadai baca src, n + 0, j + 0)
                             compile_blok(gadai ubah k, gadai baca src, j + 1, tutup)
-                            patch_frame_sz(gadai ubah k, fn_start_p + 11)
+                            patch_frame_sz(gadai ubah k, fn_start_p + 18)
                             emit_mov_rax_imm(gadai ubah k, 0)
                             emit_epilogue(gadai ubah k)
                             i = tutup + 1
                         } kalau tidak {
-                            i = i + 1
+                            // Tingkat atas hanya masukan, bentuk,
+                            // f, dan fu. Selain itu fail-closed.
+                            c_atas := teks::byte_di(gadai baca src, i)
+                            kalau (c_atas == 59) {
+                                i = i + 1
+                            } kalau tidak {
+                                kalau (kata == "untuk") {
+                                    diag_untuk(gadai baca src, i + 0)
+                                } kalau tidak {
+                                    diag_asing(gadai baca src, i + 0, gadai baca kata)
+                                }
+                                k.galat = k.galat + 1
+                                i = lewati_konstruk(gadai baca src, n + 0, ea + 0)
+                                kalau (i <= ea) {
+                                    i = ea + 1
+                                }
+                            }
                         }
                     }
                 }
@@ -6205,6 +7335,7 @@ fu() hasil angka {
         k.galat = k.galat + 1
     }
     kalau (k.galat > 0) {
+        invalidasi_keluaran()
         arus::baris("ELF_X86_64_GALAT")
         arus::baris(k.galat)
         balik 1
@@ -6274,7 +7405,23 @@ fu() hasil angka {
     }
 
     elf := ehdr + phdr_rx + phdr_ro + phdr_rw + phdr_relro + phdr_stk + phdr_prop + note_prop + k.kode + pad_str + k.data
-    berkas::tulis("sementara/v5_keluaran.elf", gadai baca elf)
+    // Bagian G: tulis ke berkas sementara lalu ganti nama secara
+    // atomik hanya bila utuh. Gagal di titik mana pun menginvalidasi
+    // target agar ELF lama tidak tertinggal dan tidak dijalankan.
+    rc_tulis := berkas::tulis("sementara/v5_keluaran.elf.tmp", gadai baca elf)
+    kalau (rc_tulis != 0) {
+        invalidasi_keluaran()
+        arus::baris("galat: gagal menulis berkas sementara keluaran")
+        arus::baris("ELF_X86_64_GALAT")
+        balik 1
+    }
+    rc_ganti := berkas::ganti_nama("sementara/v5_keluaran.elf.tmp", "sementara/v5_keluaran.elf")
+    kalau (rc_ganti != 0) {
+        invalidasi_keluaran()
+        arus::baris("galat: gagal mengganti nama keluaran secara atomik")
+        arus::baris("ELF_X86_64_GALAT")
+        balik 1
+    }
     arus::baris("ELF_X86_64:ok")
     balik 0
 }

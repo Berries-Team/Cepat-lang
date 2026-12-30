@@ -54,7 +54,7 @@ signing baru yang melewati Perify.
 - `bin/br-perify-guard.sh`: sintaks shell NUL-aman (`.SH` termasuk),
   target native ditambah axml/pack/sign, blueprint+bp_cache dipindai
   native, symlink sementara/biner ditolak, pin `BR_PERIFY_SHA256`.
-- `pasang_arm64.sh`: Perify sebelum kompilasi (bootstrap perify-v3.vu
+- `pasang_arm64.sh`: Perify sebelum kompilasi (bootstrap perify-v4.vu
   pengecualian tercatat), hash terikat, anti-symlink.
 
 ## Test

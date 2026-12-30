@@ -1,6 +1,9 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+masukan <arus>
 masukan <teks>
 masukan <berkas>
+masukan <sistem>
+masukan "arsitek-vu/token-bersama.vu"
 
 bentuk KeadaanIR {
     indeks: angka
@@ -35,7 +38,7 @@ f apakah_spasi(b: angka) hasil logika {
 }
 
 f apakah_digit(b: angka) hasil logika {
-    balik b >= 48 dan b <= 57
+    balik token_apakah_digit(b + 0)
 }
 
 f apakah_huruf(b: angka) hasil logika {
@@ -740,13 +743,14 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
     mulai := k.indeks
     akhir := baca_kata(gadai baca s, n + 0, mulai + 0)
     kata := teks::potong(gadai baca s, mulai, akhir)
+    jenis := token_jenis_kata(gadai baca kata)
     sudah := salah
 
-    kalau (kata == "masukan") {
+    kalau (jenis == 1) {
         k.indeks = lewati_baris(gadai baca s, n + 0, akhir + 0)
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "f") {
+    kalau (sudah == salah dan jenis == 4) {
         j := lewati_h(gadai baca s, n + 0, akhir + 0)
         ea := baca_kata(gadai baca s, n + 0, j + 0)
         fn_nama := teks::potong(gadai baca s, j, ea)
@@ -812,7 +816,7 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
         k.ada_ret = salah
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "fu") {
+    kalau (sudah == salah dan jenis == 5) {
         k.indeks = lewati_sampai_buka(gadai baca s, n + 0, akhir + 0)
         k.out = k.out + "define i32 @main() {" + nl + "entry:" + nl
         k.dalam_f = salah
@@ -820,7 +824,7 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
         k.ada_ret = salah
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "selama") {
+    kalau (sudah == salah dan jenis == 8) {
         id := lbl_baru(gadai ubah k)
         idt := angka_ke_teks(id + 0)
         k.out = k.out + "  br label %while.cond." + idt + nl
@@ -836,7 +840,7 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
         dorong_blok(gadai ubah k, 1, id + 0)
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "kalau") {
+    kalau (sudah == salah dan jenis == 7) {
         id := lbl_baru(gadai ubah k)
         idt := angka_ke_teks(id + 0)
         j := lewati_h(gadai baca s, n + 0, akhir + 0)
@@ -860,7 +864,7 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
         k.indeks = lewati_baris(gadai baca s, n + 0, val.indeks + 0)
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "balik") {
+    kalau (sudah == salah dan jenis == 6) {
         val := emit_tambah(gadai ubah k, gadai baca s, n + 0, akhir + 0)
         kalau (k.dalam_f) {
             kalau (k.dalam_fp) {
@@ -930,13 +934,192 @@ f proses_pernyataan_ir(gadai ubah k: KeadaanIR, gadai baca s: teks, n: angka) ha
     }
 }
 
+// Resolver masukan berkas 3.1 Bagian F. Baris masukan dengan jalur
+// relatif root proyek diperluas di tempat oleh backend sendiri tanpa
+// alat luar. Jalur dengan komponen titik titik tetap wilayah resolver
+// runner lama dan dibiarkan apa adanya. Jalur absolut jalur bukan vu
+// berkas hilang siklus dan kedalaman berlebih ditolak ditolak demi keamanan.
+// Komentar sengaja tanpa simbol agar lolos Perify ARM64.
+bentuk KeadaanResolusiF {
+    daftar: teks,
+    galat: angka
+}
+
+f resolusi_f_ada_sub(gadai baca s: teks, gadai baca sub: teks) hasil logika {
+    n := teks::panjang(gadai baca s)
+    m := teks::panjang(gadai baca sub)
+    kalau (m == 0 atau m > n) {
+        balik salah
+    }
+    i := 0
+    selama (i + m <= n) {
+        sama := benar
+        j := 0
+        selama (j < m) {
+            kalau (teks::byte_di(gadai baca s, i + j) != teks::byte_di(gadai baca sub, j)) {
+                sama = salah
+            }
+            j = j + 1
+        }
+        kalau (sama) {
+            balik benar
+        }
+        i = i + 1
+    }
+    balik salah
+}
+
+f resolusi_f_jalur_lama(gadai baca jalur: teks) hasil logika {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n >= 3 dan teks::potong(gadai baca jalur, 0, 3) == "../") {
+        balik benar
+    }
+    kalau (resolusi_f_ada_sub(gadai baca jalur, "/../")) {
+        balik benar
+    }
+    balik salah
+}
+
+f resolusi_f_jalur_sah(gadai baca jalur: teks) hasil logika {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n < 4 atau n > 300) {
+        balik salah
+    }
+    kalau (teks::potong(gadai baca jalur, n - 3, n) != ".vu") {
+        balik salah
+    }
+    kalau (teks::byte_di(gadai baca jalur, 0) == 47) {
+        balik salah
+    }
+    kalau (resolusi_f_ada_sub(gadai baca jalur, "//")) {
+        balik salah
+    }
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca jalur, i)
+        ok := salah
+        kalau (c >= 65 dan c <= 90) {
+            ok = benar
+        }
+        kalau (c >= 97 dan c <= 122) {
+            ok = benar
+        }
+        kalau (c >= 48 dan c <= 57) {
+            ok = benar
+        }
+        kalau (c == 95 atau c == 46 atau c == 47 atau c == 45) {
+            ok = benar
+        }
+        kalau (ok == salah) {
+            balik salah
+        }
+        i = i + 1
+    }
+    balik benar
+}
+
+f resolusi_f_sudah(gadai baca daftar: teks, gadai baca jalur: teks) hasil logika {
+    kunci := ";" + jalur + ";"
+    balik resolusi_f_ada_sub(gadai baca daftar, gadai baca kunci)
+}
+
+f resolusi_f_ekspansi(gadai baca isi: teks, kedalaman: angka, gadai ubah kr: KeadaanResolusiF) hasil teks {
+    kalau (kedalaman > 8) {
+        kr.galat = 1
+        balik ""
+    }
+    n := teks::panjang(gadai baca isi)
+    kalau (n > 16777216) {
+        kr.galat = 1
+        balik ""
+    }
+    out := ""
+    seg := 0
+    i := 0
+    selama (i < n) {
+        awal_baris := i
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca isi, j) != 10) {
+            j = j + 1
+        }
+        p := awal_baris
+        selama (p < j dan (teks::byte_di(gadai baca isi, p) == 32 atau teks::byte_di(gadai baca isi, p) == 9)) {
+            p = p + 1
+        }
+        cocok := salah
+        jalur := ""
+        kalau (p + 9 <= j dan teks::potong(gadai baca isi, p, p + 7) == "masukan") {
+            q := p + 7
+            selama (q < j dan (teks::byte_di(gadai baca isi, q) == 32 atau teks::byte_di(gadai baca isi, q) == 9)) {
+                q = q + 1
+            }
+            kalau (q < j dan teks::byte_di(gadai baca isi, q) == 34) {
+                r := q + 1
+                selama (r < j dan teks::byte_di(gadai baca isi, r) != 34) {
+                    r = r + 1
+                }
+                kalau (r < j) {
+                    t := r + 1
+                    selama (t < j dan (teks::byte_di(gadai baca isi, t) == 32 atau teks::byte_di(gadai baca isi, t) == 9 atau teks::byte_di(gadai baca isi, t) == 13)) {
+                        t = t + 1
+                    }
+                    kalau (t == j) {
+                        cocok = benar
+                        jalur = teks::potong(gadai baca isi, q + 1, r)
+                    }
+                } kalau tidak {
+                    kr.galat = 1
+                }
+            }
+        }
+        kalau (cocok dan resolusi_f_jalur_lama(gadai baca jalur) == salah) {
+            kalau (resolusi_f_jalur_sah(gadai baca jalur) == salah) {
+                kr.galat = 1
+            } kalau tidak {
+                out = out + teks::potong(gadai baca isi, seg, awal_baris)
+                kalau (resolusi_f_sudah(gadai baca kr.daftar, gadai baca jalur) == salah) {
+                    kr.daftar = kr.daftar + jalur + ";"
+                    kalau (sistem::ada_berkas(jalur) == 0) {
+                        kr.galat = 1
+                    } kalau tidak {
+                        sub_isi := berkas::baca(gadai baca jalur)
+                        sub_out := resolusi_f_ekspansi(gadai baca sub_isi, kedalaman + 1, gadai ubah kr)
+                        out = out + sub_out
+                        out = out + teks::dari_byte(10)
+                    }
+                }
+                seg = j + 1
+                kalau (seg > n) {
+                    seg = n
+                }
+            }
+        }
+        i = j + 1
+    }
+    out = out + teks::potong(gadai baca isi, seg, n)
+    kalau (teks::panjang(gadai baca out) > 16777216) {
+        kr.galat = 1
+    }
+    balik out
+}
+
+f resolusi_f_mulai(gadai baca isi: teks, gadai ubah kr: KeadaanResolusiF) hasil teks {
+    balik resolusi_f_ekspansi(gadai baca isi, 0, gadai ubah kr)
+}
+
 fu() hasil angka {
     nl := teks::dari_byte(10)
     p_in := "sementara/m9_masukan.vu"
     p_out := "sementara/m9_keluaran.ll"
-    s := berkas::baca(gadai baca p_in)
+    s_mentah := berkas::baca(gadai baca p_in)
+    kr := KeadaanResolusiF { daftar: ";", galat: 0 }
+    s := resolusi_f_mulai(gadai baca s_mentah, gadai ubah kr)
+    kalau (kr.galat != 0) {
+        arus::baris("[eror] masukan berkas tidak dapat diselesaikan ditolak demi keamanan")
+        balik 1
+    }
     n := teks::panjang(gadai baca s)
-    header := "; Dihasilkan langsung oleh arsitek-vu/ir-llvm.vu (V4 M3 - angka + pecahan + fungsi + kontrol!)" + nl
+    header := "; Dihasilkan langsung oleh arsitek-vu/ir-llvm.vu sebagai teks IR tanpa ketergantungan LLVM" + nl
     header = header + "@.fmt = private unnamed_addr constant [6 x i8] c" + teks::dari_byte(34) + "%lld" + teks::dari_byte(92) + "0A" + teks::dari_byte(92) + "00" + teks::dari_byte(34) + ", align 1" + nl
     header = header + "declare i32 @printf(ptr, ...)" + nl + nl
     k := KeadaanIR {
@@ -999,6 +1182,6 @@ fu() hasil angka {
         }
     }
     berkas::tulis(gadai baca p_out, gadai baca k.out)
-    arus::baris("LLVM_IR:ok")
+    arus::baris("IR_TEKS:ok")
     balik 0
 }

@@ -7,7 +7,6 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 ## Subfolder
 
 - [`native/`](native/README.md)
-- [`seed/`](seed/README.md)
 - [`ui-kit/`](ui-kit/README.md)
 
 ## Berkas

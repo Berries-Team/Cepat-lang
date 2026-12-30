@@ -1,9 +1,9 @@
 // Berries Native — Kunci arah pembangunan proyek Vue! VDK 2.1
 #identitas
     nama "vue_vdk"
-    versi "2.1.2"
+    versi "3.1.4"
     jenis "apk"
-    keterangan "Vue! VDK 2.1 murni native x86_64 dan arm64"
+    keterangan "Vue! VDK murni native x86_64 dan arm64"
     penerbit "Viana Studio"
     status "offline"
 

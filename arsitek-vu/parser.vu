@@ -2,19 +2,23 @@
 masukan <arus>
 masukan <teks>
 masukan <berkas>
+masukan "arsitek-vu/token-bersama.vu"
 
 bentuk KeadaanUrai {
     indeks: angka,
-    masukan_count: angka,
-    bentuk_count: angka,
-    pilihan_count: angka,
-    fungsi_count: angka,
-    fu_count: angka,
-    deklarasi_count: angka,
-    balik_count: angka,
-    kalau_count: angka,
-    selama_count: angka,
-    galat: angka,
+    jumlah_masukan: angka,
+    jumlah_bentuk: angka,
+    jumlah_pilihan: angka,
+    jumlah_fungsi: angka,
+    jumlah_fu: angka,
+    jumlah_deklarasi: angka,
+    jumlah_balik: angka,
+    jumlah_kalau: angka,
+    jumlah_selama: angka,
+    jumlah_henti: angka,
+    jumlah_lanjut: angka,
+    jumlah_bukan: angka,
+    jumlah_eror: angka,
 }
 
 bentuk KeadaanTeksUrai {
@@ -28,14 +32,11 @@ bentuk KeadaanLewati {
 }
 
 f apakah_huruf(b: angka) hasil logika {
-    kecil := b >= 97 dan b <= 122
-    besar := b >= 65 dan b <= 90
-    bawah := b == 95
-    balik kecil atau besar atau bawah
+    balik token_apakah_huruf(b + 0)
 }
 
 f apakah_digit(b: angka) hasil logika {
-    balik b >= 48 dan b <= 57
+    balik token_apakah_digit(b + 0)
 }
 
 f apakah_isi_nama(b: angka) hasil logika {
@@ -43,11 +44,7 @@ f apakah_isi_nama(b: angka) hasil logika {
 }
 
 f apakah_spasi(b: angka) hasil logika {
-    s1 := b == 32
-    s2 := b == 9
-    s3 := b == 13
-    s4 := b == 10
-    balik s1 atau s2 atau s3 atau s4
+    balik token_apakah_spasi(b + 0)
 }
 
 f lewati_komentar(gadai baca sumber: teks, n: angka, mulai: angka) hasil angka {
@@ -121,42 +118,59 @@ f baca_teks_akhir(gadai baca sumber: teks, n: angka, mulai: angka) hasil angka {
 }
 
 f proses_kata(gadai ubah st: KeadaanUrai, gadai baca kata: teks) hasil nol {
-    sudah := salah
-    kalau (kata == "masukan") {
-        st.masukan_count = st.masukan_count + 1
+    // 3.1 Bagian F. Klasifikasi kata kunci dari tabel token bersama
+    // yang sama dengan lexer transpiler ir-teks dan backend ELF.
+    jenis := token_jenis_kata(gadai baca kata)
+    kalau (jenis == 1) {
+        st.jumlah_masukan = st.jumlah_masukan + 1
         arus::baris("AST:masukan")
-        sudah = benar
     }
-    kalau (sudah == salah dan kata == "bentuk") {
-        st.bentuk_count = st.bentuk_count + 1
+    kalau (jenis == 2) {
+        st.jumlah_bentuk = st.jumlah_bentuk + 1
         arus::baris("AST:bentuk")
-        sudah = benar
     }
-    kalau (sudah == salah dan kata == "pilihan") {
-        st.pilihan_count = st.pilihan_count + 1
+    kalau (jenis == 3) {
+        st.jumlah_pilihan = st.jumlah_pilihan + 1
         arus::baris("AST:pilihan")
-        sudah = benar
     }
-    kalau (sudah == salah dan kata == "f") {
-        st.fungsi_count = st.fungsi_count + 1
+    kalau (jenis == 4) {
+        st.jumlah_fungsi = st.jumlah_fungsi + 1
         arus::baris("AST:fungsi")
-        sudah = benar
     }
-    kalau (sudah == salah dan kata == "fu") {
-        st.fu_count = st.fu_count + 1
+    kalau (jenis == 5) {
+        st.jumlah_fu = st.jumlah_fu + 1
         arus::baris("AST:fu")
+    }
+    kalau (jenis == 6) {
+        st.jumlah_balik = st.jumlah_balik + 1
+    }
+    kalau (jenis == 7) {
+        st.jumlah_kalau = st.jumlah_kalau + 1
+    }
+    kalau (jenis == 8) {
+        st.jumlah_selama = st.jumlah_selama + 1
+    }
+    // 3.1 Bagian H henti lanjut dan bukan kata kunci resmi.
+    // untuk dan pilih bukan bahasa dan dihitung galat agar
+    // sejalan dengan penolakan VUE013 kedua backend.
+    kalau (sudah == salah dan kata == "henti") {
+        st.jumlah_henti = st.jumlah_henti + 1
+        arus::baris("AST:henti")
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "balik") {
-        st.balik_count = st.balik_count + 1
+    kalau (sudah == salah dan kata == "lanjut") {
+        st.jumlah_lanjut = st.jumlah_lanjut + 1
+        arus::baris("AST:lanjut")
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "kalau") {
-        st.kalau_count = st.kalau_count + 1
+    kalau (sudah == salah dan kata == "bukan") {
+        st.jumlah_bukan = st.jumlah_bukan + 1
+        arus::baris("AST:bukan")
         sudah = benar
     }
-    kalau (sudah == salah dan kata == "selama") {
-        st.selama_count = st.selama_count + 1
+    kalau (sudah == salah dan (kata == "untuk" atau kata == "pilih")) {
+        st.jumlah_eror = st.jumlah_eror + 1
+        arus::baris("AST:galat-VUE013:" + kata)
         sudah = benar
     }
 }
@@ -203,7 +217,7 @@ f langkah_urai(gadai ubah st: KeadaanUrai, gadai baca sumber: teks, n: angka) ha
     }
 
     kalau (sudah == salah dan c == 58 dan b == 61) {
-        st.deklarasi_count = st.deklarasi_count + 1
+        st.jumlah_deklarasi = st.jumlah_deklarasi + 1
         st.indeks = st.indeks + 2
         sudah = benar
     }
@@ -217,28 +231,31 @@ f urai_sumber(gadai baca sumber: teks) hasil angka {
     n := teks::panjang(gadai baca sumber)
     st := KeadaanUrai {
         indeks: 0,
-        masukan_count: 0,
-        bentuk_count: 0,
-        pilihan_count: 0,
-        fungsi_count: 0,
-        fu_count: 0,
-        deklarasi_count: 0,
-        balik_count: 0,
-        kalau_count: 0,
-        selama_count: 0,
-        galat: 0,
+        jumlah_masukan: 0,
+        jumlah_bentuk: 0,
+        jumlah_pilihan: 0,
+        jumlah_fungsi: 0,
+        jumlah_fu: 0,
+        jumlah_deklarasi: 0,
+        jumlah_balik: 0,
+        jumlah_kalau: 0,
+        jumlah_selama: 0,
+        jumlah_henti: 0,
+        jumlah_lanjut: 0,
+        jumlah_bukan: 0,
+        jumlah_eror: 0,
     }
     selama (st.indeks < n) {
         langkah_urai(gadai ubah st, gadai baca sumber, n + 0)
     }
     arus::baris("RINGKAS:masukan=" + "ok")
-    total := st.masukan_count + st.bentuk_count + st.pilihan_count + st.fungsi_count + st.fu_count
-    arus::baris(st.masukan_count)
-    arus::baris(st.bentuk_count)
-    arus::baris(st.fungsi_count)
-    arus::baris(st.fu_count)
-    arus::baris(st.deklarasi_count)
-    arus::baris(st.balik_count)
+    total := st.jumlah_masukan + st.jumlah_bentuk + st.jumlah_pilihan + st.jumlah_fungsi + st.jumlah_fu
+    arus::baris(st.jumlah_masukan)
+    arus::baris(st.jumlah_bentuk)
+    arus::baris(st.jumlah_fungsi)
+    arus::baris(st.jumlah_fu)
+    arus::baris(st.jumlah_deklarasi)
+    arus::baris(st.jumlah_balik)
     arus::baris(total)
     balik total
 }
