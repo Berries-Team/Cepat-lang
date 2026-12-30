@@ -1,0 +1,244 @@
+// Benchmark gerbang Bagian B Cherry fase0 sistem2 — native .vu saja.
+// Pembanding eksternal hanya alat ukur di luar paket, bukan sumber.
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <waktu>
+masukan "../../stdlib/sistem/crc32_cepat.vu"
+masukan "../../stdlib/sistem/fnv1a_64.vu"
+masukan "../../stdlib/sistem/murmur3_32.vu"
+masukan "../../stdlib/sistem/base64_murni.vu"
+masukan "../../stdlib/kripto/hkdf_sha256.vu"
+masukan "../../stdlib/kripto/chacha20.vu"
+masukan "../../stdlib/data/regex.vu"
+masukan "../../stdlib/data/kompresi.vu"
+masukan "../../stdlib/data/json_penuh.vu"
+masukan "../../stdlib/data/sqlite_dasar.vu"
+masukan "../../stdlib/web/http.vu"
+masukan "../../stdlib/jaringan/ws_mask_xor.vu"
+f lapor(gadai baca nama: teks, ns: angka, cek: angka) hasil angka {
+    arus::cetak(nama)
+    arus::cetak(" ns=")
+    arus::cetak(ns)
+    arus::cetak(" cek=")
+    arus::baris(cek)
+    balik 0
+}
+f angka_teks(v: angka) hasil teks {
+    balik http_angka_teks(v)
+}
+fu() hasil angka {
+    n := 262144
+    buf := mem::alok(n)
+    kalau (buf == 0) { balik 1 }
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(buf, i, bit::and(i * 31 + 7, 255))
+        i = i + 1
+    }
+    t0 := waktu::sekarang_ns()
+    cek := 0
+    r := 0
+    selama (r < 10) { cek = cek + crc32_hitung_buf(buf, n) r = r + 1 }
+    r0 := lapor("crc32_256k_x10", waktu::sekarang_ns() - t0, cek)
+    t0 = waktu::sekarang_ns()
+    cek = 0
+    r = 0
+    selama (r < 10) { cek = cek + fnv1a_hitung_buf(buf, n) r = r + 1 }
+    r1 := lapor("fnv1a_256k_x10", waktu::sekarang_ns() - t0, cek)
+    t0 = waktu::sekarang_ns()
+    cek = 0
+    r = 0
+    selama (r < 10) { cek = cek + mm3_hitung_buf(buf, n, 0) r = r + 1 }
+    r2 := lapor("murmur_256k_x10", waktu::sekarang_ns() - t0, cek)
+    dst := mem::alok(400000)
+    kalau (dst == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    cek = 0
+    r = 0
+    selama (r < 10) { cek = cek + b64_sandi_buf(buf, n, dst, 400000) r = r + 1 }
+    r3 := lapor("base64_256k_x10", waktu::sekarang_ns() - t0, cek + mem::baca_u8(dst, 100))
+    kunci := mem::alok(16)
+    kalau (kunci == 0) { balik 1 }
+    wk := mem::tulis_u32(kunci, 0, 305419896)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 10) { x := wsm_terapkan(buf, n, kunci) r = r + 1 }
+    r4 := lapor("ws_mask_256k_x10", waktu::sekarang_ns() - t0, mem::baca_u8(buf, 12345))
+    arena := mem::alok(8192)
+    kalau (arena == 0) { balik 1 }
+    keluar := mem::alok(64)
+    kalau (keluar == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) { x2 := sha256_hitung(buf, 65536, keluar, arena) r = r + 1 }
+    r5 := lapor("sha256_64k_x20", waktu::sekarang_ns() - t0, mem::baca_u8(keluar, 0) * 256 + mem::baca_u8(keluar, 31))
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 200) { x3 := sha256_hitung(buf, 64, keluar, arena) r = r + 1 }
+    r6 := lapor("sha256_64b_x200", waktu::sekarang_ns() - t0, mem::baca_u8(keluar, 0))
+    st := mem::alok(64)
+    kalau (st == 0) { balik 1 }
+    st2 := mem::alok(64)
+    kalau (st2 == 0) { balik 1 }
+    i = 0
+    selama (i < 16) { w2 := mem::tulis_u32(st, i * 4, i * 2654435761) i = i + 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20000) { x4 := cc_blok(st, st2) r = r + 1 }
+    r7 := lapor("chacha_blok_x20000", waktu::sekarang_ns() - t0, mem::baca_u32(st2, 0))
+    t0 = waktu::sekarang_ns()
+    p := pd3_buat(64)
+    kalau (p == 0) { balik 1 }
+    i = 0
+    selama (i < n) { x5 := pd3_tambah_byte(p, 97 + i % 26) i = i + 1 }
+    teks_besar := pd3_jadi_teks(p)
+    r8 := lapor("pd3_byte_jadi_teks_256k", waktu::sekarang_ns() - t0, teks::panjang(gadai baca teks_besar))
+    bp := pd3_bebas(p)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 10) { cek = cek + u3_sah(gadai baca teks_besar) r = r + 1 }
+    r9 := lapor("unicode_sah_256k_x10", waktu::sekarang_ns() - t0, cek)
+    json_teks := "{"
+    i = 0
+    selama (i < 2000) {
+        kalau (i > 0) { json_teks = json_teks + "," }
+        json_teks = json_teks + "\"k" + angka_teks(i) + "\":" + angka_teks(i)
+        i = i + 1
+    }
+    json_teks = json_teks + "}"
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 20) {
+        doc := j3_urai(gadai baca json_teks)
+        kalau (doc == 0) { balik 1 }
+        cek = cek + j3_jumlah(doc, j3_akar(doc))
+        bb := j3_bebas(doc)
+        r = r + 1
+    }
+    r10 := lapor("json_urai_2000kunci_x20", waktu::sekarang_ns() - t0, cek)
+    doc2 := j3_urai(gadai baca json_teks)
+    kalau (doc2 == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 500) { cek = cek + j3_ambil(doc2, j3_akar(doc2), "k1999") r = r + 1 }
+    r11 := lapor("json_ambil_akhir_x500", waktu::sekarang_ns() - t0, cek)
+    bb2 := j3_bebas(doc2)
+    req := "GET /jalur?a=1 HTTP/1.1\r\nHost: contoh.id\r\n"
+    i = 0
+    selama (i < 64) {
+        req = req + "X-Kepala-" + angka_teks(i) + ": nilai-" + angka_teks(i) + "\r\n"
+        i = i + 1
+    }
+    req = req + "Content-Length: 0\r\n\r\n"
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 2000) {
+        cek = cek + http_framing_aman(gadai baca req)
+        hv := http_ambil_header(gadai baca req, "x-kepala-63")
+        cek = cek + teks::panjang(gadai baca hv)
+        r = r + 1
+    }
+    r12 := lapor("http_framing_header64_x2000", waktu::sekarang_ns() - t0, cek)
+    url_teks := ""
+    i = 0
+    selama (i < 20000) { url_teks = url_teks + "%41b+" i = i + 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 20) { ud := http_urldecode(gadai baca url_teks) cek = cek + teks::panjang(gadai baca ud) r = r + 1 }
+    r13 := lapor("http_urldecode_80k_x20", waktu::sekarang_ns() - t0, cek)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 200) {
+        rx := rx3_buat("^([a-z]+)-([0-9]{2,4})$")
+        kalau (rx == 0) { balik 1 }
+        cek = cek + rx3_cocok_penuh(rx, "vue-300")
+        rb := rx3_bebas(rx)
+        r = r + 1
+    }
+    r14 := lapor("regex_buat_cocok_x200", waktu::sekarang_ns() - t0, cek)
+    jerami := ""
+    i = 0
+    selama (i < 65536) { jerami = jerami + "a" i = i + 1 }
+    jerami = jerami + "jarum123"
+    rx2 := rx3_buat("jarum[0-9]+")
+    kalau (rx2 == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 20) { cek = cek + rx3_cari(rx2, gadai baca jerami) r = r + 1 }
+    r15 := lapor("regex_cari_64k_x20", waktu::sekarang_ns() - t0, cek)
+    rb2 := rx3_bebas(rx2)
+    rx3 := rx3_buat("^[a-z]+$")
+    kalau (rx3 == 0) { balik 1 }
+    kata := teks::potong(gadai baca jerami, 0, 1024)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 200) { cek = cek + rx3_cocok_penuh(rx3, gadai baca kata) r = r + 1 }
+    r16 := lapor("regex_kelas_1k_x200", waktu::sekarang_ns() - t0, cek)
+    rb3 := rx3_bebas(rx3)
+    pola := ""
+    i = 0
+    selama (i < 4096) { pola = pola + "Vue-Lang halo dunia 12345 abcabcabc " i = i + 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    gz := ""
+    selama (r < 10) { gz = kz3_sandi_gzip(gadai baca pola) cek = cek + teks::panjang(gadai baca gz) r = r + 1 }
+    r17 := lapor("gzip_sandi_147k_x10", waktu::sekarang_ns() - t0, cek)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 10) { buka := kz3_buka_gzip(gadai baca gz) cek = cek + teks::panjang(gadai baca buka) r = r + 1 }
+    r18 := lapor("gzip_buka_x10", waktu::sekarang_ns() - t0, cek)
+    db := sql3_buat()
+    kalau (db == 0) { balik 1 }
+    ti := sql3_tabel_buat(db, "pengguna", "nama:teks,umur:angka,kota:teks")
+    t0 = waktu::sekarang_ns()
+    i = 0
+    selama (i < 3000) {
+        s0 := sql3_sisip_mulai(db, ti)
+        nm := "pengguna-" + angka_teks(i)
+        s1 := sql3_sisip_teks(db, ti, gadai baca nm)
+        s2 := sql3_sisip_angka(db, ti, i)
+        s3 := sql3_sisip_teks(db, ti, "Pemalang")
+        rid := sql3_sisip_selesai(db, ti)
+        i = i + 1
+    }
+    r19 := lapor("sqlite_sisip_3000", waktu::sekarang_ns() - t0, sql3_jumlah_baris(db, ti))
+    t0 = waktu::sekarang_ns()
+    cek = 0
+    i = 0
+    selama (i < 3000) {
+        sel := sql3_sel_teks(db, ti, i, 0)
+        cek = cek + teks::panjang(gadai baca sel) + sql3_sel_angka(db, ti, i, 1)
+        i = i + 1
+    }
+    r20 := lapor("sqlite_pindai_3000", waktu::sekarang_ns() - t0, cek)
+    kotak := mem::alok(16)
+    kalau (kotak == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    cek = 0
+    selama (r < 5) { isi := sql3_simpan_teks(db, kotak) cek = cek + teks::panjang(gadai baca isi) r = r + 1 }
+    r21 := lapor("sqlite_simpan_3000_x5", waktu::sekarang_ns() - t0, cek)
+    bk := mem::bebas(kotak, 16)
+    dbb := sql3_bebas(db)
+    b1 := mem::bebas(buf, n)
+    b2 := mem::bebas(dst, 400000)
+    b3 := mem::bebas(kunci, 16)
+    b4 := mem::bebas(arena, 8192)
+    b5 := mem::bebas(keluar, 64)
+    b6 := mem::bebas(st, 64)
+    b7 := mem::bebas(st2, 64)
+    arus::baris("GERBANG_B_SELESAI")
+    balik 0
+}

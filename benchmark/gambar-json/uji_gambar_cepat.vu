@@ -1,0 +1,79 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../../stdlib/gambar/gambar_cepat.vu"
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 0) { arus::baris("GAGAL " + nama)
+        balik 1 }
+    arus::baris("OK " + nama)
+    balik 0
+}
+fu() hasil angka {
+    gagal := 0
+    arena := mem::alok(1048576)
+    kalau (arena == 0) { balik 1 }
+    buf := arena
+    sem := arena + 262144
+    dst := arena + 524288
+    kerja := arena + 786432
+    // gambar 64 kali 64 gradien
+    y := 0
+    selama (y < 64) {
+        x := 0
+        selama (x < 64) {
+            o := (y * 64 + x) * 4
+            w0 := mem::tulis_u8(buf, o, x * 4)
+            w1 := mem::tulis_u8(buf, o + 1, y * 4)
+            w2 := mem::tulis_u8(buf, o + 2, (x + y) * 2)
+            w3 := mem::tulis_u8(buf, o + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    // resize setengah piksel pertama rata rata empat piksel awal
+    r := gc_resize_bilinear(buf, 64, 64, dst, 32, 32, kerja)
+    gagal = gagal + cek("resize setengah jalan", r == 0)
+    gagal = gagal + cek("resize setengah merah", mem::baca_u8(dst, 0) == 2)
+    gagal = gagal + cek("resize setengah hijau", mem::baca_u8(dst, 1) == 2)
+    // resize umum ke 48
+    r2 := gc_resize_bilinear(buf, 64, 64, dst, 48, 48, kerja)
+    gagal = gagal + cek("resize umum jalan", r2 == 0)
+    tengah := mem::baca_u8(dst, (24 * 48 + 24) * 4)
+    gagal = gagal + cek("resize umum tengah masuk akal", tengah > 100 dan tengah < 160)
+    // kabur radius 2 nilai tengah dekat nilai asal gradien halus
+    r3 := gc_kabur_kotak(buf, 64, 64, sem, dst, 2, kerja)
+    gagal = gagal + cek("kabur jalan", r3 == 0)
+    tengah_kabur := mem::baca_u8(dst, (32 * 64 + 32) * 4)
+    gagal = gagal + cek("kabur tengah", tengah_kabur > 120 dan tengah_kabur < 136)
+    gagal = gagal + cek("kabur alfa", mem::baca_u8(dst, (32 * 64 + 32) * 4 + 3) == 255)
+    // kabur radius besar tetap jalan
+    r4 := gc_kabur_kotak(buf, 64, 64, sem, dst, 32, kerja)
+    gagal = gagal + cek("kabur radius besar", r4 == 0)
+    // PNG sandi lalu buka kembali persis
+    kotak := mem::alok(32)
+    kalau (kotak == 0) { balik 1 }
+    png := gc_png_sandi_rgba(buf, 64, 64, kerja, kotak)
+    gagal = gagal + cek("png sandi", png != 0)
+    panjang_png := mem::baca_u64(kotak, 0)
+    total_png := mem::baca_u64(kotak, 8)
+    img := gc_png_buka(png, panjang_png, kotak)
+    gagal = gagal + cek("png buka", img != 0)
+    kalau (img != 0) {
+        gagal = gagal + cek("png lebar", mem::baca_u64(kotak, 0) == 64)
+        sama := 1
+        i := 0
+        selama (i < 16384) {
+            kalau (mem::baca_u8(img, i) != mem::baca_u8(buf, i)) { sama = 0 }
+            i = i + 1
+        }
+        gagal = gagal + cek("png piksel persis", sama == 1)
+        bb := gc_png_bebas(kotak)
+    }
+    bp := mem::bebas(png, total_png)
+    bk := mem::bebas(kotak, 32)
+    ba := mem::bebas(arena, 1048576)
+    arus::baris("gagal")
+    arus::baris(gagal)
+    balik gagal
+}

@@ -1,0 +1,245 @@
+// Benchmark sebelum gaya lama gambar dan JSON native
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <waktu>
+masukan "../../stdlib/data/json_penuh.vu"
+masukan "../../stdlib/ui/berry_cair.vu"
+
+f isi_gambar(buf: angka, lebar: angka, tinggi: angka) hasil angka {
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            h := bit::xor(x * 374761393, y * 668265263)
+            h = bit::xor(h, bit::geser_kanan(h, 13))
+            o := (y * lebar + x) * 4
+            r := x * 255 / lebar + bit::and(h, 31) - 16
+            g := y * 255 / tinggi + bit::and(bit::geser_kanan(h, 5), 31) - 16
+            b := (x + y) * 255 / (lebar + tinggi) + bit::and(bit::geser_kanan(h, 10), 31) - 16
+            w0 := mem::tulis_u8(buf, o, bc_klem(r, 0, 255))
+            w1 := mem::tulis_u8(buf, o + 1, bc_klem(g, 0, 255))
+            w2 := mem::tulis_u8(buf, o + 2, bc_klem(b, 0, 255))
+            w3 := mem::tulis_u8(buf, o + 3, 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 0
+}
+// resize bilinear naif: bagi per piksel per kanal
+f resize_naif(src: angka, sw: angka, sh: angka, dst: angka, dw: angka, dh: angka) hasil angka {
+    y := 0
+    selama (y < dh) {
+        sy := (y * 2 + 1) * sh * 128 / dh - 128
+        y0 := sy / 256
+        ty := sy % 256
+        kalau (y0 < 0) { y0 = 0
+            ty = 0 }
+        kalau (y0 > sh - 2) { y0 = sh - 2
+            ty = 255 }
+        x := 0
+        selama (x < dw) {
+            sx := (x * 2 + 1) * sw * 128 / dw - 128
+            x0 := sx / 256
+            tx := sx % 256
+            kalau (x0 < 0) { x0 = 0
+                tx = 0 }
+            kalau (x0 > sw - 2) { x0 = sw - 2
+                tx = 255 }
+            o00 := (y0 * sw + x0) * 4
+            o10 := o00 + 4
+            o01 := o00 + sw * 4
+            o11 := o01 + 4
+            od := (y * dw + x) * 4
+            c := 0
+            selama (c < 4) {
+                atas := mem::baca_u8(src, o00 + c) * (256 - tx) + mem::baca_u8(src, o10 + c) * tx
+                bawah := mem::baca_u8(src, o01 + c) * (256 - tx) + mem::baca_u8(src, o11 + c) * tx
+                w := mem::tulis_u8(dst, od + c, (atas * (256 - ty) + bawah * ty) / 65536)
+                c = c + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 0
+}
+// blur kotak terpisah naif radius r: jumlah ulang 2r+1 per piksel per kanal
+f blur_naif(src: angka, lebar: angka, tinggi: angka, sem: angka, dst: angka, rad: angka) hasil angka {
+    n := rad * 2 + 1
+    y := 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            c := 0
+            selama (c < 4) {
+                s := 0
+                i := 0 - rad
+                selama (i <= rad) {
+                    xx := bc_klem(x + i, 0, lebar - 1)
+                    s = s + mem::baca_u8(src, (y * lebar + xx) * 4 + c)
+                    i = i + 1
+                }
+                w := mem::tulis_u8(sem, (y * lebar + x) * 4 + c, s / n)
+                c = c + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    y = 0
+    selama (y < tinggi) {
+        x := 0
+        selama (x < lebar) {
+            c := 0
+            selama (c < 4) {
+                s := 0
+                i := 0 - rad
+                selama (i <= rad) {
+                    yy := bc_klem(y + i, 0, tinggi - 1)
+                    s = s + mem::baca_u8(sem, (yy * lebar + x) * 4 + c)
+                    i = i + 1
+                }
+                w := mem::tulis_u8(dst, (y * lebar + x) * 4 + c, s / n)
+                c = c + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 0
+}
+f cek_jumlah(buf: angka, n: angka) hasil angka {
+    s := 0
+    i := 0
+    selama (i < n) {
+        s = s + mem::baca_u8(buf, i)
+        i = i + 997
+    }
+    balik s
+}
+fu() hasil angka {
+    data := berkas::baca("/tmp/gj/data.json")
+    nd := teks::panjang(gadai baca data)
+    arus::baris("json_bytes")
+    arus::baris(nd)
+    // parse saja, 10x, terbaik dari 3 putaran
+    terbaik := 0
+    putaran := 0
+    selama (putaran < 2) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 3) {
+            doc := j3_urai(gadai baca data)
+            kalau (doc == 0) { arus::baris("GAGAL parse")
+                balik 1 }
+            b := j3_bebas(doc)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 3000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("j3_parse_us_per_op")
+    arus::baris(terbaik)
+    // parse+serialize 5x
+    terbaik = 0
+    putaran = 0
+    panjang_keluar := 0
+    selama (putaran < 1) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 1) {
+            doc := j3_urai(gadai baca data)
+            kalau (doc == 0) { arus::baris("GAGAL parse2")
+                balik 1 }
+            keluar := j3_tulis(doc, j3_akar(doc))
+            panjang_keluar = teks::panjang(gadai baca keluar)
+            b := j3_bebas(doc)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 1000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("j3_parse_tulis_us_per_op")
+    arus::baris(terbaik)
+    arus::baris("keluar_bytes")
+    arus::baris(panjang_keluar)
+    // gambar 1024
+    lebar := 1024
+    tinggi := 1024
+    arena := mem::alok(13631488)
+    kalau (arena == 0) { balik 1 }
+    buf := arena
+    sem := arena + 4194304
+    dst := arena + 8388608
+    kecil := arena + 12582912
+    isi := isi_gambar(buf, lebar, tinggi)
+    arus::baris("cek_awal")
+    arus::baris(cek_jumlah(buf, lebar * tinggi * 4))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 10) { r := resize_naif(buf, lebar, tinggi, kecil, 512, 512)
+            i = i + 1 }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("resize_naif_512_us_per_op")
+    arus::baris(terbaik)
+    arus::baris("cek_resize")
+    arus::baris(cek_jumlah(kecil, 512 * 512 * 4))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 1) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 1) { r := blur_naif(buf, lebar, tinggi, sem, dst, 8)
+            i = i + 1 }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 5000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("blur_naif_r8_us_per_op")
+    arus::baris(terbaik)
+    arus::baris("cek_blur")
+    arus::baris(cek_jumlah(dst, lebar * tinggi * 4))
+    // PNG encode lama bc_simpan_png 1024 RGB stored
+    k := bc_buat(1024, 1024, 4)
+    kalau (k == 0) { arus::baris("GAGAL bc_buat")
+        balik 1 }
+    fb := mem::baca_u64(k, 16)
+    i2 := 0
+    selama (i2 < lebar * tinggi * 4) {
+        w := mem::tulis_u8(fb, i2, mem::baca_u8(buf, i2))
+        i2 = i2 + 1
+    }
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 3) { s := bc_simpan_png(k, "/tmp/gj/vue_lama.png")
+            i = i + 1 }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 3000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("bc_simpan_png_1024_us_per_op")
+    arus::baris(terbaik)
+    bb := bc_bebas(k)
+    b0 := mem::bebas(arena, 13631488)
+    balik 0
+}
