@@ -77,7 +77,7 @@ yang jadi anak tiri.
   khusus installer. Python di repo ini: **nol**.
 
 <p align="center">
-  <img src="assets/berry-pixel.svg" alt="Berry pixel" width="110">
+  <img src="assets/berry-logo-pixel.svg" alt="Berry pixel resmi Vue-Lang" width="150">
   <img src="assets/cherry-pixel.svg" alt="Cherry pixel" width="110">
   <img src="assets/berry-cair-pixel.svg" alt="Berry Cair pixel" width="110">
   <img src="assets/perify-pixel.svg" alt="Perify pixel" width="110">

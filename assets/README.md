@@ -6,8 +6,10 @@ repositori. Copyright (C) 2026 Viana Studio.
 
 ## Logo
 
-- `logo-vue.svg` — logo Vue pixel ungu dengan gugus berry, dipakai di
-  bagian pertama README.
+- `logo-vue.svg` — logo Vue resmi unggahan Gagahs, ditrace pixel ke SVG
+  teks, dipakai di bagian pertama README.
+- `berry-logo-pixel.svg` — berry pixel resmi unggahan Gagahs, ditrace
+  pixel ke SVG teks.
 - `vue-logo.png` — logo Vue versi PNG.
 - `berries-logo.png` — logo Berries versi PNG.
 
