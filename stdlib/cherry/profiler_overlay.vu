@@ -1,0 +1,860 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// profiler_overlay - overlay profiler Cherry fase 2, native Vue murni
+//
+// Permukaan yang dituju masukan cherry lalu profiler tampil. Batas
+// jujur fase 2 sama seperti profil dan sesuai_perlu fase 0 sampai 1.
+// Ruang nama profiler belum didaftarkan compiler 3.2.3 jadi fungsi di
+// sini memakai awalan profiler_ dan dimuat dengan masukan berkas.
+// Pemanggil wajib masukan arus teks mem sistem sebelum berkas ini.
+//
+// Prinsip sesuai perlu. Pegangan hanya dibuat saat profiler_buat
+// dipanggil. Saat nonaktif profiler_bingkai berhenti sesudah cek
+// ajaib dan bendera aktif, tanpa sampel tanpa alokasi tanpa teks.
+// Teks overlay hanya dibangun saat profiler_teks dipanggil dan
+// pemanggil menahan laju segarnya lewat profiler_teks_siap.
+//
+// Cara cepat fase 2 lawan fase 1. Sampel masuk histogram 1024 ember
+// lebar 32 mikrodetik jadi catat itu O1 dan persentil p50 p95 p99
+// dihitung satu pindai dengan berhenti dini lalu disimpan di cache
+// sampai ada sampel baru. Fase 1 mengurutkan salinan sampel dan
+// mengalokasi tiap query persentil. Galat persentil paling besar
+// setengah lebar ember yaitu 16 mikrodetik, nilai di atas 32768
+// mikrodetik masuk ember luapan terakhir.
+//
+// Pegangan 32768 byte nol GC. Kepala 0 sampai 1023, keadaan
+// subsistem 1024, histogram CPU 4096, GPU 12288, bingkai 20480.
+// Tiap histogram 1024 ember kali 8 byte.
+
+f profiler_ajaib() hasil angka {
+    balik 1347174994
+}
+
+f profiler_ukuran() hasil angka {
+    balik 32768
+}
+
+f profiler_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != profiler_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+// Buat pegangan. Pengosongan per 8 byte, delapan kali lebih sedikit
+// putaran daripada pengosongan per byte fase 1.
+f profiler_buat() hasil angka {
+    p := mem::alok(32768)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32768) {
+        w := mem::tulis_u64(p, i, 0)
+        i = i + 8
+    }
+    w0 := mem::tulis_u64(p, 0, profiler_ajaib())
+    w1 := mem::tulis_u64(p, 8, 1)
+    w2 := mem::tulis_u64(p, 16, 1)
+    w3 := mem::tulis_u64(p, 24, 16667)
+    w4 := mem::tulis_u64(p, 88, 0)
+    w5 := mem::tulis_u64(p, 232, 1000)
+    w6 := mem::tulis_u64(p, 240, 500)
+    w7 := mem::tulis_u64(p, 248, 1000)
+    w8 := mem::tulis_u64(p, 280, 1)
+    w9 := mem::tulis_u64(p, 384, 1920)
+    w10 := mem::tulis_u64(p, 392, 1080)
+    w11 := mem::tulis_u64(p, 80, 0 - 1)
+    balik p
+}
+
+// Lifetime ala Perify. Bebas menaikkan generasi dan menghapus ajaib
+// jadi bebas ganda dan pakai setelah bebas ditolak fail closed.
+f profiler_bebas(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 8, mem::baca_u64(p, 8) + 1)
+    w1 := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, 32768)
+}
+
+f profiler_generasi(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 8)
+}
+
+f profiler_aktif(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, 16)
+}
+
+f profiler_aktif_atur(p: angka, aktif: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    v := 0
+    kalau (aktif == 1) {
+        v = 1
+    }
+    w := mem::tulis_u64(p, 16, v)
+    balik v
+}
+
+// Target bingkai mikrodetik, misal 16667 untuk 60 fps atau 8333
+// untuk 120 fps. Di luar 1000 sampai 100000 ditolak.
+f profiler_target_atur(p: angka, target_us: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau target_us < 1000 atau target_us > 100000) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(p, 24, target_us)
+    balik target_us
+}
+
+f profiler_dasar_hist(jenis: angka) hasil angka {
+    kalau (jenis == 1) {
+        balik 12288
+    }
+    kalau (jenis == 2) {
+        balik 20480
+    }
+    balik 4096
+}
+
+f profiler_catat_hist(p: angka, jenis: angka, us: angka) hasil angka {
+    ember := us / 32
+    kalau (ember > 1023) {
+        ember = 1023
+    }
+    dasar := profiler_dasar_hist(jenis)
+    w := mem::tulis_u64(p, dasar + ember * 8, mem::baca_u64(p, dasar + ember * 8) + 1)
+    balik ember
+}
+
+// Kait bingkai utama. gpu_us minus 1 artinya GPU tidak terukur dan
+// dilaporkan apa adanya, tidak dikarang. Balik 1 bila tercatat, 0
+// bila profiler mati, minus 1 bila masukan tidak sah.
+f profiler_bingkai(p: angka, interval_us: angka, cpu_us: angka, gpu_us: angka, draw: angka, mem_byte: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    kalau (mem::baca_u64(p, 16) == 0) {
+        balik 0
+    }
+    kalau (interval_us < 0 atau cpu_us < 0 atau gpu_us < 0 - 1 atau draw < 0 atau mem_byte < 0) {
+        balik 0 - 1
+    }
+    jalan := mem::baca_u64(p, 32) + 1
+    w0 := mem::tulis_u64(p, 32, jalan)
+    target := mem::baca_u64(p, 24)
+    // EMA interval alfa seperdelapan untuk FPS yang stabil.
+    ema := mem::baca_u64(p, 40)
+    kalau (ema == 0) {
+        ema = interval_us
+    } kalau tidak {
+        ema = ema + (interval_us - ema) / 8
+    }
+    w1 := mem::tulis_u64(p, 40, ema)
+    w2 := mem::tulis_u64(p, 48, interval_us)
+    // Frame pacing. Jitter itu jarak interval ke target, EMA juga.
+    jitter := interval_us - target
+    kalau (jitter < 0) {
+        jitter = 0 - jitter
+    }
+    jema := mem::baca_u64(p, 56)
+    kalau (jalan == 1) {
+        jema = jitter
+    } kalau tidak {
+        jema = jema + (jitter - jema) / 8
+    }
+    w3 := mem::tulis_u64(p, 56, jema)
+    kalau (interval_us * 2 > target * 3) {
+        w4 := mem::tulis_u64(p, 64, mem::baca_u64(p, 64) + 1)
+    }
+    w5 := mem::tulis_u64(p, 72, cpu_us)
+    w6 := mem::tulis_u64(p, 80, gpu_us)
+    kalau (gpu_us >= 0) {
+        w7 := mem::tulis_u64(p, 88, 1)
+    }
+    w8 := mem::tulis_u64(p, 96, draw)
+    kalau (draw > mem::baca_u64(p, 104)) {
+        w9 := mem::tulis_u64(p, 104, draw)
+    }
+    w10 := mem::tulis_u64(p, 112, mem::baca_u64(p, 112) + draw)
+    w11 := mem::tulis_u64(p, 120, mem_byte)
+    kalau (mem_byte > mem::baca_u64(p, 128)) {
+        w12 := mem::tulis_u64(p, 128, mem_byte)
+    }
+    c1 := profiler_catat_hist(p, 0, cpu_us)
+    w13 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+    w14 := mem::tulis_u64(p, 168, 1)
+    w15 := mem::tulis_u64(p, 352, mem::baca_u64(p, 352) + cpu_us)
+    c2 := profiler_catat_hist(p, 2, interval_us)
+    w16 := mem::tulis_u64(p, 400, mem::baca_u64(p, 400) + 1)
+    w17 := mem::tulis_u64(p, 408, 1)
+    kalau (gpu_us >= 0) {
+        c3 := profiler_catat_hist(p, 1, gpu_us)
+        w18 := mem::tulis_u64(p, 160, mem::baca_u64(p, 160) + 1)
+        w19 := mem::tulis_u64(p, 176, 1)
+        w20 := mem::tulis_u64(p, 360, mem::baca_u64(p, 360) + gpu_us)
+    }
+    balik 1
+}
+
+// Sampel lepas tanpa bingkai penuh, untuk subsystem yang diukur
+// sendiri. jenis 0 CPU, 1 GPU, 2 interval bingkai.
+f profiler_sampel(p: angka, jenis: angka, us: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau jenis < 0 atau jenis > 2 atau us < 0) {
+        balik 0 - 1
+    }
+    kalau (mem::baca_u64(p, 16) == 0) {
+        balik 0
+    }
+    c := profiler_catat_hist(p, jenis, us)
+    kalau (jenis == 0) {
+        w0 := mem::tulis_u64(p, 152, mem::baca_u64(p, 152) + 1)
+        w1 := mem::tulis_u64(p, 168, 1)
+        w2 := mem::tulis_u64(p, 352, mem::baca_u64(p, 352) + us)
+    }
+    kalau (jenis == 1) {
+        w3 := mem::tulis_u64(p, 160, mem::baca_u64(p, 160) + 1)
+        w4 := mem::tulis_u64(p, 176, 1)
+        w5 := mem::tulis_u64(p, 360, mem::baca_u64(p, 360) + us)
+        w6 := mem::tulis_u64(p, 88, 1)
+    }
+    kalau (jenis == 2) {
+        w7 := mem::tulis_u64(p, 400, mem::baca_u64(p, 400) + 1)
+        w8 := mem::tulis_u64(p, 408, 1)
+    }
+    balik 1
+}
+
+f profiler_jumlah(p: angka, jenis: angka) hasil angka {
+    kalau (jenis == 1) {
+        balik mem::baca_u64(p, 160)
+    }
+    kalau (jenis == 2) {
+        balik mem::baca_u64(p, 400)
+    }
+    balik mem::baca_u64(p, 152)
+}
+
+f profiler_kotor(p: angka, jenis: angka) hasil angka {
+    kalau (jenis == 1) {
+        balik mem::baca_u64(p, 176)
+    }
+    kalau (jenis == 2) {
+        balik mem::baca_u64(p, 408)
+    }
+    balik mem::baca_u64(p, 168)
+}
+
+f profiler_simpan_persentil(p: angka, jenis: angka, p50: angka, p95: angka, p99: angka) hasil angka {
+    kalau (jenis == 1) {
+        w0 := mem::tulis_u64(p, 208, p50)
+        w1 := mem::tulis_u64(p, 216, p95)
+        w2 := mem::tulis_u64(p, 224, p99)
+        w3 := mem::tulis_u64(p, 176, 0)
+        balik 0
+    }
+    kalau (jenis == 2) {
+        w4 := mem::tulis_u64(p, 416, p50)
+        w5 := mem::tulis_u64(p, 424, p95)
+        w6 := mem::tulis_u64(p, 432, p99)
+        w7 := mem::tulis_u64(p, 408, 0)
+        balik 0
+    }
+    w8 := mem::tulis_u64(p, 184, p50)
+    w9 := mem::tulis_u64(p, 192, p95)
+    w10 := mem::tulis_u64(p, 200, p99)
+    w11 := mem::tulis_u64(p, 168, 0)
+    balik 0
+}
+
+// Hitung p50 p95 p99 sekaligus satu pindai ember, berhenti begitu
+// kumulatif melewati ambang p99. Hasil masuk cache sampai kotor
+// lagi. Balik p50, minus 1 bila belum ada sampel.
+f profiler_persentil_hitung(p: angka, jenis: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau jenis < 0 atau jenis > 2) {
+        balik 0 - 1
+    }
+    n := profiler_jumlah(p, jenis)
+    kalau (n == 0) {
+        balik 0 - 1
+    }
+    kalau (profiler_kotor(p, jenis) == 0) {
+        balik profiler_persentil(p, jenis, 50)
+    }
+    t50 := (50 * n + 99) / 100
+    t95 := (95 * n + 99) / 100
+    t99 := (99 * n + 99) / 100
+    dasar := profiler_dasar_hist(jenis)
+    kumulatif := 0
+    p50 := 0 - 1
+    p95 := 0 - 1
+    p99 := 0 - 1
+    ember := 0
+    selama (ember < 1024 dan p99 < 0) {
+        kumulatif = kumulatif + mem::baca_u64(p, dasar + ember * 8)
+        nilai := ember * 32 + 16
+        kalau (p50 < 0 dan kumulatif >= t50) {
+            p50 = nilai
+        }
+        kalau (p95 < 0 dan kumulatif >= t95) {
+            p95 = nilai
+        }
+        kalau (kumulatif >= t99) {
+            p99 = nilai
+        }
+        ember = ember + 1
+    }
+    kalau (p50 < 0) {
+        p50 = 32752
+    }
+    kalau (p95 < 0) {
+        p95 = 32752
+    }
+    kalau (p99 < 0) {
+        p99 = 32752
+    }
+    s := profiler_simpan_persentil(p, jenis, p50, p95, p99)
+    balik p50
+}
+
+// Baca persentil dari cache, hitung dulu hanya bila kotor.
+// persen 50, 95, atau 99. jenis 0 CPU, 1 GPU, 2 bingkai.
+f profiler_persentil(p: angka, jenis: angka, persen: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau jenis < 0 atau jenis > 2) {
+        balik 0 - 1
+    }
+    kalau (profiler_kotor(p, jenis) == 1) {
+        h := profiler_persentil_hitung(p, jenis)
+        kalau (h < 0) {
+            balik 0 - 1
+        }
+    }
+    kalau (profiler_jumlah(p, jenis) == 0) {
+        balik 0 - 1
+    }
+    geser := 184
+    kalau (jenis == 1) {
+        geser = 208
+    }
+    kalau (jenis == 2) {
+        geser = 416
+    }
+    kalau (persen == 95) {
+        balik mem::baca_u64(p, geser + 8)
+    }
+    kalau (persen == 99) {
+        balik mem::baca_u64(p, geser + 16)
+    }
+    balik mem::baca_u64(p, geser)
+}
+
+f profiler_fps_x10(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    ema := mem::baca_u64(p, 40)
+    kalau (ema <= 0) {
+        balik 0
+    }
+    balik 10000000 / ema
+}
+
+f profiler_bingkai_jalan(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 32)
+}
+
+f profiler_cpu_terakhir(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 72)
+}
+
+f profiler_gpu_terakhir(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 80)
+}
+
+f profiler_gpu_ada(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(p, 88)
+}
+
+f profiler_cpu_rata(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau mem::baca_u64(p, 152) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 352) / mem::baca_u64(p, 152)
+}
+
+f profiler_gpu_rata(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau mem::baca_u64(p, 160) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 360) / mem::baca_u64(p, 160)
+}
+
+f profiler_draw_terakhir(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 96)
+}
+
+f profiler_draw_maks(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 104)
+}
+
+f profiler_draw_rata(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau mem::baca_u64(p, 32) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 112) / mem::baca_u64(p, 32)
+}
+
+f profiler_mem_terakhir(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 120)
+}
+
+f profiler_mem_puncak(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 128)
+}
+
+// Subsistem id 0 sampai 15. Keadaan 0 belum init, 1 aktif, 2 idle,
+// 3 nonaktif. Hitungan keadaan dipelihara bertahap O1, bukan pindai
+// ulang tiap laporan seperti fase 1.
+f profiler_subsistem_atur(p: angka, id: angka, keadaan: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau id < 0 atau id > 15 atau keadaan < 0 atau keadaan > 3) {
+        balik 0 - 1
+    }
+    slot := 1024 + id * 8
+    lama := mem::baca_u64(p, slot)
+    kalau (lama == keadaan + 1) {
+        balik keadaan
+    }
+    kalau (lama > 0) {
+        geser_lama := 312 + (lama - 1) * 8
+        w0 := mem::tulis_u64(p, geser_lama, mem::baca_u64(p, geser_lama) - 1)
+    }
+    geser_baru := 312 + keadaan * 8
+    w1 := mem::tulis_u64(p, geser_baru, mem::baca_u64(p, geser_baru) + 1)
+    w2 := mem::tulis_u64(p, slot, keadaan + 1)
+    balik keadaan
+}
+
+f profiler_subsistem_jumlah(p: angka, keadaan: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau keadaan < 0 atau keadaan > 3) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 312 + keadaan * 8)
+}
+
+// Tugas jalan dan lewat dari penjadwal sesuai perlu.
+f profiler_tugas_catat(p: angka, jalan: angka, lewat: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau jalan < 0 atau lewat < 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 136, mem::baca_u64(p, 136) + jalan)
+    w1 := mem::tulis_u64(p, 144, mem::baca_u64(p, 144) + lewat)
+    balik 0
+}
+
+f profiler_tugas_jalan(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 136)
+}
+
+f profiler_tugas_lewat(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 144)
+}
+
+f profiler_pacing_jitter(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 56)
+}
+
+f profiler_pacing_lewat(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 64)
+}
+
+// Skor pacing permille. 1000 itu interval persis target terus.
+f profiler_pacing_skor(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    target := mem::baca_u64(p, 24)
+    kurang := mem::baca_u64(p, 56) * 1000 / target
+    kalau (kurang > 1000) {
+        kurang = 1000
+    }
+    balik 1000 - kurang
+}
+
+// Resolusi dinamis. Skala permille 500 sampai 1000 bawaan. Beban
+// itu waktu bingkai terukur mikrodetik, biasanya p95 CPU tambah
+// GPU atau interval. Hysteresis pita 75 sampai 105 persen target,
+// turun butuh 3 nilai beruntun di atas pita, naik butuh 10 di
+// bawah pita, dan ada jeda sesudah tiap perubahan supaya skala
+// tidak berosilasi tiap bingkai.
+f profiler_resolusi_batas(p: angka, min_permille: angka, maks_permille: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau min_permille < 100 atau maks_permille > 1000 atau min_permille > maks_permille) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 240, min_permille)
+    w1 := mem::tulis_u64(p, 248, maks_permille)
+    skala := mem::baca_u64(p, 232)
+    kalau (skala < min_permille) {
+        w2 := mem::tulis_u64(p, 232, min_permille)
+    }
+    kalau (skala > maks_permille) {
+        w3 := mem::tulis_u64(p, 232, maks_permille)
+    }
+    balik 0
+}
+
+f profiler_resolusi_nilai(p: angka, beban_us: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau beban_us < 0) {
+        balik 0 - 1
+    }
+    skala := mem::baca_u64(p, 232)
+    jeda := mem::baca_u64(p, 256)
+    kalau (jeda > 0) {
+        w0 := mem::tulis_u64(p, 256, jeda - 1)
+        w1 := mem::tulis_u64(p, 264, 0)
+        w2 := mem::tulis_u64(p, 272, 0)
+        balik skala
+    }
+    target := mem::baca_u64(p, 24)
+    kalau (beban_us * 100 > target * 105) {
+        turun := mem::baca_u64(p, 272) + 1
+        w3 := mem::tulis_u64(p, 264, 0)
+        kalau (turun >= 3 dan skala > mem::baca_u64(p, 240)) {
+            skala = skala - 50
+            kalau (skala < mem::baca_u64(p, 240)) {
+                skala = mem::baca_u64(p, 240)
+            }
+            w4 := mem::tulis_u64(p, 232, skala)
+            w5 := mem::tulis_u64(p, 256, 30)
+            w6 := mem::tulis_u64(p, 272, 0)
+            balik skala
+        }
+        w7 := mem::tulis_u64(p, 272, turun)
+        balik skala
+    }
+    kalau (beban_us * 100 < target * 75) {
+        naik := mem::baca_u64(p, 264) + 1
+        w8 := mem::tulis_u64(p, 272, 0)
+        kalau (naik >= 10 dan skala < mem::baca_u64(p, 248)) {
+            skala = skala + 25
+            kalau (skala > mem::baca_u64(p, 248)) {
+                skala = mem::baca_u64(p, 248)
+            }
+            w9 := mem::tulis_u64(p, 232, skala)
+            w10 := mem::tulis_u64(p, 256, 60)
+            w11 := mem::tulis_u64(p, 264, 0)
+            balik skala
+        }
+        w12 := mem::tulis_u64(p, 264, naik)
+        balik skala
+    }
+    w13 := mem::tulis_u64(p, 264, 0)
+    w14 := mem::tulis_u64(p, 272, 0)
+    balik skala
+}
+
+f profiler_resolusi_skala(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 232)
+}
+
+f profiler_resolusi_dasar(p: angka, lebar: angka, tinggi: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau lebar < 16 atau tinggi < 16 atau lebar > 16384 atau tinggi > 16384) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(p, 384, lebar)
+    w1 := mem::tulis_u64(p, 392, tinggi)
+    balik 0
+}
+
+f profiler_resolusi_lebar(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 384) * mem::baca_u64(p, 232) / 1000
+}
+
+f profiler_resolusi_tinggi(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 392) * mem::baca_u64(p, 232) / 1000
+}
+
+// Tier perangkat 0 rendah, 1 sedang, 2 tinggi, 3 ultra. Skor itu
+// kemampuan atau ruang kepala permille dari pemanggil, misal
+// target dibagi beban kali 1000. Ambang naik dan turun berbeda
+// jauh, naik butuh 8 nilai beruntun, turun 3, jeda 120 nilai
+// sesudah berubah. Termal 1 membatasi tier paling tinggi 2 dan
+// termal 2 membatasi paling tinggi 1 seketika.
+f profiler_tier_ambang_naik(tier: angka) hasil angka {
+    kalau (tier == 0) {
+        balik 700
+    }
+    kalau (tier == 1) {
+        balik 1100
+    }
+    balik 1600
+}
+
+f profiler_tier_ambang_turun(tier: angka) hasil angka {
+    kalau (tier == 1) {
+        balik 550
+    }
+    kalau (tier == 2) {
+        balik 900
+    }
+    balik 1300
+}
+
+f profiler_tier_nilai(p: angka, skor: angka, termal: angka) hasil angka {
+    kalau (profiler_sah(p) == 0 atau skor < 0 atau termal < 0 atau termal > 2) {
+        balik 0 - 1
+    }
+    tier := mem::baca_u64(p, 280)
+    batas := 3
+    kalau (termal == 1) {
+        batas = 2
+    }
+    kalau (termal == 2) {
+        batas = 1
+    }
+    kalau (tier > batas) {
+        tier = batas
+        w0 := mem::tulis_u64(p, 280, tier)
+        w1 := mem::tulis_u64(p, 304, 120)
+        w2 := mem::tulis_u64(p, 288, 0)
+        w3 := mem::tulis_u64(p, 296, 0)
+        balik tier
+    }
+    jeda := mem::baca_u64(p, 304)
+    kalau (jeda > 0) {
+        w4 := mem::tulis_u64(p, 304, jeda - 1)
+        w5 := mem::tulis_u64(p, 288, 0)
+        w6 := mem::tulis_u64(p, 296, 0)
+        balik tier
+    }
+    kalau (tier < 3 dan tier < batas dan skor >= profiler_tier_ambang_naik(tier)) {
+        naik := mem::baca_u64(p, 288) + 1
+        w7 := mem::tulis_u64(p, 296, 0)
+        kalau (naik >= 8) {
+            tier = tier + 1
+            w8 := mem::tulis_u64(p, 280, tier)
+            w9 := mem::tulis_u64(p, 304, 120)
+            w10 := mem::tulis_u64(p, 288, 0)
+            balik tier
+        }
+        w11 := mem::tulis_u64(p, 288, naik)
+        balik tier
+    }
+    kalau (tier > 0 dan skor < profiler_tier_ambang_turun(tier)) {
+        turun := mem::baca_u64(p, 296) + 1
+        w12 := mem::tulis_u64(p, 288, 0)
+        kalau (turun >= 3) {
+            tier = tier - 1
+            w13 := mem::tulis_u64(p, 280, tier)
+            w14 := mem::tulis_u64(p, 304, 120)
+            w15 := mem::tulis_u64(p, 296, 0)
+            balik tier
+        }
+        w16 := mem::tulis_u64(p, 296, turun)
+        balik tier
+    }
+    w17 := mem::tulis_u64(p, 288, 0)
+    w18 := mem::tulis_u64(p, 296, 0)
+    balik tier
+}
+
+f profiler_tier(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 280)
+}
+
+f profiler_tier_nama(p: angka) hasil teks {
+    tier := profiler_tier(p)
+    kalau (tier == 0) {
+        balik "rendah"
+    }
+    kalau (tier == 1) {
+        balik "sedang"
+    }
+    kalau (tier == 2) {
+        balik "tinggi"
+    }
+    kalau (tier == 3) {
+        balik "ultra"
+    }
+    balik "tidak dikenal"
+}
+
+// Atur ulang sampel dan penghitung, konfigurasi skala tier dan
+// subsistem dipertahankan.
+f profiler_atur_ulang(p: angka) hasil angka {
+    kalau (profiler_sah(p) == 0) {
+        balik 0 - 1
+    }
+    i := 4096
+    selama (i < 28672) {
+        w := mem::tulis_u64(p, i, 0)
+        i = i + 8
+    }
+    j := 32
+    selama (j <= 200) {
+        w2 := mem::tulis_u64(p, j, 0)
+        j = j + 8
+    }
+    w3 := mem::tulis_u64(p, 208, 0)
+    w4 := mem::tulis_u64(p, 216, 0)
+    w5 := mem::tulis_u64(p, 224, 0)
+    w6 := mem::tulis_u64(p, 344, 0)
+    w7 := mem::tulis_u64(p, 352, 0)
+    w8 := mem::tulis_u64(p, 360, 0)
+    w9 := mem::tulis_u64(p, 400, 0)
+    w10 := mem::tulis_u64(p, 408, 0)
+    w11 := mem::tulis_u64(p, 416, 0)
+    w12 := mem::tulis_u64(p, 424, 0)
+    w13 := mem::tulis_u64(p, 432, 0)
+    w14 := mem::tulis_u64(p, 80, 0 - 1)
+    balik 0
+}
+
+f profiler_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    x := v
+    neg := 0
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    s := ""
+    selama (x > 0) {
+        s = teks::dari_byte(48 + x % 10) + s
+        x = x / 10
+    }
+    kalau (neg == 1) {
+        balik "-" + s
+    }
+    balik s
+}
+
+// Mikrodetik jadi milidetik satu desimal, misal 16667 jadi 16.7
+f profiler_ms_teks(us: angka) hasil teks {
+    kalau (us < 0) {
+        balik "-"
+    }
+    balik profiler_angka_teks(us / 1000) + "." + profiler_angka_teks((us % 1000) / 100)
+}
+
+f profiler_fps_teks(p: angka) hasil teks {
+    x10 := profiler_fps_x10(p)
+    kalau (x10 < 0) {
+        balik "-"
+    }
+    balik profiler_angka_teks(x10 / 10) + "." + profiler_angka_teks(x10 % 10)
+}
+
+// Siap segar teks hanya bila aktif dan sudah lewat tiap_n bingkai
+// sejak teks terakhir. Inilah gerbang on demand overlay.
+f profiler_teks_siap(p: angka, tiap_n_bingkai: angka) hasil angka {
+    kalau (profiler_aktif(p) == 0 atau tiap_n_bingkai < 1) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 32) - mem::baca_u64(p, 344) >= tiap_n_bingkai) {
+        balik 1
+    }
+    balik 0
+}
+
+// Teks overlay enam baris. Kosong bila profiler mati. Persentil
+// diambil dari cache, dihitung hanya bila ada sampel baru.
+f profiler_teks(p: angka) hasil teks {
+    kalau (profiler_aktif(p) == 0) {
+        balik ""
+    }
+    w := mem::tulis_u64(p, 344, mem::baca_u64(p, 32))
+    nl := teks::dari_byte(10)
+    out := "Cherry Profiler FPS " + profiler_fps_teks(p)
+    out = out + " bingkai p50 " + profiler_ms_teks(profiler_persentil(p, 2, 50))
+    out = out + " p95 " + profiler_ms_teks(profiler_persentil(p, 2, 95))
+    out = out + " p99 " + profiler_ms_teks(profiler_persentil(p, 2, 99)) + " ms"
+    out = out + nl + "CPU " + profiler_ms_teks(profiler_persentil(p, 0, 50))
+    out = out + "/" + profiler_ms_teks(profiler_persentil(p, 0, 95))
+    out = out + "/" + profiler_ms_teks(profiler_persentil(p, 0, 99)) + " ms GPU "
+    kalau (profiler_gpu_ada(p) == 1) {
+        out = out + profiler_ms_teks(profiler_persentil(p, 1, 50))
+        out = out + "/" + profiler_ms_teks(profiler_persentil(p, 1, 95))
+        out = out + "/" + profiler_ms_teks(profiler_persentil(p, 1, 99)) + " ms"
+    } kalau tidak {
+        out = out + "tidak terukur"
+    }
+    out = out + nl + "draw " + profiler_angka_teks(profiler_draw_terakhir(p))
+    out = out + " maks " + profiler_angka_teks(profiler_draw_maks(p))
+    out = out + " memori " + profiler_angka_teks(profiler_mem_terakhir(p))
+    out = out + " puncak " + profiler_angka_teks(profiler_mem_puncak(p))
+    out = out + nl + "subsistem aktif " + profiler_angka_teks(profiler_subsistem_jumlah(p, 1))
+    out = out + " idle " + profiler_angka_teks(profiler_subsistem_jumlah(p, 2))
+    out = out + " belum " + profiler_angka_teks(profiler_subsistem_jumlah(p, 0))
+    out = out + " mati " + profiler_angka_teks(profiler_subsistem_jumlah(p, 3))
+    out = out + " tugas jalan " + profiler_angka_teks(profiler_tugas_jalan(p))
+    out = out + " lewat " + profiler_angka_teks(profiler_tugas_lewat(p))
+    out = out + nl + "pacing jitter " + profiler_ms_teks(profiler_pacing_jitter(p))
+    out = out + " ms lewat tenggat " + profiler_angka_teks(profiler_pacing_lewat(p))
+    out = out + " skor " + profiler_angka_teks(profiler_pacing_skor(p))
+    out = out + nl + "resolusi " + profiler_angka_teks(profiler_resolusi_skala(p) / 10)
+    out = out + "% " + profiler_angka_teks(profiler_resolusi_lebar(p))
+    out = out + "x" + profiler_angka_teks(profiler_resolusi_tinggi(p))
+    out = out + " tier " + profiler_angka_teks(profiler_tier(p))
+    out = out + " " + profiler_tier_nama(p)
+    balik out
+}

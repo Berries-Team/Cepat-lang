@@ -17,3 +17,14 @@ Cherry fase 1 sistem: keep-alive terbatas (maks 8 request/koneksi,
 tunggu request berikut maks 5 ms, negosiasi HTTP/1.0/1.1 +
 `Connection`), di atas `jaringan::server_buka` backlog 1024 dan
 `jaringan::terima` TCP_NODELAY. Angka: `benchmark/situs-fase1/`.
+
+Cherry fase 2 web: `situs_tipe_isi` (termasuk `application/wasm`
+persis untuk `instantiateStreaming`), `situs_etag` (sha256 dipotong
+32 heksa, hitung sekali saat muat cache), dan
+`situs_kirim_statis(s, req, jalur, isi, etag, cache_detik)` —
+Cache-Control immutable/no-cache + ETag + `If-None-Match` → 304
+tanpa badan, isi dari cache memori pemanggil. Kepala ekstra
+multi-baris hanya diterima bila tiap baris `Nama: nilai` tercetak
+dengan pemisah CRLF persis (`situs_kepala_ekstra_sah`), selain itu
+dibersihkan satu baris seperti sebelumnya. Contoh:
+`contoh/game_web/`; uji: `uji/batch_net/tes_situs_statis_fase2.vu`.

@@ -300,12 +300,80 @@ f situs_status_teks(kode: angka) hasil teks {
     kalau (kode == 200) { balik "200 OK" }
     kalau (kode == 201) { balik "201 Created" }
     kalau (kode == 204) { balik "204 No Content" }
+    kalau (kode == 304) { balik "304 Not Modified" }
     kalau (kode == 400) { balik "400 Bad Request" }
     kalau (kode == 403) { balik "403 Forbidden" }
     kalau (kode == 404) { balik "404 Not Found" }
     kalau (kode == 405) { balik "405 Method Not Allowed" }
     kalau (kode == 413) { balik "413 Payload Too Large" }
     balik "500 Internal Server Error"
+}
+
+
+// Kepala ekstra boleh beberapa baris hanya bila tiap baris berbentuk
+// Nama-Nilai titik dua nilai tercetak dan pemisah persis CRLF selain
+// itu pemanggil lama dibersihkan satu baris seperti sebelumnya ini
+// mencegah suntikan kepala lewat nilai yang tidak tepercaya
+f situs_kepala_ekstra_sah(gadai baca kepala: teks) hasil angka {
+    n := teks::panjang(gadai baca kepala)
+    kalau (n == 0 atau n > 2048) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        nama_pj := 0
+        selama (i < n) {
+            b := teks::byte_di(gadai baca kepala, i)
+            huruf := (b >= 65 dan b <= 90) atau (b >= 97 dan b <= 122) atau b == 45
+            kalau (huruf) {
+                nama_pj = nama_pj + 1
+                i = i + 1
+            } kalau tidak {
+                i = i + 100000
+            }
+        }
+        kalau (i >= 100000) {
+            i = i - 100000
+        }
+        kalau (nama_pj < 1 atau nama_pj > 64) {
+            balik 0
+        }
+        kalau (i >= n atau teks::byte_di(gadai baca kepala, i) != 58) {
+            balik 0
+        }
+        i = i + 1
+        nilai_pj := 0
+        selama (i < n) {
+            b2 := teks::byte_di(gadai baca kepala, i)
+            kalau (b2 == 13) {
+                i = i + 100000
+            } kalau tidak {
+                kalau (b2 < 32 atau b2 > 126) {
+                    balik 0
+                }
+                nilai_pj = nilai_pj + 1
+                i = i + 1
+            }
+        }
+        kalau (i >= 100000) {
+            i = i - 100000
+            kalau (nilai_pj < 1) {
+                balik 0
+            }
+            kalau (i + 1 >= n atau teks::byte_di(gadai baca kepala, i + 1) != 10) {
+                balik 0
+            }
+            i = i + 2
+            kalau (i >= n) {
+                balik 0
+            }
+        } kalau tidak {
+            kalau (nilai_pj < 1) {
+                balik 0
+            }
+        }
+    }
+    balik 1
 }
 
 f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks, ka: angka) hasil teks {
@@ -316,7 +384,11 @@ f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gad
     r = r + "X-Content-Type-Options: nosniff" + nl
     r = r + "Referrer-Policy: no-referrer" + nl
     kalau (teks::panjang(gadai baca kepala_ekstra) > 0) {
-        r = r + http_bersih_header(gadai baca kepala_ekstra) + nl
+        kalau (situs_kepala_ekstra_sah(gadai baca kepala_ekstra) == 1) {
+            r = r + kepala_ekstra + nl
+        } kalau tidak {
+            r = r + http_bersih_header(gadai baca kepala_ekstra) + nl
+        }
     }
     kalau (ka == 1) {
         r = r + "Connection: keep-alive" + nl + nl + isi
@@ -489,6 +561,11 @@ f situs_baca_request(fd: angka) hasil teks {
             balik ""
         }
         hdr_akhir := http_akhir_header(gadai baca buf)
+        kalau (hdr_akhir >= 0 dan nb == hdr_akhir) {
+            kalau (http_framing_aman(gadai baca buf) == 1) {
+                balik buf
+            }
+        }
         kalau (hdr_akhir >= 0) {
             cl_s := http_ambil_header(gadai baca buf, "content-length")
             te_s := http_ambil_header(gadai baca buf, "transfer-encoding")
@@ -530,13 +607,25 @@ f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka)
         batas = n
     }
     nt := teks::panjang(gadai baca target)
+    kalau (nt == 0) {
+        balik 1
+    }
+    t0 := teks::byte_di(gadai baca target, 0)
+    kalau (t0 >= 65 dan t0 <= 90) { t0 = t0 + 32 }
     i := 0
     selama (i + nt <= batas) {
+        b_awal := teks::byte_di(gadai baca s, i)
+        kalau (b_awal >= 65 dan b_awal <= 90) { b_awal = b_awal + 32 }
+        kalau (b_awal != t0) {
+            i = i + 1
+        } kalau tidak {
         cocok := 1
         j := 0
         selama (j < nt) {
-            b1 := http_kecil_byte(teks::byte_di(gadai baca s, i + j))
-            b2 := http_kecil_byte(teks::byte_di(gadai baca target, j))
+            b1 := teks::byte_di(gadai baca s, i + j)
+            kalau (b1 >= 65 dan b1 <= 90) { b1 = b1 + 32 }
+            b2 := teks::byte_di(gadai baca target, j)
+            kalau (b2 >= 65 dan b2 <= 90) { b2 = b2 + 32 }
             kalau (b1 != b2) {
                 cocok = 0
                 j = nt
@@ -548,6 +637,7 @@ f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka)
             balik 1
         }
         i = i + 1
+        }
     }
     balik 0
 }
@@ -557,6 +647,12 @@ f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka)
 f situs_minta_keep(gadai baca req: teks) hasil angka {
     conn := http_ambil_header(gadai baca req, "connection")
     nc := teks::panjang(gadai baca conn)
+    kalau (nc == 10 dan http_seg_sama_ci(gadai baca conn, 0, nc, "keep-alive") == 1) {
+        balik 1
+    }
+    kalau (nc == 5 dan http_seg_sama_ci(gadai baca conn, 0, nc, "close") == 1) {
+        balik 0
+    }
     kalau (situs_mengandung_ci(gadai baca conn, "close", nc) == 1) {
         balik 0
     }
@@ -581,6 +677,12 @@ f situs_minta_keep(gadai baca req: teks) hasil angka {
     balik 1
 }
 
+// Cherry fase 2 web: kirim statis cache untuk host hasil generate
+// (index html dan utama wasm) dengan tipe isi benar termasuk
+// application/wasm agar instantiateStreaming peramban diterima plus
+// ETag dan If-None-Match 304 agar muat ulang tidak mengunduh ulang
+// berkas yang sama isi dibaca sekali oleh pemanggil dan disimpan
+// cache memori proses native bukan dibaca dari disk per request
 // Cherry fase 1 sistem: keep-alive terbatas. Server sekuensial satu
 // utas, jadi koneksi ditahan maks 8 request lalu ditutup bergiliran
 // (adil ke antrean backlog, hemat accept/connect per request), dan
@@ -694,6 +796,104 @@ f situs_kirim_json_cookie(s: angka, kode: angka, gadai baca isi: teks, gadai bac
     ka := mem::baca_u64(s, 48)
     resp := situs_respons_ka(kode, "application/json; charset=utf-8", gadai baca isi, gadai baca set_cookie, ka)
     balik situs_kirim_mentah(s, gadai baca resp, ka)
+}
+
+
+// --- Statis cache fase 2 web: tipe isi, ETag, 304 ---
+
+f situs_akhir_cocok(gadai baca jalur: teks, gadai baca ekst: teks) hasil angka {
+    nj := teks::panjang(gadai baca jalur)
+    ne := teks::panjang(gadai baca ekst)
+    kalau (nj < ne) {
+        balik 0
+    }
+    awal := nj - ne
+    i := 0
+    selama (i < ne) {
+        b := teks::byte_di(gadai baca jalur, awal + i)
+        kalau (b >= 65 dan b <= 90) {
+            b = b + 32
+        }
+        kalau (b != teks::byte_di(gadai baca ekst, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+// Tipe isi dari akhiran jalur wasm wajib application/wasm persis
+// tanpa charset agar WebAssembly.instantiateStreaming diterima
+f situs_tipe_isi(gadai baca jalur: teks) hasil teks {
+    kalau (situs_akhir_cocok(gadai baca jalur, ".wasm") == 1) {
+        balik "application/wasm"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".html") == 1) {
+        balik "text/html; charset=utf-8"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".json") == 1) {
+        balik "application/json; charset=utf-8"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".txt") == 1) {
+        balik "text/plain; charset=utf-8"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".png") == 1) {
+        balik "image/png"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".jpg") == 1 atau situs_akhir_cocok(gadai baca jalur, ".jpeg") == 1) {
+        balik "image/jpeg"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".svg") == 1) {
+        balik "image/svg+xml"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".css") == 1) {
+        balik "text/css; charset=utf-8"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".js") == 1) {
+        balik "text/javascript; charset=utf-8"
+    }
+    kalau (situs_akhir_cocok(gadai baca jalur, ".ico") == 1) {
+        balik "image/x-icon"
+    }
+    balik "application/octet-stream"
+}
+
+// ETag kuat dari sha256 isi dipotong 32 heksa hitung sekali saat
+// berkas dimuat ke cache bukan per request
+f situs_etag(gadai baca isi: teks) hasil teks {
+    ringkas := kripto::sha256(gadai baca isi)
+    kalau (teks::panjang(gadai baca ringkas) < 32) {
+        balik ""
+    }
+    balik teks::potong(gadai baca ringkas, 0, 32)
+}
+
+f situs_kirim_dengan_kepala(s: angka, kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks) hasil angka {
+    ka := mem::baca_u64(s, 48)
+    resp := situs_respons_ka(kode, gadai baca tipe, gadai baca isi, gadai baca kepala_ekstra, ka)
+    balik situs_kirim_mentah(s, gadai baca resp, ka)
+}
+
+// Kirim berkas statis dari cache memori pemanggil cache_detik di atas
+// nol berarti Cache-Control public max-age immutable nol atau kurang
+// berarti no-cache revalidasi ETag tiap muat bila req membawa
+// If-None-Match sama dengan etag dijawab 304 tanpa badan
+f situs_kirim_statis(s: angka, gadai baca req: teks, gadai baca jalur: teks, gadai baca isi: teks, gadai baca etag: teks, cache_detik: angka) hasil angka {
+    kepala := ""
+    kalau (cache_detik > 0) {
+        kepala = "Cache-Control: public, max-age=" + http_angka_teks(cache_detik) + ", immutable"
+    } kalau tidak {
+        kepala = "Cache-Control: no-cache"
+    }
+    kalau (teks::panjang(gadai baca etag) > 0) {
+        kepala = kepala + http_crlf() + "ETag: " + teks::dari_byte(34) + etag + teks::dari_byte(34)
+        inm := http_ambil_header(gadai baca req, "if-none-match")
+        kutip := teks::dari_byte(34)
+        kalau (inm == kutip + etag + kutip atau inm == etag atau inm == "*") {
+            balik situs_kirim_dengan_kepala(s, 304, situs_tipe_isi(gadai baca jalur), "", gadai baca kepala)
+        }
+    }
+    balik situs_kirim_dengan_kepala(s, 200, situs_tipe_isi(gadai baca jalur), gadai baca isi, gadai baca kepala)
 }
 
 // --- Pembaca request untuk handler ---
