@@ -104,8 +104,16 @@ sepanjang panjang byte) · `potong(s, awal, akhir)` (lihat
 `uji/tes_modul_lengkap.vu` + `.expected`)
 
 ### `larik::` / `koleksi::` — larik & koleksi
-`larik::baru(n)` ✓ · `larik::ubah(a, i, v)` ✓ · `larik::ambil(a, i)` ✓ ·
-`larik::panjang(a)` · `koleksi::daftar_baru/dorong/ambil/ubah/panjang/hapus_akhir`
+- `larik::baru(n)` ✓
+- `larik::ubah(a, i, v)` ✓
+- `larik::ambil(a, i)` ✓
+- `larik::panjang(a)`
+- `koleksi::daftar_baru`
+- `koleksi::dorong`
+- `koleksi::ambil`
+- `koleksi::ubah`
+- `koleksi::panjang`
+- `koleksi::hapus_akhir`
 
 ### `berkas::` — berkas
 `tulis(jalur, isi)` · `baca_teks(jalur)` · `baca(...)` · `hapus(jalur)` · `ganti_nama(lama, baru)` (atomik, hasil 0 atau -errno)
