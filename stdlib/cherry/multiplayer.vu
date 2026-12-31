@@ -1,0 +1,1839 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Cherry fase 7 jalur A multiplayer otoritatif native
+// Server memegang kebenaran posisi skor dan kecepatan klien hanya
+// mengirim niat gerak input tervalidasi server anti curang dasar
+// batas komponen arah normalisasi magnitudo klaim posisi teleport
+// ditolak seq replay ditolak banjir input per tick ditolak
+// pelanggaran berulang pemain dikeluarkan
+//
+// Tick tetap deterministik satuan milli 1000 per unit arena
+// snapshot delta per pengamat baseline terakhir terkirim transport
+// TCP andal berurutan modul jaringan ack dipakai deteksi basi dan
+// memaksa snapshot penuh sinkron ulang berkala tiap 100 tick
+// Protokol biner ringkas varint LEB128 zigzag kepala 16 byte
+// checksum satu byte bingkai TCP awalan panjang u16 LE
+// Klien cermin interpolasi antar snapshot ekstrapolasi terbatas
+// prediksi lokal dan rekonsiliasi putar ulang input belum diakui
+// Ruangan lobi detak jantung timeout RTT rata rata bergerak
+//
+// Perify sesuai perlu pegangan hanya dialok saat mp_buat ruangan
+// dan pemain slot malas aktif baseline malas pada snapshot pertama
+// snapshot hanya entitas berubah interpolasi hanya saat disampel
+// ajaib generasi bebas ganda dan pakai setelah bebas ditolak
+// semua API memeriksa batas fail closed
+// Pemanggil wajib masukan arus teks mem bit sebelum berkas ini
+// Transport soket ada di contoh server memakai jaringan dan situs
+// berkas ini murni logika supaya deterministik dan mudah diuji
+//
+// Tata letak server 131072 byte
+// kepala 0 ajaib 8 generasi 16 tick 24 tick_hz 32 dt_ms
+// 40 sisa_ms akumulator 48 maks_kecepatan 56 arena
+// 64 input diterima 72 input ditolak 80 curang 88 byte delta
+// 96 byte penuh 104 jumlah delta 112 jumlah penuh
+// 120 timeout_ms 128 tick terlewat 136 timeout pemain
+// 144 ms terakhir maju 152 zona bawaan
+// ruangan 1024 delapan slot 128 byte
+//   0 aktif 8 keadaan 0 lobi 1 main 16 jumlah pemain
+//   24 maks pemain 32 zona aktif 40 tick mulai 48 panjang nama
+//   56 nama 32 byte
+// tabel anggota 2048 delapan ruangan enam belas id per posisi
+// pemain 4096 enam puluh empat slot 1280 byte
+//   0 aktif 8 ruangan 16 posisi ruangan 24 x 32 y 40 vx 48 vy
+//   56 skor 64 bendera 72 seq terakhir 80 dx antre 88 dy antre
+//   96 tombol antre 104 ada antre 112 terakhir terlihat ms
+//   120 pelanggaran 128 ack tick 136 rtt ms 144 baseline tick
+//   152 baseline sah 160 input tick ini 168 dikeluarkan
+//   176 tembak tick terakhir 184 panjang nama 192 nama 32 byte
+//   256 baseline enam belas entri 56 byte id x y vx vy skor bendera
+//
+// Tata letak klien cermin 16384 byte
+// kepala 0 ajaib 8 generasi 16 tick 24 baseline tick 32 ruangan
+// 40 id saya 48 ack seq 56 dt_ms 64 maks kecepatan 72 arena
+// 80 prediksi x 88 prediksi y 96 seq prediksi 104 koreksi x
+// 112 koreksi y 120 sampel x 128 sampel y 136 rtt ms
+// entitas 1024 enam belas slot 128 byte
+//   0 aktif 8 id 16 x kini 24 y kini 32 vx 40 vy 48 skor
+//   56 bendera 64 x lalu 72 y lalu 80 tick lalu 88 tick kini
+// antre input prediksi 4096 tiga puluh dua slot 32 byte seq dx dy tombol
+
+f mp_ajaib() hasil angka {
+    balik 1296649807
+}
+
+f mp_klien_ajaib() hasil angka {
+    balik 1296649808
+}
+
+f mp_maks_ruangan() hasil angka {
+    balik 8
+}
+
+f mp_maks_pemain_total() hasil angka {
+    balik 64
+}
+
+f mp_maks_pemain_ruangan() hasil angka {
+    balik 16
+}
+
+f mp_abs(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f mp_jepit(v: angka, bawah: angka, atas: angka) hasil angka {
+    kalau (v < bawah) {
+        balik bawah
+    }
+    kalau (v > atas) {
+        balik atas
+    }
+    balik v
+}
+
+// Akar kuadrat bulat Newton untuk normalisasi arah
+f mp_akar(n: angka) hasil angka {
+    kalau (n <= 0) {
+        balik 0
+    }
+    x := n
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + n / x) / 2
+    }
+    balik x
+}
+
+// Kecepatan dari niat arah milli magnitudo di atas 1000 diskala
+// turun jadi diagonal tidak lebih cepat dari gerak lurus
+f mp_kecepatan(dx: angka, dy: angka, maks: angka, kotak: angka) hasil angka {
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    ax := dx
+    ay := dy
+    len2 := dx * dx + dy * dy
+    kalau (len2 > 1000000) {
+        len := mp_akar(len2)
+        kalau (len > 0) {
+            ax = dx * 1000 / len
+            ay = dy * 1000 / len
+        }
+    }
+    w0 := mem::tulis_u64(kotak, 0, ax * maks / 1000)
+    w1 := mem::tulis_u64(kotak, 8, ay * maks / 1000)
+    balik 0
+}
+
+f mp_nama_sah(gadai baca nama: teks) hasil angka {
+    n := teks::panjang(gadai baca nama)
+    kalau (n < 1 atau n > 24) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca nama, i)
+        kalau (b < 32 atau b > 126) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f mp_tulis_nama(dasar: angka, geser: angka, gadai baca nama: teks) hasil angka {
+    n := teks::panjang(gadai baca nama)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dasar, geser + i, teks::byte_di(gadai baca nama, i))
+        i = i + 1
+    }
+    balik n
+}
+
+f mp_baca_nama(dasar: angka, geser: angka, pj: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < pj) {
+        out = out + teks::dari_byte(mem::baca_u8(dasar, geser + i))
+        i = i + 1
+    }
+    balik out
+}
+
+// --- Server buat bebas sah ---
+
+f mp_buat(tick_hz: angka) hasil angka {
+    kalau (tick_hz < 1 atau tick_hz > 60) {
+        balik 0
+    }
+    s := mem::alok(131072)
+    kalau (s == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 131072) {
+        w := mem::tulis_u8(s, i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(s, 0, mp_ajaib())
+    w1 := mem::tulis_u64(s, 8, 1)
+    w2 := mem::tulis_u64(s, 24, tick_hz)
+    w3 := mem::tulis_u64(s, 32, 1000 / tick_hz)
+    w4 := mem::tulis_u64(s, 48, 6000)
+    w5 := mem::tulis_u64(s, 56, 100000)
+    w6 := mem::tulis_u64(s, 120, 5000)
+    w7 := mem::tulis_u64(s, 144, 0 - 1)
+    w8 := mem::tulis_u64(s, 152, 1)
+    balik s
+}
+
+f mp_sah(s: angka) hasil angka {
+    kalau (s == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(s, 0) != mp_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f mp_bebas(s: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(s, 8, mem::baca_u64(s, 8) + 1)
+    w1 := mem::tulis_u64(s, 0, 0)
+    balik mem::bebas(s, 131072)
+}
+
+f mp_tick_kini(s: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, 16)
+}
+
+f mp_dt_ms(s: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(s, 32)
+}
+
+f mp_atur(s: angka, maks_kecepatan: angka, arena: angka, timeout_ms: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0 - 1
+    }
+    kalau (maks_kecepatan < 100 atau maks_kecepatan > 60000) {
+        balik 0 - 1
+    }
+    kalau (arena < 10000 atau arena > 10000000) {
+        balik 0 - 1
+    }
+    kalau (timeout_ms < 500 atau timeout_ms > 120000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(s, 48, maks_kecepatan)
+    w1 := mem::tulis_u64(s, 56, arena)
+    w2 := mem::tulis_u64(s, 120, timeout_ms)
+    balik 0
+}
+
+f mp_ruangan_dasar(r: angka) hasil angka {
+    balik 1024 + r * 128
+}
+
+f mp_pemain_dasar(p: angka) hasil angka {
+    balik 4096 + p * 1280
+}
+
+f mp_ruangan_sah(s: angka, r: angka) hasil angka {
+    kalau (mp_sah(s) == 0 atau r < 0 atau r >= mp_maks_ruangan()) {
+        balik 0
+    }
+    kalau (mem::baca_u64(s, mp_ruangan_dasar(r)) == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f mp_pemain_sah(s: angka, p: angka) hasil angka {
+    kalau (mp_sah(s) == 0 atau p < 0 atau p >= mp_maks_pemain_total()) {
+        balik 0
+    }
+    kalau (mem::baca_u64(s, mp_pemain_dasar(p)) == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+// --- Lobi ruangan ---
+
+f mp_ruangan_buat(s: angka, gadai baca nama: teks, maks_pemain: angka) hasil angka {
+    kalau (mp_sah(s) == 0 atau mp_nama_sah(gadai baca nama) == 0) {
+        balik 0 - 1
+    }
+    kalau (maks_pemain < 2 atau maks_pemain > mp_maks_pemain_ruangan()) {
+        balik 0 - 1
+    }
+    r := 0
+    selama (r < mp_maks_ruangan()) {
+        dasar := mp_ruangan_dasar(r)
+        kalau (mem::baca_u64(s, dasar) == 0) {
+            i := 0
+            selama (i < 128) {
+                w := mem::tulis_u8(s, dasar + i, 0)
+                i = i + 1
+            }
+            w0 := mem::tulis_u64(s, dasar, 1)
+            w1 := mem::tulis_u64(s, dasar + 24, maks_pemain)
+            w2 := mem::tulis_u64(s, dasar + 32, mem::baca_u64(s, 152))
+            pj := mp_tulis_nama(s, dasar + 56, gadai baca nama)
+            w3 := mem::tulis_u64(s, dasar + 48, pj)
+            pos := 0
+            selama (pos < 16) {
+                w4 := mem::tulis_u64(s, 2048 + r * 128 + pos * 8, 0 - 1)
+                pos = pos + 1
+            }
+            balik r
+        }
+        r = r + 1
+    }
+    balik 0 - 1
+}
+
+f mp_ruangan_keadaan(s: angka, r: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_ruangan_dasar(r) + 8)
+}
+
+f mp_ruangan_jumlah(s: angka, r: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_ruangan_dasar(r) + 16)
+}
+
+f mp_ruangan_maks(s: angka, r: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_ruangan_dasar(r) + 24)
+}
+
+f mp_ruangan_nama(s: angka, r: angka) hasil teks {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik ""
+    }
+    dasar := mp_ruangan_dasar(r)
+    balik mp_baca_nama(s, dasar + 56, mem::baca_u64(s, dasar + 48))
+}
+
+f mp_ruangan_zona(s: angka, r: angka, aktif: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(s, mp_ruangan_dasar(r) + 32, mp_jepit(aktif, 0, 1))
+    balik 0
+}
+
+f mp_ruangan_mulai(s: angka, r: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    dasar := mp_ruangan_dasar(r)
+    kalau (mem::baca_u64(s, dasar + 8) == 1) {
+        balik 0
+    }
+    kalau (mem::baca_u64(s, dasar + 16) < 2) {
+        balik 0 - 2
+    }
+    w0 := mem::tulis_u64(s, dasar + 8, 1)
+    w1 := mem::tulis_u64(s, dasar + 40, mem::baca_u64(s, 16))
+    balik 0
+}
+
+// Posisi ruangan bebas terkecil supaya baseline indeks stabil
+f mp_posisi_bebas(s: angka, r: angka) hasil angka {
+    pos := 0
+    selama (pos < mp_maks_pemain_ruangan()) {
+        dipakai := 0
+        p := 0
+        selama (p < mp_maks_pemain_total()) {
+            dasar := mp_pemain_dasar(p)
+            aktif_p := mem::baca_u64(s, dasar)
+            ruangan_p := mem::baca_u64(s, dasar + 8)
+            posisi_p := mem::baca_u64(s, dasar + 16)
+            kalau (aktif_p == 1 dan ruangan_p == r dan posisi_p == pos) {
+                dipakai = 1
+            }
+            p = p + 1
+        }
+        kalau (dipakai == 0) {
+            balik pos
+        }
+        pos = pos + 1
+    }
+    balik 0 - 1
+}
+
+f mp_baseline_batal_ruangan(s: angka, r: angka) hasil angka {
+    p := 0
+    selama (p < mp_maks_pemain_total()) {
+        dasar := mp_pemain_dasar(p)
+        aktif_p := mem::baca_u64(s, dasar)
+        ruangan_p := mem::baca_u64(s, dasar + 8)
+        kalau (aktif_p == 1 dan ruangan_p == r) {
+            w := mem::tulis_u64(s, dasar + 152, 0)
+        }
+        p = p + 1
+    }
+    balik 0
+}
+
+f mp_gabung(s: angka, r: angka, gadai baca nama: teks, sekarang_ms: angka) hasil angka {
+    kalau (mp_ruangan_sah(s, r) == 0 atau mp_nama_sah(gadai baca nama) == 0) {
+        balik 0 - 1
+    }
+    rdasar := mp_ruangan_dasar(r)
+    jumlah_kini := mem::baca_u64(s, rdasar + 16)
+    jumlah_maks := mem::baca_u64(s, rdasar + 24)
+    kalau (jumlah_kini >= jumlah_maks) {
+        balik 0 - 2
+    }
+    pos := mp_posisi_bebas(s, r)
+    kalau (pos < 0) {
+        balik 0 - 2
+    }
+    p := 0
+    selama (p < mp_maks_pemain_total()) {
+        dasar := mp_pemain_dasar(p)
+        kalau (mem::baca_u64(s, dasar) == 0) {
+            i := 0
+            selama (i < 1280) {
+                w := mem::tulis_u8(s, dasar + i, 0)
+                i = i + 1
+            }
+            arena := mem::baca_u64(s, 56)
+            x := 10000 + pos * 5000
+            y := 10000 + (pos % 4) * 20000
+            kalau (x > arena - 1000) {
+                x = arena - 1000
+            }
+            kalau (y > arena - 1000) {
+                y = arena - 1000
+            }
+            w0 := mem::tulis_u64(s, dasar, 1)
+            w1 := mem::tulis_u64(s, dasar + 8, r)
+            w2 := mem::tulis_u64(s, dasar + 16, pos)
+            w3 := mem::tulis_u64(s, dasar + 24, x)
+            w4 := mem::tulis_u64(s, dasar + 32, y)
+            w5 := mem::tulis_u64(s, dasar + 72, 0 - 1)
+            w6 := mem::tulis_u64(s, dasar + 112, sekarang_ms)
+            w7 := mem::tulis_u64(s, dasar + 128, 0 - 1)
+            w8 := mem::tulis_u64(s, dasar + 144, 0 - 1)
+            w9 := mem::tulis_u64(s, dasar + 176, 0 - 100)
+            pj := mp_tulis_nama(s, dasar + 192, gadai baca nama)
+            w10 := mem::tulis_u64(s, dasar + 184, pj)
+            jumlah_lama := mem::baca_u64(s, rdasar + 16)
+            w11 := mem::tulis_u64(s, rdasar + 16, jumlah_lama + 1)
+            w12 := mem::tulis_u64(s, 2048 + r * 128 + pos * 8, p)
+            b := mp_baseline_batal_ruangan(s, r)
+            balik p
+        }
+        p = p + 1
+    }
+    balik 0 - 1
+}
+
+f mp_keluar(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    dasar := mp_pemain_dasar(p)
+    r := mem::baca_u64(s, dasar + 8)
+    pos_keluar := mem::baca_u64(s, dasar + 16)
+    kalau (r >= 0 dan r < mp_maks_ruangan() dan pos_keluar >= 0 dan pos_keluar < 16) {
+        wt := mem::tulis_u64(s, 2048 + r * 128 + pos_keluar * 8, 0 - 1)
+    }
+    w0 := mem::tulis_u64(s, dasar, 0)
+    w1 := mem::tulis_u64(s, dasar + 152, 0)
+    kalau (mp_ruangan_sah(s, r) == 1) {
+        rdasar := mp_ruangan_dasar(r)
+        jml := mem::baca_u64(s, rdasar + 16)
+        kalau (jml > 0) {
+            w2 := mem::tulis_u64(s, rdasar + 16, jml - 1)
+        }
+        b := mp_baseline_batal_ruangan(s, r)
+    }
+    balik 0
+}
+
+// --- Akses keadaan pemain ---
+
+f mp_pemain_ruangan(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 8)
+}
+
+f mp_pemain_x(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 24)
+}
+
+f mp_pemain_y(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 32)
+}
+
+f mp_pemain_vx(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 40)
+}
+
+f mp_pemain_vy(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 48)
+}
+
+f mp_pemain_skor(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 56)
+}
+
+f mp_pemain_pelanggaran(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 120)
+}
+
+f mp_pemain_dikeluarkan(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 168)
+}
+
+f mp_pemain_nama(s: angka, p: angka) hasil teks {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik ""
+    }
+    dasar := mp_pemain_dasar(p)
+    balik mp_baca_nama(s, dasar + 192, mem::baca_u64(s, dasar + 184))
+}
+
+// Alat uji dan penempatan awal sah hanya sebelum ruangan main
+// atau oleh logika server sendiri bukan dari paket klien
+f mp_pemain_tempatkan(s: angka, p: angka, x: angka, y: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    arena := mem::baca_u64(s, 56)
+    dasar := mp_pemain_dasar(p)
+    w0 := mem::tulis_u64(s, dasar + 24, mp_jepit(x, 0, arena))
+    w1 := mem::tulis_u64(s, dasar + 32, mp_jepit(y, 0, arena))
+    w2 := mem::tulis_u64(s, dasar + 40, 0)
+    w3 := mem::tulis_u64(s, dasar + 48, 0)
+    balik 0
+}
+
+// --- Input klien tervalidasi server anti curang dasar ---
+// Balik 0 diterima
+// -1 pemain tidak sah -2 seq lama atau duplikat
+// -3 komponen arah di luar -1000 sampai 1000 atau tombol liar
+// -4 klaim posisi teleport -5 banjir input dalam satu tick
+// -6 ruangan belum main -7 pemain dikeluarkan
+// klaim_x klaim_y -1 berarti klien tidak mengklaim posisi
+// Server tidak pernah memakai klaim sebagai posisi hanya memeriksa
+// jaraknya dari kebenaran server toleransi tiga langkah tick
+// tambah 2000 milli untuk latensi wajar
+
+f mp_pelanggaran_catat(s: angka, dasar: angka) hasil angka {
+    w := mem::tulis_u64(s, dasar + 120, mem::baca_u64(s, dasar + 120) + 1)
+    kalau (mem::baca_u64(s, dasar + 120) >= 3) {
+        w2 := mem::tulis_u64(s, dasar + 168, 1)
+    }
+    balik mem::baca_u64(s, dasar + 120)
+}
+
+f mp_input(s: angka, p: angka, seq: angka, dx: angka, dy: angka, tombol: angka, klaim_x: angka, klaim_y: angka, sekarang_ms: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    dasar := mp_pemain_dasar(p)
+    r := mem::baca_u64(s, dasar + 8)
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik 0 - 1
+    }
+    kalau (mem::baca_u64(s, dasar + 168) == 1) {
+        balik 0 - 7
+    }
+    kalau (mem::baca_u64(s, mp_ruangan_dasar(r) + 8) != 1) {
+        w := mem::tulis_u64(s, 72, mem::baca_u64(s, 72) + 1)
+        balik 0 - 6
+    }
+    kalau (seq <= mem::baca_u64(s, dasar + 72) atau seq > 2000000000) {
+        w := mem::tulis_u64(s, 72, mem::baca_u64(s, 72) + 1)
+        pel := mp_pelanggaran_catat(s, dasar)
+        balik 0 - 2
+    }
+    kalau (dx < 0 - 1000 atau dx > 1000 atau dy < 0 - 1000 atau dy > 1000 atau tombol < 0 atau tombol > 15) {
+        w := mem::tulis_u64(s, 72, mem::baca_u64(s, 72) + 1)
+        w2 := mem::tulis_u64(s, 80, mem::baca_u64(s, 80) + 1)
+        w3 := mem::tulis_u64(s, dasar + 120, mem::baca_u64(s, dasar + 120) + 1)
+        kalau (mem::baca_u64(s, dasar + 120) >= 3) {
+            w4 := mem::tulis_u64(s, dasar + 168, 1)
+        }
+        balik 0 - 3
+    }
+    hitung := mem::baca_u64(s, dasar + 160)
+    kalau (hitung >= 8) {
+        w := mem::tulis_u64(s, 72, mem::baca_u64(s, 72) + 1)
+        balik 0 - 5
+    }
+    kalau (klaim_x >= 0 atau klaim_y >= 0) {
+        arena := mem::baca_u64(s, 56)
+        maks_kecepatan := mem::baca_u64(s, 48)
+        dt_kini := mem::baca_u64(s, 32)
+        langkah := maks_kecepatan * dt_kini / 1000
+        toleransi := langkah * 3 + 2000
+        beda_x := klaim_x - mem::baca_u64(s, dasar + 24)
+        beda_y := klaim_y - mem::baca_u64(s, dasar + 32)
+        kalau (klaim_x < 0 atau klaim_y < 0 atau klaim_x > arena atau klaim_y > arena atau beda_x * beda_x + beda_y * beda_y > toleransi * toleransi) {
+            w := mem::tulis_u64(s, 72, mem::baca_u64(s, 72) + 1)
+            w2 := mem::tulis_u64(s, 80, mem::baca_u64(s, 80) + 1)
+            w3 := mem::tulis_u64(s, dasar + 120, mem::baca_u64(s, dasar + 120) + 1)
+            kalau (mem::baca_u64(s, dasar + 120) >= 3) {
+                w4 := mem::tulis_u64(s, dasar + 168, 1)
+            }
+            balik 0 - 4
+        }
+    }
+    w0 := mem::tulis_u64(s, dasar + 72, seq)
+    w1 := mem::tulis_u64(s, dasar + 80, dx)
+    w2 := mem::tulis_u64(s, dasar + 88, dy)
+    w3 := mem::tulis_u64(s, dasar + 96, tombol)
+    w4 := mem::tulis_u64(s, dasar + 104, 1)
+    w5 := mem::tulis_u64(s, dasar + 160, hitung + 1)
+    w6 := mem::tulis_u64(s, dasar + 112, sekarang_ms)
+    w7 := mem::tulis_u64(s, dasar + 64, tombol)
+    w8 := mem::tulis_u64(s, 64, mem::baca_u64(s, 64) + 1)
+    balik 0
+}
+
+// --- Detak jantung timeout ack rtt ---
+
+f mp_detak(s: angka, p: angka, sekarang_ms: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(s, mp_pemain_dasar(p) + 112, sekarang_ms)
+    balik 0
+}
+
+f mp_ack(s: angka, p: angka, tick_ack: angka, sekarang_ms: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    dasar := mp_pemain_dasar(p)
+    ack_lama := mem::baca_u64(s, dasar + 128)
+    tick_kini := mem::baca_u64(s, 16)
+    kalau (tick_ack > ack_lama dan tick_ack <= tick_kini) {
+        w := mem::tulis_u64(s, dasar + 128, tick_ack)
+    }
+    w2 := mem::tulis_u64(s, dasar + 112, sekarang_ms)
+    balik 0
+}
+
+f mp_rtt_catat(s: angka, p: angka, rtt_ms: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0 atau rtt_ms < 0 atau rtt_ms > 60000) {
+        balik 0 - 1
+    }
+    dasar := mp_pemain_dasar(p)
+    lama := mem::baca_u64(s, dasar + 136)
+    baru := rtt_ms
+    kalau (lama > 0) {
+        baru = (lama * 3 + rtt_ms) / 4
+    }
+    w := mem::tulis_u64(s, dasar + 136, baru)
+    balik baru
+}
+
+f mp_pemain_rtt(s: angka, p: angka) hasil angka {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, mp_pemain_dasar(p) + 136)
+}
+
+// --- Tick tetap otoritatif ---
+
+f mp_tick_satu(s: angka, sekarang_ms: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0 - 1
+    }
+    tick := mem::baca_u64(s, 16) + 1
+    w_tick := mem::tulis_u64(s, 16, tick)
+    dt := mem::baca_u64(s, 32)
+    maks := mem::baca_u64(s, 48)
+    arena := mem::baca_u64(s, 56)
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    p := 0
+    selama (p < mp_maks_pemain_total()) {
+        dasar := mp_pemain_dasar(p)
+        kalau (mem::baca_u64(s, dasar) == 1) {
+            r := mem::baca_u64(s, dasar + 8)
+            w_hitung := mem::tulis_u64(s, dasar + 160, 0)
+            terakhir_terlihat := mem::baca_u64(s, dasar + 112)
+            batas_timeout := mem::baca_u64(s, 120)
+            kalau (sekarang_ms - terakhir_terlihat > batas_timeout) {
+                w_to := mem::tulis_u64(s, 136, mem::baca_u64(s, 136) + 1)
+                keluar := mp_keluar(s, p)
+            } kalau tidak {
+                keadaan_ruangan := mem::baca_u64(s, mp_ruangan_dasar(r) + 8)
+                dikeluarkan := mem::baca_u64(s, dasar + 168)
+                kalau (mp_ruangan_sah(s, r) == 1 dan keadaan_ruangan == 1 dan dikeluarkan == 0) {
+                    vx := mem::baca_u64(s, dasar + 40)
+                    vy := mem::baca_u64(s, dasar + 48)
+                    kalau (mem::baca_u64(s, dasar + 104) == 1) {
+                        antre_dx := mem::baca_u64(s, dasar + 80)
+                        antre_dy := mem::baca_u64(s, dasar + 88)
+                        hasil_kecepatan := mp_kecepatan(antre_dx, antre_dy, maks, kotak)
+                        vx = mem::baca_u64(kotak, 0)
+                        vy = mem::baca_u64(kotak, 8)
+                        w_antre := mem::tulis_u64(s, dasar + 104, 0)
+                        tombol := mem::baca_u64(s, dasar + 96)
+                        kalau (bit::and(tombol, 1) == 1 dan tick - mem::baca_u64(s, dasar + 176) >= 10) {
+                            w_skor := mem::tulis_u64(s, dasar + 56, mem::baca_u64(s, dasar + 56) + 1)
+                            w_tembak := mem::tulis_u64(s, dasar + 176, tick)
+                        }
+                    } kalau tidak {
+                        vx = vx * 3 / 4
+                        vy = vy * 3 / 4
+                    }
+                    x := mem::baca_u64(s, dasar + 24) + vx * dt / 1000
+                    y := mem::baca_u64(s, dasar + 32) + vy * dt / 1000
+                    kalau (x < 0) {
+                        x = 0
+                        vx = 0
+                    }
+                    kalau (x > arena) {
+                        x = arena
+                        vx = 0
+                    }
+                    kalau (y < 0) {
+                        y = 0
+                        vy = 0
+                    }
+                    kalau (y > arena) {
+                        y = arena
+                        vy = 0
+                    }
+                    w0 := mem::tulis_u64(s, dasar + 24, x)
+                    w1 := mem::tulis_u64(s, dasar + 32, y)
+                    w2 := mem::tulis_u64(s, dasar + 40, vx)
+                    w3 := mem::tulis_u64(s, dasar + 48, vy)
+                    kalau (mem::baca_u64(s, mp_ruangan_dasar(r) + 32) == 1 dan tick % 20 == 0) {
+                        tengah := arena / 2
+                        beda_x := x - tengah
+                        beda_y := y - tengah
+                        kalau (beda_x * beda_x + beda_y * beda_y <= 8000 * 8000) {
+                            w_zona := mem::tulis_u64(s, dasar + 56, mem::baca_u64(s, dasar + 56) + 1)
+                        }
+                    }
+                }
+            }
+        }
+        p = p + 1
+    }
+    b := mem::bebas(kotak, 16)
+    balik tick
+}
+
+// Maju dengan akumulator waktu nyata langkah dibatasi anti spiral
+// kematian langkah berlebih dibuang dan dihitung jujur
+f mp_maju(s: angka, sekarang_ms: angka, maks_langkah: angka) hasil angka {
+    kalau (mp_sah(s) == 0 atau maks_langkah < 1 atau maks_langkah > 20) {
+        balik 0 - 1
+    }
+    terakhir := mem::baca_u64(s, 144)
+    kalau (terakhir < 0) {
+        w0 := mem::tulis_u64(s, 144, sekarang_ms)
+        balik 0
+    }
+    berlalu := sekarang_ms - terakhir
+    kalau (berlalu < 0) {
+        balik 0 - 1
+    }
+    w1 := mem::tulis_u64(s, 144, sekarang_ms)
+    total := mem::baca_u64(s, 40) + berlalu
+    dt := mem::baca_u64(s, 32)
+    langkah := total / dt
+    sisa := total % dt
+    kalau (langkah > maks_langkah) {
+        w2 := mem::tulis_u64(s, 128, mem::baca_u64(s, 128) + langkah - maks_langkah)
+        langkah = maks_langkah
+        sisa = 0
+    }
+    w3 := mem::tulis_u64(s, 40, sisa)
+    i := 0
+    selama (i < langkah) {
+        t := mp_tick_satu(s, sekarang_ms)
+        i = i + 1
+    }
+    balik langkah
+}
+
+// --- Protokol biner ringkas ---
+// Jenis 1 gabung 2 input 3 snapshot penuh 4 snapshot delta
+// 5 ping 6 pong 7 ack 8 keluar 9 tolak 10 lobi 11 sambutan
+// 12 mulai
+
+f mp_zigzag(n: angka) hasil angka {
+    kalau (n >= 0) {
+        balik n * 2
+    }
+    balik (0 - n) * 2 - 1
+}
+
+f mp_unzigzag(n: angka) hasil angka {
+    kalau (n % 2 == 0) {
+        balik n / 2
+    }
+    balik 0 - (n + 1) / 2
+}
+
+f mp_varint(n: angka) hasil teks {
+    kalau (n < 0) {
+        balik ""
+    }
+    out := ""
+    sisa := n
+    selama (sisa >= 128) {
+        out = out + teks::dari_byte(sisa % 128 + 128)
+        sisa = sisa / 128
+    }
+    out = out + teks::dari_byte(sisa)
+    balik out
+}
+
+f mp_zigzag_teks(n: angka) hasil teks {
+    balik mp_varint(mp_zigzag(n))
+}
+
+// Baca varint kotak hasil nilai di 0 posisi baru di 8
+f mp_baca_varint(gadai baca buf: teks, pos: angka, kotak: angka) hasil angka {
+    n := teks::panjang(gadai baca buf)
+    kalau (kotak == 0 atau pos < 0 atau pos >= n) {
+        balik 0 - 1
+    }
+    nilai := 0
+    geser := 1
+    i := pos
+    selama (i < n dan i - pos < 9) {
+        b := teks::byte_di(gadai baca buf, i)
+        nilai = nilai + (b % 128) * geser
+        i = i + 1
+        kalau (b < 128) {
+            w0 := mem::tulis_u64(kotak, 0, nilai)
+            w1 := mem::tulis_u64(kotak, 8, i)
+            balik 0
+        }
+        geser = geser * 128
+    }
+    balik 0 - 1
+}
+
+f mp_baca_zigzag(gadai baca buf: teks, pos: angka, kotak: angka) hasil angka {
+    kalau (mp_baca_varint(gadai baca buf, pos, kotak) != 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(kotak, 0, mp_unzigzag(mem::baca_u64(kotak, 0)))
+    balik 0
+}
+
+f mp_u32le(n: angka) hasil teks {
+    kalau (n < 0) {
+        n = 0
+    }
+    out := teks::dari_byte(n % 256)
+    out = out + teks::dari_byte(n / 256 % 256)
+    out = out + teks::dari_byte(n / 65536 % 256)
+    out = out + teks::dari_byte(n / 16777216 % 256)
+    balik out
+}
+
+f mp_baca_u32le(gadai baca buf: teks, pos: angka) hasil angka {
+    kalau (pos < 0 atau pos + 4 > teks::panjang(gadai baca buf)) {
+        balik 0 - 1
+    }
+    balik teks::byte_di(gadai baca buf, pos) + teks::byte_di(gadai baca buf, pos + 1) * 256 + teks::byte_di(gadai baca buf, pos + 2) * 65536 + teks::byte_di(gadai baca buf, pos + 3) * 16777216
+}
+
+f mp_checksum(gadai baca buf: teks, pj: angka) hasil angka {
+    h := 0
+    i := 0
+    selama (i < pj) {
+        h = bit::xor(h, teks::byte_di(gadai baca buf, i))
+        h = (h * 31 + i) % 251
+        i = i + 1
+    }
+    balik h
+}
+
+f mp_paket_buat(jenis: angka, ruangan: angka, pemain: angka, seq: angka, tick: angka, gadai baca payload: teks) hasil teks {
+    pj := teks::panjang(gadai baca payload)
+    kalau (jenis < 1 atau jenis > 12 atau pj > 60000) {
+        balik ""
+    }
+    out := teks::dari_byte(86) + teks::dari_byte(77) + teks::dari_byte(1) + teks::dari_byte(jenis)
+    out = out + teks::dari_byte(ruangan % 256) + teks::dari_byte(pemain % 256)
+    out = out + mp_u32le(seq) + mp_u32le(tick)
+    out = out + teks::dari_byte(pj % 256) + teks::dari_byte(pj / 256 % 256)
+    out = out + payload
+    out = out + teks::dari_byte(mp_checksum(gadai baca out, teks::panjang(gadai baca out)))
+    balik out
+}
+
+// Urai kepala kotak 0 jenis 8 ruangan 16 pemain 24 seq 32 tick
+// 40 panjang payload balik 0 sah -1 rusak
+f mp_paket_kepala(gadai baca buf: teks, kotak: angka) hasil angka {
+    n := teks::panjang(gadai baca buf)
+    kalau (kotak == 0 atau n < 17) {
+        balik 0 - 1
+    }
+    kalau (teks::byte_di(gadai baca buf, 0) != 86 atau teks::byte_di(gadai baca buf, 1) != 77 atau teks::byte_di(gadai baca buf, 2) != 1) {
+        balik 0 - 1
+    }
+    jenis := teks::byte_di(gadai baca buf, 3)
+    kalau (jenis < 1 atau jenis > 12) {
+        balik 0 - 1
+    }
+    pj := teks::byte_di(gadai baca buf, 14) + teks::byte_di(gadai baca buf, 15) * 256
+    kalau (n != 16 + pj + 1) {
+        balik 0 - 1
+    }
+    kalau (teks::byte_di(gadai baca buf, n - 1) != mp_checksum(gadai baca buf, n - 1)) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(kotak, 0, jenis)
+    w1 := mem::tulis_u64(kotak, 8, teks::byte_di(gadai baca buf, 4))
+    w2 := mem::tulis_u64(kotak, 16, teks::byte_di(gadai baca buf, 5))
+    w3 := mem::tulis_u64(kotak, 24, mp_baca_u32le(gadai baca buf, 6))
+    w4 := mem::tulis_u64(kotak, 32, mp_baca_u32le(gadai baca buf, 10))
+    w5 := mem::tulis_u64(kotak, 40, pj)
+    balik 0
+}
+
+f mp_bingkai(gadai baca paket: teks) hasil teks {
+    n := teks::panjang(gadai baca paket)
+    kalau (n < 17 atau n > 60000) {
+        balik ""
+    }
+    balik teks::dari_byte(n % 256) + teks::dari_byte(n / 256 % 256) + paket
+}
+
+// Panjang paket dalam bingkai 0 belum cukup -1 rusak
+f mp_bingkai_panjang(gadai baca buf: teks) hasil angka {
+    n := teks::panjang(gadai baca buf)
+    kalau (n < 2) {
+        balik 0
+    }
+    pj := teks::byte_di(gadai baca buf, 0) + teks::byte_di(gadai baca buf, 1) * 256
+    kalau (pj < 17 atau pj > 60000) {
+        balik 0 - 1
+    }
+    kalau (n < 2 + pj) {
+        balik 0
+    }
+    balik pj
+}
+
+f mp_bingkai_ambil(gadai baca buf: teks) hasil teks {
+    pj := mp_bingkai_panjang(gadai baca buf)
+    kalau (pj <= 0) {
+        balik ""
+    }
+    balik teks::potong(gadai baca buf, 2, 2 + pj)
+}
+
+// --- Paket klien ke server ---
+
+f mp_paket_gabung(ruangan: angka, gadai baca nama: teks) hasil teks {
+    kalau (mp_nama_sah(gadai baca nama) == 0) {
+        balik ""
+    }
+    balik mp_paket_buat(1, ruangan, 255, 0, 0, gadai baca nama)
+}
+
+f mp_paket_input(ruangan: angka, pemain: angka, seq: angka, tick_klien: angka, dx: angka, dy: angka, tombol: angka, klaim_x: angka, klaim_y: angka) hasil teks {
+    payload := mp_zigzag_teks(dx) + mp_zigzag_teks(dy) + mp_varint(tombol)
+    payload = payload + mp_zigzag_teks(klaim_x) + mp_zigzag_teks(klaim_y)
+    balik mp_paket_buat(2, ruangan, pemain, seq, tick_klien, gadai baca payload)
+}
+
+f mp_paket_ping(ruangan: angka, pemain: angka, waktu_ms: angka) hasil teks {
+    balik mp_paket_buat(5, ruangan, pemain, 0, 0, mp_varint(waktu_ms))
+}
+
+f mp_paket_ack(ruangan: angka, pemain: angka, tick_ack: angka) hasil teks {
+    balik mp_paket_buat(7, ruangan, pemain, 0, tick_ack, mp_varint(tick_ack))
+}
+
+f mp_paket_keluar(ruangan: angka, pemain: angka) hasil teks {
+    balik mp_paket_buat(8, ruangan, pemain, 0, 0, "")
+}
+
+// --- Paket server ke klien ---
+
+f mp_paket_sambutan(s: angka, p: angka) hasil teks {
+    kalau (mp_pemain_sah(s, p) == 0) {
+        balik ""
+    }
+    payload := mp_varint(p) + mp_varint(mem::baca_u64(s, 24))
+    arena_kini := mem::baca_u64(s, 56)
+    maks_kini := mem::baca_u64(s, 48)
+    payload = payload + mp_varint(arena_kini) + mp_varint(maks_kini)
+    balik mp_paket_buat(11, mp_pemain_ruangan(s, p), p, 0, mem::baca_u64(s, 16), gadai baca payload)
+}
+
+f mp_paket_tolak(ruangan: angka, pemain: angka, kode: angka) hasil teks {
+    balik mp_paket_buat(9, ruangan, pemain, 0, 0, mp_zigzag_teks(kode))
+}
+
+f mp_paket_pong(ruangan: angka, pemain: angka, waktu_ms: angka) hasil teks {
+    balik mp_paket_buat(6, ruangan, pemain, 0, 0, mp_varint(waktu_ms))
+}
+
+f mp_paket_mulai(s: angka, r: angka) hasil teks {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik ""
+    }
+    tick_kini := mem::baca_u64(s, 16)
+    balik mp_paket_buat(12, r, 255, 0, tick_kini, mp_varint(tick_kini))
+}
+
+f mp_paket_lobi(s: angka) hasil teks {
+    kalau (mp_sah(s) == 0) {
+        balik ""
+    }
+    payload := ""
+    hitung := 0
+    r := 0
+    selama (r < mp_maks_ruangan()) {
+        kalau (mp_ruangan_sah(s, r) == 1) {
+            hitung = hitung + 1
+        }
+        r = r + 1
+    }
+    payload = mp_varint(hitung)
+    r = 0
+    selama (r < mp_maks_ruangan()) {
+        kalau (mp_ruangan_sah(s, r) == 1) {
+            nama := mp_ruangan_nama(s, r)
+            payload = payload + mp_varint(r) + mp_varint(mp_ruangan_keadaan(s, r))
+            payload = payload + mp_varint(mp_ruangan_jumlah(s, r)) + mp_varint(mp_ruangan_maks(s, r))
+            payload = payload + mp_varint(teks::panjang(gadai baca nama)) + nama
+        }
+        r = r + 1
+    }
+    balik mp_paket_buat(10, 255, 255, 0, mem::baca_u64(s, 16), gadai baca payload)
+}
+
+// --- Snapshot delta per pengamat ---
+
+f mp_anggota_di_posisi(s: angka, r: angka, pos: angka) hasil angka {
+    kalau (r < 0 atau r >= mp_maks_ruangan() atau pos < 0 atau pos >= 16) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(s, 2048 + r * 128 + pos * 8)
+}
+
+// Tulis varint ke buffer mem balik posisi baru encode snapshot
+// tanpa concat teks berulang jalur panas fase 7
+f mp_varint_mem(buf: angka, pos: angka, n: angka) hasil angka {
+    sisa := n
+    p := pos
+    selama (sisa >= 128) {
+        w := mem::tulis_u8(buf, p, sisa % 128 + 128)
+        p = p + 1
+        sisa = sisa / 128
+    }
+    w2 := mem::tulis_u8(buf, p, sisa)
+    balik p + 1
+}
+
+f mp_zigzag_mem(buf: angka, pos: angka, n: angka) hasil angka {
+    balik mp_varint_mem(buf, pos, mp_zigzag(n))
+}
+
+f mp_entri_baru_mem(s: angka, p: angka, buf: angka, pos: angka) hasil angka {
+    dasar := mp_pemain_dasar(p)
+    q := mp_varint_mem(buf, pos, p)
+    q = mp_varint_mem(buf, q, 127)
+    field := 0
+    selama (field < 5) {
+        nilai := mem::baca_u64(s, dasar + 24 + field * 8)
+        q = mp_zigzag_mem(buf, q, nilai)
+        field = field + 1
+    }
+    bendera := mem::baca_u64(s, dasar + 64)
+    q = mp_varint_mem(buf, q, bendera)
+    balik q
+}
+
+f mp_entri_baru(s: angka, p: angka) hasil teks {
+    dasar := mp_pemain_dasar(p)
+    out := mp_varint(p) + mp_varint(127)
+    out = out + mp_zigzag_teks(mem::baca_u64(s, dasar + 24))
+    out = out + mp_zigzag_teks(mem::baca_u64(s, dasar + 32))
+    out = out + mp_zigzag_teks(mem::baca_u64(s, dasar + 40))
+    out = out + mp_zigzag_teks(mem::baca_u64(s, dasar + 48))
+    out = out + mp_zigzag_teks(mem::baca_u64(s, dasar + 56))
+    out = out + mp_varint(mem::baca_u64(s, dasar + 64))
+    balik out
+}
+
+// Konversi mem ke teks per potong 12 byte concat bertumbuh
+// per byte mengalokasi arena teks runtime kuadratik potongan
+// memangkas alokasi sekitar lima kali untuk snapshot
+f mp_mem_ke_teks(buf: angka, awal: angka, pj: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < pj) {
+        potong := ""
+        j := 0
+        selama (j < 12 dan i + j < pj) {
+            potong = potong + teks::dari_byte(mem::baca_u8(buf, awal + i + j))
+            j = j + 1
+        }
+        out = out + potong
+        i = i + 12
+    }
+    balik out
+}
+
+// Snapshot untuk satu pengamat penuh bila baseline belum sah
+// dipaksa ack basi lebih 64 tick atau sinkron ulang tiap 100 tick
+// selain itu delta hanya field berubah entitas hilang disebut
+// Encode ke buffer mem sekali konversi teks di akhir
+f mp_snapshot_buat(s: angka, pengamat: angka, paksa_penuh: angka) hasil teks {
+    kalau (mp_pemain_sah(s, pengamat) == 0) {
+        balik ""
+    }
+    odasar := mp_pemain_dasar(pengamat)
+    r := mem::baca_u64(s, odasar + 8)
+    tick := mem::baca_u64(s, 16)
+    penuh := 0
+    baseline_sah := mem::baca_u64(s, odasar + 152)
+    kalau (paksa_penuh == 1 atau baseline_sah == 0) {
+        penuh = 1
+    }
+    ack := mem::baca_u64(s, odasar + 128)
+    kalau (ack < 0 dan tick > 64) {
+        penuh = 1
+    }
+    kalau (ack >= 0 dan tick - ack > 64) {
+        penuh = 1
+    }
+    kalau (tick > 0 dan tick % 100 == 0) {
+        penuh = 1
+    }
+    baseline_lama := mem::baca_u64(s, odasar + 144)
+    buf := mem::alok(4096)
+    kalau (buf == 0) {
+        balik ""
+    }
+    // Kepala payload patokan dan jumlah entri ditulis belakangan
+    // entri mulai geser 16 cukup untuk dua varint besar
+    pos := 16
+    jumlah_entri := 0
+    slot_pos := 0
+    selama (slot_pos < mp_maks_pemain_ruangan()) {
+        p := mp_anggota_di_posisi(s, r, slot_pos)
+        kalau (p >= 0) {
+            dasar := mp_pemain_dasar(p)
+            bdasar := odasar + 256 + slot_pos * 56
+            baseline_id := mem::baca_u64(s, bdasar)
+            kalau (penuh == 1 atau baseline_id != p) {
+                pos = mp_entri_baru_mem(s, p, buf, pos)
+                jumlah_entri = jumlah_entri + 1
+            } kalau tidak {
+                mask := 0
+                isi_pos := pos + 8
+                field := 0
+                selama (field < 5) {
+                    nilai_kini := mem::baca_u64(s, dasar + 24 + field * 8)
+                    nilai_lama := mem::baca_u64(s, bdasar + 8 + field * 8)
+                    kalau (nilai_kini != nilai_lama) {
+                        mask = mask + mp_pow2(field)
+                        isi_pos = mp_zigzag_mem(buf, isi_pos, nilai_kini - nilai_lama)
+                    }
+                    field = field + 1
+                }
+                bendera_kini := mem::baca_u64(s, dasar + 64)
+                bendera_lama := mem::baca_u64(s, bdasar + 48)
+                kalau (bendera_kini != bendera_lama) {
+                    mask = mask + 32
+                    isi_pos = mp_varint_mem(buf, isi_pos, bendera_kini)
+                }
+                kalau (mask > 0) {
+                    kepala_pos := mp_varint_mem(buf, pos, p)
+                    kepala_pos = mp_varint_mem(buf, kepala_pos, mask)
+                    // Geser isi rapat sesudah kepala entri
+                    geser := isi_pos - (pos + 8)
+                    q := 0
+                    selama (q < geser) {
+                        byte_isi := mem::baca_u8(buf, pos + 8 + q)
+                        w := mem::tulis_u8(buf, kepala_pos + q, byte_isi)
+                        q = q + 1
+                    }
+                    pos = kepala_pos + geser
+                    jumlah_entri = jumlah_entri + 1
+                }
+            }
+        }
+        slot_pos = slot_pos + 1
+    }
+    hilang_pos := pos + 8
+    jumlah_hilang := 0
+    kalau (penuh == 0) {
+        slot_pos = 0
+        selama (slot_pos < mp_maks_pemain_ruangan()) {
+            bdasar := odasar + 256 + slot_pos * 56
+            bid := mem::baca_u64(s, bdasar)
+            anggota := mp_anggota_di_posisi(s, r, slot_pos)
+            kalau (bid >= 0 dan anggota != bid) {
+                hilang_pos = mp_varint_mem(buf, hilang_pos, bid)
+                jumlah_hilang = jumlah_hilang + 1
+            }
+            slot_pos = slot_pos + 1
+        }
+    }
+    patokan := baseline_lama
+    kalau (penuh == 1) {
+        patokan = tick
+    }
+    // Rakit payload rapat di mem lalu konversi chunked
+    buf2 := mem::alok(4096)
+    kalau (buf2 == 0) {
+        b_buf := mem::bebas(buf, 4096)
+        balik ""
+    }
+    q := mp_varint_mem(buf2, 0, patokan)
+    q = mp_varint_mem(buf2, q, jumlah_entri)
+    salin := 16
+    selama (salin < pos) {
+        w := mem::tulis_u8(buf2, q, mem::baca_u8(buf, salin))
+        q = q + 1
+        salin = salin + 1
+    }
+    q = mp_varint_mem(buf2, q, jumlah_hilang)
+    salin = pos + 8
+    selama (salin < hilang_pos) {
+        w := mem::tulis_u8(buf2, q, mem::baca_u8(buf, salin))
+        q = q + 1
+        salin = salin + 1
+    }
+    payload := mp_mem_ke_teks(buf2, 0, q)
+    b_buf2 := mem::bebas(buf2, 4096)
+    b_buf := mem::bebas(buf, 4096)
+    jenis := 4
+    kalau (penuh == 1) {
+        jenis = 3
+    }
+    seq_pengamat := mem::baca_u64(s, odasar + 72)
+    paket := mp_paket_buat(jenis, r, pengamat, seq_pengamat, tick, gadai baca payload)
+    slot_pos = 0
+    selama (slot_pos < mp_maks_pemain_ruangan()) {
+        bdasar := odasar + 256 + slot_pos * 56
+        p := mp_anggota_di_posisi(s, r, slot_pos)
+        kalau (p >= 0) {
+            dasar := mp_pemain_dasar(p)
+            w0 := mem::tulis_u64(s, bdasar, p)
+            field := 0
+            selama (field < 5) {
+                nilai := mem::baca_u64(s, dasar + 24 + field * 8)
+                w := mem::tulis_u64(s, bdasar + 8 + field * 8, nilai)
+                field = field + 1
+            }
+            bendera := mem::baca_u64(s, dasar + 64)
+            w6 := mem::tulis_u64(s, bdasar + 48, bendera)
+        } kalau tidak {
+            w7 := mem::tulis_u64(s, bdasar, 0 - 1)
+        }
+        slot_pos = slot_pos + 1
+    }
+    w8 := mem::tulis_u64(s, odasar + 144, tick)
+    w9 := mem::tulis_u64(s, odasar + 152, 1)
+    byte_paket := teks::panjang(gadai baca paket)
+    kalau (penuh == 1) {
+        byte_lama := mem::baca_u64(s, 96)
+        wa := mem::tulis_u64(s, 96, byte_lama + byte_paket)
+        jumlah_lama := mem::baca_u64(s, 112)
+        wb := mem::tulis_u64(s, 112, jumlah_lama + 1)
+    } kalau tidak {
+        byte_lama := mem::baca_u64(s, 88)
+        wc := mem::tulis_u64(s, 88, byte_lama + byte_paket)
+        jumlah_lama := mem::baca_u64(s, 104)
+        wd := mem::tulis_u64(s, 104, jumlah_lama + 1)
+    }
+    balik paket
+}
+
+// --- Statistik server untuk benchmark dan bukti sesuai perlu ---
+
+f mp_stat(s: angka, indeks: angka) hasil angka {
+    kalau (mp_sah(s) == 0) {
+        balik 0 - 1
+    }
+    kalau (indeks == 0) {
+        balik mem::baca_u64(s, 64)
+    }
+    kalau (indeks == 1) {
+        balik mem::baca_u64(s, 72)
+    }
+    kalau (indeks == 2) {
+        balik mem::baca_u64(s, 80)
+    }
+    kalau (indeks == 3) {
+        balik mem::baca_u64(s, 88)
+    }
+    kalau (indeks == 4) {
+        balik mem::baca_u64(s, 96)
+    }
+    kalau (indeks == 5) {
+        balik mem::baca_u64(s, 104)
+    }
+    kalau (indeks == 6) {
+        balik mem::baca_u64(s, 112)
+    }
+    kalau (indeks == 7) {
+        balik mem::baca_u64(s, 128)
+    }
+    kalau (indeks == 8) {
+        balik mem::baca_u64(s, 136)
+    }
+    balik 0 - 1
+}
+
+// --- Klien cermin interpolasi ekstrapolasi rekonsiliasi ---
+
+f mp_klien_buat(tick_hz: angka, id_saya: angka, ruangan: angka) hasil angka {
+    kalau (tick_hz < 1 atau tick_hz > 60 atau id_saya < 0 atau id_saya >= 64) {
+        balik 0
+    }
+    k := mem::alok(16384)
+    kalau (k == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 16384) {
+        w := mem::tulis_u8(k, i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(k, 0, mp_klien_ajaib())
+    w1 := mem::tulis_u64(k, 8, 1)
+    w2 := mem::tulis_u64(k, 16, 0 - 1)
+    w3 := mem::tulis_u64(k, 24, 0 - 1)
+    w4 := mem::tulis_u64(k, 32, ruangan)
+    w5 := mem::tulis_u64(k, 40, id_saya)
+    w6 := mem::tulis_u64(k, 48, 0 - 1)
+    w7 := mem::tulis_u64(k, 56, 1000 / tick_hz)
+    w8 := mem::tulis_u64(k, 64, 6000)
+    w9 := mem::tulis_u64(k, 72, 100000)
+    balik k
+}
+
+f mp_klien_sah(k: angka) hasil angka {
+    kalau (k == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(k, 0) != mp_klien_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f mp_klien_bebas(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(k, 8, mem::baca_u64(k, 8) + 1)
+    w1 := mem::tulis_u64(k, 0, 0)
+    balik mem::bebas(k, 16384)
+}
+
+f mp_klien_atur(k: angka, maks_kecepatan: angka, arena: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0 atau maks_kecepatan < 100 atau arena < 10000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(k, 64, maks_kecepatan)
+    w1 := mem::tulis_u64(k, 72, arena)
+    balik 0
+}
+
+f mp_klien_entitas_dasar(slot: angka) hasil angka {
+    balik 1024 + slot * 128
+}
+
+f mp_klien_slot(k: angka, id: angka, buat_baru: angka) hasil angka {
+    slot := 0
+    bebas := 0 - 1
+    selama (slot < 16) {
+        dasar := mp_klien_entitas_dasar(slot)
+        aktif_e := mem::baca_u64(k, dasar)
+        id_e := mem::baca_u64(k, dasar + 8)
+        kalau (aktif_e == 1 dan id_e == id) {
+            balik slot
+        }
+        kalau (mem::baca_u64(k, dasar) == 0 dan bebas < 0) {
+            bebas = slot
+        }
+        slot = slot + 1
+    }
+    kalau (buat_baru == 1 dan bebas >= 0) {
+        dasar2 := mp_klien_entitas_dasar(bebas)
+        i := 0
+        selama (i < 128) {
+            w := mem::tulis_u8(k, dasar2 + i, 0)
+            i = i + 1
+        }
+        w0 := mem::tulis_u64(k, dasar2, 1)
+        w1 := mem::tulis_u64(k, dasar2 + 8, id)
+        w2 := mem::tulis_u64(k, dasar2 + 80, 0 - 1)
+        w3 := mem::tulis_u64(k, dasar2 + 88, 0 - 1)
+        balik bebas
+    }
+    balik 0 - 1
+}
+
+// Terapkan snapshot penuh atau delta ke cermin
+// Balik 0 sah -1 rusak -2 patokan delta tidak cocok minta penuh
+// -3 tick lama atau duplikat
+f mp_klien_terapkan(k: angka, gadai baca paket: teks) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    kotak := mem::alok(64)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    kalau (mp_paket_kepala(gadai baca paket, kotak) != 0) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    jenis := mem::baca_u64(kotak, 0)
+    seq_ack := mem::baca_u64(kotak, 24)
+    tick := mem::baca_u64(kotak, 32)
+    kalau (jenis != 3 dan jenis != 4) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    kalau (tick <= mem::baca_u64(k, 16)) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 3
+    }
+    pos := 16
+    kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    patokan := mem::baca_u64(kotak, 0)
+    pos = mem::baca_u64(kotak, 8)
+    kalau (jenis == 4 dan patokan != mem::baca_u64(k, 24)) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 2
+    }
+    kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(kotak, 0)
+    pos = mem::baca_u64(kotak, 8)
+    kalau (jumlah > 16) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    kalau (jenis == 3) {
+        slot := 0
+        selama (slot < 16) {
+            w := mem::tulis_u64(k, mp_klien_entitas_dasar(slot), 0)
+            slot = slot + 1
+        }
+    }
+    e := 0
+    selama (e < jumlah) {
+        kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+            b := mem::bebas(kotak, 64)
+            balik 0 - 1
+        }
+        id := mem::baca_u64(kotak, 0)
+        pos = mem::baca_u64(kotak, 8)
+        kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+            b := mem::bebas(kotak, 64)
+            balik 0 - 1
+        }
+        mask := mem::baca_u64(kotak, 0)
+        pos = mem::baca_u64(kotak, 8)
+        slot2 := mp_klien_slot(k, id, 1)
+        kalau (slot2 < 0) {
+            b := mem::bebas(kotak, 64)
+            balik 0 - 1
+        }
+        dasar := mp_klien_entitas_dasar(slot2)
+        kalau (mem::baca_u64(k, dasar + 88) >= 0) {
+            w0 := mem::tulis_u64(k, dasar + 64, mem::baca_u64(k, dasar + 16))
+            w1 := mem::tulis_u64(k, dasar + 72, mem::baca_u64(k, dasar + 24))
+            w2 := mem::tulis_u64(k, dasar + 80, mem::baca_u64(k, dasar + 88))
+        } kalau tidak {
+            w3 := mem::tulis_u64(k, dasar + 80, tick)
+        }
+        kalau (bit::and(mask, 64) == 64) {
+            f := 0
+            selama (f < 5) {
+                kalau (mp_baca_zigzag(gadai baca paket, pos, kotak) != 0) {
+                    b := mem::bebas(kotak, 64)
+                    balik 0 - 1
+                }
+                nilai := mem::baca_u64(kotak, 0)
+                pos = mem::baca_u64(kotak, 8)
+                geser := 16 + f * 8
+                w := mem::tulis_u64(k, dasar + geser, nilai)
+                f = f + 1
+            }
+            kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+                b := mem::bebas(kotak, 64)
+                balik 0 - 1
+            }
+            wb := mem::tulis_u64(k, dasar + 56, mem::baca_u64(kotak, 0))
+            pos = mem::baca_u64(kotak, 8)
+            w4 := mem::tulis_u64(k, dasar + 64, mem::baca_u64(k, dasar + 16))
+            w5 := mem::tulis_u64(k, dasar + 72, mem::baca_u64(k, dasar + 24))
+            w6 := mem::tulis_u64(k, dasar + 80, tick)
+        } kalau tidak {
+            bit_ke := 0
+            selama (bit_ke < 5) {
+                kalau (bit::and(mask, mp_pow2(bit_ke)) == mp_pow2(bit_ke)) {
+                    kalau (mp_baca_zigzag(gadai baca paket, pos, kotak) != 0) {
+                        b := mem::bebas(kotak, 64)
+                        balik 0 - 1
+                    }
+                    geser := 16 + bit_ke * 8
+                    nilai_lama := mem::baca_u64(k, dasar + geser)
+                    nilai_beda := mem::baca_u64(kotak, 0)
+                    w := mem::tulis_u64(k, dasar + geser, nilai_lama + nilai_beda)
+                    pos = mem::baca_u64(kotak, 8)
+                }
+                bit_ke = bit_ke + 1
+            }
+            kalau (bit::and(mask, 32) == 32) {
+                kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+                    b := mem::bebas(kotak, 64)
+                    balik 0 - 1
+                }
+                wb := mem::tulis_u64(k, dasar + 56, mem::baca_u64(kotak, 0))
+                pos = mem::baca_u64(kotak, 8)
+            }
+        }
+        w7 := mem::tulis_u64(k, dasar + 88, tick)
+        e = e + 1
+    }
+    kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+        b := mem::bebas(kotak, 64)
+        balik 0 - 1
+    }
+    jumlah_hilang := mem::baca_u64(kotak, 0)
+    pos = mem::baca_u64(kotak, 8)
+    h := 0
+    selama (h < jumlah_hilang) {
+        kalau (mp_baca_varint(gadai baca paket, pos, kotak) != 0) {
+            b := mem::bebas(kotak, 64)
+            balik 0 - 1
+        }
+        slot3 := mp_klien_slot(k, mem::baca_u64(kotak, 0), 0)
+        pos = mem::baca_u64(kotak, 8)
+        kalau (slot3 >= 0) {
+            w := mem::tulis_u64(k, mp_klien_entitas_dasar(slot3), 0)
+        }
+        h = h + 1
+    }
+    w8 := mem::tulis_u64(k, 16, tick)
+    w9 := mem::tulis_u64(k, 24, tick)
+    kalau (seq_ack > mem::baca_u64(k, 48)) {
+        w10 := mem::tulis_u64(k, 48, seq_ack)
+    }
+    b2 := mem::bebas(kotak, 64)
+    balik 0
+}
+
+f mp_pow2(n: angka) hasil angka {
+    hasil := 1
+    i := 0
+    selama (i < n) {
+        hasil = hasil * 2
+        i = i + 1
+    }
+    balik hasil
+}
+
+f mp_klien_tick(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 16)
+}
+
+f mp_klien_ack_seq(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 48)
+}
+
+f mp_klien_entitas_ada(k: angka, id: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0
+    }
+    kalau (mp_klien_slot(k, id, 0) >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f mp_klien_entitas_nilai(k: angka, id: angka, field: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0 atau field < 0 atau field > 5) {
+        balik 0 - 999999999
+    }
+    slot := mp_klien_slot(k, id, 0)
+    kalau (slot < 0) {
+        balik 0 - 999999999
+    }
+    balik mem::baca_u64(k, mp_klien_entitas_dasar(slot) + 16 + field * 8)
+}
+
+// Sampel posisi render waktu_ms interpolasi di antara snapshot
+// lalu dan kini ekstrapolasi kecepatan kini dibatasi 250 ms
+// hasil dibaca mp_klien_sampel_x dan mp_klien_sampel_y
+f mp_klien_sampel(k: angka, id: angka, waktu_ms: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    slot := mp_klien_slot(k, id, 0)
+    kalau (slot < 0) {
+        balik 0 - 1
+    }
+    dasar := mp_klien_entitas_dasar(slot)
+    dt := mem::baca_u64(k, 56)
+    t_lalu := mem::baca_u64(k, dasar + 80) * dt
+    t_kini := mem::baca_u64(k, dasar + 88) * dt
+    x := mem::baca_u64(k, dasar + 16)
+    y := mem::baca_u64(k, dasar + 24)
+    kalau (waktu_ms <= t_lalu) {
+        x = mem::baca_u64(k, dasar + 64)
+        y = mem::baca_u64(k, dasar + 72)
+    } kalau tidak {
+        kalau (waktu_ms < t_kini dan t_kini > t_lalu) {
+            rentang := t_kini - t_lalu
+            maju := waktu_ms - t_lalu
+            x_lalu := mem::baca_u64(k, dasar + 64)
+            y_lalu := mem::baca_u64(k, dasar + 72)
+            x = x_lalu + (x - x_lalu) * maju / rentang
+            y = y_lalu + (y - y_lalu) * maju / rentang
+        } kalau tidak {
+            kalau (waktu_ms > t_kini) {
+                lebih := waktu_ms - t_kini
+                kalau (lebih > 250) {
+                    lebih = 250
+                }
+                x = x + mem::baca_u64(k, dasar + 32) * lebih / 1000
+                y = y + mem::baca_u64(k, dasar + 40) * lebih / 1000
+                x = mp_jepit(x, 0, mem::baca_u64(k, 72))
+                y = mp_jepit(y, 0, mem::baca_u64(k, 72))
+            }
+        }
+    }
+    w0 := mem::tulis_u64(k, 120, x)
+    w1 := mem::tulis_u64(k, 128, y)
+    balik 0
+}
+
+f mp_klien_sampel_x(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 120)
+}
+
+f mp_klien_sampel_y(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 128)
+}
+
+// --- Prediksi lokal dan rekonsiliasi ---
+
+f mp_klien_prediksi_atur(k: angka, x: angka, y: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(k, 80, x)
+    w1 := mem::tulis_u64(k, 88, y)
+    balik 0
+}
+
+f mp_klien_prediksi_x(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 80)
+}
+
+f mp_klien_prediksi_y(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(k, 88)
+}
+
+f mp_klien_langkah_prediksi(k: angka, x: angka, y: angka, dx: angka, dy: angka, kotak_hasil: angka) hasil angka {
+    kotak := mem::alok(16)
+    kalau (kotak == 0 atau kotak_hasil == 0) {
+        balik 0 - 1
+    }
+    h := mp_kecepatan(dx, dy, mem::baca_u64(k, 64), kotak)
+    vx := mem::baca_u64(kotak, 0)
+    vy := mem::baca_u64(kotak, 8)
+    dt := mem::baca_u64(k, 56)
+    arena := mem::baca_u64(k, 72)
+    w0 := mem::tulis_u64(kotak_hasil, 0, mp_jepit(x + vx * dt / 1000, 0, arena))
+    w1 := mem::tulis_u64(kotak_hasil, 8, mp_jepit(y + vy * dt / 1000, 0, arena))
+    b := mem::bebas(kotak, 16)
+    balik 0
+}
+
+// Input lokal diterapkan segera ke prediksi dan disimpan antre
+// untuk diputar ulang saat rekonsiliasi
+f mp_klien_prediksi_input(k: angka, seq: angka, dx: angka, dy: angka, tombol: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    kalau (dx < 0 - 1000 atau dx > 1000 atau dy < 0 - 1000 atau dy > 1000) {
+        balik 0 - 3
+    }
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    pred_x := mem::baca_u64(k, 80)
+    pred_y := mem::baca_u64(k, 88)
+    h := mp_klien_langkah_prediksi(k, pred_x, pred_y, dx, dy, kotak)
+    w0 := mem::tulis_u64(k, 80, mem::baca_u64(kotak, 0))
+    w1 := mem::tulis_u64(k, 88, mem::baca_u64(kotak, 8))
+    b := mem::bebas(kotak, 16)
+    slot := seq % 32
+    dasar := 4096 + slot * 32
+    w2 := mem::tulis_u64(k, dasar, seq)
+    w3 := mem::tulis_u64(k, dasar + 8, dx)
+    w4 := mem::tulis_u64(k, dasar + 16, dy)
+    w5 := mem::tulis_u64(k, dasar + 24, tombol)
+    w6 := mem::tulis_u64(k, 96, seq)
+    balik 0
+}
+
+// Rekonsiliasi posisi otoritatif pada seq yang diakui server
+// input sesudahnya diputar ulang selisih lama dan baru jadi
+// koreksi render yang mereda koreksi raksasa langsung snap
+// Balik besar koreksi milli terbesar sumbu
+f mp_klien_rekonsiliasi(k: angka, auth_x: angka, auth_y: angka, ack_seq: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    lama_x := mem::baca_u64(k, 80)
+    lama_y := mem::baca_u64(k, 88)
+    x := auth_x
+    y := auth_y
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    seq := ack_seq + 1
+    selama (seq <= mem::baca_u64(k, 96)) {
+        dasar := 4096 + (seq % 32) * 32
+        kalau (mem::baca_u64(k, dasar) == seq) {
+            antre_dx := mem::baca_u64(k, dasar + 8)
+            antre_dy := mem::baca_u64(k, dasar + 16)
+            h := mp_klien_langkah_prediksi(k, x, y, antre_dx, antre_dy, kotak)
+            x = mem::baca_u64(kotak, 0)
+            y = mem::baca_u64(kotak, 8)
+        }
+        seq = seq + 1
+    }
+    b := mem::bebas(kotak, 16)
+    koreksi_x := lama_x - x
+    koreksi_y := lama_y - y
+    besar := mp_abs(koreksi_x)
+    kalau (mp_abs(koreksi_y) > besar) {
+        besar = mp_abs(koreksi_y)
+    }
+    kalau (besar > 5000) {
+        koreksi_x = 0
+        koreksi_y = 0
+    }
+    w0 := mem::tulis_u64(k, 80, x)
+    w1 := mem::tulis_u64(k, 88, y)
+    w2 := mem::tulis_u64(k, 104, koreksi_x)
+    w3 := mem::tulis_u64(k, 112, koreksi_y)
+    balik besar
+}
+
+f mp_klien_render_x(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    pred_x := mem::baca_u64(k, 80)
+    koreksi_x := mem::baca_u64(k, 104)
+    balik pred_x + koreksi_x
+}
+
+f mp_klien_render_y(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    pred_y := mem::baca_u64(k, 88)
+    koreksi_y := mem::baca_u64(k, 112)
+    balik pred_y + koreksi_y
+}
+
+// Panggil tiap bingkai render koreksi mereda tiga per empat
+f mp_klien_koreksi_redam(k: angka) hasil angka {
+    kalau (mp_klien_sah(k) == 0) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(k, 104, mem::baca_u64(k, 104) * 3 / 4)
+    w1 := mem::tulis_u64(k, 112, mem::baca_u64(k, 112) * 3 / 4)
+    balik 0
+}
