@@ -83,11 +83,20 @@ f diag_escape_sah(b: angka) hasil angka {
     balik 0
 }
 
+// Samarkan komentar dan literal teks menjadi spasi dengan
+// panjang sama. Akumulasi per blok: menggabung teks per
+// byte kuadratik pada sumber besar dan membuat diagnostik
+// terlihat menggantung sesudah kompilasi gagal.
 f diag_samarkan(sumber: teks) hasil teks {
     hasil := ""
+    blok := ""
     n := teks::panjang(sumber)
     i := 0
     selama (i < n) {
+        kalau (teks::panjang(blok) >= 4096) {
+            hasil = hasil + blok
+            blok = ""
+        }
         b := teks::byte_di(sumber, i)
         b2 := 0
         kalau (i + 1 < n) {
@@ -95,29 +104,37 @@ f diag_samarkan(sumber: teks) hasil teks {
         }
         kalau (b == 47 dan b2 == 47) {
             selama (i < n dan teks::byte_di(sumber, i) != 10) {
-                hasil = hasil + " "
+                blok = blok + " "
                 i = i + 1
+                kalau (teks::panjang(blok) >= 4096) {
+                    hasil = hasil + blok
+                    blok = ""
+                }
             }
         }
         kalau (i < n dan teks::byte_di(sumber, i) == 34) {
-            hasil = hasil + " "
+            blok = blok + " "
             i = i + 1
             selama (i < n dan teks::byte_di(sumber, i) != 34) {
                 bb := teks::byte_di(sumber, i)
                 kalau (bb == 92 dan i + 1 < n) {
-                    hasil = hasil + "  "
+                    blok = blok + "  "
                     i = i + 2
                 } kalau tidak {
                     kalau (bb == 10) {
-                        hasil = hasil + "\n"
+                        blok = blok + "\n"
                     } kalau tidak {
-                        hasil = hasil + " "
+                        blok = blok + " "
                     }
                     i = i + 1
                 }
+                kalau (teks::panjang(blok) >= 4096) {
+                    hasil = hasil + blok
+                    blok = ""
+                }
             }
             kalau (i < n) {
-                hasil = hasil + " "
+                blok = blok + " "
                 i = i + 1
             }
         }
@@ -128,16 +145,16 @@ f diag_samarkan(sumber: teks) hasil teks {
                 b4 = teks::byte_di(sumber, i + 1)
             }
             kalau (b3 != 34 dan b3 != 47) {
-                hasil = hasil + teks::dari_byte(b3)
+                blok = blok + teks::dari_byte(b3)
                 i = i + 1
             }
             kalau (b3 == 47 dan b4 != 47) {
-                hasil = hasil + teks::dari_byte(b3)
+                blok = blok + teks::dari_byte(b3)
                 i = i + 1
             }
         }
     }
-    balik hasil
+    balik hasil + blok
 }
 
 f diag_pindai_balik_teks(sumber: teks) hasil teks {
@@ -336,6 +353,25 @@ f diag_kode_lama(pesan: teks) hasil teks {
     balik ""
 }
 
+// Pesan dan saran dari log disimpan dalam rekor diagnostik
+// sesudah empat bidang pertama. Pemisah pipa dan newline
+// diganti spasi agar rekor tetap satu baris.
+f diag_bersih_rekor(s: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(s)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(s, i)
+        kalau (b == 124 atau b == 10 atau b == 13) {
+            hasil = hasil + " "
+        } kalau tidak {
+            hasil = hasil + teks::dari_byte(b)
+        }
+        i = i + 1
+    }
+    balik sis_pangkas(hasil)
+}
+
 f diag_dari_log(log: teks) hasil teks {
     hasil := ""
     jml := sis_jumlah_baris(log)
@@ -355,8 +391,27 @@ f diag_dari_log(log: teks) hasil teks {
                     pos3 := sis_pos_sub(sisa3, ":", 0)
                     kalau (pos3 >= 0 dan baris > 0) {
                         kolom := sis_angka_teks(teks::potong(sisa3, 0, pos3))
-                        kalau (kolom > 0 dan diag_pesan(kode) != "galat tidak dikenal") {
-                            hasil = sis_daftar_tambah(hasil, diag_buat(kode, baris, kolom, 1))
+                        // Semua kode VUE### dari kompilator diterima,
+                        // bukan hanya VUE001-VUE011 yang dikenal tabel
+                        // lokal. Kode baru seperti VUE015 sebelumnya
+                        // dibuang sehingga diagnostik terpetakan hilang
+                        // dan pengguna hanya melihat jalur sementara.
+                        kalau (kolom > 0) {
+                            pesan := ""
+                            sisa4 := sis_pangkas(teks::potong(sisa3, pos3 + 1, teks::panjang(sisa3)))
+                            kalau (sis_mulai(sisa4, "galat:") == 1) {
+                                pesan = diag_bersih_rekor(teks::potong(sisa4, 6, teks::panjang(sisa4)))
+                            }
+                            saran := ""
+                            kalau (i + 1 < jml) {
+                                ln_saran := sis_pangkas(sis_baris_ke(log, i + 1))
+                                kalau (sis_mulai(ln_saran, "saran:") == 1) {
+                                    saran = diag_bersih_rekor(teks::potong(ln_saran, 6, teks::panjang(ln_saran)))
+                                }
+                            }
+                            rekor := diag_buat(kode, baris, kolom, 1)
+                            rekor = rekor + "|" + pesan + "|" + saran
+                            hasil = sis_daftar_tambah(hasil, rekor)
                         }
                     }
                 }
@@ -426,8 +481,12 @@ f diag_cetak_satu(gadai ubah k: BrKeadaan, satu: teks, berkas_target: teks, sumb
     }
     s := ui_egalat(gadai ubah k) + "[" + kode + "]" + ui_erst(gadai ubah k)
     s = s + " " + ui_ec2(gadai ubah k) + berkas_target + ":" + sis_teks_angka(baris) + ":" + sis_teks_angka(kolom) + ui_erst(gadai ubah k)
+    pesan := diag_urai(satu, 4)
+    kalau (pesan == "") {
+        pesan = diag_pesan(kode)
+    }
     s = s + ui_eredup(gadai ubah k) + ": galat: " + ui_erst(gadai ubah k)
-    s = s + ui_eputih(gadai ubah k) + diag_pesan(kode) + ui_erst(gadai ubah k)
+    s = s + ui_eputih(gadai ubah k) + pesan + ui_erst(gadai ubah k)
     rc := sis_baris_err(gadai ubah k, s)
     kalau (sumber != "" dan baris >= 1 dan baris <= sis_jumlah_baris(sumber)) {
         isi_baris := sis_baris_ke(sumber, baris - 1)
@@ -452,8 +511,12 @@ f diag_cetak_satu(gadai ubah k: BrKeadaan, satu: teks, berkas_target: teks, sumb
         s3 = s3 + ui_egalat(gadai ubah k) + penanda + ui_erst(gadai ubah k)
         rc3 := sis_baris_err(gadai ubah k, s3)
     }
+    saran := diag_urai(satu, 5)
+    kalau (saran == "") {
+        saran = diag_saran(kode)
+    }
     s4 := ui_ec3(gadai ubah k) + "saran:" + ui_erst(gadai ubah k)
-    s4 = s4 + " " + ui_eredup(gadai ubah k) + diag_saran(kode) + ui_erst(gadai ubah k)
+    s4 = s4 + " " + ui_eredup(gadai ubah k) + saran + ui_erst(gadai ubah k)
     rc4 := sis_baris_err(gadai ubah k, s4)
     balik 0
 }
@@ -572,6 +635,7 @@ f diag_tampilkan_gagal(gadai ubah k: BrKeadaan, berkas_target: teks, log: teks) 
                 m = m + 1
             }
             diag_baru := diag_buat(kode2, baris2, kolom2, panjang2)
+            diag_baru = diag_baru + "|" + diag_urai(satu2, 4) + "|" + diag_urai(satu2, 5)
             diperbaiki = sis_daftar_tambah(diperbaiki, diag_baru)
             j = j + 1
         }

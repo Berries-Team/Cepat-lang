@@ -10,7 +10,7 @@ masukan "arsitek-vu/br-ui.vu"
 masukan "arsitek-vu/br-diagnostik.vu"
 
 f cache_versi() hasil teks {
-    balik "vue-cache-3.1-a1"
+    balik "vue-cache-3.1-a3"
 }
 
 f cache_impor_dari_baris(ln: teks) hasil teks {
@@ -32,9 +32,74 @@ f cache_impor_dari_baris(ln: teks) hasil teks {
     balik teks::potong(sisa, 1, pos)
 }
 
+// Perify fail-closed impor berkas. Masukan berkas hanya
+// untuk modul .vu dan hasil normalisasi tidak boleh keluar
+// pohon direktori kerja, kecuali masih di dalam akar
+// toolchain seperti stdlib dari folder contoh.
+// Penolakan terjadi sebelum berkas anak dibaca, jadi isi
+// berkas bukan .vu atau di luar pohon tidak pernah masuk
+// gabungan sumber maupun diagnostik. Kode tolak 5 berarti
+// bukan berkas .vu dan 6 berarti keluar pohon atau symlink.
+f cache_impor_tolak(gadai ubah k: BrKeadaan, impor: teks, anak: teks) hasil angka {
+    n_impor := teks::panjang(impor)
+    kalau (n_impor <= 3 atau sis_akhir(impor, ".vu") == 0) {
+        balik 5
+    }
+    kalau (teks::byte_di(impor, n_impor - 4) == 47) {
+        balik 5
+    }
+    kalau (sis_akhir(anak, ".vu") == 0) {
+        balik 5
+    }
+    kalau (sis_mulai(anak, "/") == 1) {
+        akar_abs := sis_teks_dari(k.akar)
+        kalau (sis_mulai(akar_abs, "/") == 1 dan sis_mulai(anak, akar_abs + "/") == 1) {
+            balik 0
+        }
+        cwd_abs := sis_cwd(gadai ubah k)
+        kalau (cwd_abs == "/") {
+            balik 0
+        }
+        kalau (sis_mulai(cwd_abs, "/") == 1 dan sis_mulai(anak, cwd_abs + "/") == 1) {
+            balik 0
+        }
+        balik 6
+    }
+    kalau (anak == ".." atau sis_mulai(anak, "../") == 1) {
+        akar_rel := sis_teks_dari(k.akar)
+        cwd_rel := sis_cwd(gadai ubah k)
+        kalau (sis_mulai(akar_rel, "/") == 1 dan sis_mulai(cwd_rel, "/") == 1) {
+            mutlak := sis_normal_jalur(cwd_rel + "/" + anak)
+            kalau (sis_mulai(mutlak, akar_rel + "/") == 1) {
+                balik 0
+            }
+        }
+        balik 6
+    }
+    // Komponen direktori symlink bisa melompat keluar pohon
+    // walau jalur leksikalnya di dalam pohon, tolak.
+    n_anak := teks::panjang(anak)
+    i_anak := 0
+    selama (i_anak < n_anak) {
+        kalau (teks::byte_di(anak, i_anak) == 47) {
+            awalan := teks::potong(anak, 0, i_anak)
+            kalau (sis_jenis(gadai ubah k, awalan) == 3) {
+                balik 6
+            }
+        }
+        i_anak = i_anak + 1
+    }
+    balik 0
+}
+
+// Kode galat graf: 2 kedalaman impor melewati batas,
+// 3 impor absolut, 4 berkas modul tidak ditemukan atau
+// bukan berkas reguler, 5 impor bukan berkas .vu,
+// 6 impor keluar pohon. Pemanggil menerjemahkannya ke
+// diagnostik Indonesia yang tepat, bukan pesan generik.
 f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) hasil angka {
     kalau (kedalaman > 64) {
-        k.galat = 1
+        k.galat = 2
         balik 0 - 1
     }
     normal := sis_normal_jalur(jalur)
@@ -42,7 +107,7 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
         balik 0
     }
     kalau (sis_jenis(gadai ubah k, normal) != 1) {
-        k.galat = 1
+        k.galat = 4
         balik 0 - 1
     }
     k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), normal)
@@ -64,10 +129,15 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
             impor := cache_impor_dari_baris(ln)
             kalau (impor != "") {
                 kalau (sis_mulai(impor, "/") == 1) {
-                    k.galat = 1
+                    k.galat = 3
                     balik 0 - 1
                 }
                 anak := sis_gabung_jalur(dir, impor)
+                tolak := cache_impor_tolak(gadai ubah k, impor, anak)
+                kalau (tolak != 0) {
+                    k.galat = tolak
+                    balik 0 - 1
+                }
                 rc := cache_graf_kunjungi(gadai ubah k, anak, kedalaman + 1)
                 kalau (rc != 0) {
                     balik rc
@@ -84,6 +154,10 @@ f cache_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
     k.graf_daftar = ""
     k.graf_hash = ""
     k.galat = 0
+    kalau (sis_akhir(sumber, ".vu") == 0) {
+        k.galat = 5
+        balik 0 - 1
+    }
     rc := cache_graf_kunjungi(gadai ubah k, sumber, 0)
     kalau (rc != 0) {
         balik rc
@@ -138,8 +212,13 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
                     k.galat = 1
                     balik ""
                 }
-                hasil = hasil + teks::potong(isi, awal_seg, awal)
                 anak := sis_gabung_jalur(dir, impor)
+                tolak := cache_impor_tolak(gadai ubah k, impor, anak)
+                kalau (tolak != 0) {
+                    k.galat = tolak
+                    balik ""
+                }
+                hasil = hasil + teks::potong(isi, awal_seg, awal)
                 kalau (sis_daftar_ada(sis_teks_dari(k.graf_daftar), anak) == 0) {
                     k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), anak)
                     bagian := cache_gabung_kunjungi(gadai ubah k, anak, kedalaman + 1)
@@ -163,6 +242,10 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
 f cache_gabung_modul(gadai ubah k: BrKeadaan, sumber: teks) hasil teks {
     k.graf_daftar = sis_normal_jalur(sumber)
     k.galat = 0
+    kalau (sis_akhir(sumber, ".vu") == 0) {
+        k.galat = 5
+        balik ""
+    }
     hasil := cache_gabung_kunjungi(gadai ubah k, sumber, 0)
     kalau (k.galat != 0) {
         balik ""
@@ -202,7 +285,10 @@ f cache_kunci(gadai ubah k: BrKeadaan, sumber: teks, compiler: teks) hasil angka
         balik 2
     }
     k.sha_compiler = sha_compiler
+    // Mode grafis ikut kunci: ELF hasil bangun mode grafis
+    // berbeda tidak boleh saling memakai cache.
     bahan := cache_versi() + teks::dari_byte(0) + sis_teks_dari(k.ars_label)
+    bahan = bahan + teks::dari_byte(0) + sis_teks_dari(k.bv_grafis)
     bahan = bahan + teks::dari_byte(0) + sha_compiler
     bahan = bahan + teks::dari_byte(0) + sha_perify + teks::dari_byte(0)
     urut := sis_daftar_urut(sis_teks_dari(k.graf_hash))
@@ -351,14 +437,39 @@ f cache_simpan(gadai ubah k: BrKeadaan, sumber: teks, compiler: teks, elf: teks,
 }
 
 f cache_kunci_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil teks {
-    bahan := sha_sumber + " " + sis_teks_dari(k.sha_compiler)
+    bahan := cache_versi() + " " + sha_sumber + " " + sis_teks_dari(k.sha_compiler)
     pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
     sha_perify := sis_sha_berkas(gadai ubah k, pbin)
     bahan = bahan + " " + sha_perify + " " + sis_teks_dari(k.ars_label)
+    bahan = bahan + " " + sis_teks_dari(k.bv_grafis)
     balik sis_sha_teks(bahan)
 }
 
 f cache_cek_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil angka {
+    // Tanpa sidik kompilator dan Perify yang nyata kunci
+    // cache tidak terikat alat apa pun: anggap meleset
+    // fail-closed, jangan memakai ELF cache.
+    kalau (sha_sumber == "" atau sis_teks_dari(k.sha_compiler) == "") {
+        balik 3
+    }
+    pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
+    kalau (sis_sha_berkas(gadai ubah k, pbin) == "") {
+        balik 3
+    }
+    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
+        balik 3
+    }
+    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries/cepat") == 3) {
+        balik 3
+    }
     kunci := cache_kunci_cepat(gadai ubah k, sha_sumber)
     dir := "sementara/cache_berries/cepat"
     elf := dir + "/" + kunci + ".elf"

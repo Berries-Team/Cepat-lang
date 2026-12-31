@@ -11,7 +11,7 @@ jadi `br` yang sudah terpasang di Termux yang dipakai.
 cd ~
 unzip -o Cherry-Fase10-Uji-Termux-Kecil.zip -d uji-fase10
 cd uji-fase10
-sh jalankan-uji.sh 2>&1 | tee hasil-uji-fase10.log
+br jalankan uji/mcp-fase10/jalankan-uji.vu 2>&1 | tee hasil-uji-fase10.log
 ```
 
 Folder `uji-fase10` dan Zip-nya tetap ada sesudah uji; `storage`

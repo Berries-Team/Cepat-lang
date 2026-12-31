@@ -1070,24 +1070,39 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
         jalur := sis_daftar_ambil(target, i)
         kalau (sis_jenis(gadai ubah k, jalur) == 1) {
             isi := berkas::baca(jalur)
-            jml_baris := sis_jumlah_baris(isi)
+            // Satu sapuan linear: sis_baris_ke per baris memindai
+            // ulang berkas dari awal sehingga target besar seperti
+            // vue-so-dinamis.vu kuadratik dan bangun akar terlihat
+            // menggantung. Urutan dan penolakan sama persis.
+            n_isi := teks::panjang(isi)
+            awal_b := 0
             b := 0
-            selama (b < jml_baris) {
-                impor := cache_impor_dari_baris(sis_baris_ke(isi, b))
-                kalau (impor != "") {
-                    kalau (sis_mulai(impor, "/") == 1) {
-                        balik ui_eror_blok(gadai ubah k, jalur, "impor absolut ditolak Perify: " + impor)
+            selama (b <= n_isi) {
+                akhir_b := 0
+                kalau (b == n_isi) { akhir_b = 1 }
+                kalau (b < n_isi dan teks::byte_di(isi, b) == 10) { akhir_b = 1 }
+                kalau (akhir_b == 1) {
+                    impor := cache_impor_dari_baris(teks::potong(isi, awal_b, b))
+                    kalau (impor != "") {
+                        kalau (sis_mulai(impor, "/") == 1) {
+                            balik ui_eror_blok(gadai ubah k, jalur, "impor absolut ditolak Perify: " + impor)
+                        }
+                        jalur_impor := sis_gabung_jalur(sis_dir_induk(jalur), impor)
+                        kalau (sis_jenis(gadai ubah k, jalur_impor) != 1 dan sis_jenis(gadai ubah k, impor) == 1) {
+                            jalur_impor = sis_normal_jalur(impor)
+                        }
+                        tolak_impor := cache_impor_tolak(gadai ubah k, impor, jalur_impor)
+                        kalau (tolak_impor != 0) {
+                            balik ui_eror_blok(gadai ubah k, jalur, "impor bukan berkas .vu atau keluar pohon ditolak Perify fail-closed")
+                        }
+                        kalau (sis_jenis(gadai ubah k, jalur_impor) != 1) {
+                            balik ui_eror_blok(gadai ubah k, jalur, "berkas impor tidak ditemukan fail-closed: " + impor)
+                        }
+                        kalau (sis_daftar_ada(target, jalur_impor) == 0 dan sis_daftar_ada(tambahan, jalur_impor) == 0) {
+                            tambahan = sis_daftar_tambah(tambahan, jalur_impor)
+                        }
                     }
-                    jalur_impor := sis_gabung_jalur(sis_dir_induk(jalur), impor)
-                    kalau (sis_jenis(gadai ubah k, jalur_impor) != 1 dan sis_jenis(gadai ubah k, impor) == 1) {
-                        jalur_impor = impor
-                    }
-                    kalau (sis_jenis(gadai ubah k, jalur_impor) != 1) {
-                        balik ui_eror_blok(gadai ubah k, jalur, "berkas impor tidak ditemukan fail-closed: " + impor)
-                    }
-                    kalau (sis_daftar_ada(target, jalur_impor) == 0 dan sis_daftar_ada(tambahan, jalur_impor) == 0) {
-                        tambahan = sis_daftar_tambah(tambahan, jalur_impor)
-                    }
+                    awal_b = b + 1
                 }
                 b = b + 1
             }
@@ -1183,12 +1198,15 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
     }
     k.skor = skor
     k.dirapikan = dirapikan
+    // Badan audit adalah semua sesudah baris SUMMARY pertama.
+    // Menggabung ulang per baris kuadratik saat temuan banyak.
     badan := ""
-    jml_baris_audit := sis_jumlah_baris(keluaran_audit)
-    n := 1
-    selama (n < jml_baris_audit) {
-        badan = sis_daftar_tambah(badan, sis_baris_ke(keluaran_audit, n))
-        n = n + 1
+    pos_nl_audit := sis_pos_sub(keluaran_audit, "\n", 0)
+    kalau (pos_nl_audit >= 0) {
+        badan = teks::potong(keluaran_audit, pos_nl_audit + 1, teks::panjang(keluaran_audit))
+        selama (teks::panjang(badan) > 0 dan teks::byte_di(badan, teks::panjang(badan) - 1) == 10) {
+            badan = teks::potong(badan, 0, teks::panjang(badan) - 1)
+        }
     }
     total_galat := galat_native + err_audit
     kalau (total_galat == 0) {
@@ -1269,8 +1287,21 @@ f pipe_cek_kunci_signing(gadai ubah k: BrKeadaan) hasil angka {
 f pipe_bangun_apk(gadai ubah k: BrKeadaan) hasil angka {
     rc_p := ui_progres(gadai ubah k, "kompilasi", 1, 4, "libvue_arm64.so")
     rc_dir := sis_dir_aman(gadai ubah k, "hasil", 448)
-    kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1) {
-        balik ui_eror_blok(gadai ubah k, "hasil/libvue_arm64.so", "pustaka native ARM64 belum tersedia atau symlink")
+    kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") == 3 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") == 3) {
+        balik ui_eror_blok(gadai ubah k, "hasil/libvue_arm64.so", "pustaka native tidak boleh symlink")
+    }
+    // Pohon bersih belum punya hasil/libvue_*.so: bangkitkan
+    // dari sumber Vue vue-so-dinamis.vu lewat Perify, sama
+    // seperti jalur target APK bebas. Menuntut berkas itu
+    // sudah ada membuat br bangun akar mustahil dari bersih.
+    kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") != 1) {
+        rc_so := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-so-dinamis.vu"), "VDK_SO_OK")
+        kalau (rc_so != 0) {
+            balik 1
+        }
+    }
+    kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") != 1) {
+        balik ui_eror_blok(gadai ubah k, "hasil/libvue_arm64.so", "pustaka native ARM64 dan x86_64 belum dihasilkan")
     }
     langkah := "2|AndroidManifest.xml|arsitek-vu/vue-axml-dyn.vu\n3|vueapp-unsigned.apk|arsitek-vu/vue-apk-pack.vu"
     jml := sis_daftar_jumlah(langkah)
@@ -1380,6 +1411,21 @@ f bebas_dir_rantai(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
 f bebas_perify_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
     rc_graf := cache_graf(gadai ubah k, sumber)
     kalau (rc_graf != 0) {
+        kalau (k.galat == 2) {
+            balik ui_eror_blok(gadai ubah k, sumber, "kedalaman masukan modul melewati batas 64 dan pembangunan dihentikan fail-closed. Saran: pecah rantai masukan atau putus masukan melingkar yang tidak perlu")
+        }
+        kalau (k.galat == 3) {
+            balik ui_eror_blok(gadai ubah k, sumber, "masukan modul absolut ditolak Perify dan pembangunan dihentikan fail-closed. Saran: pakai jalur relatif dari berkas ini, contoh masukan \"modul.vu\"")
+        }
+        kalau (k.galat == 4) {
+            balik ui_eror_blok(gadai ubah k, sumber, "berkas modul masukan tidak ditemukan atau bukan berkas reguler dan pembangunan dihentikan fail-closed. Saran: periksa ejaan dan jalur setiap baris masukan")
+        }
+        kalau (k.galat == 5) {
+            balik ui_eror_blok(gadai ubah k, sumber, "masukan modul bukan berkas .vu ditolak Perify dan pembangunan dihentikan fail-closed. Saran: masukan berkas hanya untuk modul .vu, contoh masukan \"modul.vu\"")
+        }
+        kalau (k.galat == 6) {
+            balik ui_eror_blok(gadai ubah k, sumber, "masukan modul keluar pohon proyek ditolak Perify dan pembangunan dihentikan fail-closed. Saran: pindahkan modul .vu ke dalam pohon proyek atau jalankan dari akar pohon yang memuat keduanya")
+        }
         balik ui_eror_blok(gadai ubah k, sumber, "graf modul masukan tidak valid dan pembangunan dihentikan fail-closed")
     }
     daftar := sis_teks_dari(k.graf_daftar)
@@ -1578,7 +1624,7 @@ f bebas_alat_toolchain(gadai ubah k: BrKeadaan, nama_vu: teks) hasil teks {
 
 f bebas_kompilasi_jalankan_alat(gadai ubah k: BrKeadaan, jalur_vu: teks, penanda: teks) hasil angka {
     kalau (sis_jenis(gadai ubah k, jalur_vu) != 1) {
-        balik ui_eror_blok(gadai ubah k, jalur_vu, "alat APK toolchain tidak ditemukan dan pembangunan dihentikan fail-closed. Saran: pasang ulang paket Vue-Lang 3.2.3")
+        balik ui_eror_blok(gadai ubah k, jalur_vu, "alat APK toolchain tidak ditemukan dan pembangunan dihentikan fail-closed. Saran: pasang ulang paket Vue-Lang 3.3.0")
     }
     sha := pipe_perify_satu(gadai ubah k, jalur_vu)
     kalau (sha == "") { balik 1 }
@@ -1694,7 +1740,7 @@ f bebas_pastikan_kunci_apk(gadai ubah k: BrKeadaan, nama: teks) hasil angka {
         alat = akar + "/" + alat
     }
     kalau (sis_jenis(gadai ubah k, alat) != 1 atau sis_bisa_eksekusi(gadai ubah k, alat) == 0) {
-        balik ui_eror_blok(gadai ubah k, alat, "pembuat kunci APK toolchain tidak tersedia fail-closed. Saran: pasang ulang paket Vue-Lang 3.2.3")
+        balik ui_eror_blok(gadai ubah k, alat, "pembuat kunci APK toolchain tidak tersedia fail-closed. Saran: pasang ulang paket Vue-Lang 3.3.0")
     }
     rc_info := ui_info(gadai ubah k, "kunci debug lokal belum ada dan dibuat otomatis")
     sep := teks::dari_byte(31)
@@ -1879,6 +1925,41 @@ f bebas_urut_target(gadai ubah k: BrKeadaan) hasil teks {
     selesai := ""
     urutan := ""
     jml := sis_daftar_jumlah(sis_teks_dari(k.bv_target))
+    // Bergantung pada target yang tidak dikenal bukan graf
+    // melingkar: laporkan apa adanya agar saran perbaikannya
+    // tepat, bukan menyuruh memutus siklus yang tidak ada.
+    daftar_nama := ""
+    t0 := 0
+    selama (t0 < jml) {
+        daftar_nama = sis_daftar_tambah(daftar_nama, diag_urai(sis_daftar_ambil(sis_teks_dari(k.bv_target), t0), 0))
+        t0 = t0 + 1
+    }
+    t1 := 0
+    selama (t1 < jml) {
+        rec0 := sis_daftar_ambil(sis_teks_dari(k.bv_target), t1)
+        dep0 := diag_urai(rec0, 5)
+        kalau (dep0 != "") {
+            n0 := teks::panjang(dep0)
+            awal0 := 0
+            d0 := 0
+            selama (d0 <= n0) {
+                akhir0 := 0
+                kalau (d0 == n0) { akhir0 = 1 }
+                kalau (d0 < n0 dan teks::byte_di(dep0, d0) == 44) { akhir0 = 1 }
+                kalau (akhir0 == 1) {
+                    nama_dep := teks::potong(dep0, awal0, d0)
+                    kalau (nama_dep != "" dan sis_daftar_ada(daftar_nama, nama_dep) == 0) {
+                        k.galat = 1
+                        rc_galat0 := bebas_galat(gadai ubah k, 0, "target " + diag_urai(rec0, 0) + " bergantung pada target yang tidak dikenal " + nama_dep, "periksa ejaan bergantung di berries.vue atau tambahkan target " + nama_dep)
+                        balik ""
+                    }
+                    awal0 = d0 + 1
+                }
+                d0 = d0 + 1
+            }
+        }
+        t1 = t1 + 1
+    }
     putaran := 0
     selama (sis_daftar_jumlah(urutan) < jml) {
         maju := 0
@@ -1930,8 +2011,9 @@ f bebas_urut_target(gadai ubah k: BrKeadaan) hasil teks {
             balik ""
         }
         putaran = putaran + 1
-        kalau (putaran > 1000) {
+        kalau (putaran > jml + 2) {
             k.galat = 1
+            rc_galat2 := bebas_galat(gadai ubah k, 0, "graf target tidak bisa diurutkan", "periksa bergantung antar target di berries.vue")
             balik ""
         }
     }
@@ -2146,11 +2228,20 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
         kalau (cache_uji_ok == 1) {
             isi_vu := berkas::baca(vu)
             punya_impor := 0
-            jml_baris := sis_jumlah_baris(isi_vu)
+            // Satu sapuan linear dan berhenti pada impor pertama:
+            // sis_baris_ke per baris kuadratik pada berkas uji besar.
+            n_vu := teks::panjang(isi_vu)
+            awal_vu := 0
             b := 0
-            selama (b < jml_baris) {
-                kalau (cache_impor_dari_baris(sis_baris_ke(isi_vu, b)) != "") {
-                    punya_impor = 1
+            selama (b <= n_vu dan punya_impor == 0) {
+                akhir_vu := 0
+                kalau (b == n_vu) { akhir_vu = 1 }
+                kalau (b < n_vu dan teks::byte_di(isi_vu, b) == 10) { akhir_vu = 1 }
+                kalau (akhir_vu == 1) {
+                    kalau (cache_impor_dari_baris(teks::potong(isi_vu, awal_vu, b)) != "") {
+                        punya_impor = 1
+                    }
+                    awal_vu = b + 1
                 }
                 b = b + 1
             }

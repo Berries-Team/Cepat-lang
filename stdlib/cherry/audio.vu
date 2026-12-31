@@ -456,7 +456,9 @@ f aud_stat(h: angka, indeks: angka) hasil angka {
         balik mem::baca_u64(h, 56)
     }
     kalau (indeks == 7) {
-        balik mem::baca_u64(h, 40) * 1000 / mem::baca_u64(h, 16)
+        frame_pakai := mem::baca_u64(h, 40)
+        laju_sampel := mem::baca_u64(h, 16)
+        balik frame_pakai * 1000 / laju_sampel
     }
     balik 0 - 1
 }
@@ -568,6 +570,17 @@ f aud_empat_sama(gadai baca data: teks, pos: angka, gadai baca pola: teks) hasil
 
 // Encode WAV PCM16 RIFF frame nol berarti terpakai hasil
 // teks kosong bila pegangan atau frame ditolak fail closed
+// Seluruh berkas diencode dulu ke satu buffer mem lalu diubah
+// menjadi teks dengan satu konversi bulk dari memori tanpa
+// konkatenasi per byte atau per sampel di jalur panas Buffer
+// dibebaskan sesudah salinan teks jadi dan kegagalan alokasi
+// atau konversi menghasilkan teks kosong bukan WAV sebagian
+// Kepala 44 byte ditulis sebagai kata u32 little endian nilai
+// RIFF WAVE fmt dan data adalah pola byte ASCII urutan itu
+// Sampel stereo sepasang i16 menjadi satu tulis u32 dan mono
+// dua sampel menjadi satu tulis u32 jepit i16 ditulis sebaris
+// sama persis aud_jepit_i16 gain dan urutan interleaved sama
+// Kanal selain 1 atau 2 tetap jalur umum per sampel
 f aud_wav_teks(h: angka, frame_minta: angka) hasil teks {
     frame := aud_frame_pakai(h, frame_minta)
     kalau (frame < 0) {
@@ -576,19 +589,142 @@ f aud_wav_teks(h: angka, frame_minta: angka) hasil teks {
     laju := mem::baca_u64(h, 16)
     kanal := mem::baca_u64(h, 24)
     byte_data := frame * kanal * 2
-    hasil := "RIFF" + aud_u32le_teks(36 + byte_data) + "WAVE"
-    hasil = hasil + "fmt " + aud_u32le_teks(16) + aud_u16le_teks(1)
-    hasil = hasil + aud_u16le_teks(kanal) + aud_u32le_teks(laju)
-    hasil = hasil + aud_u32le_teks(laju * kanal * 2) + aud_u16le_teks(kanal * 2)
-    hasil = hasil + aud_u16le_teks(16) + "data" + aud_u32le_teks(byte_data)
-    i := 0
-    selama (i < frame) {
-        k := 0
-        selama (k < kanal) {
-            hasil = hasil + aud_u16le_teks(aud_sampel(h, i, k))
-            k = k + 1
+    total := 44 + byte_data
+    buf := mem::alok(total)
+    kalau (buf == 0) {
+        balik ""
+    }
+    w0 := mem::tulis_u32(buf, 0, 1179011410)
+    w1 := mem::tulis_u32(buf, 4, 36 + byte_data)
+    w2 := mem::tulis_u32(buf, 8, 1163280727)
+    w3 := mem::tulis_u32(buf, 12, 544501094)
+    w4 := mem::tulis_u32(buf, 16, 16)
+    w5 := mem::tulis_u32(buf, 20, 1 + kanal * 65536)
+    w6 := mem::tulis_u32(buf, 24, laju)
+    w7 := mem::tulis_u32(buf, 28, laju * kanal * 2)
+    w8 := mem::tulis_u32(buf, 32, kanal * 2 + 1048576)
+    w9 := mem::tulis_u32(buf, 36, 1635017060)
+    w10 := mem::tulis_u32(buf, 40, byte_data)
+    gain := mem::baca_u64(h, 56)
+    dasar := h + 256
+    kalau (kanal == 2) {
+        masuk := 0
+        keluar := 44
+        akhir_masuk := frame * 16
+        selama (masuk + 64 <= akhir_masuk) {
+            l0 := mem::baca_u64(dasar, masuk)
+            r0 := mem::baca_u64(dasar, masuk + 8)
+            l0 = l0 * gain / 1000
+            r0 = r0 * gain / 1000
+            kalau (l0 < 0 - 32768) { l0 = 0 - 32768 }
+            kalau (l0 > 32767) { l0 = 32767 }
+            kalau (l0 < 0) { l0 = l0 + 65536 }
+            kalau (r0 < 0 - 32768) { r0 = 0 - 32768 }
+            kalau (r0 > 32767) { r0 = 32767 }
+            kalau (r0 < 0) { r0 = r0 + 65536 }
+            s0 := mem::tulis_u32(buf, keluar, l0 + r0 * 65536)
+            l1 := mem::baca_u64(dasar, masuk + 16)
+            r1 := mem::baca_u64(dasar, masuk + 24)
+            l1 = l1 * gain / 1000
+            r1 = r1 * gain / 1000
+            kalau (l1 < 0 - 32768) { l1 = 0 - 32768 }
+            kalau (l1 > 32767) { l1 = 32767 }
+            kalau (l1 < 0) { l1 = l1 + 65536 }
+            kalau (r1 < 0 - 32768) { r1 = 0 - 32768 }
+            kalau (r1 > 32767) { r1 = 32767 }
+            kalau (r1 < 0) { r1 = r1 + 65536 }
+            s1 := mem::tulis_u32(buf, keluar + 4, l1 + r1 * 65536)
+            l2 := mem::baca_u64(dasar, masuk + 32)
+            r2 := mem::baca_u64(dasar, masuk + 40)
+            l2 = l2 * gain / 1000
+            r2 = r2 * gain / 1000
+            kalau (l2 < 0 - 32768) { l2 = 0 - 32768 }
+            kalau (l2 > 32767) { l2 = 32767 }
+            kalau (l2 < 0) { l2 = l2 + 65536 }
+            kalau (r2 < 0 - 32768) { r2 = 0 - 32768 }
+            kalau (r2 > 32767) { r2 = 32767 }
+            kalau (r2 < 0) { r2 = r2 + 65536 }
+            s2 := mem::tulis_u32(buf, keluar + 8, l2 + r2 * 65536)
+            l3 := mem::baca_u64(dasar, masuk + 48)
+            r3 := mem::baca_u64(dasar, masuk + 56)
+            l3 = l3 * gain / 1000
+            r3 = r3 * gain / 1000
+            kalau (l3 < 0 - 32768) { l3 = 0 - 32768 }
+            kalau (l3 > 32767) { l3 = 32767 }
+            kalau (l3 < 0) { l3 = l3 + 65536 }
+            kalau (r3 < 0 - 32768) { r3 = 0 - 32768 }
+            kalau (r3 > 32767) { r3 = 32767 }
+            kalau (r3 < 0) { r3 = r3 + 65536 }
+            s3 := mem::tulis_u32(buf, keluar + 12, l3 + r3 * 65536)
+            masuk = masuk + 64
+            keluar = keluar + 16
         }
-        i = i + 1
+        selama (masuk < akhir_masuk) {
+            lk := mem::baca_u64(dasar, masuk)
+            rk := mem::baca_u64(dasar, masuk + 8)
+            lk = lk * gain / 1000
+            rk = rk * gain / 1000
+            kalau (lk < 0 - 32768) { lk = 0 - 32768 }
+            kalau (lk > 32767) { lk = 32767 }
+            kalau (lk < 0) { lk = lk + 65536 }
+            kalau (rk < 0 - 32768) { rk = 0 - 32768 }
+            kalau (rk > 32767) { rk = 32767 }
+            kalau (rk < 0) { rk = rk + 65536 }
+            sk := mem::tulis_u32(buf, keluar, lk + rk * 65536)
+            masuk = masuk + 16
+            keluar = keluar + 4
+        }
+    } kalau tidak {
+    kalau (kanal == 1) {
+        masuk1 := 0
+        keluar1 := 44
+        akhir1 := frame * 8
+        selama (masuk1 + 16 <= akhir1) {
+            m0 := mem::baca_u64(dasar, masuk1)
+            m1 := mem::baca_u64(dasar, masuk1 + 8)
+            m0 = m0 * gain / 1000
+            m1 = m1 * gain / 1000
+            kalau (m0 < 0 - 32768) { m0 = 0 - 32768 }
+            kalau (m0 > 32767) { m0 = 32767 }
+            kalau (m0 < 0) { m0 = m0 + 65536 }
+            kalau (m1 < 0 - 32768) { m1 = 0 - 32768 }
+            kalau (m1 > 32767) { m1 = 32767 }
+            kalau (m1 < 0) { m1 = m1 + 65536 }
+            t0 := mem::tulis_u32(buf, keluar1, m0 + m1 * 65536)
+            masuk1 = masuk1 + 16
+            keluar1 = keluar1 + 4
+        }
+        selama (masuk1 < akhir1) {
+            ms := mem::baca_u64(dasar, masuk1)
+            ms = ms * gain / 1000
+            kalau (ms < 0 - 32768) { ms = 0 - 32768 }
+            kalau (ms > 32767) { ms = 32767 }
+            kalau (ms < 0) { ms = ms + 65536 }
+            t1 := mem::tulis_u8(buf, keluar1, ms % 256)
+            t2 := mem::tulis_u8(buf, keluar1 + 1, ms / 256)
+            masuk1 = masuk1 + 8
+            keluar1 = keluar1 + 2
+        }
+    } kalau tidak {
+        pos_umum := 44
+        i := 0
+        selama (i < frame * kanal) {
+            mentah := mem::baca_u64(dasar, i * 8)
+            nilai := aud_jepit_i16(mentah * gain / 1000)
+            kalau (nilai < 0) {
+                nilai = nilai + 65536
+            }
+            u0 := mem::tulis_u8(buf, pos_umum, nilai % 256)
+            u1 := mem::tulis_u8(buf, pos_umum + 1, nilai / 256)
+            pos_umum = pos_umum + 2
+            i = i + 1
+        }
+    }
+    }
+    hasil := teks::dari_mem(buf, total)
+    bebas_buf := mem::bebas(buf, total)
+    kalau (teks::panjang(gadai baca hasil) != total) {
+        balik ""
     }
     balik hasil
 }

@@ -3,6 +3,58 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Pematangan bahasa pra-fase 12: Berries, Perify, compiler, stdlib
+
+- Berries: `br jalankan` memeriksa Perify seluruh graf
+  modul, diagnostik graf modul dibedakan (kedalaman lewat
+  64, masukan absolut, berkas modul hilang) dengan saran
+  Indonesia, semua kode `VUE###` compiler diteruskan,
+  kunci cache `vue-cache-3.1-a2` mengikat mode grafis dan
+  sidik compiler/Perify fail-closed, sapuan kuadratik
+  diganti linear, dan `br bangun` akar dari pohon bersih
+  membangkitkan `hasil/libvue_*.so` dari sumber Vue
+  (terbukti rc 0 skor 100/100 di salinan pohon sandbox;
+  fase 11 gagal di titik itu).
+- Perify: jalur dan rekursi audit dibatasi fail-closed
+  tanpa melewati subpohon diam-diam, urut dan gabung audit
+  tidak kuadratik, keselarasan 16 KB dinilai dari segmen
+  `PT_LOAD`, dan satu-satunya berkas mentah sah adalah
+  `hasil-web/index.html` berdampingan `utama.wasm` sah.
+  Audit mandiri akar 0,171 detik rc 0 skor 100 lawan fase
+  11 0,283 detik rc 1 (1,65x, hasil tidak setara). Batas:
+  Perify graf `br jalankan` masih menolak harness stdlib
+  JSON, PNG, dan audio, belum dibereskan.
+- Compiler x86_64 dan ARM64: perbandingan teks, literal
+  19–20 digit ARM64, dan grup kurung aritmetika sebelum
+  perbandingan diperbaiki (regresi
+  `uji/compiler/tes_mateng_slice_b.vu` hijau); kali 3/5/9
+  satu instruksi geser, penolkan alokasi `rep stosq`,
+  arena `MAP_NORESERVE`. fib35 1,004x fase 11, paritas.
+- Stdlib: WAV 1,935x, batch GLB 1,115x, fluida 1,048x
+  fase 11 pada A/B final sesi sama; PNG palet/tRNS/
+  sub-byte dibuka persis PIL, websocket memvalidasi UTF-8
+  dan kode tutup, i64 minimum ditulis persis. JSON/PNG/
+  resize 0,906x–1,012x fase 11.
+- Gerbang jujur: belum ada area fokus 5x lawan fase 11,
+  gerbang 5x gambar/JSON lawan Node/PIL belum lulus
+  (terbaik JSON tulis pool 4,31x Node, PNG buka pool 1,31x
+  PIL), paritas belum penuh, Termux ARM64 asli via MCP
+  belum diuji pada sesi final. Belum push, belum naik
+  fase 12, versi tetap 3.3.0.
+- Sesi lanjutan: intrinsic bulk `teks::dari_mem(ptr, panjang)`
+  di compiler x86_64 dan ARM64, fail-closed batas panjang dan
+  ptr, nama Inggris `text::from_mem`; encode WAV Cherry ke
+  buffer mem lalu satu konversi bulk, median 556 lawan 14566
+  mikrodetik fase 11 pada A/B sesi sama pin CPU (26,2x),
+  keluaran identik 192.044 byte cek 80904548, regresi
+  `uji/compiler/tes_teks_dari_mem_bulk.vu` dan `AUD11_LULUS`
+  hijau, self-host fixed-point kedua arsitektur dengan ARM64
+  lewat emulasi sandbox bukan perangkat asli. Area WAV kini
+  melewati 5x, gerbang keseluruhan tetap belum lulus. Detail:
+  `docs/MATENG-BAHASA.md`,
+  `benchmark/Mateng-Benchmark-Laporan.md`,
+  `benchmark/Mateng-Benchmark-Final.csv`.
+
 ## [Belum rilis] — Cherry fase 11: rekursi, JSON/PNG, SPH GPU, audio, GLB
 
 - Compiler prolog ramping kedua arsitektur (x86_64 kompaksi byte

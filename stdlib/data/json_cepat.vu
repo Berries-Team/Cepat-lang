@@ -73,7 +73,10 @@ f jc_pool_stat(pool: angka, indeks: angka) hasil angka {
 // dipakai dokumen lain ditolak fail closed bukan ditimpa
 f jc_arena_ambil(pool: angka, total: angka) hasil angka {
     kalau (total <= 0) { balik 0 }
-    kalau (pool == 0) { balik mem::alok(total) }
+    kalau (pool == 0) {
+        langsung := mem::alok(total)
+        balik langsung
+    }
     kalau (jc_pool_sah(pool) == 0) { balik 0 }
     kalau (mem::baca_u64(pool, 24) != 0) { balik 0 }
     arena := mem::baca_u64(pool, 8)
@@ -99,11 +102,12 @@ f jc_arena_ambil(pool: angka, total: angka) hasil angka {
 }
 f jc_arena_lepas(pool: angka, ptr: angka, total: angka) hasil angka {
     kalau (ptr == 0) { balik 0 - 1 }
-    kalau (pool == 0) { balik mem::bebas(ptr, total) }
-    kalau (jc_pool_sah(pool) == 0) { balik 0 - 1 }
-    kalau (ptr == mem::baca_u64(pool, 8)) {
-        w0 := mem::tulis_u64(pool, 24, 0)
-        balik 0
+    kalau (pool != 0) {
+        kalau (jc_pool_sah(pool) == 0) { balik 0 - 1 }
+        kalau (ptr == mem::baca_u64(pool, 8)) {
+            w0 := mem::tulis_u64(pool, 24, 0)
+            balik 0
+        }
     }
     balik mem::bebas(ptr, total)
 }
@@ -430,6 +434,20 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                 x1_kunci_swar := bit::xor(w_kunci_swar, 2459565876494606882)
                 x2_kunci_swar := bit::xor(w_kunci_swar, 6655295901103053916)
                 m_kunci_swar := bit::and(bit::or(bit::or(x1_kunci_swar - 72340172838076673, x2_kunci_swar - 72340172838076673), w_kunci_swar - 2314885530818453536), 9259542123273814144)
+                // Kunci di atas delapan byte lanjut SWAR dari
+                // posisi kini bukan pindai ulang dari awal
+                pp_kunci := ka + 8
+                dasar_kunci := ka
+                selama (m_kunci_swar == 0 dan pp_kunci + 8 <= n) {
+                    dasar_kunci = pp_kunci
+                    w_kunci_swar = mem::baca_u64(src, pp_kunci)
+                    x1_kunci_swar = bit::xor(w_kunci_swar, 2459565876494606882)
+                    x2_kunci_swar = bit::xor(w_kunci_swar, 6655295901103053916)
+                    m_kunci_swar = bit::and(bit::or(bit::or(x1_kunci_swar - 72340172838076673, x2_kunci_swar - 72340172838076673), w_kunci_swar - 2314885530818453536), 9259542123273814144)
+                    kalau (m_kunci_swar == 0) {
+                        pp_kunci = pp_kunci + 8
+                    }
+                }
                 kalau (m_kunci_swar != 0) {
                     geser_kunci_swar := 0
                     kalau (bit::and(m_kunci_swar, 9259542123273814144) == 0) {
@@ -443,8 +461,8 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                     kalau (bit::and(m_kunci_swar, 128) == 0) {
                         geser_kunci_swar = geser_kunci_swar + 1
                     }
-                    kalau (mem::baca_u8(src, ka + geser_kunci_swar) == 34) {
-                        kk = ka + geser_kunci_swar
+                    kalau (mem::baca_u8(src, dasar_kunci + geser_kunci_swar) == 34) {
+                        kk = dasar_kunci + geser_kunci_swar
                         ketemu_kunci = 1
                     } kalau tidak {
                         ketemu_kunci = 2
@@ -1381,7 +1399,9 @@ f jc_tulis_mem(doc: angka, idx: angka, kotak: angka) hasil angka {
     kalau (out == 0) { balik 0 }
     akhir_simpul := jc_jumlah_simpul(doc)
     kalau (idx != 0) { akhir_simpul = jc_akhir_subpohon(doc, idx) }
-    panjang := jc_tulis_ke(mem::baca_u64(doc, 24), mem::baca_u64(doc, 8), n, idx, akhir_simpul, out, 0)
+    sumber_doc := mem::baca_u64(doc, 24)
+    simpul_doc := mem::baca_u64(doc, 8)
+    panjang := jc_tulis_ke(sumber_doc, simpul_doc, n, idx, akhir_simpul, out, 0)
     w4 := mem::tulis_u64(kotak, 0, panjang)
     w5 := mem::tulis_u64(kotak, 8, total)
     balik out

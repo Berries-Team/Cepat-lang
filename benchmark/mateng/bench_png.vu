@@ -1,0 +1,126 @@
+// Benchmark PNG decode dan resize mateng lawan fase11
+// Fixture /tmp/gj/gambar.png PIL 1024x1024 RGBA
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <waktu>
+masukan "../../stdlib/gambar/gambar_cepat.vu"
+f muat(gadai baca jalur: teks, kotak: angka) hasil angka {
+    data := berkas::baca(gadai baca jalur)
+    n := teks::panjang(gadai baca data)
+    buf := mem::alok(n + 64)
+    kalau (buf == 0) { balik 0 }
+    i := 0
+    selama (i < n) { w := mem::tulis_u8(buf, i, teks::byte_di(gadai baca data, i))
+        i = i + 1 }
+    w0 := mem::tulis_u64(kotak, 0, n)
+    w1 := mem::tulis_u64(kotak, 8, n + 64)
+    balik buf
+}
+f cek_jumlah(buf: angka, n: angka) hasil angka {
+    s := 0
+    i := 0
+    selama (i < n) {
+        s = s + mem::baca_u8(buf, i)
+        i = i + 997
+    }
+    balik s
+}
+fu() hasil angka {
+    kotak := mem::alok(32)
+    pool := gc_pool_buat()
+    kalau (kotak == 0 atau pool == 0) { balik 1 }
+    buf := muat("/tmp/gj/gambar.png", kotak)
+    n := mem::baca_u64(kotak, 0)
+    total_buf := mem::baca_u64(kotak, 8)
+    arus::baris("png_bytes")
+    arus::baris(n)
+    img := gc_png_buka(buf, n, kotak)
+    kalau (img == 0) { arus::baris("GAGAL buka")
+        balik 1 }
+    arus::baris("lebar")
+    arus::baris(mem::baca_u64(kotak, 0))
+    arus::baris("tinggi")
+    arus::baris(mem::baca_u64(kotak, 8))
+    arus::baris("cek")
+    arus::baris(cek_jumlah(img, 4194304))
+    terbaik := 0
+    putaran := 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 10) {
+            img2 := gc_png_buka(buf, n, kotak)
+            bo := gc_png_bebas(kotak)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("png_decode_us")
+    arus::baris(terbaik)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 10) {
+            img2 := gc_png_buka_pool(pool, buf, n, kotak)
+            bo := gc_png_bebas_pool(pool, kotak)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("png_decode_pool_us")
+    arus::baris(terbaik)
+    // Resize dari hasil decode yang masih hidup di img
+    arena := mem::alok(8388608)
+    kalau (arena == 0) { balik 1 }
+    dst := arena
+    kerja := arena + 4194304
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 20) { r := gc_resize_bilinear(img, 1024, 1024, dst, 512, 512, kerja)
+            i = i + 1 }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("resize_512_us")
+    arus::baris(terbaik)
+    arus::baris("cek_resize512")
+    arus::baris(cek_jumlah(dst, 1048576))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) { r := gc_resize_bilinear(img, 1024, 1024, dst, 640, 640, kerja)
+            i = i + 1 }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("resize_640_us")
+    arus::baris(terbaik)
+    arus::baris("cek_resize640")
+    arus::baris(cek_jumlah(dst, 1638400))
+    ba := mem::bebas(arena, 8388608)
+    b := gc_png_bebas(kotak)
+    bp := gc_pool_bebas(pool)
+    bb := mem::bebas(buf, total_buf)
+    bk := mem::bebas(kotak, 32)
+    balik 0
+}

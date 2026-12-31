@@ -1,0 +1,166 @@
+// Benchmark JSON mateng lawan fase11 fixture /tmp/gj/data.json
+// API mem non-pool dan pool dicatat terpisah jangan dicampur
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <waktu>
+masukan "../../stdlib/data/json_cepat.vu"
+fu() hasil angka {
+    data := berkas::baca("/tmp/gj/data.json")
+    nd := teks::panjang(gadai baca data)
+    arus::baris("json_bytes")
+    arus::baris(nd)
+    src := mem::alok(nd + 64)
+    kalau (src == 0) { balik 1 }
+    i := 0
+    selama (i + 8 <= nd) {
+        j := 0
+        selama (j < 8) {
+            w := mem::tulis_u8(src, i + j, teks::byte_di(gadai baca data, i + j))
+            j = j + 1
+        }
+        i = i + 8
+    }
+    selama (i < nd) { w := mem::tulis_u8(src, i, teks::byte_di(gadai baca data, i))
+        i = i + 1 }
+    kotak := mem::alok(16)
+    pool := jc_pool_buat()
+    pool_out := jc_pool_buat()
+    kalau (kotak == 0 atau pool == 0 atau pool_out == 0) { balik 1 }
+    terbaik := 0
+    putaran := 0
+    simpul := 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) {
+            doc := jc_urai_mem(src, nd)
+            kalau (doc == 0) { arus::baris("GAGAL")
+                balik 1 }
+            simpul = jc_jumlah_simpul(doc)
+            b := jc_bebas(doc)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_parse_mem_us")
+    arus::baris(terbaik)
+    arus::baris("simpul")
+    arus::baris(simpul)
+    terbaik = 0
+    putaran = 0
+    panjang_keluar := 0
+    cek := 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) {
+            doc := jc_urai_mem(src, nd)
+            kalau (doc == 0) { balik 1 }
+            out := jc_tulis_mem(doc, jc_akar(doc), kotak)
+            panjang_keluar = mem::baca_u64(kotak, 0)
+            cek = mem::baca_u8(out, 100) + mem::baca_u8(out, panjang_keluar - 2)
+            bo := mem::bebas(out, mem::baca_u64(kotak, 8))
+            b := jc_bebas(doc)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_parse_tulis_us")
+    arus::baris(terbaik)
+    arus::baris("keluar_bytes")
+    arus::baris(panjang_keluar)
+    arus::baris("cek")
+    arus::baris(cek)
+    doc2 := jc_urai_mem(src, nd)
+    kalau (doc2 == 0) { balik 1 }
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) {
+            out2 := jc_tulis_mem(doc2, jc_akar(doc2), kotak)
+            panjang_keluar = mem::baca_u64(kotak, 0)
+            bo2 := mem::bebas(out2, mem::baca_u64(kotak, 8))
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_tulis_saja_us")
+    arus::baris(terbaik)
+    b2 := jc_bebas(doc2)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 10) {
+            doc3 := jc_urai_teks(gadai baca data)
+            kalau (doc3 == 0) { balik 1 }
+            b3 := jc_bebas(doc3)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_parse_teks_us")
+    arus::baris(terbaik)
+    // Jalur pool arena dipakai ulang
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) {
+            doc := jc_urai_mem_pool(pool, src, nd)
+            kalau (doc == 0) { balik 1 }
+            b := jc_bebas_pool(pool, doc)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_parse_pool_us")
+    arus::baris(terbaik)
+    doc4 := jc_urai_mem_pool(pool, src, nd)
+    kalau (doc4 == 0) { balik 1 }
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i = 0
+        selama (i < 20) {
+            out4 := jc_tulis_mem_pool(pool_out, doc4, jc_akar(doc4), kotak)
+            bo4 := jc_tulis_bebas_pool(pool_out, out4, mem::baca_u64(kotak, 8))
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("json_tulis_pool_us")
+    arus::baris(terbaik)
+    b4 := jc_bebas_pool(pool, doc4)
+    bp := jc_pool_bebas(pool)
+    bpo := jc_pool_bebas(pool_out)
+    bk := mem::bebas(kotak, 16)
+    bs := mem::bebas(src, nd + 64)
+    balik 0
+}

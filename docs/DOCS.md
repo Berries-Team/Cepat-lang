@@ -87,7 +87,11 @@ luar paket inti.
 
 ### `teks::` — teks
 `panjang(gadai baca s)` ✓ · `byte_di(gadai baca s, i)` · `dari_byte(b)` ·
-`potong(s, awal, akhir)` (lihat `uji/tes_modul_lengkap.vu` + `.expected`)
+`dari_mem(ptr, panjang)` salin bulk byte memori mentah menjadi teks baru
+(fail-closed teks kosong bila panjang nol/negatif, panjang di atas
+268435456, ptr tidak kanonis/di bawah 4096, atau ptr+panjang meluap; ptr wajib sah
+sepanjang panjang byte) · `potong(s, awal, akhir)` (lihat
+`uji/tes_modul_lengkap.vu` + `.expected`)
 
 ### `larik::` / `koleksi::` — larik & koleksi
 `larik::baru(n)` ✓ · `larik::ubah(a, i, v)` ✓ · `larik::ambil(a, i)` ✓ ·

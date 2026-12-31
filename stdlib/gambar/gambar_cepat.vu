@@ -56,7 +56,10 @@ f gc_pool_stat(pool: angka, indeks: angka) hasil angka {
 }
 f gc_arena_ambil(pool: angka, total: angka) hasil angka {
     kalau (total <= 0) { balik 0 }
-    kalau (pool == 0) { balik mem::alok(total) }
+    kalau (pool == 0) {
+        langsung := mem::alok(total)
+        balik langsung
+    }
     kalau (gc_pool_sah(pool) == 0) { balik 0 }
     kalau (mem::baca_u64(pool, 24) != 0) { balik 0 }
     arena := mem::baca_u64(pool, 8)
@@ -82,11 +85,12 @@ f gc_arena_ambil(pool: angka, total: angka) hasil angka {
 }
 f gc_arena_lepas(pool: angka, ptr: angka, total: angka) hasil angka {
     kalau (ptr == 0) { balik 0 - 1 }
-    kalau (pool == 0) { balik mem::bebas(ptr, total) }
-    kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
-    kalau (ptr == mem::baca_u64(pool, 8)) {
-        w0 := mem::tulis_u64(pool, 24, 0)
-        balik 0
+    kalau (pool != 0) {
+        kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
+        kalau (ptr == mem::baca_u64(pool, 8)) {
+            w0 := mem::tulis_u64(pool, 24, 0)
+            balik 0
+        }
     }
     balik mem::bebas(ptr, total)
 }
@@ -446,7 +450,9 @@ f gc_kabur_kotak_cepat(src: angka, lebar: angka, tinggi: angka, sem: angka, dst:
             kalau (masuk > lebar - 1) { masuk = lebar - 1 }
             keluar_idx := x - rad
             kalau (keluar_idx < 0) { keluar_idx = 0 }
-            jumlah = jumlah + mem::baca_u64(kerja, masuk * 8) - mem::baca_u64(kerja, keluar_idx * 8)
+            nilai_masuk := mem::baca_u64(kerja, masuk * 8)
+            nilai_keluar := mem::baca_u64(kerja, keluar_idx * 8)
+            jumlah = jumlah + nilai_masuk - nilai_keluar
             kp = kp + 4
             x = x + 1
         }
@@ -1675,27 +1681,30 @@ f gc_inflate_seg(daftar: angka, jumlah_seg: angka, dst: angka, kap: angka, kerja
                         kalau (pj > 10) { henti }
                         kemas := bit::and(entri, 255)
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        pj_total := pj
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w1 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 1
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 256
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        pj_total = pj_total + pj
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w2 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 2
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 65536
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        bitcnt = bitcnt - pj_total - pj
+                        pj_total = 0
                         kalau (bitcnt < 32) {
                             kalau (src_ptr + 4 <= src_akhir) {
                                 bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
@@ -1725,33 +1734,37 @@ f gc_inflate_seg(daftar: angka, jumlah_seg: angka, dst: angka, kap: angka, kerja
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w3 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 3
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 16777216
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        pj_total = pj
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w4 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 4
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 4294967296
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        pj_total = pj_total + pj
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w5 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 5
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 1099511627776
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        bitcnt = bitcnt - pj_total - pj
+                        pj_total = 0
                         kalau (bitcnt < 32) {
                             kalau (src_ptr + 4 <= src_akhir) {
                                 bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
@@ -1781,23 +1794,25 @@ f gc_inflate_seg(daftar: angka, jumlah_seg: angka, dst: angka, kap: angka, kerja
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w6 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 6
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 281474976710656
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        pj_total = pj
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 1023) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 10) {
+                            bitcnt = bitcnt - pj_total
                             w7 := mem::tulis_u64(keluar_ptr, 0, kemas)
                             keluar_ptr = keluar_ptr + 7
                             henti
                         }
                         kemas = kemas + bit::and(entri, 255) * 72057594037927936
                         bitbuf = bit::geser_kanan(bitbuf, pj)
-                        bitcnt = bitcnt - pj
+                        bitcnt = bitcnt - pj_total - pj
                         w8 := mem::tulis_u64(keluar_ptr, 0, kemas)
                         keluar_ptr = keluar_ptr + 8
                     }
@@ -2149,7 +2164,7 @@ f gc_unfilter_rgba(mentah: angka, hasil: angka, lebar: angka, tinggi: angka) has
                 t_pb := a_bias - kiri_atas
                 n_pb := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pb, 15), satu_jalur))
                 pb := bit::xor(t_pb, (bit::geser_kiri(n_pb, 16) - n_pb)) + n_pb
-                t_pc := a_bias + bb - kiri_atas - kiri_atas
+                t_pc := t_pa + t_pb - bias
                 n_pc := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pc, 15), satu_jalur))
                 pc := bit::xor(t_pc, (bit::geser_kiri(n_pc, 16) - n_pc)) + n_pc
                 pilih_a := bit::and(bit::and(bit::geser_kanan(pb - pa + bias, 15), satu_jalur), bit::and(bit::geser_kanan(pc - pa + bias, 15), satu_jalur))
@@ -2173,7 +2188,7 @@ f gc_unfilter_rgba(mentah: angka, hasil: angka, lebar: angka, tinggi: angka) has
                 t_pb := a_bias - kiri_atas
                 n_pb := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pb, 15), satu_jalur))
                 pb := bit::xor(t_pb, (bit::geser_kiri(n_pb, 16) - n_pb)) + n_pb
-                t_pc := a_bias + bb - kiri_atas - kiri_atas
+                t_pc := t_pa + t_pb - bias
                 n_pc := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pc, 15), satu_jalur))
                 pc := bit::xor(t_pc, (bit::geser_kiri(n_pc, 16) - n_pc)) + n_pc
                 pilih_a := bit::and(bit::and(bit::geser_kanan(pb - pa + bias, 15), satu_jalur), bit::and(bit::geser_kanan(pc - pa + bias, 15), satu_jalur))
@@ -2197,7 +2212,7 @@ f gc_unfilter_rgba(mentah: angka, hasil: angka, lebar: angka, tinggi: angka) has
                 t_pb := a_bias - kiri_atas
                 n_pb := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pb, 15), satu_jalur))
                 pb := bit::xor(t_pb, (bit::geser_kiri(n_pb, 16) - n_pb)) + n_pb
-                t_pc := a_bias + bb - kiri_atas - kiri_atas
+                t_pc := t_pa + t_pb - bias
                 n_pc := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pc, 15), satu_jalur))
                 pc := bit::xor(t_pc, (bit::geser_kiri(n_pc, 16) - n_pc)) + n_pc
                 pilih_a := bit::and(bit::and(bit::geser_kanan(pb - pa + bias, 15), satu_jalur), bit::and(bit::geser_kanan(pc - pa + bias, 15), satu_jalur))
@@ -2221,7 +2236,7 @@ f gc_unfilter_rgba(mentah: angka, hasil: angka, lebar: angka, tinggi: angka) has
                 t_pb := a_bias - kiri_atas
                 n_pb := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pb, 15), satu_jalur))
                 pb := bit::xor(t_pb, (bit::geser_kiri(n_pb, 16) - n_pb)) + n_pb
-                t_pc := a_bias + bb - kiri_atas - kiri_atas
+                t_pc := t_pa + t_pb - bias
                 n_pc := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pc, 15), satu_jalur))
                 pc := bit::xor(t_pc, (bit::geser_kiri(n_pc, 16) - n_pc)) + n_pc
                 pilih_a := bit::and(bit::and(bit::geser_kanan(pb - pa + bias, 15), satu_jalur), bit::and(bit::geser_kanan(pc - pa + bias, 15), satu_jalur))
@@ -2252,7 +2267,7 @@ f gc_unfilter_rgba(mentah: angka, hasil: angka, lebar: angka, tinggi: angka) has
                 t_pb := a_bias - kiri_atas
                 n_pb := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pb, 15), satu_jalur))
                 pb := bit::xor(t_pb, (bit::geser_kiri(n_pb, 16) - n_pb)) + n_pb
-                t_pc := a_bias + bb - kiri_atas - kiri_atas
+                t_pc := t_pa + t_pb - bias
                 n_pc := bit::xor(satu_jalur, bit::and(bit::geser_kanan(t_pc, 15), satu_jalur))
                 pc := bit::xor(t_pc, (bit::geser_kiri(n_pc, 16) - n_pc)) + n_pc
                 pilih_a := bit::and(bit::and(bit::geser_kanan(pb - pa + bias, 15), satu_jalur), bit::and(bit::geser_kanan(pc - pa + bias, 15), satu_jalur))
@@ -2318,13 +2333,18 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
     idat_sumber := 0
     palet_pos := 0
     palet_n := 0
+    trns_pos := 0
+    trns_n := 0
+    ihdr_jumlah := 0
     pos := 8
     selama (pos + 8 <= n) {
         panjang_potongan := gc_baca_u32be(src, pos)
         jenis_potongan := mem::baca_u32(src, pos + 4)
         kalau (panjang_potongan < 0 atau pos + 12 + panjang_potongan > n) { balik 0 }
         kalau (jenis_potongan == 1380206665) {
-            kalau (panjang_potongan != 13) { balik 0 }
+            kalau (panjang_potongan != 13 atau pos != 8 atau ihdr_jumlah != 0) { balik 0 }
+            kalau (mem::baca_u8(src, pos + 18) != 0 atau mem::baca_u8(src, pos + 19) != 0) { balik 0 }
+            ihdr_jumlah = 1
             lebar = gc_baca_u32be(src, pos + 8)
             tinggi = gc_baca_u32be(src, pos + 12)
             kedalaman = mem::baca_u8(src, pos + 16)
@@ -2336,15 +2356,25 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
             idat_jumlah = idat_jumlah + 1
             idat_sumber = pos + 8
         }
-        kalau (jenis_potongan == 1163088480) {
+        kalau (jenis_potongan == 1163152464) {
             palet_pos = pos + 8
             palet_n = panjang_potongan
+        }
+        kalau (jenis_potongan == 1397641844) {
+            trns_pos = pos + 8
+            trns_n = panjang_potongan
         }
         pos = pos + 12 + panjang_potongan
         kalau (jenis_potongan == 1145980233) { pos = n + 1 }
     }
-    kalau (gc_sah_ukuran(lebar, tinggi) == 0) { balik 0 }
-    kalau (kedalaman != 8 atau selang != 0) { balik 0 }
+    kalau (gc_sah_ukuran(lebar, tinggi) == 0 atau ihdr_jumlah != 1) { balik 0 }
+    kalau (selang != 0) { balik 0 }
+    // Kedalaman 8 semua jenis warna ditambah 1 2 4 untuk
+    // abu dan palet kedalaman 16 ditolak fail closed
+    kedalaman_sah := 0
+    kalau (kedalaman == 8) { kedalaman_sah = 1 }
+    kalau ((jenis_warna == 0 atau jenis_warna == 3) dan (kedalaman == 1 atau kedalaman == 2 atau kedalaman == 4)) { kedalaman_sah = 1 }
+    kalau (kedalaman_sah == 0) { balik 0 }
     bpp := 0
     kalau (jenis_warna == 0) { bpp = 1 }
     kalau (jenis_warna == 2) { bpp = 3 }
@@ -2352,13 +2382,17 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
     kalau (jenis_warna == 4) { bpp = 2 }
     kalau (jenis_warna == 6) { bpp = 4 }
     kalau (bpp == 0 atau idat_total < 6) { balik 0 }
-    kalau (jenis_warna == 3 dan palet_n < 3) { balik 0 }
+    kalau (jenis_warna == 3 dan (palet_n < 3 atau palet_n > 768 atau palet_n % 3 != 0)) { balik 0 }
+    baris_byte := lebar * bpp
+    kalau (kedalaman < 8) {
+        baris_byte = (lebar * kedalaman + 7) / 8
+    }
     // Arena kerja daftar segmen mentah hasil satu alokasi
     // IDAT dibaca langsung dari sumber lewat deskriptor
     // segmen tanpa salin gabungan berapa pun jumlah IDAT
     // RGBA buka filter di tempat pada mentah hasil di belakang
     // masukan tiap baris sehingga aman dan hemat satu penyangga
-    mentah_n := tinggi * (1 + lebar * bpp)
+    mentah_n := tinggi * (1 + baris_byte)
     hasil_n := lebar * tinggi * 4
     kalau (jenis_warna == 6) { hasil_n = 0 }
     total := 16384 + idat_jumlah * 16 + 64 + mentah_n + 64 + hasil_n + 64
@@ -2463,7 +2497,7 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
     }
     y := 0
     selama (y < tinggi) {
-        baris_mentah := mentah + y * (1 + lebar * bpp)
+        baris_mentah := mentah + y * (1 + baris_byte)
         filter := mem::baca_u8(baris_mentah, 0)
         kalau (filter > 4) {
             b := gc_arena_lepas(pool, arena, total)
@@ -2474,7 +2508,7 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
         // rekonstruksi di tempat pada baris mentah untuk bpp berapa pun
         // memakai baris sebelumnya yang sudah direkonstruksi
         i := 0
-        batas := lebar * bpp
+        batas := baris_byte
         kalau (filter == 1) {
             i = bpp
             selama (i < batas) {
@@ -2483,7 +2517,7 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
             }
         }
         kalau (filter == 2 dan y > 0) {
-            atas := masuk - (1 + lebar * bpp)
+            atas := masuk - (1 + baris_byte)
             i = 0
             selama (i < batas) {
                 w := mem::tulis_u8(masuk, i, bit::and(mem::baca_u8(masuk, i) + mem::baca_u8(atas, i), 255))
@@ -2496,7 +2530,7 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
                 kiri := 0
                 kalau (i >= bpp) { kiri = mem::baca_u8(masuk, i - bpp) }
                 atas_nilai := 0
-                kalau (y > 0) { atas_nilai = mem::baca_u8(masuk - (1 + lebar * bpp), i) }
+                kalau (y > 0) { atas_nilai = mem::baca_u8(masuk - (1 + baris_byte), i) }
                 w := mem::tulis_u8(masuk, i, bit::and(mem::baca_u8(masuk, i) + (kiri + atas_nilai) / 2, 255))
                 i = i + 1
             }
@@ -2509,8 +2543,8 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
                 kalau (i >= bpp) { a = mem::baca_u8(masuk, i - bpp) }
                 bb := 0
                 kalau (y > 0) {
-                    bb = mem::baca_u8(masuk - (1 + lebar * bpp), i)
-                    kalau (i >= bpp) { c = mem::baca_u8(masuk - (1 + lebar * bpp), i - bpp) }
+                    bb = mem::baca_u8(masuk - (1 + baris_byte), i)
+                    kalau (i >= bpp) { c = mem::baca_u8(masuk - (1 + baris_byte), i - bpp) }
                 }
                 p := a + bb - c
                 pa := p - a
@@ -2544,22 +2578,50 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
                 g := 0
                 bb2 := 0
                 alfa := 255
+                sampel := 0
+                kalau (kedalaman < 8) {
+                    bit_pos := x * kedalaman
+                    byte_sampel := mem::baca_u8(masuk, bit_pos / 8)
+                    geser_sampel := 8 - kedalaman - bit_pos % 8
+                    topeng_sampel := bit::geser_kiri(1, kedalaman) - 1
+                    sampel = bit::and(bit::geser_kanan(byte_sampel, geser_sampel), topeng_sampel)
+                }
                 kalau (jenis_warna == 0) {
-                    r = mem::baca_u8(masuk, x)
+                    kalau (kedalaman < 8) {
+                        r = sampel * 255 / (bit::geser_kiri(1, kedalaman) - 1)
+                    } kalau tidak {
+                        r = mem::baca_u8(masuk, x)
+                        sampel = r
+                    }
                     g = r
                     bb2 = r
+                    kalau (trns_n >= 2 dan sampel == mem::baca_u8(src, trns_pos) * 256 + mem::baca_u8(src, trns_pos + 1)) {
+                        alfa = 0
+                    }
                 }
                 kalau (jenis_warna == 2) {
                     r = mem::baca_u8(masuk, x * 3)
                     g = mem::baca_u8(masuk, x * 3 + 1)
                     bb2 = mem::baca_u8(masuk, x * 3 + 2)
+                    kalau (trns_n >= 6 dan r == mem::baca_u8(src, trns_pos + 1) dan g == mem::baca_u8(src, trns_pos + 3) dan bb2 == mem::baca_u8(src, trns_pos + 5) dan mem::baca_u8(src, trns_pos) == 0 dan mem::baca_u8(src, trns_pos + 2) == 0 dan mem::baca_u8(src, trns_pos + 4) == 0) {
+                        alfa = 0
+                    }
                 }
                 kalau (jenis_warna == 3) {
-                    idx_palet := mem::baca_u8(masuk, x) * 3
-                    kalau (idx_palet + 2 < palet_n) {
-                        r = mem::baca_u8(src, palet_pos + idx_palet)
-                        g = mem::baca_u8(src, palet_pos + idx_palet + 1)
-                        bb2 = mem::baca_u8(src, palet_pos + idx_palet + 2)
+                    idx_awal := sampel
+                    kalau (kedalaman == 8) {
+                        idx_awal = mem::baca_u8(masuk, x)
+                    }
+                    idx_palet := idx_awal * 3
+                    kalau (idx_palet + 2 >= palet_n) {
+                        b := gc_arena_lepas(pool, arena, total)
+                        balik 0
+                    }
+                    r = mem::baca_u8(src, palet_pos + idx_palet)
+                    g = mem::baca_u8(src, palet_pos + idx_palet + 1)
+                    bb2 = mem::baca_u8(src, palet_pos + idx_palet + 2)
+                    kalau (idx_awal < trns_n) {
+                        alfa = mem::baca_u8(src, trns_pos + idx_awal)
                     }
                 }
                 kalau (jenis_warna == 4) {

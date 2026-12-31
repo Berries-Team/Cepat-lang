@@ -75,8 +75,19 @@ f cari_sub_dari(isi: teks, sub: teks, mulai: angka) hasil angka {
     kalau (i < 0) {
         i = 0
     }
+    // Banding byte langsung tanpa teks::potong per posisi:
+    // potong mengalokasi teks baru tiap langkah dan pada
+    // sumber besar membebani arena teks sampai audit lambat.
     selama (i <= batas) {
-        kalau (teks::potong(isi, i, i + m) == sub) {
+        cocok := 1
+        j := 0
+        selama (j < m dan cocok == 1) {
+            kalau (teks::byte_di(isi, i + j) != teks::byte_di(sub, j)) {
+                cocok = 0
+            }
+            j = j + 1
+        }
+        kalau (cocok == 1) {
             balik i
         }
         i = i + 1
@@ -275,8 +286,16 @@ f nomor_syscall(ars: angka, x86: angka, arm: angka) hasil angka {
     balik x86
 }
 
+// Semua pemanggil mengalokasi penyangga 4096 byte. Jalur
+// sepanjang itu atau lebih ditolak dengan -1 sebelum menulis
+// apa pun: menulis melewati alokasi adalah overflow dan
+// jalur dalam yang gagal dibuka diam-diam membuat audit
+// melewatkan subpohon (fail-open). Pemanggil wajib memeriksa.
 f tulis_cstr(ptr: angka, s: teks) hasil angka {
     n := teks::panjang(s)
+    kalau (n >= 4096) {
+        balik 0 - 1
+    }
     i := 0
     selama (i < n) {
         b := teks::byte_di(s, i)
@@ -314,6 +333,11 @@ f stat_mode(ars: angka, path: teks, ikut_tautan: angka) hasil angka {
         balik 0 - 1
     }
     pn := tulis_cstr(p, path)
+    kalau (pn < 0) {
+        r0 := mem::bebas(p, 4096)
+        r0b := mem::bebas(st, 256)
+        balik 0 - 1
+    }
     rc := 0 - 1
     kalau (ars == 1) {
         bendera := 256
@@ -385,6 +409,10 @@ f chmod_jalur(ars: angka, path: teks, mode: angka) hasil angka {
         balik 0 - 1
     }
     pn := tulis_cstr(p, path)
+    kalau (pn < 0) {
+        r0 := mem::bebas(p, 4096)
+        balik 0 - 1
+    }
     rc := 0 - 1
     kalau (ars == 1) {
         neg100 := 0 - 100
@@ -403,6 +431,11 @@ f daftar_dir(ars: angka, path: teks) hasil teks {
         balik ""
     }
     pn := tulis_cstr(p, path)
+    kalau (pn < 0) {
+        r0 := mem::bebas(p, 4096)
+        r0b := mem::bebas(buf, 32768)
+        balik ""
+    }
     neg100 := 0 - 100
     nr_buka := nomor_syscall(ars, 257, 56)
     fd := sys::panggil6(nr_buka, neg100, p, 65536, 0, 0, 0)
@@ -421,13 +454,17 @@ f daftar_dir(ars: angka, path: teks) hasil teks {
             lagi = 0
         } kalau tidak {
             off := 0
-            selama (off < jml) {
+            selama (off + 19 < jml) {
                 reclen := mem::baca_u8(buf, off + 16) + mem::baca_u8(buf, off + 17) * 256
-                kalau (reclen <= 0) {
+                kalau (reclen < 20 atau off + reclen > jml) {
                     off = jml
                 } kalau tidak {
                     tipe := mem::baca_u8(buf, off + 18)
-                    nama := baca_cstr(buf + off + 19, 512)
+                    maks_nama := reclen - 19
+                    kalau (maks_nama > 512) {
+                        maks_nama = 512
+                    }
+                    nama := baca_cstr(buf + off + 19, maks_nama)
                     kalau (nama != "." dan nama != "..") {
                         baris := angka_ke_teks(tipe) + " " + nama + "\n"
                         out = out + baris
@@ -487,8 +524,59 @@ f sisip_urut(daftar: teks, entri: teks) hasil teks {
     balik daftar + entri + "\n"
 }
 
-f urut_daftar(daftar: teks) hasil teks {
+// Gabung dua daftar baris yang sudah urut. Akumulasi per
+// blok agar penggabungan teks tidak menyalin ulang seluruh
+// hasil untuk tiap baris (kuadratik dan membebani arena).
+f urut_gabung(a: teks, b: teks) hasil teks {
     hasil := ""
+    blok := ""
+    na := teks::panjang(a)
+    nb := teks::panjang(b)
+    ia := 0
+    ib := 0
+    selama (ia < na atau ib < nb) {
+        ambil_a := 0
+        kalau (ib >= nb) {
+            ambil_a = 1
+        } kalau tidak {
+            kalau (ia < na) {
+                ja := cari_sub_dari(a, "\n", ia)
+                kalau (ja < 0) { ja = na }
+                jb := cari_sub_dari(b, "\n", ib)
+                kalau (jb < 0) { jb = nb }
+                baris_a := teks::potong(a, ia, ja)
+                baris_b := teks::potong(b, ib, jb)
+                kalau (teks_kurang(baris_b, baris_a) == 0) {
+                    ambil_a = 1
+                }
+            }
+        }
+        kalau (ambil_a == 1) {
+            ja2 := cari_sub_dari(a, "\n", ia)
+            kalau (ja2 < 0) { ja2 = na }
+            blok = blok + teks::potong(a, ia, ja2) + "\n"
+            ia = ja2 + 1
+        } kalau tidak {
+            jb2 := cari_sub_dari(b, "\n", ib)
+            kalau (jb2 < 0) { jb2 = nb }
+            blok = blok + teks::potong(b, ib, jb2) + "\n"
+            ib = jb2 + 1
+        }
+        kalau (teks::panjang(blok) >= 8192) {
+            hasil = hasil + blok
+            blok = ""
+        }
+    }
+    balik hasil + blok
+}
+
+// Urut baris dengan bagi-dua (merge sort). Cara lama sisip
+// satu-satu menyalin seluruh daftar untuk tiap entri
+// sehingga daftar ribuan berkas kuadratik di arena teks.
+// Baris kosong dibuang seperti perilaku lama.
+f urut_daftar(daftar: teks) hasil teks {
+    bersih := ""
+    blok := ""
     n := teks::panjang(daftar)
     i := 0
     selama (i < n) {
@@ -497,18 +585,55 @@ f urut_daftar(daftar: teks) hasil teks {
             j = n
         }
         kalau (j > i) {
-            entri := teks::potong(daftar, i, j)
-            hasil = sisip_urut(hasil, entri)
+            blok = blok + teks::potong(daftar, i, j) + "\n"
+            kalau (teks::panjang(blok) >= 8192) {
+                bersih = bersih + blok
+                blok = ""
+            }
         }
         i = j + 1
     }
-    balik hasil
+    bersih = bersih + blok
+    jml := hitung_sub(bersih, "\n")
+    kalau (jml <= 1) {
+        balik bersih
+    }
+    tengah := jml / 2
+    pos := 0
+    hitung := 0
+    selama (hitung < tengah) {
+        pos = cari_sub_dari(bersih, "\n", pos) + 1
+        hitung = hitung + 1
+    }
+    kiri := teks::potong(bersih, 0, pos)
+    kanan := teks::potong(bersih, pos, teks::panjang(bersih))
+    balik urut_gabung(urut_daftar(kiri), urut_daftar(kanan))
 }
 
-f jalan_rekursif(ars: angka, akar: teks, lewati_sementara: angka) hasil teks {
+// Penanda galat jalan: byte 1 + keterangan. Pemanggil wajib
+// mengubahnya menjadi eror audit, bukan mengabaikannya.
+f penanda_jalur_panjang(jalur: teks) hasil teks {
+    potong := jalur
+    kalau (teks::panjang(potong) > 120) {
+        potong = teks::potong(potong, 0, 120) + "..."
+    }
+    balik teks::dari_byte(1) + "JALUR_TERLALU_PANJANG " + potong + "\n"
+}
+
+// Jalan rekursif dengan batas kedalaman dan panjang jalur.
+// Tanpa batas, direktori bersarang sangat dalam membuat
+// jalur melewati penyangga 4096: overflow tulis_cstr dan
+// subpohon terlewat diam-diam sehingga berkas mentah di
+// kedalaman itu lolos audit (fail-open). Melewati batas
+// menghasilkan penanda galat yang ditolak pemanggil.
+f jalan_rekursif(ars: angka, akar: teks, lewati_sementara: angka, kedalaman: angka) hasil teks {
+    kalau (kedalaman > 128 atau teks::panjang(akar) > 3800) {
+        balik penanda_jalur_panjang(akar)
+    }
     entri := daftar_dir(ars, akar)
     n := teks::panjang(entri)
     out := ""
+    blok := ""
     i := 0
     selama (i < n) {
         j := cari_sub_dari(entri, "\n", i)
@@ -530,7 +655,7 @@ f jalan_rekursif(ars: angka, akar: teks, lewati_sementara: angka) hasil teks {
                 lewati = 1
             }
             kalau (lewati == 0) {
-                out = out + jalur + "\n"
+                blok = blok + jalur + "\n"
                 is_dir := 0
                 kalau (tipe == 4) {
                     is_dir = 1
@@ -539,14 +664,18 @@ f jalan_rekursif(ars: angka, akar: teks, lewati_sementara: angka) hasil teks {
                     is_dir = 1
                 }
                 kalau (is_dir == 1) {
-                    sub := jalan_rekursif(ars, jalur, lewati_sementara)
-                    out = out + sub
+                    sub := jalan_rekursif(ars, jalur, lewati_sementara, kedalaman + 1)
+                    blok = blok + sub
+                }
+                kalau (teks::panjang(blok) >= 8192) {
+                    out = out + blok
+                    blok = ""
                 }
             }
         }
         i = j + 1
     }
-    balik out
+    balik out + blok
 }
 
 f tema_kode(tema: teks, ke: angka) hasil angka {
@@ -2352,6 +2481,47 @@ f u64le(s: teks, off: angka) hasil angka {
     balik u32le(s, off) + u32le(s, off + 4) * 4294967296
 }
 
+// Keselarasan halaman 16KB yang disyaratkan Android adalah
+// segmen PT_LOAD: p_align minimal 16384 dan p_vaddr kongruen
+// p_offset modulo 16384. Ukuran berkas kelipatan 16KB bukan
+// syaratnya dan menuntutnya membuat hasil bangun sendiri
+// ditolak audit pada bangun berikutnya.
+f cek_segmen_rata16k(data: teks) hasil angka {
+    sz := teks::panjang(data)
+    kalau (sz < 64) {
+        balik 0
+    }
+    phoff := u64le(data, 32)
+    phentsize := u16le(data, 54)
+    phnum := u16le(data, 56)
+    kalau (phoff <= 0 atau phentsize < 56 atau phnum <= 0 atau phnum > 128) {
+        balik 0
+    }
+    kalau (phoff + phnum * phentsize > sz) {
+        balik 0
+    }
+    ada_load := 0
+    i := 0
+    selama (i < phnum) {
+        dasar := phoff + i * phentsize
+        tipe := u32le(data, dasar)
+        kalau (tipe == 1) {
+            ada_load = 1
+            p_offset := u64le(data, dasar + 8)
+            p_vaddr := u64le(data, dasar + 16)
+            p_align := u64le(data, dasar + 48)
+            kalau (p_align < 16384) {
+                balik 0
+            }
+            kalau ((p_vaddr - p_offset) % 16384 != 0) {
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    balik ada_load
+}
+
 f crc32_teks(s: teks, mulai: angka, jml: angka) hasil angka {
     crc := 4294967295
     i := 0
@@ -2556,9 +2726,19 @@ f cek_paritas_biner(ars: angka, eror_awal: teks) hasil teks {
         sisa := potong_sesudah(baris, "|")
         mesin := teks_ke_angka(potong_sebelum(sisa, "|"))
         perlu_x := teks_ke_angka(potong_sesudah(sisa, "|"))
-        kalau (sistem::ada_berkas(path) == 0) {
+        // Biner bin/ wajib ada sebagai pasangan arsitektur.
+        // hasil/libvue_*.so adalah keluaran bangun: belum ada
+        // sebelum br bangun pertama bukan galat (menuntutnya
+        // membuat bangun akar dari pohon bersih mustahil),
+        // tetapi bila sudah ada arsitekturnya tetap diperiksa.
+        wajib := 1
+        kalau (awalan(path, "hasil/") == 1) {
+            wajib = 0
+        }
+        kalau (sistem::ada_berkas(path) == 0 dan wajib == 1) {
             eror = tambah_rekor(eror, path, "biner pasangan arsitektur belum tersedia")
         } kalau tidak {
+            kalau (sistem::ada_berkas(path) == 1) {
             kalau (perlu_x == 1) {
                 mode := stat_mode(ars, path, 1)
                 kalau (mode >= 0 dan bit::and(mode, 64) == 0) {
@@ -2585,6 +2765,7 @@ f cek_paritas_biner(ars: angka, eror_awal: teks) hasil teks {
                         eror = tambah_rekor(eror, path, "arsitektur ELF tidak cocok (harus " + label + ")")
                     }
                 }
+            }
             }
         }
         i = j + 1
@@ -2624,12 +2805,55 @@ f ekstensi_mentah(path: teks) hasil teks {
     balik ""
 }
 
+// Artefak host web hasil generate Cherry/situs: satu-satunya
+// berkas mentah yang sah di pohon adalah index.html persis
+// di dalam direktori keluaran hasil-web, berdampingan dengan
+// utama.wasm hasil bangun yang magic-nya sah. Ini keluaran
+// generate dari sumber .vu, bukan sumber mentah. Semua
+// berkas mentah lain tetap ditolak, termasuk .js/.css/.py
+// di dalam hasil-web, index.html tanpa wasm, index.html di
+// subdirektori hasil-web, dan symlink apa pun.
+f artefak_web_sah(ars: angka, jalur: teks) hasil angka {
+    dir := ""
+    kalau (jalur == "hasil-web/index.html") {
+        dir = "hasil-web"
+    } kalau tidak {
+        kalau (akhiran(jalur, "/hasil-web/index.html") == 1) {
+            dir = teks::potong(jalur, 0, teks::panjang(jalur) - 11)
+        } kalau tidak {
+            balik 0
+        }
+    }
+    kalau (adalah_tautan(ars, jalur) == 1 atau adalah_berkas_biasa(ars, jalur) == 0) {
+        balik 0
+    }
+    wasm := dir + "/utama.wasm"
+    kalau (adalah_tautan(ars, wasm) == 1 atau adalah_berkas_biasa(ars, wasm) == 0) {
+        balik 0
+    }
+    isi := berkas::baca(wasm)
+    kalau (teks::panjang(isi) < 8) {
+        balik 0
+    }
+    kalau (teks::byte_di(isi, 0) != 0 atau teks::byte_di(isi, 1) != 97) {
+        balik 0
+    }
+    kalau (teks::byte_di(isi, 2) != 115 atau teks::byte_di(isi, 3) != 109) {
+        balik 0
+    }
+    balik 1
+}
+
 f hapus_jalur(ars: angka, path: teks) hasil angka {
     p := mem::alok(4096)
     kalau (p == 0) {
         balik 0 - 1
     }
     pn := tulis_cstr(p, path)
+    kalau (pn < 0) {
+        r0 := mem::bebas(p, 4096)
+        balik 0 - 1
+    }
     rc := 0 - 1
     kalau (ars == 1) {
         neg100 := 0 - 100
@@ -2694,6 +2918,11 @@ f simpan_cache_sha(ars: angka, entri: teks) hasil angka {
     }
     n1 := tulis_cstr(p_lama, tmp)
     n2 := tulis_cstr(p_baru, tujuan)
+    kalau (n1 < 0 atau n2 < 0) {
+        r0 := mem::bebas(p_lama, 4096)
+        r0b := mem::bebas(p_baru, 4096)
+        balik 0
+    }
     rc := 0 - 1
     kalau (ars == 1) {
         neg100 := 0 - 100
@@ -3000,7 +3229,7 @@ fu() hasil angka {
         }
         ext := ekstensi_mentah(target)
         kalau (teks::panjang(ext) > 0 dan ada_entri(daftar_izin_mentah(), target) == 0) {
-            eror_t := tambah_rekor("", target, "berkas mentah " + ext + " ditolak di paket resmi Vue-Lang 3.1, ganti dengan .vu native atau format fixture berversi")
+            eror_t := tambah_rekor("", target, "berkas mentah " + ext + " ditolak di paket resmi Vue-Lang 3.3.0, ganti dengan .vu native atau format fixture berversi")
             cetak := cetak_blok("[eror]", eror_t, 1, 0, pakai_warna, tc1, tc2, cols)
             balik 1
         }
@@ -3077,7 +3306,7 @@ fu() hasil angka {
             }
         }
     }
-    semua := urut_daftar(jalan_rekursif(ars, ".", 1))
+    semua := urut_daftar(jalan_rekursif(ars, ".", 1, 0))
     izin := daftar_izin_mentah()
     sn := teks::panjang(semua)
     si := 0
@@ -3087,7 +3316,10 @@ fu() hasil angka {
             sj = sn
         }
         jalur := teks::potong(semua, si, sj)
-        kalau (teks::panjang(jalur) > 0 dan adalah_dir(ars, jalur) == 0) {
+        kalau (teks::panjang(jalur) > 1 dan teks::byte_di(jalur, 0) == 1) {
+            eror = tambah_rekor(eror, teks::potong(jalur, 1, teks::panjang(jalur)), "jalur terlalu panjang atau direktori terlalu dalam untuk diaudit Perify dan ditolak fail-closed, pendekkan struktur direktori proyek")
+        }
+        kalau (teks::panjang(jalur) > 0 dan teks::byte_di(jalur, 0) != 1 dan adalah_dir(ars, jalur) == 0) {
             nama := jalur
             garis := 0
             gi := 0
@@ -3127,8 +3359,8 @@ fu() hasil angka {
                 eror = tambah_rekor(eror, jalur, "kunci privat di luar sementara/, pindahkan segera")
             }
             ext := ekstensi_mentah(jalur)
-            kalau (teks::panjang(ext) > 0 dan ada_entri(izin, jalur) == 0) {
-                eror = tambah_rekor(eror, jalur, "berkas mentah " + ext + " ditolak di paket resmi Vue-Lang 3.1, ganti dengan .vu native atau format fixture berversi")
+            kalau (teks::panjang(ext) > 0 dan ada_entri(izin, jalur) == 0 dan artefak_web_sah(ars, jalur) == 0) {
+                eror = tambah_rekor(eror, jalur, "berkas mentah " + ext + " ditolak di paket resmi Vue-Lang 3.3.0, ganti dengan .vu native atau format fixture berversi")
             }
         }
         si = sj + 1
@@ -3183,8 +3415,8 @@ fu() hasil angka {
             kalau (e_type != 3) {
                 eror = tambah_rekor(eror, p, "tipe ELF bukan ET_DYN (tipe=" + angka_ke_teks(e_type) + ")")
             }
-            kalau (sz % 16384 != 0) {
-                eror = tambah_rekor(eror, p, "ukuran belum rata 16KB (" + angka_ke_teks(sz) + " byte)")
+            kalau (cek_segmen_rata16k(data) == 0) {
+                eror = tambah_rekor(eror, p, "segmen PT_LOAD belum rata halaman 16KB (p_align dan kongruensi p_vaddr/p_offset)")
             }
             hilang := cek_sysv_hash(data)
             kalau (hilang != 0) {
@@ -3233,7 +3465,7 @@ fu() hasil angka {
         }
         akar := teks::potong(bp_akar, bi, bj)
         kalau (adalah_dir(ars, akar) == 1) {
-            jalan_bp := urut_daftar(jalan_rekursif(ars, akar, 0))
+            jalan_bp := urut_daftar(jalan_rekursif(ars, akar, 0, 0))
             wn := teks::panjang(jalan_bp)
             wi := 0
             selama (wi < wn) {
@@ -3242,7 +3474,10 @@ fu() hasil angka {
                     wj = wn
                 }
                 fp := teks::potong(jalan_bp, wi, wj)
-                kalau (teks::panjang(fp) > 0) {
+                kalau (teks::panjang(fp) > 1 dan teks::byte_di(fp, 0) == 1) {
+                    eror = tambah_rekor(eror, teks::potong(fp, 1, teks::panjang(fp)), "pelanggaran sandbox blueprint: jalur terlalu panjang atau terlalu dalam dan ditolak fail-closed")
+                }
+                kalau (teks::panjang(fp) > 0 dan teks::byte_di(fp, 0) != 1) {
                     kalau (adalah_tautan(ars, fp) == 1) {
                         eror = tambah_rekor(eror, fp, "pelanggaran sandbox blueprint: symlink tidak diizinkan")
                     } kalau tidak {
@@ -3285,7 +3520,7 @@ fu() hasil angka {
     }
     vu_daftar := ""
     kalau (mode == "penuh") {
-        grafis := jalan_rekursif(ars, "arsitek-vu/native/grafis", 0)
+        grafis := jalan_rekursif(ars, "arsitek-vu/native/grafis", 0, 0)
         gn := teks::panjang(grafis)
         gi2 := 0
         selama (gi2 < gn) {
@@ -3323,7 +3558,7 @@ fu() hasil angka {
             }
             akar2 := teks::potong(bp_akar, bi, bj)
             kalau (adalah_dir(ars, akar2) == 1 dan adalah_tautan(ars, akar2) == 0) {
-                jalan_bp2 := jalan_rekursif(ars, akar2, 0)
+                jalan_bp2 := jalan_rekursif(ars, akar2, 0, 0)
                 wn2 := teks::panjang(jalan_bp2)
                 wi2 := 0
                 selama (wi2 < wn2) {

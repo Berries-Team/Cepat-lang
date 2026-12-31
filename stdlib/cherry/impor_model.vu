@@ -298,8 +298,15 @@ f model_f32_milli(bit: angka) hasil angka {
         balik 0
     }
     // nilai milli sama 1000 kali (8388608 tambah mantisa) kali 2 pangkat e minus 150
+    // satu pembagian oleh pangkat dua hasil potong persis sama
+    // dengan bagi dua berulang nilai positif di bawah 2 pangkat
+    // 34 jadi geser turun 34 ke atas pasti nol geser naik 64
+    // ke atas nol modulo 2 pangkat 64 sama di ARM dan x86
     nilai := (8388608 + mantisa) * 1000
     geser := eksponen - 150
+    kalau (geser >= 64) {
+        balik 0
+    }
     kalau (geser >= 0) {
         i := 0
         selama (i < geser) {
@@ -307,11 +314,23 @@ f model_f32_milli(bit: angka) hasil angka {
             i = i + 1
         }
     } kalau tidak {
-        i := 0
-        selama (i < 0 - geser) {
-            nilai = nilai / 2
-            i = i + 1
+        turun := 0 - geser
+        kalau (turun >= 34) {
+            balik 0
         }
+        pembagi := 1
+        basis := 2
+        e := turun
+        selama (e > 0) {
+            kalau (e % 2 == 1) {
+                pembagi = pembagi * basis
+            }
+            e = e / 2
+            kalau (e > 0) {
+                basis = basis * basis
+            }
+        }
+        nilai = nilai / pembagi
     }
     balik tanda * nilai
 }
@@ -1796,17 +1815,30 @@ f glb_objek_larik_ke_di(gadai baca data: teks, objek: angka, gadai baca kunci_la
 }
 
 // Akar kuadrat bulat hasil lantai akar n
+// Akar bulat lantai cari biner hasil persis sama Newton
+// lama tanpa pembagian berulang batas atas digandakan
+// dengan penjaga luapan kuadrat i64
 f model_akar_bulat(n: angka) hasil angka {
     kalau (n <= 0) {
         balik 0
     }
-    x := n
-    y := (x + 1) / 2
-    selama (y < x) {
-        x = y
-        y = (x + n / x) / 2
+    atas := 1
+    selama (atas <= 1518500249 dan atas * atas <= n) {
+        atas = atas * 2
     }
-    balik x
+    kalau (atas * atas <= n) {
+        atas = 3037000500
+    }
+    bawah := atas / 2
+    selama (bawah + 1 < atas) {
+        tengah := bawah + (atas - bawah) / 2
+        kalau (tengah * tengah <= n) {
+            bawah = tengah
+        } kalau tidak {
+            atas = tengah
+        }
+    }
+    balik bawah
 }
 
 f glb_material_objek(gadai baca data: teks, material_ke: angka) hasil angka {
@@ -2568,6 +2600,68 @@ f glb_node_transform_teks(gadai baca data: teks, node_ke: angka) hasil teks {
     balik hasil
 }
 
+// Baca komponen deskriptor yang bidangnya sudah diekstrak
+// sekali oleh pemanggil hasil persis glb_deskriptor_baca_milli
+// tanpa mengurai ulang enam bidang deskriptor per komponen
+f glb_deskriptor_baca_cepat(gadai baca data: teks, dasar: angka, stride: angka, hitung: angka, jumlah_komponen: angka, jenis_komponen: angka, ternormal: angka, byte_komponen: angka, elemen: angka, komponen: angka) hasil angka {
+    kalau (elemen < 0 atau elemen >= hitung atau komponen < 0 atau komponen >= jumlah_komponen) {
+        balik 0
+    }
+    pos := dasar + elemen * stride + komponen * byte_komponen
+    kalau (pos < 0 atau pos + byte_komponen > teks::panjang(gadai baca data)) {
+        balik 0
+    }
+    kalau (jenis_komponen == 5126) {
+        balik model_f32_milli(model_u32le(gadai baca data, pos))
+    }
+    kalau (jenis_komponen == 5121) {
+        v := teks::byte_di(gadai baca data, pos)
+        kalau (ternormal == 1) {
+            balik v * 1000 / 255
+        }
+        balik v
+    }
+    kalau (jenis_komponen == 5120) {
+        v2 := teks::byte_di(gadai baca data, pos)
+        kalau (v2 >= 128) {
+            v2 = v2 - 256
+        }
+        kalau (ternormal == 1) {
+            hasil := v2 * 1000 / 127
+            kalau (hasil < 0 - 1000) {
+                hasil = 0 - 1000
+            }
+            balik hasil
+        }
+        balik v2
+    }
+    kalau (jenis_komponen == 5123) {
+        v3 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (ternormal == 1) {
+            balik v3 * 1000 / 65535
+        }
+        balik v3
+    }
+    kalau (jenis_komponen == 5122) {
+        v4 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (v4 >= 32768) {
+            v4 = v4 - 65536
+        }
+        kalau (ternormal == 1) {
+            hasil2 := v4 * 1000 / 32767
+            kalau (hasil2 < 0 - 1000) {
+                hasil2 = 0 - 1000
+            }
+            balik hasil2
+        }
+        balik v4
+    }
+    kalau (jenis_komponen == 5125) {
+        balik model_u32le(gadai baca data, pos)
+    }
+    balik 0
+}
+
 // Rekaman batch satu node primitif transform akhir per instance
 // Tata letak 64 byte geser xyz i32 putar xyzw i32 skala xyz i32
 // bahan 12 byte material i32 mesh i32 node i32
@@ -2590,11 +2684,61 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
     node_sy := model_baca_i32le_teks(gadai baca transform_node, 32)
     node_sz := model_baca_i32le_teks(gadai baca transform_node, 36)
     bendera_tambah := 0
+    ada_geser := 0
+    ada_putar := 0
+    ada_skala := 0
+    g_dasar := 0
+    g_stride := 0
+    g_hitung := 0
+    g_komponen := 0
+    g_jenis := 0
+    g_ternormal := 0
+    g_byte := 0
+    p_dasar := 0
+    p_stride := 0
+    p_hitung := 0
+    p_komponen := 0
+    p_jenis := 0
+    p_ternormal := 0
+    p_byte := 0
+    s_dasar := 0
+    s_stride := 0
+    s_hitung := 0
+    s_komponen := 0
+    s_jenis := 0
+    s_ternormal := 0
+    s_byte := 0
+    kalau (teks::panjang(gadai baca desk_geser) == 32) {
+        ada_geser = 1
+        g_dasar = glb_deskriptor_bidang(gadai baca desk_geser, 0)
+        g_stride = glb_deskriptor_bidang(gadai baca desk_geser, 1)
+        g_hitung = glb_deskriptor_bidang(gadai baca desk_geser, 2)
+        g_komponen = glb_deskriptor_bidang(gadai baca desk_geser, 3)
+        g_jenis = glb_deskriptor_bidang(gadai baca desk_geser, 4)
+        g_ternormal = glb_deskriptor_bidang(gadai baca desk_geser, 5)
+        g_byte = glb_komponen_byte(g_jenis)
+    }
     kalau (teks::panjang(gadai baca desk_putar) == 32) {
+        ada_putar = 1
         bendera_tambah = bendera_tambah + 2
+        p_dasar = glb_deskriptor_bidang(gadai baca desk_putar, 0)
+        p_stride = glb_deskriptor_bidang(gadai baca desk_putar, 1)
+        p_hitung = glb_deskriptor_bidang(gadai baca desk_putar, 2)
+        p_komponen = glb_deskriptor_bidang(gadai baca desk_putar, 3)
+        p_jenis = glb_deskriptor_bidang(gadai baca desk_putar, 4)
+        p_ternormal = glb_deskriptor_bidang(gadai baca desk_putar, 5)
+        p_byte = glb_komponen_byte(p_jenis)
     }
     kalau (teks::panjang(gadai baca desk_skala) == 32) {
+        ada_skala = 1
         bendera_tambah = bendera_tambah + 4
+        s_dasar = glb_deskriptor_bidang(gadai baca desk_skala, 0)
+        s_stride = glb_deskriptor_bidang(gadai baca desk_skala, 1)
+        s_hitung = glb_deskriptor_bidang(gadai baca desk_skala, 2)
+        s_komponen = glb_deskriptor_bidang(gadai baca desk_skala, 3)
+        s_jenis = glb_deskriptor_bidang(gadai baca desk_skala, 4)
+        s_ternormal = glb_deskriptor_bidang(gadai baca desk_skala, 5)
+        s_byte = glb_komponen_byte(s_jenis)
     }
     hasil := ""
     ke := 0
@@ -2609,21 +2753,21 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         inst_sx := 1000
         inst_sy := 1000
         inst_sz := 1000
-        kalau (teks::panjang(gadai baca desk_geser) == 32) {
-            inst_tx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 0)
-            inst_ty = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 1)
-            inst_tz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 2)
+        kalau (ada_geser == 1) {
+            inst_tx = glb_deskriptor_baca_cepat(gadai baca data, g_dasar, g_stride, g_hitung, g_komponen, g_jenis, g_ternormal, g_byte, ke, 0)
+            inst_ty = glb_deskriptor_baca_cepat(gadai baca data, g_dasar, g_stride, g_hitung, g_komponen, g_jenis, g_ternormal, g_byte, ke, 1)
+            inst_tz = glb_deskriptor_baca_cepat(gadai baca data, g_dasar, g_stride, g_hitung, g_komponen, g_jenis, g_ternormal, g_byte, ke, 2)
         }
-        kalau (teks::panjang(gadai baca desk_putar) == 32) {
-            inst_qx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 0)
-            inst_qy = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 1)
-            inst_qz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 2)
-            inst_qw = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 3)
+        kalau (ada_putar == 1) {
+            inst_qx = glb_deskriptor_baca_cepat(gadai baca data, p_dasar, p_stride, p_hitung, p_komponen, p_jenis, p_ternormal, p_byte, ke, 0)
+            inst_qy = glb_deskriptor_baca_cepat(gadai baca data, p_dasar, p_stride, p_hitung, p_komponen, p_jenis, p_ternormal, p_byte, ke, 1)
+            inst_qz = glb_deskriptor_baca_cepat(gadai baca data, p_dasar, p_stride, p_hitung, p_komponen, p_jenis, p_ternormal, p_byte, ke, 2)
+            inst_qw = glb_deskriptor_baca_cepat(gadai baca data, p_dasar, p_stride, p_hitung, p_komponen, p_jenis, p_ternormal, p_byte, ke, 3)
         }
-        kalau (teks::panjang(gadai baca desk_skala) == 32) {
-            inst_sx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 0)
-            inst_sy = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 1)
-            inst_sz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 2)
+        kalau (ada_skala == 1) {
+            inst_sx = glb_deskriptor_baca_cepat(gadai baca data, s_dasar, s_stride, s_hitung, s_komponen, s_jenis, s_ternormal, s_byte, ke, 0)
+            inst_sy = glb_deskriptor_baca_cepat(gadai baca data, s_dasar, s_stride, s_hitung, s_komponen, s_jenis, s_ternormal, s_byte, ke, 1)
+            inst_sz = glb_deskriptor_baca_cepat(gadai baca data, s_dasar, s_stride, s_hitung, s_komponen, s_jenis, s_ternormal, s_byte, ke, 2)
         }
         kalau (model_mutlak(inst_qx) > 10000 atau model_mutlak(inst_qy) > 10000 atau model_mutlak(inst_qz) > 10000 atau model_mutlak(inst_qw) > 10000) {
             balik ""
@@ -2631,10 +2775,11 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         kalau (inst_qx * inst_qx + inst_qy * inst_qy + inst_qz * inst_qz + inst_qw * inst_qw == 0) {
             balik ""
         }
-        nqx := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 0)
-        nqy := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 1)
-        nqz := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 2)
-        nqw := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 3)
+        panjang_inst := model_akar_bulat(inst_qx * inst_qx + inst_qy * inst_qy + inst_qz * inst_qz + inst_qw * inst_qw)
+        nqx := inst_qx * 1000 / panjang_inst
+        nqy := inst_qy * 1000 / panjang_inst
+        nqz := inst_qz * 1000 / panjang_inst
+        nqw := inst_qw * 1000 / panjang_inst
         skala_x := node_sx * inst_sx / 1000
         skala_y := node_sy * inst_sy / 1000
         skala_z := node_sz * inst_sz / 1000
@@ -2654,10 +2799,17 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         mentah_qy := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 1)
         mentah_qz := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 2)
         mentah_qw := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 3)
-        akhir_qx := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 0)
-        akhir_qy := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 1)
-        akhir_qz := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 2)
-        akhir_qw := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 3)
+        panjang_akhir := model_akar_bulat(mentah_qx * mentah_qx + mentah_qy * mentah_qy + mentah_qz * mentah_qz + mentah_qw * mentah_qw)
+        akhir_qx := 0
+        akhir_qy := 0
+        akhir_qz := 0
+        akhir_qw := 0
+        kalau (panjang_akhir > 0) {
+            akhir_qx = mentah_qx * 1000 / panjang_akhir
+            akhir_qy = mentah_qy * 1000 / panjang_akhir
+            akhir_qz = mentah_qz * 1000 / panjang_akhir
+            akhir_qw = mentah_qw * 1000 / panjang_akhir
+        }
         hasil = hasil + model_i32le_teks(akhir_tx) + model_i32le_teks(akhir_ty) + model_i32le_teks(akhir_tz)
         hasil = hasil + model_i32le_teks(akhir_qx) + model_i32le_teks(akhir_qy)
         hasil = hasil + model_i32le_teks(akhir_qz) + model_i32le_teks(akhir_qw)
