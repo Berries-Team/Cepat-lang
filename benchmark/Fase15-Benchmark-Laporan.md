@@ -178,3 +178,15 @@ dengan biner fase 14 berselang pohon fase 15, 7 repetisi, median.
   (membaca magic memori bebas bisa segfault, terbukti saat uji).
 - Belum teruji Termux ARM64 asli, macOS, dan WebGPU/WebGL2 hidup
   di browser HP (pekerja lain); belum push.
+
+## Catatan macOS sesudah push
+
+Isi fase 15 ter-push `main` head
+`9d62780161007e5eb4a8e5bcb27fd9cbf3eac310f8a574482a1444c141054156`.
+GitHub Actions `macos-fase15` run 53036095031 HIJAU di
+`macos-latest`: unduh biner raw main, verifikasi tanda tangan
+ad-hoc, jalankan native arsitektur runner (keluaran cocok
+`cherry-fase15.expected`), angka dasar 100x tanpa klaim rasio,
+biner x86_64 jalan lewat Rosetta hanya bukti jalan (bukan
+benchmark native Intel). Subset macho-alat hanya arus;
+Cherry/stdlib asli dan runtime macOS penuh belum ada.
