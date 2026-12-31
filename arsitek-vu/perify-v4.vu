@@ -1611,6 +1611,292 @@ f ambil_escape_simpan(ln: teks) hasil teks {
     balik nm
 }
 
+// Escape kepemilikan ke field bentuk. Baris penugasan field
+// dengan ruas kanan satu nama utuh menghasilkan entri nama
+// penunjuk dan kunci field. Penugasan field lain menghasilkan
+// entri penanda tanya agar penimpaan field yang sedang
+// memegang alokasi tetap terdeteksi. Batas analisis baris ini
+// didokumentasikan di dekat pemakaiannya di fungsi utama.
+f ambil_escape_field(ln: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(ln)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(ln, i)
+        kalau (b == 61) {
+            sah := 1
+            kalau (i + 1 < n) {
+                bn := teks::byte_di(ln, i + 1)
+                kalau (bn == 61 atau bn == 62) {
+                    sah = 0
+                }
+            }
+            z := i
+            lagi_z := 1
+            selama (lagi_z == 1) {
+                kalau (z <= 0) {
+                    lagi_z = 0
+                } kalau tidak {
+                    bz := teks::byte_di(ln, z - 1)
+                    kalau (bz == 32 atau bz == 9) {
+                        z = z - 1
+                    } kalau tidak {
+                        lagi_z = 0
+                    }
+                }
+            }
+            a := z
+            lagi_a := 1
+            selama (lagi_a == 1) {
+                kalau (a <= 0) {
+                    lagi_a = 0
+                } kalau tidak {
+                    ba := teks::byte_di(ln, a - 1)
+                    kalau (byte_ident(ba) == 1) {
+                        a = a - 1
+                    } kalau tidak {
+                        lagi_a = 0
+                    }
+                }
+            }
+            kalau (a == z) {
+                sah = 0
+            }
+            field := teks::potong(ln, a, z)
+            d := a
+            lagi_d := 1
+            selama (lagi_d == 1) {
+                kalau (d <= 0) {
+                    lagi_d = 0
+                } kalau tidak {
+                    bd := teks::byte_di(ln, d - 1)
+                    kalau (bd == 32 atau bd == 9) {
+                        d = d - 1
+                    } kalau tidak {
+                        lagi_d = 0
+                    }
+                }
+            }
+            kalau (d <= 0) {
+                sah = 0
+            } kalau tidak {
+                btitik := teks::byte_di(ln, d - 1)
+                kalau (btitik != 46) {
+                    sah = 0
+                }
+                d = d - 1
+            }
+            akhir_base := d
+            lagi_eb := 1
+            selama (lagi_eb == 1) {
+                kalau (akhir_base <= 0) {
+                    lagi_eb = 0
+                } kalau tidak {
+                    beb := teks::byte_di(ln, akhir_base - 1)
+                    kalau (beb == 32 atau beb == 9) {
+                        akhir_base = akhir_base - 1
+                    } kalau tidak {
+                        lagi_eb = 0
+                    }
+                }
+            }
+            awal_base := akhir_base
+            lagi_ab := 1
+            selama (lagi_ab == 1) {
+                kalau (awal_base <= 0) {
+                    lagi_ab = 0
+                } kalau tidak {
+                    bab := teks::byte_di(ln, awal_base - 1)
+                    kalau (byte_ident(bab) == 1) {
+                        awal_base = awal_base - 1
+                    } kalau tidak {
+                        lagi_ab = 0
+                    }
+                }
+            }
+            kalau (awal_base == akhir_base) {
+                sah = 0
+            }
+            kalau (awal_base > 0) {
+                bsebelum := teks::byte_di(ln, awal_base - 1)
+                kalau (bsebelum == 46) {
+                    sah = 0
+                }
+            }
+            base := teks::potong(ln, awal_base, akhir_base)
+            kalau (sah == 1) {
+                kunci := base + "."
+                kunci = kunci + field
+                r := lewati_spasi(ln, i + 1)
+                s := r
+                lagi_s := 1
+                selama (lagi_s == 1) {
+                    kalau (s >= n) {
+                        lagi_s = 0
+                    } kalau tidak {
+                        bs := teks::byte_di(ln, s)
+                        kalau (byte_ident(bs) == 1) {
+                            s = s + 1
+                        } kalau tidak {
+                            lagi_s = 0
+                        }
+                    }
+                }
+                murni := 1
+                kalau (s == r) {
+                    murni = 0
+                }
+                rhs := teks::potong(ln, r, s)
+                w := lewati_spasi(ln, s)
+                kalau (w < n) {
+                    bw := teks::byte_di(ln, w)
+                    kalau (bw != 125 dan bw != 59) {
+                        murni = 0
+                    }
+                }
+                kalau (rhs == base) {
+                    murni = 0
+                }
+                kalau (murni == 1) {
+                    entri := rhs + "|"
+                    entri = entri + kunci
+                    hasil = tambah_entri(hasil, entri)
+                } kalau tidak {
+                    entri2 := "?|"
+                    entri2 = entri2 + kunci
+                    hasil = tambah_entri(hasil, entri2)
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+f field_terisi(daftar: teks, kunci: teks) hasil angka {
+    awalan := kunci + "="
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        entri := entri_ke(daftar, i)
+        kalau (awalan_teks(entri, awalan) == 1) {
+            balik 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f field_hapus_kunci(daftar: teks, kunci: teks) hasil teks {
+    awalan := kunci + "="
+    hasil := ""
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        entri := entri_ke(daftar, i)
+        kalau (awalan_teks(entri, awalan) == 0) {
+            hasil = tambah_entri(hasil, entri)
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+f field_hapus_ptr(daftar: teks, ptr: teks) hasil teks {
+    akhiran := "=" + ptr
+    hasil := ""
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        entri := entri_ke(daftar, i)
+        kalau (akhiran_teks(entri, akhiran) == 0) {
+            hasil = tambah_entri(hasil, entri)
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+f field_kunci_dari_ptr(daftar: teks, ptr: teks) hasil teks {
+    akhiran := "=" + ptr
+    hasil := ""
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        entri := entri_ke(daftar, i)
+        kalau (akhiran_teks(entri, akhiran) == 1) {
+            pan_kunci := teks::panjang(entri) - teks::panjang(akhiran)
+            kunci := teks::potong(entri, 0, pan_kunci)
+            hasil = tambah_entri(hasil, kunci)
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+f ambil_kunci_bebas_field(ln: teks) hasil teks {
+    idx := cari_subteks(ln, "mem::bebas(")
+    kalau (idx < 0) {
+        balik ""
+    }
+    n := teks::panjang(ln)
+    i := lewati_spasi(ln, idx + 11)
+    j := i
+    lagi_j := 1
+    selama (lagi_j == 1) {
+        kalau (j >= n) {
+            lagi_j = 0
+        } kalau tidak {
+            bj := teks::byte_di(ln, j)
+            kalau (byte_ident(bj) == 1) {
+                j = j + 1
+            } kalau tidak {
+                lagi_j = 0
+            }
+        }
+    }
+    kalau (j == i) {
+        balik ""
+    }
+    base := teks::potong(ln, i, j)
+    k := lewati_spasi(ln, j)
+    kalau (k >= n) {
+        balik ""
+    }
+    kalau (teks::byte_di(ln, k) != 46) {
+        balik ""
+    }
+    a := lewati_spasi(ln, k + 1)
+    z := a
+    lagi_z := 1
+    selama (lagi_z == 1) {
+        kalau (z >= n) {
+            lagi_z = 0
+        } kalau tidak {
+            bz := teks::byte_di(ln, z)
+            kalau (byte_ident(bz) == 1) {
+                z = z + 1
+            } kalau tidak {
+                lagi_z = 0
+            }
+        }
+    }
+    kalau (z == a) {
+        balik ""
+    }
+    field := teks::potong(ln, a, z)
+    w := lewati_spasi(ln, z)
+    kalau (w < n) {
+        bw := teks::byte_di(ln, w)
+        kalau (bw != 44 dan bw != 41) {
+            balik ""
+        }
+    }
+    kunci := base + "."
+    kunci = kunci + field
+    balik kunci
+}
+
 f escape_miliki_baris(ln: teks, isi: teks, daftar_alok: teks) hasil teks {
     hasil := ""
     n := teks::panjang(ln)
@@ -1674,7 +1960,7 @@ f escape_miliki_baris(ln: teks, isi: teks, daftar_alok: teks) hasil teks {
     balik hasil
 }
 
-f cek_bocor_fn(daftar_alok: teks, daftar_balik: teks, daftar_escape: teks, cover: teks, anon: angka) hasil angka {
+f cek_bocor_fn(daftar_alok: teks, daftar_balik: teks, daftar_escape: teks, daftar_escape_field: teks, tanda_fn: teks, cover: teks, anon: angka) hasil angka {
     kalau (anon > 0) {
         balik 1
     }
@@ -1686,8 +1972,48 @@ f cek_bocor_fn(daftar_alok: teks, daftar_balik: teks, daftar_escape: teks, cover
         jml_cover := hitung_entri(cover, nm)
         jml_balik := hitung_entri(daftar_balik, nm)
         jml_escape := hitung_entri(daftar_escape, nm)
+        // Escape ke field hanya sah bila wadahnya parameter
+        // gadai ubah fungsi ini atau wadah itu sendiri
+        // dikembalikan ke pemanggil. Simpan ke bentuk lokal
+        // yang mati di akhir fungsi tetap dihitung bocor.
+        jml_field := 0
+        jml_entri_field := jumlah_entri(daftar_escape_field)
+        fi := 0
+        selama (fi < jml_entri_field) {
+            entri_f := entri_ke(daftar_escape_field, fi)
+            pipa_f := cari_subteks(entri_f, "|")
+            kalau (pipa_f > 0) {
+                ptr_f := teks::potong(entri_f, 0, pipa_f)
+                kalau (ptr_f == nm) {
+                    kunci_f := teks::potong(entri_f, pipa_f + 1, teks::panjang(entri_f))
+                    titik_f := cari_subteks(kunci_f, ".")
+                    kalau (titik_f > 0) {
+                        base_f := teks::potong(kunci_f, 0, titik_f)
+                        kunci_gadai := "gadai ubah " + base_f
+                        kunci_gadai = kunci_gadai + ":"
+                        kunci_gadai2 := "gadai ubah " + base_f
+                        kunci_gadai2 = kunci_gadai2 + " "
+                        sah_f := 0
+                        kalau (ada_subteks(tanda_fn, kunci_gadai) == 1) {
+                            sah_f = 1
+                        }
+                        kalau (ada_subteks(tanda_fn, kunci_gadai2) == 1) {
+                            sah_f = 1
+                        }
+                        kalau (ada_entri(daftar_balik, base_f) == 1) {
+                            sah_f = 1
+                        }
+                        kalau (sah_f == 1) {
+                            jml_field = jml_field + 1
+                        }
+                    }
+                }
+            }
+            fi = fi + 1
+        }
         total_cover := jml_cover + jml_balik
         total_cover = total_cover + jml_escape
+        total_cover = total_cover + jml_field
         kalau (jml_alok > total_cover) {
             balik 1
         }
@@ -2043,6 +2369,10 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
     daftar_alok := ""
     daftar_balik := ""
     daftar_escape := ""
+    daftar_escape_field := ""
+    daftar_field := ""
+    daftar_field_kotor := ""
+    fn_tanda := ""
     anon_alok := 0
     jml_eror := 0
     jml_saran := 0
@@ -2163,8 +2493,11 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
             nm_fn := nama_fungsi_baris(ln_pangkas)
             kalau (teks::panjang(nm_fn) > 0) {
                 cover_fn := tumpuk_cover(tumpukan)
-                bocor_fn := cek_bocor_fn(daftar_alok, daftar_balik, daftar_escape, cover_fn, anon_alok)
+                bocor_fn := cek_bocor_fn(daftar_alok, daftar_balik, daftar_escape, daftar_escape_field, fn_tanda, cover_fn, anon_alok)
                 kalau (bocor_fn == 1) {
+                    ada_bocor_mem = 1
+                }
+                kalau (jumlah_entri(daftar_field_kotor) > 0) {
                     ada_bocor_mem = 1
                 }
                 kalau (fn_ada_alok == 1) {
@@ -2178,6 +2511,10 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
                 daftar_alok = ""
                 daftar_balik = ""
                 daftar_escape = ""
+                daftar_escape_field = ""
+                daftar_field = ""
+                daftar_field_kotor = ""
+                fn_tanda = ln_pangkas
                 anon_alok = 0
                 fn_ada_alok = 0
                 fn_nama = nm_fn
@@ -2226,6 +2563,28 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
                     }
                 }
                 tumpukan = tumpuk_tambah_bebas(tumpukan, p_beb)
+                // Membebas penunjuk yang sudah disimpan ke field
+                // membuat field itu menggantung sampai ditimpa
+                // nilai baru. Keadaan menggantung yang tersisa
+                // di akhir fungsi dihitung bocor atau pakai
+                // sesudah bebas.
+                kunci_bebas_field := ambil_kunci_bebas_field(ln_kode)
+                kalau (teks::panjang(kunci_bebas_field) > 0) {
+                    kalau (field_terisi(daftar_field, kunci_bebas_field) == 1) {
+                        daftar_field_kotor = tambah_entri(daftar_field_kotor, kunci_bebas_field)
+                        daftar_field = field_hapus_kunci(daftar_field, kunci_bebas_field)
+                    }
+                } kalau tidak {
+                    kunci_kotor := field_kunci_dari_ptr(daftar_field, p_beb)
+                    jml_kotor := jumlah_entri(kunci_kotor)
+                    ikotor := 0
+                    selama (ikotor < jml_kotor) {
+                        entri_kotor := entri_ke(kunci_kotor, ikotor)
+                        daftar_field_kotor = tambah_entri(daftar_field_kotor, entri_kotor)
+                        ikotor = ikotor + 1
+                    }
+                    daftar_field = field_hapus_ptr(daftar_field, p_beb)
+                }
             }
             arg_balik := ambil_arg_balik(ln_pangkas)
             kalau (teks::panjang(arg_balik) > 0) {
@@ -2235,10 +2594,11 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
                     }
                 }
                 kalau (fn_is_fu == 0) {
-                    ada_di_alok := ada_entri(daftar_alok, arg_balik)
-                    kalau (ada_di_alok == 1) {
-                        daftar_balik = tambah_entri(daftar_balik, arg_balik)
-                    }
+                    // Semua nama yang dikembalikan dicatat.
+                    // Nama alokasi menandai transfer penunjuk,
+                    // nama wadah bentuk menandai transfer field
+                    // di dalamnya ke pemanggil.
+                    daftar_balik = tambah_entri(daftar_balik, arg_balik)
                 }
             }
             esc_simpan := ""
@@ -2257,6 +2617,52 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
             }
             kalau (teks::panjang(esc_miliki) > 0) {
                 daftar_escape = daftar_escape + esc_miliki
+            }
+            // Escape ke field bentuk. Batas analisis baris ini
+            // dinyatakan apa adanya. Hanya penugasan satu titik
+            // dengan ruas kanan satu nama utuh yang dikenali.
+            // Rantai field dan ruas kanan berupa ungkapan tidak
+            // dihitung escape. Wadah wajib parameter gadai ubah
+            // atau dikembalikan ke pemanggil, dinilai di
+            // cek_bocor_fn. Penimpaan field yang sedang memegang
+            // alokasi fungsi ini tanpa bebas lebih dulu ditolak,
+            // termasuk penimpaan di cabang yang sebenarnya
+            // saling eksklusif, karena analisis baris tidak
+            // membuktikan cabang mana yang berjalan. Bebas
+            // lewat nama lain yang menunjuk alokasi sama tidak
+            // dikenali sebagai pembersih field. Umur wadah
+            // sesudah fungsi selesai dan pembebasan akhir oleh
+            // pemilik bentuk tetap tanggung jawab kode pemilik.
+            esc_field := ambil_escape_field(ln_kode)
+            kalau (teks::panjang(esc_field) > 0) {
+                jml_ef := jumlah_entri(esc_field)
+                ief := 0
+                selama (ief < jml_ef) {
+                    entri_ef := entri_ke(esc_field, ief)
+                    pipa_ef := cari_subteks(entri_ef, "|")
+                    kalau (pipa_ef > 0) {
+                        ptr_ef := teks::potong(entri_ef, 0, pipa_ef)
+                        kunci_ef := teks::potong(entri_ef, pipa_ef + 1, teks::panjang(entri_ef))
+                        daftar_field_kotor = hapus_entri(daftar_field_kotor, kunci_ef)
+                        ada_alok_ef := ada_entri(daftar_alok, ptr_ef)
+                        kalau (ada_alok_ef == 1) {
+                            kalau (field_terisi(daftar_field, kunci_ef) == 1) {
+                                ada_bocor_mem = 1
+                            }
+                            daftar_field = field_hapus_kunci(daftar_field, kunci_ef)
+                            nilai_field := kunci_ef + "="
+                            nilai_field = nilai_field + ptr_ef
+                            daftar_field = tambah_entri(daftar_field, nilai_field)
+                            daftar_escape_field = tambah_entri(daftar_escape_field, entri_ef)
+                        } kalau tidak {
+                            kalau (field_terisi(daftar_field, kunci_ef) == 1) {
+                                ada_bocor_mem = 1
+                                daftar_field = field_hapus_kunci(daftar_field, kunci_ef)
+                            }
+                        }
+                    }
+                    ief = ief + 1
+                }
             }
             aw_balik := awalan_teks(ln_pangkas, "balik")
             kalau (aw_balik == 1) {
@@ -2314,8 +2720,11 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
         i = i + 1
     }
     cover_akhir := tumpuk_cover(tumpukan)
-    bocor_akhir := cek_bocor_fn(daftar_alok, daftar_balik, daftar_escape, cover_akhir, anon_alok)
+    bocor_akhir := cek_bocor_fn(daftar_alok, daftar_balik, daftar_escape, daftar_escape_field, fn_tanda, cover_akhir, anon_alok)
     kalau (bocor_akhir == 1) {
+        ada_bocor_mem = 1
+    }
+    kalau (jumlah_entri(daftar_field_kotor) > 0) {
         ada_bocor_mem = 1
     }
     kalau (fn_ada_alok == 1) {

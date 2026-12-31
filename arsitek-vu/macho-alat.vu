@@ -1,0 +1,3059 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Alat subset compiler Mach-O fase 13: backend "macho" Berries.
+//
+// Berkas ini full .vu full Indo dan berdiri sendiri. Ia
+// dikompilasi compiler Vue-Lang host (Linux x86_64 sandbox
+// atau Termux ARM64) lalu dijalankan Berries dari direktori
+// proyek pengguna tanpa argumen. Kontraknya tetap: baca
+// sementara/macho-permintaan.txt (baris 1 sumber .vu relatif
+// cwd proyek, baris 2 arsitektur arm64 atau x86_64, baris 3
+// keluaran, baris 4 ident tanda tangan), sukses menulis
+// Mach-O ke keluaran lalu mencetak persis MACHO_ALAT:ok dan
+// balik 0, gagal mencetak galat macho: <alasan> ke stdout,
+// balik 1, dan tidak menulis keluaran parsial.
+//
+// Subset bahasa pengguna yang didukung persis: masukan
+// <arus>, komentar // dan /* */, fungsi f dengan parameter
+// angka/teks (gadai baca boleh) hasil angka/teks/nol, fu()
+// hasil angka, variabel lokal := dan penugasan =, balik,
+// selama, kalau/kalau tidak, ekspresi angka (+ - * / %,
+// kurung, unary minus, perbandingan, dan/atau hubung
+// singkat, panggilan fungsi pengguna termasuk rekursi),
+// teks literal (escape \n \t \r \0 \" \\ \'), variabel dan
+// parameter teks, konkatenasi literal+literal yang dilipat
+// saat kompilasi, serta arus::baris dan arus::cetak untuk
+// teks maupun angka (desimal bertanda). Di luar subset
+// ditolak fail-closed dengan alasan menyebut konstruksinya;
+// alat ini tidak pernah diam-diam menghasilkan kode salah.
+//
+// Pembungkus Mach-O di bawah disalin dari arsitek-vu/macho.vu
+// fase 12 (bungkus_macho dan kawan-kawannya), bukan diimpor:
+// masukan "arsitek-vu/macho.vu" tidak aman dari cwd proyek
+// pengguna karena jalurnya relatif cwd itu dan fu modul
+// impor akan ikut jalan menulis sementara/macos-*. Salinan
+// ini menjaga alat tetap satu berkas .vu yang bisa
+// dikompilasi dari mana saja.
+masukan <arus>
+masukan <teks>
+masukan <berkas>
+masukan <kripto>
+
+// ---------- Pembungkus Mach-O (salinan fase 12) ----------
+
+f b(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f u32le(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    balik b(x % 256) + b((x / 256) % 256) + b((x / 65536) % 256) + b((x / 16777216) % 256)
+}
+
+f u64le(v: angka) hasil teks {
+    kalau (v < 0) {
+        pos := 0 - v
+        lo := 0 - (pos % 4294967296)
+        hi := 0 - (pos / 4294967296) - 1
+        kalau (pos % 4294967296 == 0) {
+            lo = 0
+            hi = hi + 1
+        }
+        balik u32le(lo) + u32le(hi)
+    }
+    balik u32le(v % 4294967296) + u32le(v / 4294967296)
+}
+
+f u32be(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    balik b((x / 16777216) % 256) + b((x / 65536) % 256) + b((x / 256) % 256) + b(x % 256)
+}
+
+f nol_banyak(n: angka) hasil teks {
+    hasil := ""
+    i := 0
+    selama (i < n) {
+        hasil = hasil + b(0)
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Nama segmen/seksi Mach-O tepat 16 byte, diisi nol.
+f nama16(gadai baca nama: teks) hasil teks {
+    n := teks::panjang(gadai baca nama)
+    kalau (n >= 16) {
+        balik teks::potong(gadai baca nama, 0, 16)
+    }
+    balik nama + nol_banyak(16 - n)
+}
+
+f nilai_hex(c: angka) hasil angka {
+    kalau (c >= 48 dan c <= 57) {
+        balik c - 48
+    }
+    kalau (c >= 97 dan c <= 102) {
+        balik c - 87
+    }
+    balik 0
+}
+
+// kripto::sha256 memberi hex; tanda tangan butuh byte biner.
+f hex_ke_bin(gadai baca h: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(gadai baca h)
+    i := 0
+    selama (i + 1 < n) {
+        hasil = hasil + b(nilai_hex(teks::byte_di(gadai baca h, i)) * 16 + nilai_hex(teks::byte_di(gadai baca h, i + 1)))
+        i = i + 2
+    }
+    balik hasil
+}
+
+// Satu LC_SEGMENT_64 tanpa seksi (72 byte).
+f segmen64(gadai baca nama: teks, vmaddr: angka, vmsize: angka, fileoff: angka, filesize: angka, maxprot: angka, initprot: angka) hasil teks {
+    hasil := u32le(25) + u32le(72) + nama16(gadai baca nama)
+    hasil = hasil + u64le(vmaddr) + u64le(vmsize) + u64le(fileoff) + u64le(filesize)
+    hasil = hasil + u32le(maxprot) + u32le(initprot) + u32le(0) + u32le(0)
+    balik hasil
+}
+
+// Satu section_64 (80 byte).
+f seksi64(gadai baca nama: teks, gadai baca segmen: teks, addr: angka, ukuran: angka, offset: angka, flags: angka) hasil teks {
+    hasil := nama16(gadai baca nama) + nama16(gadai baca segmen)
+    hasil = hasil + u64le(addr) + u64le(ukuran)
+    hasil = hasil + u32le(offset) + u32le(0) + u32le(0) + u32le(0)
+    hasil = hasil + u32le(flags) + u32le(0) + u32le(0) + u32le(0)
+    balik hasil
+}
+
+// Tanda tangan ad-hoc atas berkas[0:code_limit]. Ukuran hanya
+// bergantung code_limit dan ident, jadi layout dibekukan dulu
+// baru hash dihitung atas byte final.
+f tanda_adhoc(gadai baca berkas: teks, code_limit: angka, gadai baca ident: teks) hasil teks {
+    n_slot := code_limit / 4096
+    ident_n := teks::panjang(gadai baca ident) + 1
+    cd_len := 88 + ident_n + n_slot * 32
+    hash_off := 88 + ident_n
+    cd := u32be(0 - 86111230) + u32be(cd_len)
+    cd = cd + u32be(132096) + u32be(2)
+    cd = cd + u32be(hash_off) + u32be(88)
+    cd = cd + u32be(0) + u32be(n_slot)
+    cd = cd + u32be(code_limit)
+    cd = cd + b(32) + b(2) + b(0) + b(12)
+    cd = cd + u32be(0) + u32be(0) + u32be(0) + u32be(0)
+    cd = cd + u32be(0) + u32be(0)
+    cd = cd + u32be(1) + u32be(0)
+    cd = cd + u32be(0) + u32be(code_limit)
+    cd = cd + u32be(0) + u32be(1)
+    cd = cd + ident + b(0)
+    i := 0
+    selama (i < n_slot) {
+        halaman := teks::potong(gadai baca berkas, i * 4096, (i + 1) * 4096)
+        cd = cd + hex_ke_bin(kripto::sha256(gadai baca halaman))
+        i = i + 1
+    }
+    req := u32be(0 - 86111231) + u32be(12) + u32be(0)
+    cms := u32be(0 - 86111487) + u32be(8)
+    total := 36 + cd_len + 12 + 8
+    hasil := u32be(0 - 86111040) + u32be(total) + u32be(3)
+    hasil = hasil + u32be(0) + u32be(36)
+    hasil = hasil + u32be(2) + u32be(36 + cd_len)
+    hasil = hasil + u32be(65536) + u32be(36 + cd_len + 12)
+    hasil = hasil + cd + req + cms
+    balik hasil
+}
+
+// Bungkus kode+data menjadi Mach-O MH_EXECUTE LC_MAIN.
+// arsitektur 0 = ARM64 Apple Silicon, 1 = x86_64 Intel.
+// Tata letak: header+perintah 632 byte, kode mulai 640,
+// __TEXT satu halaman penuh, __LINKEDIT berisi tanda tangan
+// di akhir berkas persis seperti keluaran ld Apple. Kode
+// yang tidak muat satu halaman ditolak fail-closed (teks
+// kosong).
+f bungkus_macho(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks, gadai baca ident: teks) hasil teks {
+    halaman := 16384
+    cputype := 16777228
+    cpusub := 0
+    kalau (arsitektur == 1) {
+        halaman = 4096
+        cputype = 16777223
+        cpusub = 3
+    }
+    kode_off := 640
+    kode_len := teks::panjang(gadai baca kode)
+    data_off := kode_off + kode_len
+    data_len := teks::panjang(gadai baca data)
+    kalau (data_off + data_len > halaman) {
+        balik ""
+    }
+    n_slot := halaman / 4096
+    tanda_len := 36 + 88 + teks::panjang(gadai baca ident) + 1 + n_slot * 32 + 12 + 8
+    kepala := u32le(4277009103) + u32le(cputype) + u32le(cpusub) + u32le(2)
+    kepala = kepala + u32le(10) + u32le(600) + u32le(2097285) + u32le(0)
+    perintah := segmen64("__PAGEZERO", 0, 4294967296, 0, 0, 0, 0)
+    teks_seg := u32le(25) + u32le(232) + nama16("__TEXT")
+    teks_seg = teks_seg + u64le(4294967296) + u64le(halaman) + u64le(0) + u64le(halaman)
+    teks_seg = teks_seg + u32le(5) + u32le(5) + u32le(2) + u32le(0)
+    teks_seg = teks_seg + seksi64("__text", "__TEXT", 4294967296 + kode_off, kode_len, kode_off, 2147484672)
+    teks_seg = teks_seg + seksi64("__cstring", "__TEXT", 4294967296 + data_off, data_len, data_off, 2)
+    perintah = perintah + teks_seg
+    perintah = perintah + segmen64("__LINKEDIT", 4294967296 + halaman, halaman, halaman, tanda_len, 1, 1)
+    perintah = perintah + u32le(14) + u32le(32) + u32le(12) + "/usr/lib/dyld" + b(0) + nol_banyak(6)
+    perintah = perintah + u32le(12) + u32le(56) + u32le(24) + u32le(2) + u32le(65536) + u32le(65536)
+    perintah = perintah + "/usr/lib/libSystem.B.dylib" + b(0) + nol_banyak(5)
+    perintah = perintah + u32le(50) + u32le(24) + u32le(1) + u32le(720896) + u32le(720896) + u32le(0)
+    uuid := hex_ke_bin(kripto::sha256(gadai baca kode))
+    perintah = perintah + u32le(27) + u32le(24) + teks::potong(gadai baca uuid, 0, 16)
+    perintah = perintah + u32le(2147483688) + u32le(24) + u64le(kode_off) + u64le(0)
+    perintah = perintah + u32le(2147483682) + u32le(48) + nol_banyak(40)
+    perintah = perintah + u32le(29) + u32le(16) + u32le(halaman) + u32le(tanda_len)
+    isi := kepala + perintah + nol_banyak(kode_off - 632) + kode + data
+    isi = isi + nol_banyak(halaman - teks::panjang(gadai baca isi))
+    balik isi + tanda_adhoc(gadai baca isi, halaman, gadai baca ident)
+}
+
+// ---------- Keadaan compiler subset ----------
+// Tipe nilai: 0 angka, 1 teks, 2 nol, 3 literal teks yang
+// belum diwujudkan (nilainya di hasil_teks, dilipat untuk
+// konkatenasi literal+literal).
+bentuk KeadaanMacho {
+    src: teks,
+    nsrc: angka,
+    pos: angka,
+    tok: angka,
+    tok_teks: teks,
+    tok_angka: angka,
+    arch: angka,
+    kode: teks,
+    kode_buf: teks,
+    data: teks,
+    data_buf: teks,
+    galat: teks,
+    fns: teks,
+    nfns: angka,
+    fix: teks,
+    label_pos: teks,
+    nlabel: angka,
+    vars: teks,
+    nvars: angka,
+    str_off: teks,
+    nstr: angka,
+    hasil_teks: teks,
+    fu_ada: angka,
+    fu_label: angka,
+    cetak_label: angka,
+    fn_hasil: angka,
+    fn_nama: teks,
+    dalam_fu: angka
+}
+
+f m_galat(gadai ubah k: KeadaanMacho, gadai baca pesan: teks) hasil nol {
+    kalau (k.galat == "") {
+        k.galat = pesan
+    }
+}
+
+f m_itoa(n: angka) hasil teks {
+    kalau (n == 0) {
+        balik "0"
+    }
+    x := n
+    tanda := ""
+    kalau (x < 0) {
+        tanda = "-"
+        x = 0 - x
+    }
+    hasil := ""
+    selama (x > 0) {
+        digit := x % 10
+        hasil = teks::dari_byte(48 + digit) + hasil
+        x = x / 10
+    }
+    balik tanda + hasil
+}
+
+f m_angka_dari_teks(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    tanda := 1
+    kalau (n > 0) {
+        kalau (teks::byte_di(gadai baca s, 0) == 45) {
+            tanda = 0 - 1
+            i = 1
+        }
+    }
+    hasil := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca s, i)
+        kalau (c >= 48 dan c <= 57) {
+            hasil = hasil * 10 + (c - 48)
+        }
+        i = i + 1
+    }
+    balik tanda * hasil
+}
+
+// Bidang ke-idx (0-based) dari s yang dipisah byte pemisah.
+f m_bidang(gadai baca s: teks, idx: angka, pemisah: angka) hasil teks {
+    n := teks::panjang(gadai baca s)
+    mulai := 0
+    kini := 0
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca s, i) == pemisah) {
+            kalau (kini == idx) {
+                balik teks::potong(gadai baca s, mulai, i)
+            }
+            kini = kini + 1
+            mulai = i + 1
+        }
+        i = i + 1
+    }
+    kalau (kini == idx) {
+        balik teks::potong(gadai baca s, mulai, n)
+    }
+    balik ""
+}
+
+f m_hitung_byte(gadai baca s: teks, byte_cari: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    hasil := 0
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca s, i) == byte_cari) {
+            hasil = hasil + 1
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Tabel fungsi: entri "nama|hasil|nparam|tipes|pos;" tipes
+// deret digit tipe parameter, pos offset kode atau -1.
+f m_cari_fn(gadai baca k: KeadaanMacho, gadai baca nama: teks) hasil angka {
+    i := 0
+    selama (i < k.nfns) {
+        entri := m_bidang(gadai baca k.fns, i, 59)
+        kalau (m_bidang(gadai baca entri, 0, 124) == nama) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f m_fn_bidang(gadai baca k: KeadaanMacho, idx: angka, bidang: angka) hasil teks {
+    entri := m_bidang(gadai baca k.fns, idx, 59)
+    balik m_bidang(gadai baca entri, bidang, 124)
+}
+
+f m_fn_atur_pos(gadai ubah k: KeadaanMacho, idx: angka, pos_baru: angka) hasil nol {
+    hasil := ""
+    i := 0
+    selama (i < k.nfns) {
+        entri := m_bidang(gadai baca k.fns, i, 59)
+        kalau (i == idx) {
+            baru := m_bidang(gadai baca entri, 0, 124)
+            baru = baru + "|"
+            baru = baru + m_bidang(gadai baca entri, 1, 124)
+            baru = baru + "|"
+            baru = baru + m_bidang(gadai baca entri, 2, 124)
+            baru = baru + "|"
+            baru = baru + m_bidang(gadai baca entri, 3, 124)
+            baru = baru + "|"
+            baru = baru + m_itoa(pos_baru)
+            entri = baru
+        }
+        hasil = hasil + entri
+        hasil = hasil + ";"
+        i = i + 1
+    }
+    k.fns = hasil
+}
+
+// Tabel variabel lokal fungsi berjalan: "nama|tipe;".
+// Indeks entri adalah slot frame-nya.
+f m_cari_var(gadai baca k: KeadaanMacho, gadai baca nama: teks) hasil angka {
+    i := 0
+    selama (i < k.nvars) {
+        entri := m_bidang(gadai baca k.vars, i, 59)
+        kalau (m_bidang(gadai baca entri, 0, 124) == nama) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f m_var_tipe(gadai baca k: KeadaanMacho, slot: angka) hasil angka {
+    entri := m_bidang(gadai baca k.vars, slot, 59)
+    balik m_angka_dari_teks(m_bidang(gadai baca entri, 1, 124))
+}
+
+f m_tambah_var(gadai ubah k: KeadaanMacho, gadai baca nama: teks, tipe: angka) hasil angka {
+    kalau (k.nvars >= 128) {
+        m_galat(gadai ubah k, "terlalu banyak variabel lokal dalam satu fungsi untuk subset macho (maksimal 128)")
+        balik 0
+    }
+    slot := k.nvars
+    k.vars = k.vars + nama
+    k.vars = k.vars + "|"
+    k.vars = k.vars + m_itoa(tipe)
+    k.vars = k.vars + ";"
+    k.nvars = k.nvars + 1
+    balik slot
+}
+
+f m_label_baru(gadai ubah k: KeadaanMacho) hasil angka {
+    id := k.nlabel
+    k.label_pos = k.label_pos + "-1,"
+    k.nlabel = k.nlabel + 1
+    balik id
+}
+
+f m_label_pos_ambil(gadai baca k: KeadaanMacho, id: angka) hasil angka {
+    balik m_angka_dari_teks(m_bidang(gadai baca k.label_pos, id, 44))
+}
+
+f m_label_letak(gadai ubah k: KeadaanMacho, id: angka, pos_baru: angka) hasil nol {
+    hasil := ""
+    i := 0
+    selama (i < k.nlabel) {
+        nilai := m_bidang(gadai baca k.label_pos, i, 44)
+        kalau (i == id) {
+            nilai = m_itoa(pos_baru)
+        }
+        hasil = hasil + nilai
+        hasil = hasil + ","
+        i = i + 1
+    }
+    k.label_pos = hasil
+}
+
+// Perbaikan alamat sesudah semua kode terbit: entri
+// "jenis,pos,indeks,extra;". Jenis 0 panggil fungsi indeks,
+// 1 alamat teks literal indeks, 2 lompat ke label indeks
+// (extra -1 tanpa syarat, 0 sama, 1 tidak sama), 3 panggil
+// runtime cetak angka (label indeks).
+f m_fix_tambah(gadai ubah k: KeadaanMacho, jenis: angka, pos: angka, indeks: angka, extra: angka) hasil nol {
+    k.fix = k.fix + m_itoa(jenis)
+    k.fix = k.fix + ","
+    k.fix = k.fix + m_itoa(pos)
+    k.fix = k.fix + ","
+    k.fix = k.fix + m_itoa(indeks)
+    k.fix = k.fix + ","
+    k.fix = k.fix + m_itoa(extra)
+    k.fix = k.fix + ";"
+}
+
+// ---------- Lexer subset ----------
+// Jenis token: 0 akhir, 1 nama, 2 angka, 3 teks literal,
+// 10 ( 11 ) 12 { 13 } 14 , 15 : 16 :: 17 := 18 = 19 ==
+// 20 != 21 < 22 <= 23 > 24 >= 25 + 26 - 27 * 28 / 29 %
+// 30 ; 31 . 32 [ 33 ] 34 !
+f m_adalah_huruf(c: angka) hasil angka {
+    kalau (c >= 97 dan c <= 122) {
+        balik 1
+    }
+    kalau (c >= 65 dan c <= 90) {
+        balik 1
+    }
+    kalau (c == 95) {
+        balik 1
+    }
+    kalau (c >= 128) {
+        balik 1
+    }
+    balik 0
+}
+
+f m_adalah_digit(c: angka) hasil angka {
+    kalau (c >= 48 dan c <= 57) {
+        balik 1
+    }
+    balik 0
+}
+
+f m_nilai_escape(c: angka) hasil angka {
+    kalau (c == 110) {
+        balik 10
+    }
+    kalau (c == 116) {
+        balik 9
+    }
+    kalau (c == 114) {
+        balik 13
+    }
+    kalau (c == 48) {
+        balik 0
+    }
+    kalau (c == 34) {
+        balik 34
+    }
+    kalau (c == 92) {
+        balik 92
+    }
+    kalau (c == 39) {
+        balik 39
+    }
+    balik 0 - 1
+}
+
+f m_lewati_putih(gadai ubah k: KeadaanMacho) hasil nol {
+    lanjut := 1
+    selama (lanjut == 1) {
+        lanjut = 0
+        putih := 1
+        selama (putih == 1) {
+            putih = 0
+            kalau (k.pos < k.nsrc) {
+                c := teks::byte_di(gadai baca k.src, k.pos)
+                kalau (c == 32 atau c == 9 atau c == 10 atau c == 13) {
+                    k.pos = k.pos + 1
+                    putih = 1
+                }
+            }
+        }
+        kalau (k.pos + 1 < k.nsrc) {
+            c0 := teks::byte_di(gadai baca k.src, k.pos)
+            c1 := teks::byte_di(gadai baca k.src, k.pos + 1)
+            kalau (c0 == 47 dan c1 == 47) {
+                baris := 1
+                selama (baris == 1) {
+                    baris = 0
+                    kalau (k.pos < k.nsrc) {
+                        kalau (teks::byte_di(gadai baca k.src, k.pos) != 10) {
+                            k.pos = k.pos + 1
+                            baris = 1
+                        }
+                    }
+                }
+                lanjut = 1
+            }
+            kalau (c0 == 47 dan c1 == 42) {
+                k.pos = k.pos + 2
+                tutup := 0
+                selama (tutup == 0) {
+                    kalau (k.pos + 1 >= k.nsrc) {
+                        tutup = 2
+                    } kalau tidak {
+                        d0 := teks::byte_di(gadai baca k.src, k.pos)
+                        d1 := teks::byte_di(gadai baca k.src, k.pos + 1)
+                        kalau (d0 == 42 dan d1 == 47) {
+                            k.pos = k.pos + 2
+                            tutup = 1
+                        } kalau tidak {
+                            k.pos = k.pos + 1
+                        }
+                    }
+                }
+                kalau (tutup == 2) {
+                    m_galat(gadai ubah k, "komentar blok /* tidak ditutup")
+                    k.pos = k.nsrc
+                }
+                lanjut = 1
+            }
+        }
+    }
+}
+
+f m_maju(gadai ubah k: KeadaanMacho) hasil nol {
+    k.tok_teks = ""
+    k.tok_angka = 0
+    kalau (k.galat != "") {
+        k.tok = 0
+        balik
+    }
+    m_lewati_putih(gadai ubah k)
+    kalau (k.galat != "") {
+        k.tok = 0
+        balik
+    }
+    kalau (k.pos >= k.nsrc) {
+        k.tok = 0
+        balik
+    }
+    c := teks::byte_di(gadai baca k.src, k.pos)
+    kalau (m_adalah_huruf(c) == 1) {
+        mulai := k.pos
+        jalan := 1
+        selama (jalan == 1) {
+            jalan = 0
+            kalau (k.pos < k.nsrc) {
+                d := teks::byte_di(gadai baca k.src, k.pos)
+                kalau (m_adalah_huruf(d) == 1 atau m_adalah_digit(d) == 1) {
+                    k.pos = k.pos + 1
+                    jalan = 1
+                }
+            }
+        }
+        k.tok = 1
+        k.tok_teks = teks::potong(gadai baca k.src, mulai, k.pos)
+        balik
+    }
+    kalau (m_adalah_digit(c) == 1) {
+        nilai := 0
+        kalau (c == 48 dan k.pos + 1 < k.nsrc) {
+            c1 := teks::byte_di(gadai baca k.src, k.pos + 1)
+            kalau (c1 == 120 atau c1 == 88) {
+                k.pos = k.pos + 2
+                ada := 0
+                jalan := 1
+                selama (jalan == 1) {
+                    jalan = 0
+                    kalau (k.pos < k.nsrc) {
+                        d := teks::byte_di(gadai baca k.src, k.pos)
+                        hv := 0 - 1
+                        kalau (d >= 48 dan d <= 57) {
+                            hv = d - 48
+                        }
+                        kalau (d >= 97 dan d <= 102) {
+                            hv = d - 87
+                        }
+                        kalau (d >= 65 dan d <= 70) {
+                            hv = d - 55
+                        }
+                        kalau (hv >= 0) {
+                            ada = 1
+                            kalau (nilai > 576460752303423487) {
+                                m_galat(gadai ubah k, "literal angka heksadesimal terlalu besar untuk subset macho")
+                                k.tok = 0
+                                balik
+                            }
+                            nilai = nilai * 16 + hv
+                            k.pos = k.pos + 1
+                            jalan = 1
+                        }
+                    }
+                }
+                kalau (ada == 0) {
+                    m_galat(gadai ubah k, "literal heksadesimal 0x tanpa digit")
+                    k.tok = 0
+                    balik
+                }
+                k.tok = 2
+                k.tok_angka = nilai
+                balik
+            }
+        }
+        jalan := 1
+        selama (jalan == 1) {
+            jalan = 0
+            kalau (k.pos < k.nsrc) {
+                d := teks::byte_di(gadai baca k.src, k.pos)
+                kalau (m_adalah_digit(d) == 1) {
+                    kalau (nilai > 922337203685477580) {
+                        m_galat(gadai ubah k, "literal angka terlalu besar untuk subset macho")
+                        k.tok = 0
+                        balik
+                    }
+                    nilai = nilai * 10 + (d - 48)
+                    k.pos = k.pos + 1
+                    jalan = 1
+                } kalau tidak {
+                    kalau (d == 95) {
+                        k.pos = k.pos + 1
+                        jalan = 1
+                    }
+                }
+            }
+        }
+        k.tok = 2
+        k.tok_angka = nilai
+        balik
+    }
+    kalau (c == 34) {
+        k.pos = k.pos + 1
+        hasil := ""
+        selama (k.pos < k.nsrc) {
+            d := teks::byte_di(gadai baca k.src, k.pos)
+            kalau (d == 34) {
+                k.pos = k.pos + 1
+                k.tok = 3
+                k.tok_teks = hasil
+                balik
+            }
+            kalau (d == 10) {
+                m_galat(gadai ubah k, "teks literal tidak ditutup sebelum akhir baris")
+                k.tok = 0
+                balik
+            }
+            kalau (d == 92) {
+                kalau (k.pos + 1 >= k.nsrc) {
+                    m_galat(gadai ubah k, "escape teks literal terpotong di akhir berkas")
+                    k.tok = 0
+                    balik
+                }
+                ev := m_nilai_escape(teks::byte_di(gadai baca k.src, k.pos + 1))
+                kalau (ev < 0) {
+                    m_galat(gadai ubah k, "escape teks literal tidak dikenal dalam subset macho (yang didukung \\n \\t \\r \\0 \\\" \\\\ \\')")
+                    k.tok = 0
+                    balik
+                }
+                hasil = hasil + b(ev)
+                k.pos = k.pos + 2
+            } kalau tidak {
+                hasil = hasil + b(d)
+                k.pos = k.pos + 1
+            }
+        }
+        m_galat(gadai ubah k, "teks literal tidak ditutup sampai akhir berkas")
+        k.tok = 0
+        balik
+    }
+    kalau (c == 39) {
+        k.pos = k.pos + 1
+        kalau (k.pos >= k.nsrc) {
+            m_galat(gadai ubah k, "literal karakter terpotong di akhir berkas")
+            k.tok = 0
+            balik
+        }
+        d := teks::byte_di(gadai baca k.src, k.pos)
+        nilai := d
+        kalau (d == 92) {
+            kalau (k.pos + 1 >= k.nsrc) {
+                m_galat(gadai ubah k, "escape literal karakter terpotong")
+                k.tok = 0
+                balik
+            }
+            nilai = m_nilai_escape(teks::byte_di(gadai baca k.src, k.pos + 1))
+            kalau (nilai < 0) {
+                m_galat(gadai ubah k, "escape literal karakter tidak dikenal dalam subset macho")
+                k.tok = 0
+                balik
+            }
+            k.pos = k.pos + 2
+        } kalau tidak {
+            k.pos = k.pos + 1
+        }
+        kalau (k.pos >= k.nsrc) {
+            m_galat(gadai ubah k, "literal karakter tidak ditutup")
+            k.tok = 0
+            balik
+        }
+        kalau (teks::byte_di(gadai baca k.src, k.pos) != 39) {
+            m_galat(gadai ubah k, "literal karakter harus tepat satu karakter")
+            k.tok = 0
+            balik
+        }
+        k.pos = k.pos + 1
+        k.tok = 2
+        k.tok_angka = nilai
+        balik
+    }
+    c1 := 0
+    kalau (k.pos + 1 < k.nsrc) {
+        c1 = teks::byte_di(gadai baca k.src, k.pos + 1)
+    }
+    kalau (c == 58 dan c1 == 58) {
+        k.tok = 16
+        k.pos = k.pos + 2
+        balik
+    }
+    kalau (c == 58 dan c1 == 61) {
+        k.tok = 17
+        k.pos = k.pos + 2
+        balik
+    }
+    kalau (c == 61 dan c1 == 61) {
+        k.tok = 19
+        k.pos = k.pos + 2
+        balik
+    }
+    kalau (c == 33 dan c1 == 61) {
+        k.tok = 20
+        k.pos = k.pos + 2
+        balik
+    }
+    kalau (c == 60 dan c1 == 61) {
+        k.tok = 22
+        k.pos = k.pos + 2
+        balik
+    }
+    kalau (c == 62 dan c1 == 61) {
+        k.tok = 24
+        k.pos = k.pos + 2
+        balik
+    }
+    k.pos = k.pos + 1
+    kalau (c == 40) { k.tok = 10 balik }
+    kalau (c == 41) { k.tok = 11 balik }
+    kalau (c == 123) { k.tok = 12 balik }
+    kalau (c == 125) { k.tok = 13 balik }
+    kalau (c == 44) { k.tok = 14 balik }
+    kalau (c == 58) { k.tok = 15 balik }
+    kalau (c == 61) { k.tok = 18 balik }
+    kalau (c == 60) { k.tok = 21 balik }
+    kalau (c == 62) { k.tok = 23 balik }
+    kalau (c == 43) { k.tok = 25 balik }
+    kalau (c == 45) { k.tok = 26 balik }
+    kalau (c == 42) { k.tok = 27 balik }
+    kalau (c == 47) { k.tok = 28 balik }
+    kalau (c == 37) { k.tok = 29 balik }
+    kalau (c == 59) { k.tok = 30 balik }
+    kalau (c == 46) { k.tok = 31 balik }
+    kalau (c == 91) { k.tok = 32 balik }
+    kalau (c == 93) { k.tok = 33 balik }
+    kalau (c == 33) { k.tok = 34 balik }
+    kalau (c == 38 atau c == 124) {
+        m_galat(gadai ubah k, "operator && atau || tidak didukung subset macho; pakai kata dan atau atau")
+        k.tok = 0
+        balik
+    }
+    pesan := "karakter tidak dikenal dalam subset macho (byte "
+    pesan = pesan + m_itoa(c)
+    pesan = pesan + ")"
+    m_galat(gadai ubah k, pesan)
+    k.tok = 0
+}
+
+f m_harap(gadai ubah k: KeadaanMacho, jenis: angka, gadai baca apa: teks) hasil nol {
+    kalau (k.galat != "") {
+        balik
+    }
+    kalau (k.tok != jenis) {
+        pesan := "diharapkan "
+        pesan = pesan + apa
+        kalau (k.tok == 1) {
+            pesan = pesan + ", ketemu nama "
+            pesan = pesan + k.tok_teks
+        }
+        m_galat(gadai ubah k, pesan)
+        balik
+    }
+    m_maju(gadai ubah k)
+}
+
+f m_adalah_kata_kunci(gadai baca nama: teks) hasil angka {
+    kalau (nama == "masukan" atau nama == "f" atau nama == "fu") {
+        balik 1
+    }
+    kalau (nama == "hasil" atau nama == "balik" atau nama == "selama") {
+        balik 1
+    }
+    kalau (nama == "kalau" atau nama == "tidak" atau nama == "dan") {
+        balik 1
+    }
+    kalau (nama == "atau" atau nama == "gadai" atau nama == "baca") {
+        balik 1
+    }
+    kalau (nama == "ubah" atau nama == "angka" atau nama == "teks") {
+        balik 1
+    }
+    kalau (nama == "nol" atau nama == "logika" atau nama == "arus") {
+        balik 1
+    }
+    balik 0
+}
+
+// ---------- Emit byte kode dan data ----------
+f m_flush_kode(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.kode_buf != "") {
+        gabung := k.kode + k.kode_buf
+        k.kode = gabung
+        k.kode_buf = ""
+    }
+}
+
+f m_flush_data(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.data_buf != "") {
+        gabung := k.data + k.data_buf
+        k.data = gabung
+        k.data_buf = ""
+    }
+}
+
+f m_pos(gadai baca k: KeadaanMacho) hasil angka {
+    a := teks::panjang(gadai baca k.kode)
+    c := teks::panjang(gadai baca k.kode_buf)
+    balik a + c
+}
+
+f m_data_panjang(gadai baca k: KeadaanMacho) hasil angka {
+    a := teks::panjang(gadai baca k.data)
+    c := teks::panjang(gadai baca k.data_buf)
+    balik a + c
+}
+
+f m_e1(gadai ubah k: KeadaanMacho, x: angka) hasil nol {
+    k.kode_buf = k.kode_buf + b(x)
+    n := teks::panjang(gadai baca k.kode_buf)
+    kalau (n >= 1024) {
+        m_flush_kode(gadai ubah k)
+    }
+}
+
+f m_e_teks(gadai ubah k: KeadaanMacho, gadai baca s: teks) hasil nol {
+    k.kode_buf = k.kode_buf + s
+    n := teks::panjang(gadai baca k.kode_buf)
+    kalau (n >= 1024) {
+        m_flush_kode(gadai ubah k)
+    }
+}
+
+f m_e32(gadai ubah k: KeadaanMacho, v: angka) hasil nol {
+    m_e_teks(gadai ubah k, u32le(v))
+}
+
+// Satu instruksi ARM64 32 bit.
+f m_op(gadai ubah k: KeadaanMacho, op: angka) hasil nol {
+    m_e32(gadai ubah k, op)
+}
+
+f m_tambal(gadai ubah k: KeadaanMacho, pos: angka, gadai baca bytes: teks) hasil nol {
+    m_flush_kode(gadai ubah k)
+    total := teks::panjang(gadai baca k.kode)
+    n := teks::panjang(gadai baca bytes)
+    kiri := teks::potong(gadai baca k.kode, 0, pos)
+    kanan := teks::potong(gadai baca k.kode, pos + n, total)
+    gabung := kiri + bytes
+    gabung = gabung + kanan
+    k.kode = gabung
+}
+
+// ---------- Emit instruksi per arsitektur ----------
+// Mesin tumpukan sederhana: nilai berjalan di akumulator
+// (ARM64 x0, teks x0=penunjuk x1=panjang; x86_64 rax, teks
+// rax=penunjuk rdx=panjang). Slot lokal 16 byte per variabel
+// di bawah penunjuk frame (x29/rbp), parameter disalin ke
+// slotnya saat masuk fungsi. Argumen dievaluasi kiri ke
+// kanan, didorong ke tumpukan, lalu dipindah ke register
+// argumen (ARM64 x0..x7, x86_64 rdi rsi rdx rcx r8 r9;
+// teks memakai dua register berurutan).
+f m_reg_x86(idx: angka) hasil angka {
+    kalau (idx == 0) { balik 7 }
+    kalau (idx == 1) { balik 6 }
+    kalau (idx == 2) { balik 2 }
+    kalau (idx == 3) { balik 1 }
+    kalau (idx == 4) { balik 8 }
+    balik 9
+}
+
+f m_emit_imm(gadai ubah k: KeadaanMacho, nilai: angka) hasil nol {
+    kalau (k.arch == 0) {
+        kalau (nilai >= 0 dan nilai < 65536) {
+            m_op(gadai ubah k, 3531603968 + nilai * 32)
+            balik
+        }
+        kalau (nilai < 0 dan nilai >= 0 - 65536) {
+            m_op(gadai ubah k, 2457862144 + (0 - 1 - nilai) * 32)
+            balik
+        }
+        sisa := nilai
+        i := 0
+        selama (i < 4) {
+            potong := sisa % 65536
+            kalau (potong < 0) {
+                potong = potong + 65536
+            }
+            kalau (i == 0) {
+                m_op(gadai ubah k, 3531603968 + potong * 32)
+            } kalau tidak {
+                kalau (potong != 0) {
+                    m_op(gadai ubah k, 4068474880 + i * 2097152 + potong * 32)
+                }
+            }
+            sisa = (sisa - potong) / 65536
+            i = i + 1
+        }
+        balik
+    }
+    kalau (nilai >= 0 - 2147483648 dan nilai <= 2147483647) {
+        m_e1(gadai ubah k, 184)
+        m_e32(gadai ubah k, nilai)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 184)
+    m_e_teks(gadai ubah k, u64le(nilai))
+}
+
+// Wujudkan literal teks: byte masuk data sesudah kode,
+// akumulator menunjuk ke sana. Alamat absolut ARM64
+// ditambal sesudah panjang kode final diketahui (movz
+// penunjuk + movk bit 32 karena vmaddr 0x100000000), x86_64
+// lea rip-relatif ditambal dengan disp32.
+f m_emit_literal_teks(gadai ubah k: KeadaanMacho, gadai baca s: teks) hasil nol {
+    panjang := teks::panjang(gadai baca s)
+    kalau (panjang > 16000) {
+        m_galat(gadai ubah k, "teks literal terlalu panjang untuk satu halaman Mach-O subset macho")
+        balik
+    }
+    off := m_data_panjang(gadai baca k)
+    k.data_buf = k.data_buf + s
+    nbuf := teks::panjang(gadai baca k.data_buf)
+    kalau (nbuf >= 1024) {
+        m_flush_data(gadai ubah k)
+    }
+    idx := k.nstr
+    k.str_off = k.str_off + m_itoa(off)
+    k.str_off = k.str_off + ","
+    k.nstr = k.nstr + 1
+    kalau (k.arch == 0) {
+        pos := m_pos(gadai baca k)
+        m_op(gadai ubah k, 3531603968)
+        m_fix_tambah(gadai ubah k, 1, pos, idx, 0)
+        m_op(gadai ubah k, 4072669216)
+        m_op(gadai ubah k, 3531603968 + panjang * 32 + 1)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 141)
+    m_e1(gadai ubah k, 5)
+    pos := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    m_fix_tambah(gadai ubah k, 1, pos, idx, 0)
+    m_e1(gadai ubah k, 186)
+    m_e32(gadai ubah k, panjang)
+}
+
+f m_emit_dorong(gadai ubah k: KeadaanMacho, tipe: angka) hasil nol {
+    kalau (k.arch == 0) {
+        kalau (tipe == 1) {
+            m_op(gadai ubah k, 2847867872 + 1024)
+        } kalau tidak {
+            m_op(gadai ubah k, 4162785248)
+        }
+        balik
+    }
+    kalau (tipe == 1) {
+        m_e1(gadai ubah k, 82)
+        m_e1(gadai ubah k, 80)
+    } kalau tidak {
+        m_e1(gadai ubah k, 80)
+    }
+}
+
+// Ambil argumen dari tumpukan ke register urutan idx
+// (teks: idx penunjuk, idx+1 panjang). Dipanggil mundur
+// dari argumen terakhir.
+f m_emit_ambil_arg(gadai ubah k: KeadaanMacho, idx: angka, tipe: angka) hasil nol {
+    kalau (k.arch == 0) {
+        kalau (tipe == 1) {
+            m_op(gadai ubah k, 2831221728 + (idx + 1) * 1024 + idx)
+        } kalau tidak {
+            m_op(gadai ubah k, 4165011424 + idx)
+        }
+        balik
+    }
+    reg := m_reg_x86(idx)
+    m_emit_pop_reg_x86(gadai ubah k, reg)
+    kalau (tipe == 1) {
+        reg2 := m_reg_x86(idx + 1)
+        m_emit_pop_reg_x86(gadai ubah k, reg2)
+    }
+}
+
+f m_emit_pop_reg_x86(gadai ubah k: KeadaanMacho, reg: angka) hasil nol {
+    kalau (reg == 7) { m_e1(gadai ubah k, 95) balik }
+    kalau (reg == 6) { m_e1(gadai ubah k, 94) balik }
+    kalau (reg == 2) { m_e1(gadai ubah k, 90) balik }
+    kalau (reg == 1) { m_e1(gadai ubah k, 89) balik }
+    kalau (reg == 8) {
+        m_e1(gadai ubah k, 65)
+        m_e1(gadai ubah k, 88)
+        balik
+    }
+    m_e1(gadai ubah k, 65)
+    m_e1(gadai ubah k, 89)
+}
+
+// Salin register argumen urutan idx ke slot parameter.
+f m_emit_param_ke_slot(gadai ubah k: KeadaanMacho, idx: angka, slot: angka, tipe: angka) hasil nol {
+    kalau (k.arch == 0) {
+        mag := 16 + slot * 16
+        m_op(gadai ubah k, 3506439081 + mag * 1024)
+        m_op(gadai ubah k, 4177527072 + idx)
+        kalau (tipe == 1) {
+            m_op(gadai ubah k, 4177528096 + idx + 1)
+        }
+        balik
+    }
+    disp := 0 - 16 - slot * 16
+    reg := m_reg_x86(idx)
+    m_emit_simpan_reg_x86(gadai ubah k, reg, disp)
+    kalau (tipe == 1) {
+        reg2 := m_reg_x86(idx + 1)
+        m_emit_simpan_reg_x86(gadai ubah k, reg2, disp + 8)
+    }
+}
+
+f m_emit_simpan_reg_x86(gadai ubah k: KeadaanMacho, reg: angka, disp: angka) hasil nol {
+    kalau (reg >= 8) {
+        m_e1(gadai ubah k, 76)
+        m_e1(gadai ubah k, 137)
+        m_e1(gadai ubah k, 128 + (reg - 8) * 8 + 5)
+    } kalau tidak {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 137)
+        m_e1(gadai ubah k, 128 + reg * 8 + 5)
+    }
+    m_e32(gadai ubah k, disp)
+}
+
+f m_emit_muat_var(gadai ubah k: KeadaanMacho, slot: angka, tipe: angka) hasil nol {
+    kalau (k.arch == 0) {
+        mag := 16 + slot * 16
+        m_op(gadai ubah k, 3506439081 + mag * 1024)
+        m_op(gadai ubah k, 4181721376)
+        kalau (tipe == 1) {
+            m_op(gadai ubah k, 4181722400 + 1)
+        }
+        balik
+    }
+    disp := 0 - 16 - slot * 16
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 139)
+    m_e1(gadai ubah k, 133)
+    m_e32(gadai ubah k, disp)
+    kalau (tipe == 1) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 139)
+        m_e1(gadai ubah k, 149)
+        m_e32(gadai ubah k, disp + 8)
+    }
+}
+
+f m_emit_simpan_var(gadai ubah k: KeadaanMacho, slot: angka, tipe: angka) hasil nol {
+    kalau (k.arch == 0) {
+        mag := 16 + slot * 16
+        m_op(gadai ubah k, 3506439081 + mag * 1024)
+        m_op(gadai ubah k, 4177527072)
+        kalau (tipe == 1) {
+            m_op(gadai ubah k, 4177528096 + 1)
+        }
+        balik
+    }
+    disp := 0 - 16 - slot * 16
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 133)
+    m_e32(gadai ubah k, disp)
+    kalau (tipe == 1) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 137)
+        m_e1(gadai ubah k, 149)
+        m_e32(gadai ubah k, disp + 8)
+    }
+}
+
+// Prolog fungsi; mengembalikan posisi tambalan ukuran
+// frame (diketahui sesudah badan fungsi terurai).
+f m_emit_prolog(gadai ubah k: KeadaanMacho) hasil angka {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 2847898621)
+        m_op(gadai ubah k, 2432697341)
+        pos := m_pos(gadai baca k)
+        m_op(gadai ubah k, 3506439167)
+        balik pos
+    }
+    m_e1(gadai ubah k, 85)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 229)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 129)
+    m_e1(gadai ubah k, 236)
+    pos := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    balik pos
+}
+
+f m_tambal_frame(gadai ubah k: KeadaanMacho, pos: angka, nslot: angka) hasil nol {
+    frame := nslot * 16
+    kalau (k.arch == 0) {
+        m_tambal(gadai ubah k, pos, u32le(3506439167 + frame * 1024))
+        balik
+    }
+    m_tambal(gadai ubah k, pos, u32le(frame))
+}
+
+// Epilog balik: akumulator sudah berisi hasil. Di fu,
+// akumulator jadi kode keluar proses lewat syscall exit
+// Darwin; di fungsi biasa kembali ke pemanggil.
+f m_emit_epilog(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.dalam_fu == 1) {
+        kalau (k.arch == 0) {
+            m_op(gadai ubah k, 3531604016)
+            m_op(gadai ubah k, 3556773889)
+            balik
+        }
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 137)
+        m_e1(gadai ubah k, 199)
+        m_e1(gadai ubah k, 184)
+        m_e32(gadai ubah k, 33554433)
+        m_e1(gadai ubah k, 15)
+        m_e1(gadai ubah k, 5)
+        balik
+    }
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 2432697279)
+        m_op(gadai ubah k, 2831252477)
+        m_op(gadai ubah k, 3596551104)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 236)
+    m_e1(gadai ubah k, 93)
+    m_e1(gadai ubah k, 195)
+}
+
+f m_emit_lompat(gadai ubah k: KeadaanMacho, label: angka, syarat: angka) hasil nol {
+    kalau (k.arch == 0) {
+        pos := m_pos(gadai baca k)
+        kalau (syarat < 0) {
+            m_op(gadai ubah k, 335544320)
+        } kalau tidak {
+            m_op(gadai ubah k, 1409286144 + syarat)
+        }
+        m_fix_tambah(gadai ubah k, 2, pos, label, syarat)
+        balik
+    }
+    kalau (syarat < 0) {
+        m_e1(gadai ubah k, 233)
+    } kalau tidak {
+        m_e1(gadai ubah k, 15)
+        kalau (syarat == 0) {
+            m_e1(gadai ubah k, 132)
+        } kalau tidak {
+            m_e1(gadai ubah k, 133)
+        }
+    }
+    pos := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    m_fix_tambah(gadai ubah k, 2, pos, label, syarat)
+}
+
+f m_emit_panggil_fn(gadai ubah k: KeadaanMacho, idx: angka) hasil nol {
+    kalau (k.arch == 0) {
+        pos := m_pos(gadai baca k)
+        m_op(gadai ubah k, 2483027968)
+        m_fix_tambah(gadai ubah k, 0, pos, idx, 0)
+        balik
+    }
+    m_e1(gadai ubah k, 232)
+    pos := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    m_fix_tambah(gadai ubah k, 0, pos, idx, 0)
+}
+
+f m_emit_panggil_runtime(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.arch == 0) {
+        pos := m_pos(gadai baca k)
+        m_op(gadai ubah k, 2483027968)
+        m_fix_tambah(gadai ubah k, 3, pos, k.cetak_label, 0)
+        balik
+    }
+    m_e1(gadai ubah k, 232)
+    pos := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    m_fix_tambah(gadai ubah k, 3, pos, k.cetak_label, 0)
+}
+
+f m_emit_banding_nol(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 4043309087)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 133)
+    m_e1(gadai ubah k, 192)
+}
+
+// Akumulator = 1 bila perbandingan terakhir dengan nol
+// sesuai syarat (0 sama, 1 tidak sama), selain itu 0.
+f m_emit_set_syarat(gadai ubah k: KeadaanMacho, syarat: angka) hasil nol {
+    kalau (k.arch == 0) {
+        inv := 1 - syarat
+        m_op(gadai ubah k, 2594113504 + inv * 4096)
+        balik
+    }
+    m_e1(gadai ubah k, 15)
+    kalau (syarat == 0) {
+        m_e1(gadai ubah k, 148)
+    } kalau tidak {
+        m_e1(gadai ubah k, 149)
+    }
+    m_e1(gadai ubah k, 192)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 182)
+    m_e1(gadai ubah k, 192)
+}
+
+f m_emit_neg(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 3405775840)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 247)
+    m_e1(gadai ubah k, 216)
+}
+
+// Operasi biner angka: operan kiri sudah didorong,
+// operan kanan di akumulator. op: 43 + 45 - 42 * 47 /
+// 37 %, perbandingan 1 == 2 != 3 < 4 <= 5 > 6 >=.
+f m_emit_binop(gadai ubah k: KeadaanMacho, op: angka) hasil nol {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 2852127714)
+        m_op(gadai ubah k, 4165011424)
+        kalau (op == 43) { m_op(gadai ubah k, 2332164096) balik }
+        kalau (op == 45) { m_op(gadai ubah k, 3405905920) balik }
+        kalau (op == 42) { m_op(gadai ubah k, 2600631296) balik }
+        kalau (op == 47) { m_op(gadai ubah k, 2596408320) balik }
+        kalau (op == 37) {
+            m_op(gadai ubah k, 2596408329)
+            m_op(gadai ubah k, 2600632608)
+            balik
+        }
+        m_op(gadai ubah k, 3942776863)
+        syarat := 0
+        kalau (op == 1) { syarat = 0 }
+        kalau (op == 2) { syarat = 1 }
+        kalau (op == 3) { syarat = 11 }
+        kalau (op == 4) { syarat = 13 }
+        kalau (op == 5) { syarat = 12 }
+        kalau (op == 6) { syarat = 10 }
+        inv := syarat
+        kalau (syarat % 2 == 0) {
+            inv = syarat + 1
+        } kalau tidak {
+            inv = syarat - 1
+        }
+        m_op(gadai ubah k, 2594113504 + inv * 4096)
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 193)
+    m_e1(gadai ubah k, 88)
+    kalau (op == 43) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 1)
+        m_e1(gadai ubah k, 200)
+        balik
+    }
+    kalau (op == 45) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 41)
+        m_e1(gadai ubah k, 200)
+        balik
+    }
+    kalau (op == 42) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 15)
+        m_e1(gadai ubah k, 175)
+        m_e1(gadai ubah k, 193)
+        balik
+    }
+    kalau (op == 47 atau op == 37) {
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 153)
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 247)
+        m_e1(gadai ubah k, 249)
+        kalau (op == 37) {
+            m_e1(gadai ubah k, 72)
+            m_e1(gadai ubah k, 137)
+            m_e1(gadai ubah k, 208)
+        }
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 57)
+    m_e1(gadai ubah k, 200)
+    m_e1(gadai ubah k, 15)
+    kalau (op == 1) { m_e1(gadai ubah k, 148) }
+    kalau (op == 2) { m_e1(gadai ubah k, 149) }
+    kalau (op == 3) { m_e1(gadai ubah k, 156) }
+    kalau (op == 4) { m_e1(gadai ubah k, 158) }
+    kalau (op == 5) { m_e1(gadai ubah k, 159) }
+    kalau (op == 6) { m_e1(gadai ubah k, 157) }
+    m_e1(gadai ubah k, 192)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 182)
+    m_e1(gadai ubah k, 192)
+}
+
+// Tulis akumulator teks ke stdout lewat syscall write
+// Darwin (ARM64 x16=4 svc 0x80, x86_64 rax=33554436),
+// tambah baris baru bila baris_baru 1.
+f m_emit_tulis_teks(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 2852193250)
+        m_op(gadai ubah k, 2852127713)
+        m_op(gadai ubah k, 3531604000)
+        m_op(gadai ubah k, 3531604112)
+        m_op(gadai ubah k, 3556773889)
+        kalau (baris_baru == 1) {
+            m_emit_literal_teks(gadai ubah k, "\n")
+            m_op(gadai ubah k, 2852193250)
+            m_op(gadai ubah k, 2852127713)
+            m_op(gadai ubah k, 3531604000)
+            m_op(gadai ubah k, 3531604112)
+            m_op(gadai ubah k, 3556773889)
+        }
+        balik
+    }
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 198)
+    m_e1(gadai ubah k, 191)
+    m_e32(gadai ubah k, 1)
+    m_e1(gadai ubah k, 184)
+    m_e32(gadai ubah k, 33554436)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 5)
+    kalau (baris_baru == 1) {
+        m_e1(gadai ubah k, 106)
+        m_e1(gadai ubah k, 10)
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 137)
+        m_e1(gadai ubah k, 230)
+        m_e1(gadai ubah k, 186)
+        m_e32(gadai ubah k, 1)
+        m_e1(gadai ubah k, 191)
+        m_e32(gadai ubah k, 1)
+        m_e1(gadai ubah k, 184)
+        m_e32(gadai ubah k, 33554436)
+        m_e1(gadai ubah k, 15)
+        m_e1(gadai ubah k, 5)
+        m_e1(gadai ubah k, 72)
+        m_e1(gadai ubah k, 131)
+        m_e1(gadai ubah k, 196)
+        m_e1(gadai ubah k, 8)
+    }
+}
+
+// Cetak akumulator angka desimal lewat runtime kecil di
+// akhir kode; penanda baris baru diteruskan sebagai
+// argumen kedua runtime.
+f m_emit_tulis_angka(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
+    kalau (k.arch == 0) {
+        m_op(gadai ubah k, 3531603968 + baris_baru * 32 + 1)
+        m_emit_panggil_runtime(gadai ubah k)
+        balik
+    }
+    m_e1(gadai ubah k, 185)
+    m_e32(gadai ubah k, baris_baru)
+    m_emit_panggil_runtime(gadai ubah k)
+}
+
+// Runtime cetak angka: bagi 10 berulang di tumpukan,
+// tanda minus untuk negatif (termasuk nilai minimum,
+// magnitudonya dihitung tak bertanda), lalu write Darwin
+// dan baris baru opsional. Hanya register caller-saved
+// yang disentuh; frame pemanggil tidak diganggu.
+f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
+    pos := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, k.cetak_label, pos)
+    kalau (k.arch == 0) {
+        lab_putar := m_label_baru(gadai ubah k)
+        lab_tulis := m_label_baru(gadai ubah k)
+        lab_selesai := m_label_baru(gadai ubah k)
+        m_op(gadai ubah k, 3506488319)
+        m_op(gadai ubah k, 4177532897)
+        m_op(gadai ubah k, 2432730089)
+        m_op(gadai ubah k, 2852717546)
+        m_op(gadai ubah k, 4043309087)
+        lab_pos := m_label_baru(gadai ubah k)
+        m_emit_lompat(gadai ubah k, lab_pos, 10)
+        m_op(gadai ubah k, 3531604011)
+        m_op(gadai ubah k, 3405775840)
+        lab_ke_putar := m_label_baru(gadai ubah k)
+        m_emit_lompat(gadai ubah k, lab_ke_putar, 0 - 1)
+        p := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_pos, p)
+        m_op(gadai ubah k, 3531603979)
+        p2 := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_ke_putar, p2)
+        m_op(gadai ubah k, 3531604300)
+        p3 := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_putar, p3)
+        m_op(gadai ubah k, 2597062669)
+        m_op(gadai ubah k, 2601288110)
+        m_op(gadai ubah k, 2432745934)
+        m_op(gadai ubah k, 3506439498)
+        m_op(gadai ubah k, 956301646)
+        m_op(gadai ubah k, 2852979680)
+        m_op(gadai ubah k, 4043309087)
+        m_emit_lompat(gadai ubah k, lab_putar, 1)
+        m_op(gadai ubah k, 4043309439)
+        m_emit_lompat(gadai ubah k, lab_tulis, 0)
+        m_op(gadai ubah k, 3506439498)
+        m_op(gadai ubah k, 1384121774)
+        m_op(gadai ubah k, 956301646)
+        p4 := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_tulis, p4)
+        m_op(gadai ubah k, 3406430498)
+        m_op(gadai ubah k, 2852783073)
+        m_op(gadai ubah k, 3531604000)
+        m_op(gadai ubah k, 3531604112)
+        m_op(gadai ubah k, 3556773889)
+        m_op(gadai ubah k, 4181727201)
+        m_op(gadai ubah k, 4043309119)
+        m_emit_lompat(gadai ubah k, lab_selesai, 0)
+        m_op(gadai ubah k, 1384120654)
+        m_op(gadai ubah k, 956335086)
+        m_op(gadai ubah k, 2432730081)
+        m_op(gadai ubah k, 3531604002)
+        m_op(gadai ubah k, 3531604000)
+        m_op(gadai ubah k, 3531604112)
+        m_op(gadai ubah k, 3556773889)
+        p5 := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_selesai, p5)
+        m_op(gadai ubah k, 2432746495)
+        m_op(gadai ubah k, 3596551104)
+        balik
+    }
+    lab_putar := m_label_baru(gadai ubah k)
+    lab_tulis := m_label_baru(gadai ubah k)
+    lab_selesai := m_label_baru(gadai ubah k)
+    lab_pos := m_label_baru(gadai ubah k)
+    // sub rsp, 40 ; mov [rsp+32], rcx ; lea r9, [rsp+32]
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 131)
+    m_e1(gadai ubah k, 236)
+    m_e1(gadai ubah k, 40)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 36)
+    m_e1(gadai ubah k, 32)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 141)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 36)
+    m_e1(gadai ubah k, 32)
+    // mov r10, r9 ; xor r11d, r11d ; test rax, rax ; jge pos
+    m_e1(gadai ubah k, 77)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 202)
+    m_e1(gadai ubah k, 69)
+    m_e1(gadai ubah k, 49)
+    m_e1(gadai ubah k, 219)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 133)
+    m_e1(gadai ubah k, 192)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 141)
+    pos_jge := m_pos(gadai baca k)
+    m_e32(gadai ubah k, 0)
+    m_fix_tambah(gadai ubah k, 2, pos_jge, lab_pos, 0)
+    // mov r11d, 1 ; neg rax
+    m_e1(gadai ubah k, 65)
+    m_e1(gadai ubah k, 187)
+    m_e32(gadai ubah k, 1)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 247)
+    m_e1(gadai ubah k, 216)
+    p := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_pos, p)
+    // mov r8d, 10
+    m_e1(gadai ubah k, 65)
+    m_e1(gadai ubah k, 184)
+    m_e32(gadai ubah k, 10)
+    p2 := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_putar, p2)
+    // xor edx, edx ; div r8 ; add dl, 48 ; dec r10 ;
+    // mov [r10], dl ; test rax, rax ; jne putar
+    m_e1(gadai ubah k, 49)
+    m_e1(gadai ubah k, 210)
+    m_e1(gadai ubah k, 73)
+    m_e1(gadai ubah k, 247)
+    m_e1(gadai ubah k, 240)
+    m_e1(gadai ubah k, 128)
+    m_e1(gadai ubah k, 194)
+    m_e1(gadai ubah k, 48)
+    m_e1(gadai ubah k, 73)
+    m_e1(gadai ubah k, 255)
+    m_e1(gadai ubah k, 202)
+    m_e1(gadai ubah k, 65)
+    m_e1(gadai ubah k, 136)
+    m_e1(gadai ubah k, 18)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 133)
+    m_e1(gadai ubah k, 192)
+    m_emit_lompat(gadai ubah k, lab_putar, 1)
+    // test r11d, r11d ; je tulis
+    m_e1(gadai ubah k, 69)
+    m_e1(gadai ubah k, 133)
+    m_e1(gadai ubah k, 219)
+    m_emit_lompat(gadai ubah k, lab_tulis, 0)
+    // dec r10 ; mov byte [r10], 45
+    m_e1(gadai ubah k, 73)
+    m_e1(gadai ubah k, 255)
+    m_e1(gadai ubah k, 202)
+    m_e1(gadai ubah k, 65)
+    m_e1(gadai ubah k, 198)
+    m_e1(gadai ubah k, 2)
+    m_e1(gadai ubah k, 45)
+    p3 := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_tulis, p3)
+    // mov rdx, r9 ; sub rdx, r10 ; mov rsi, r10 ;
+    // mov edi, 1 ; mov eax, write ; syscall
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 202)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 41)
+    m_e1(gadai ubah k, 210)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 137)
+    m_e1(gadai ubah k, 214)
+    m_e1(gadai ubah k, 191)
+    m_e32(gadai ubah k, 1)
+    m_e1(gadai ubah k, 184)
+    m_e32(gadai ubah k, 33554436)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 5)
+    // mov rcx, [rsp+32] ; test rcx, rcx ; je selesai
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 139)
+    m_e1(gadai ubah k, 76)
+    m_e1(gadai ubah k, 36)
+    m_e1(gadai ubah k, 32)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 133)
+    m_e1(gadai ubah k, 201)
+    m_emit_lompat(gadai ubah k, lab_selesai, 0)
+    // mov byte [rsp+32], 10 ; lea rsi, [rsp+32] ;
+    // mov edx, 1 ; mov edi, 1 ; mov eax, write ; syscall
+    m_e1(gadai ubah k, 198)
+    m_e1(gadai ubah k, 68)
+    m_e1(gadai ubah k, 36)
+    m_e1(gadai ubah k, 32)
+    m_e1(gadai ubah k, 10)
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 141)
+    m_e1(gadai ubah k, 116)
+    m_e1(gadai ubah k, 36)
+    m_e1(gadai ubah k, 32)
+    m_e1(gadai ubah k, 186)
+    m_e32(gadai ubah k, 1)
+    m_e1(gadai ubah k, 191)
+    m_e32(gadai ubah k, 1)
+    m_e1(gadai ubah k, 184)
+    m_e32(gadai ubah k, 33554436)
+    m_e1(gadai ubah k, 15)
+    m_e1(gadai ubah k, 5)
+    p4 := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_selesai, p4)
+    // add rsp, 40 ; ret
+    m_e1(gadai ubah k, 72)
+    m_e1(gadai ubah k, 131)
+    m_e1(gadai ubah k, 196)
+    m_e1(gadai ubah k, 40)
+    m_e1(gadai ubah k, 195)
+}
+
+// ---------- Parser ekspresi + codegen ----------
+// Setiap fungsi urai mengembalikan tipe nilai di akumulator
+// (3 literal teks belum diwujudkan, nilainya di hasil_teks).
+f m_wujudkan(gadai ubah k: KeadaanMacho, tipe: angka) hasil angka {
+    kalau (tipe == 3) {
+        m_emit_literal_teks(gadai ubah k, gadai baca k.hasil_teks)
+        balik 1
+    }
+    balik tipe
+}
+
+f m_lewati_gadai_baca(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.tok == 1) {
+        kalau (k.tok_teks == "gadai") {
+            m_maju(gadai ubah k)
+            kalau (k.tok == 1) {
+                kalau (k.tok_teks == "baca") {
+                    m_maju(gadai ubah k)
+                    balik
+                }
+                kalau (k.tok_teks == "ubah") {
+                    m_galat(gadai ubah k, "gadai ubah tidak didukung subset macho; parameter hanya boleh gadai baca atau nilai biasa")
+                    balik
+                }
+            }
+            m_galat(gadai ubah k, "diharapkan baca sesudah gadai")
+        }
+    }
+}
+
+// Urai daftar argumen panggilan, dorong tiap argumen, lalu
+// pindah ke register argumen. tipes deret digit tipe
+// parameter fungsi tujuan.
+f m_urai_argumen(gadai ubah k: KeadaanMacho, gadai baca tipes: teks, nparam: angka, gadai baca nama_fn: teks) hasil nol {
+    m_harap(gadai ubah k, 10, "kurung buka argumen panggilan")
+    arg_tipes := ""
+    i := 0
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok != 11) {
+                m_lewati_gadai_baca(gadai ubah k)
+                tipe := m_urai_ekspresi(gadai ubah k)
+                kalau (k.galat == "") {
+                    kalau (i >= nparam) {
+                        pesan := "terlalu banyak argumen untuk fungsi "
+                        pesan = pesan + nama_fn
+                        m_galat(gadai ubah k, pesan)
+                    } kalau tidak {
+                        param_tipe := teks::byte_di(gadai baca tipes, i) - 48
+                        kalau (param_tipe == 1 dan tipe == 3) {
+                            tipe = m_wujudkan(gadai ubah k, tipe)
+                        }
+                        kalau (tipe != param_tipe) {
+                            pesan2 := "tipe argumen ke-"
+                            pesan2 = pesan2 + m_itoa(i + 1)
+                            pesan2 = pesan2 + " fungsi "
+                            pesan2 = pesan2 + nama_fn
+                            pesan2 = pesan2 + " tidak cocok dengan parameternya"
+                            m_galat(gadai ubah k, pesan2)
+                        } kalau tidak {
+                            m_emit_dorong(gadai ubah k, param_tipe)
+                            arg_tipes = arg_tipes + m_itoa(param_tipe)
+                        }
+                    }
+                }
+                i = i + 1
+                kalau (k.tok == 14) {
+                    m_maju(gadai ubah k)
+                    jalan = 1
+                }
+            }
+        }
+    }
+    m_harap(gadai ubah k, 11, "kurung tutup argumen panggilan")
+    kalau (k.galat != "") {
+        balik
+    }
+    kalau (i != nparam) {
+        pesan := "jumlah argumen fungsi "
+        pesan = pesan + nama_fn
+        pesan = pesan + " harus "
+        pesan = pesan + m_itoa(nparam)
+        pesan = pesan + ", diberi "
+        pesan = pesan + m_itoa(i)
+        m_galat(gadai ubah k, pesan)
+        balik
+    }
+    j := i - 1
+    selama (j >= 0) {
+        reg := 0
+        t := 0
+        selama (t < j) {
+            tt := teks::byte_di(gadai baca arg_tipes, t) - 48
+            kalau (tt == 1) {
+                reg = reg + 2
+            } kalau tidak {
+                reg = reg + 1
+            }
+            t = t + 1
+        }
+        tipe_j := teks::byte_di(gadai baca arg_tipes, j) - 48
+        m_emit_ambil_arg(gadai ubah k, reg, tipe_j)
+        j = j - 1
+    }
+}
+
+f m_urai_arus(gadai ubah k: KeadaanMacho, gadai baca nama_f: teks) hasil angka {
+    baris_baru := 0
+    kalau (nama_f == "baris") {
+        baris_baru = 1
+    }
+    m_harap(gadai ubah k, 10, "kurung buka argumen arus")
+    kalau (k.tok == 11) {
+        kalau (baris_baru == 1) {
+            m_maju(gadai ubah k)
+            m_emit_literal_teks(gadai ubah k, "\n")
+            m_emit_tulis_teks(gadai ubah k, 0)
+            balik 2
+        }
+        m_galat(gadai ubah k, "arus::cetak butuh satu argumen teks atau angka")
+        balik 2
+    }
+    m_lewati_gadai_baca(gadai ubah k)
+    tipe := m_urai_ekspresi(gadai ubah k)
+    kalau (k.tok == 14) {
+        pesan := "arus::"
+        pesan = pesan + nama_f
+        pesan = pesan + " hanya menerima satu argumen dalam subset macho"
+        m_galat(gadai ubah k, pesan)
+        balik 2
+    }
+    m_harap(gadai ubah k, 11, "kurung tutup argumen arus")
+    kalau (k.galat != "") {
+        balik 2
+    }
+    kalau (tipe == 3) {
+        tipe = m_wujudkan(gadai ubah k, tipe)
+    }
+    kalau (tipe == 1) {
+        m_emit_tulis_teks(gadai ubah k, baris_baru)
+        balik 2
+    }
+    kalau (tipe == 0) {
+        m_emit_tulis_angka(gadai ubah k, baris_baru)
+        balik 2
+    }
+    pesan2 := "argumen arus::"
+    pesan2 = pesan2 + nama_f
+    pesan2 = pesan2 + " harus teks atau angka"
+    m_galat(gadai ubah k, pesan2)
+    balik 2
+}
+
+f m_urai_primer(gadai ubah k: KeadaanMacho) hasil angka {
+    kalau (k.galat != "") {
+        balik 0
+    }
+    kalau (k.tok == 2) {
+        nilai := k.tok_angka
+        m_maju(gadai ubah k)
+        m_emit_imm(gadai ubah k, nilai)
+        balik 0
+    }
+    kalau (k.tok == 3) {
+        k.hasil_teks = k.tok_teks
+        m_maju(gadai ubah k)
+        balik 3
+    }
+    kalau (k.tok == 10) {
+        m_maju(gadai ubah k)
+        tipe := m_urai_ekspresi(gadai ubah k)
+        m_harap(gadai ubah k, 11, "kurung tutup ekspresi")
+        balik tipe
+    }
+    kalau (k.tok == 32) {
+        m_galat(gadai ubah k, "daftar literal [...] tidak didukung subset macho")
+        balik 0
+    }
+    kalau (k.tok == 12) {
+        m_galat(gadai ubah k, "blok atau literal bentuk {...} sebagai ekspresi tidak didukung subset macho")
+        balik 0
+    }
+    kalau (k.tok == 1) {
+        nama := k.tok_teks
+        kalau (nama == "benar") {
+            m_maju(gadai ubah k)
+            m_emit_imm(gadai ubah k, 1)
+            balik 0
+        }
+        kalau (nama == "salah") {
+            m_maju(gadai ubah k)
+            m_emit_imm(gadai ubah k, 0)
+            balik 0
+        }
+        m_maju(gadai ubah k)
+        kalau (k.tok == 16) {
+            m_maju(gadai ubah k)
+            kalau (k.tok != 1) {
+                m_galat(gadai ubah k, "diharapkan nama fungsi sesudah ::")
+                balik 0
+            }
+            nama_f := k.tok_teks
+            m_maju(gadai ubah k)
+            kalau (nama != "arus") {
+                pesan := "modul "
+                pesan = pesan + nama
+                pesan = pesan + "::"
+                pesan = pesan + nama_f
+                pesan = pesan + " tidak didukung subset macho (hanya arus::baris dan arus::cetak)"
+                m_galat(gadai ubah k, pesan)
+                balik 0
+            }
+            kalau (nama_f == "baris" atau nama_f == "cetak") {
+                balik m_urai_arus(gadai ubah k, gadai baca nama_f)
+            }
+            pesan2 := "arus::"
+            pesan2 = pesan2 + nama_f
+            pesan2 = pesan2 + " tidak didukung subset macho (hanya arus::baris dan arus::cetak)"
+            m_galat(gadai ubah k, pesan2)
+            balik 0
+        }
+        kalau (k.tok == 10) {
+            kalau (nama == "fu") {
+                m_galat(gadai ubah k, "fu adalah titik masuk program dan tidak bisa dipanggil")
+                balik 0
+            }
+            idx := m_cari_fn(gadai baca k, gadai baca nama)
+            kalau (idx < 0) {
+                pesan := "fungsi "
+                pesan = pesan + nama
+                pesan = pesan + " tidak dikenal dalam subset macho (bukan fungsi pengguna yang didefinisikan di berkas ini)"
+                m_galat(gadai ubah k, pesan)
+                balik 0
+            }
+            tipes := m_fn_bidang(gadai baca k, idx, 3)
+            nparam := m_angka_dari_teks(m_fn_bidang(gadai baca k, idx, 2))
+            hasil_tipe := m_angka_dari_teks(m_fn_bidang(gadai baca k, idx, 1))
+            m_urai_argumen(gadai ubah k, gadai baca tipes, nparam, gadai baca nama)
+            kalau (k.galat != "") {
+                balik 0
+            }
+            m_emit_panggil_fn(gadai ubah k, idx)
+            balik hasil_tipe
+        }
+        kalau (k.tok == 31) {
+            pesan := "akses bidang bentuk "
+            pesan = pesan + nama
+            pesan = pesan + ". tidak didukung subset macho"
+            m_galat(gadai ubah k, pesan)
+            balik 0
+        }
+        kalau (k.tok == 32) {
+            pesan := "pengindeksan daftar "
+            pesan = pesan + nama
+            pesan = pesan + "[...] tidak didukung subset macho"
+            m_galat(gadai ubah k, pesan)
+            balik 0
+        }
+        slot := m_cari_var(gadai baca k, gadai baca nama)
+        kalau (slot < 0) {
+            pesan := "variabel "
+            pesan = pesan + nama
+            pesan = pesan + " tidak dikenal dalam subset macho (belum dideklarasikan dengan := atau bukan parameter)"
+            m_galat(gadai ubah k, pesan)
+            balik 0
+        }
+        tipe_var := m_var_tipe(gadai baca k, slot)
+        m_emit_muat_var(gadai ubah k, slot, tipe_var)
+        balik tipe_var
+    }
+    m_galat(gadai ubah k, "ekspresi tidak dikenal dalam subset macho")
+    balik 0
+}
+
+f m_urai_unary(gadai ubah k: KeadaanMacho) hasil angka {
+    kalau (k.galat != "") {
+        balik 0
+    }
+    kalau (k.tok == 26) {
+        m_maju(gadai ubah k)
+        tipe := m_urai_unary(gadai ubah k)
+        kalau (tipe != 0) {
+            m_galat(gadai ubah k, "unary minus hanya untuk ekspresi angka dalam subset macho")
+            balik 0
+        }
+        m_emit_neg(gadai ubah k)
+        balik 0
+    }
+    kalau (k.tok == 25) {
+        m_maju(gadai ubah k)
+        balik m_urai_unary(gadai ubah k)
+    }
+    kalau (k.tok == 34) {
+        m_galat(gadai ubah k, "operator ! tidak didukung subset macho; pakai kata tidak")
+        balik 0
+    }
+    kalau (k.tok == 1) {
+        kalau (k.tok_teks == "tidak") {
+            m_maju(gadai ubah k)
+            tipe := m_urai_unary(gadai ubah k)
+            kalau (tipe != 0) {
+                m_galat(gadai ubah k, "tidak hanya untuk ekspresi angka dalam subset macho")
+                balik 0
+            }
+            m_emit_banding_nol(gadai ubah k)
+            m_emit_set_syarat(gadai ubah k, 0)
+            balik 0
+        }
+    }
+    balik m_urai_primer(gadai ubah k)
+}
+
+f m_urai_kali(gadai ubah k: KeadaanMacho) hasil angka {
+    kiri := m_urai_unary(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok == 27 atau k.tok == 28 atau k.tok == 29) {
+                op := 42
+                kalau (k.tok == 28) { op = 47 }
+                kalau (k.tok == 29) { op = 37 }
+                m_maju(gadai ubah k)
+                kalau (kiri != 0) {
+                    m_galat(gadai ubah k, "operasi * / % hanya untuk angka dalam subset macho")
+                    balik 0
+                }
+                m_emit_dorong(gadai ubah k, 0)
+                kanan := m_urai_unary(gadai ubah k)
+                kalau (kanan != 0) {
+                    m_galat(gadai ubah k, "operasi * / % hanya untuk angka dalam subset macho")
+                    balik 0
+                }
+                m_emit_binop(gadai ubah k, op)
+                kiri = 0
+                jalan = 1
+            }
+        }
+    }
+    balik kiri
+}
+
+f m_urai_tambah(gadai ubah k: KeadaanMacho) hasil angka {
+    kiri := m_urai_kali(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok == 25 atau k.tok == 26) {
+                op := 43
+                kalau (k.tok == 26) { op = 45 }
+                m_maju(gadai ubah k)
+                kalau (op == 43 dan kiri == 3) {
+                    kiri_teks := k.hasil_teks
+                    kanan := m_urai_kali(gadai ubah k)
+                    kalau (kanan == 3) {
+                        gabung := kiri_teks + k.hasil_teks
+                        k.hasil_teks = gabung
+                        kiri = 3
+                        jalan = 1
+                    } kalau tidak {
+                        m_galat(gadai ubah k, "konkatenasi teks dalam subset macho hanya literal+literal; teks variabel atau parameter tidak bisa digabung saat jalan karena Mach-O satu halaman ini tidak punya memori tulis")
+                        balik 0
+                    }
+                } kalau tidak {
+                    kalau (kiri != 0) {
+                        m_galat(gadai ubah k, "operasi + - pada teks non-literal tidak didukung subset macho (konkatenasi hanya literal+literal)")
+                        balik 0
+                    }
+                    m_emit_dorong(gadai ubah k, 0)
+                    kanan := m_urai_kali(gadai ubah k)
+                    kalau (kanan != 0) {
+                        m_galat(gadai ubah k, "operasi + - hanya untuk angka atau literal teks+literal teks dalam subset macho")
+                        balik 0
+                    }
+                    m_emit_binop(gadai ubah k, op)
+                    kiri = 0
+                    jalan = 1
+                }
+            }
+        }
+    }
+    balik kiri
+}
+
+f m_urai_banding(gadai ubah k: KeadaanMacho) hasil angka {
+    kiri := m_urai_tambah(gadai ubah k)
+    kalau (k.galat != "") {
+        balik kiri
+    }
+    op := 0
+    kalau (k.tok == 19) { op = 1 }
+    kalau (k.tok == 20) { op = 2 }
+    kalau (k.tok == 21) { op = 3 }
+    kalau (k.tok == 22) { op = 4 }
+    kalau (k.tok == 23) { op = 5 }
+    kalau (k.tok == 24) { op = 6 }
+    kalau (op == 0) {
+        balik kiri
+    }
+    m_maju(gadai ubah k)
+    kalau (kiri == 3) {
+        kiri_teks := k.hasil_teks
+        kanan := m_urai_tambah(gadai ubah k)
+        kalau (kanan == 3) {
+            kalau (op == 1 atau op == 2) {
+                sama := 0
+                kalau (kiri_teks == k.hasil_teks) {
+                    sama = 1
+                }
+                kalau (op == 2) {
+                    sama = 1 - sama
+                }
+                m_emit_imm(gadai ubah k, sama)
+                balik 0
+            }
+        }
+        m_galat(gadai ubah k, "perbandingan teks dalam subset macho hanya == dan != antar literal")
+        balik 0
+    }
+    kalau (kiri != 0) {
+        m_galat(gadai ubah k, "perbandingan hanya untuk angka dalam subset macho")
+        balik 0
+    }
+    m_emit_dorong(gadai ubah k, 0)
+    kanan := m_urai_tambah(gadai ubah k)
+    kalau (kanan != 0) {
+        m_galat(gadai ubah k, "perbandingan hanya untuk angka dalam subset macho")
+        balik 0
+    }
+    m_emit_binop(gadai ubah k, op)
+    kalau (k.tok == 19 atau k.tok == 20 atau k.tok == 21) {
+        m_galat(gadai ubah k, "perbandingan berantai tidak didukung subset macho; pisahkan dengan dan")
+        balik 0
+    }
+    kalau (k.tok == 22 atau k.tok == 23 atau k.tok == 24) {
+        m_galat(gadai ubah k, "perbandingan berantai tidak didukung subset macho; pisahkan dengan dan")
+        balik 0
+    }
+    balik 0
+}
+
+f m_urai_dan(gadai ubah k: KeadaanMacho) hasil angka {
+    kiri := m_urai_banding(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok == 1) {
+                kalau (k.tok_teks == "dan") {
+                    m_maju(gadai ubah k)
+                    kalau (kiri != 0) {
+                        m_galat(gadai ubah k, "dan hanya untuk ekspresi angka dalam subset macho")
+                        balik 0
+                    }
+                    lab_salah := m_label_baru(gadai ubah k)
+                    lab_akhir := m_label_baru(gadai ubah k)
+                    m_emit_banding_nol(gadai ubah k)
+                    m_emit_lompat(gadai ubah k, lab_salah, 0)
+                    kanan := m_urai_banding(gadai ubah k)
+                    kalau (kanan != 0) {
+                        m_galat(gadai ubah k, "dan hanya untuk ekspresi angka dalam subset macho")
+                        balik 0
+                    }
+                    m_emit_banding_nol(gadai ubah k)
+                    m_emit_set_syarat(gadai ubah k, 1)
+                    m_emit_lompat(gadai ubah k, lab_akhir, 0 - 1)
+                    p := m_pos(gadai baca k)
+                    m_label_letak(gadai ubah k, lab_salah, p)
+                    m_emit_imm(gadai ubah k, 0)
+                    p2 := m_pos(gadai baca k)
+                    m_label_letak(gadai ubah k, lab_akhir, p2)
+                    kiri = 0
+                    jalan = 1
+                }
+            }
+        }
+    }
+    balik kiri
+}
+
+f m_urai_atau(gadai ubah k: KeadaanMacho) hasil angka {
+    kiri := m_urai_dan(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok == 1) {
+                kalau (k.tok_teks == "atau") {
+                    m_maju(gadai ubah k)
+                    kalau (kiri != 0) {
+                        m_galat(gadai ubah k, "atau hanya untuk ekspresi angka dalam subset macho")
+                        balik 0
+                    }
+                    lab_benar := m_label_baru(gadai ubah k)
+                    lab_akhir := m_label_baru(gadai ubah k)
+                    m_emit_banding_nol(gadai ubah k)
+                    m_emit_lompat(gadai ubah k, lab_benar, 1)
+                    kanan := m_urai_dan(gadai ubah k)
+                    kalau (kanan != 0) {
+                        m_galat(gadai ubah k, "atau hanya untuk ekspresi angka dalam subset macho")
+                        balik 0
+                    }
+                    m_emit_banding_nol(gadai ubah k)
+                    m_emit_set_syarat(gadai ubah k, 1)
+                    m_emit_lompat(gadai ubah k, lab_akhir, 0 - 1)
+                    p := m_pos(gadai baca k)
+                    m_label_letak(gadai ubah k, lab_benar, p)
+                    m_emit_imm(gadai ubah k, 1)
+                    p2 := m_pos(gadai baca k)
+                    m_label_letak(gadai ubah k, lab_akhir, p2)
+                    kiri = 0
+                    jalan = 1
+                }
+            }
+        }
+    }
+    balik kiri
+}
+
+f m_urai_ekspresi(gadai ubah k: KeadaanMacho) hasil angka {
+    balik m_urai_atau(gadai ubah k)
+}
+
+// ---------- Parser pernyataan ----------
+f m_urai_blok(gadai ubah k: KeadaanMacho) hasil nol {
+    m_harap(gadai ubah k, 12, "kurung kurawal buka blok")
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok != 13) {
+                kalau (k.tok == 0) {
+                    m_galat(gadai ubah k, "blok tidak ditutup sampai akhir berkas")
+                } kalau tidak {
+                    m_urai_pernyataan(gadai ubah k)
+                    jalan = 1
+                }
+            }
+        }
+    }
+    m_harap(gadai ubah k, 13, "kurung kurawal tutup blok")
+}
+
+f m_nilai_bawaan(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.dalam_fu == 0) {
+        kalau (k.fn_hasil == 1) {
+            m_emit_literal_teks(gadai ubah k, "")
+            balik
+        }
+    }
+    m_emit_imm(gadai ubah k, 0)
+}
+
+f m_urai_balik(gadai ubah k: KeadaanMacho) hasil nol {
+    m_maju(gadai ubah k)
+    kalau (k.tok == 13 atau k.tok == 30 atau k.tok == 0) {
+        m_nilai_bawaan(gadai ubah k)
+        m_emit_epilog(gadai ubah k)
+        balik
+    }
+    tipe := m_urai_ekspresi(gadai ubah k)
+    kalau (k.galat != "") {
+        balik
+    }
+    kalau (k.dalam_fu == 1) {
+        kalau (tipe != 0) {
+            m_galat(gadai ubah k, "balik di fu harus angka kode keluar dalam subset macho")
+            balik
+        }
+        m_emit_epilog(gadai ubah k)
+        balik
+    }
+    kalau (k.fn_hasil == 1) {
+        kalau (tipe == 3) {
+            tipe = m_wujudkan(gadai ubah k, tipe)
+        }
+        kalau (tipe != 1) {
+            pesan := "fungsi "
+            pesan = pesan + k.fn_nama
+            pesan = pesan + " hasil teks harus balik teks"
+            m_galat(gadai ubah k, pesan)
+            balik
+        }
+        m_emit_epilog(gadai ubah k)
+        balik
+    }
+    kalau (k.fn_hasil == 0) {
+        kalau (tipe != 0) {
+            pesan := "fungsi "
+            pesan = pesan + k.fn_nama
+            pesan = pesan + " hasil angka harus balik angka"
+            m_galat(gadai ubah k, pesan)
+            balik
+        }
+        m_emit_epilog(gadai ubah k)
+        balik
+    }
+    m_emit_epilog(gadai ubah k)
+}
+
+f m_urai_selama(gadai ubah k: KeadaanMacho) hasil nol {
+    m_maju(gadai ubah k)
+    m_harap(gadai ubah k, 10, "kurung buka kondisi selama")
+    lab_awal := m_label_baru(gadai ubah k)
+    lab_akhir := m_label_baru(gadai ubah k)
+    p := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_awal, p)
+    tipe := m_urai_ekspresi(gadai ubah k)
+    kalau (tipe != 0) {
+        m_galat(gadai ubah k, "kondisi selama harus angka dalam subset macho")
+        balik
+    }
+    m_harap(gadai ubah k, 11, "kurung tutup kondisi selama")
+    m_emit_banding_nol(gadai ubah k)
+    m_emit_lompat(gadai ubah k, lab_akhir, 0)
+    m_urai_blok(gadai ubah k)
+    m_emit_lompat(gadai ubah k, lab_awal, 0 - 1)
+    p2 := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_akhir, p2)
+}
+
+f m_urai_kalau(gadai ubah k: KeadaanMacho) hasil nol {
+    m_maju(gadai ubah k)
+    m_harap(gadai ubah k, 10, "kurung buka kondisi kalau")
+    tipe := m_urai_ekspresi(gadai ubah k)
+    kalau (tipe != 0) {
+        m_galat(gadai ubah k, "kondisi kalau harus angka dalam subset macho")
+        balik
+    }
+    m_harap(gadai ubah k, 11, "kurung tutup kondisi kalau")
+    lab_lain := m_label_baru(gadai ubah k)
+    lab_akhir := m_label_baru(gadai ubah k)
+    m_emit_banding_nol(gadai ubah k)
+    m_emit_lompat(gadai ubah k, lab_lain, 0)
+    m_urai_blok(gadai ubah k)
+    kalau (k.galat != "") {
+        balik
+    }
+    ada_lain := 0
+    kalau (k.tok == 1) {
+        kalau (k.tok_teks == "kalau") {
+            simpan_pos := k.pos
+            simpan_tok := k.tok
+            simpan_teks := k.tok_teks
+            simpan_angka := k.tok_angka
+            m_maju(gadai ubah k)
+            kalau (k.tok == 1) {
+                kalau (k.tok_teks == "tidak") {
+                    ada_lain = 1
+                    m_maju(gadai ubah k)
+                }
+            }
+            kalau (ada_lain == 0) {
+                k.pos = simpan_pos
+                k.tok = simpan_tok
+                k.tok_teks = simpan_teks
+                k.tok_angka = simpan_angka
+            }
+        }
+    }
+    kalau (ada_lain == 1) {
+        m_emit_lompat(gadai ubah k, lab_akhir, 0 - 1)
+        p := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_lain, p)
+        kalau (k.tok == 1) {
+            kalau (k.tok_teks == "kalau") {
+                m_urai_kalau(gadai ubah k)
+                p2 := m_pos(gadai baca k)
+                m_label_letak(gadai ubah k, lab_akhir, p2)
+                balik
+            }
+        }
+        m_urai_blok(gadai ubah k)
+        p3 := m_pos(gadai baca k)
+        m_label_letak(gadai ubah k, lab_akhir, p3)
+        balik
+    }
+    p4 := m_pos(gadai baca k)
+    m_label_letak(gadai ubah k, lab_lain, p4)
+    m_label_letak(gadai ubah k, lab_akhir, p4)
+}
+
+f m_konstruksi_tak_didukung(gadai baca nama: teks) hasil angka {
+    kalau (nama == "untuk" atau nama == "bentuk" atau nama == "daftar") {
+        balik 1
+    }
+    kalau (nama == "larik" atau nama == "cocok" atau nama == "tetap") {
+        balik 1
+    }
+    kalau (nama == "antarmuka" atau nama == "sifat" atau nama == "kelas") {
+        balik 1
+    }
+    kalau (nama == "enum" atau nama == "coba" atau nama == "tangkap") {
+        balik 1
+    }
+    kalau (nama == "async" atau nama == "tunggu" atau nama == "ekspor") {
+        balik 1
+    }
+    kalau (nama == "lewati" atau nama == "berhenti" atau nama == "pilih") {
+        balik 1
+    }
+    balik 0
+}
+
+f m_urai_pernyataan(gadai ubah k: KeadaanMacho) hasil nol {
+    kalau (k.galat != "") {
+        balik
+    }
+    kalau (k.tok == 30) {
+        m_maju(gadai ubah k)
+        balik
+    }
+    kalau (k.tok == 1) {
+        nama := k.tok_teks
+        kalau (nama == "balik") {
+            m_urai_balik(gadai ubah k)
+            balik
+        }
+        kalau (nama == "selama") {
+            m_urai_selama(gadai ubah k)
+            balik
+        }
+        kalau (nama == "kalau") {
+            m_urai_kalau(gadai ubah k)
+            balik
+        }
+        kalau (m_konstruksi_tak_didukung(gadai baca nama) == 1) {
+            pesan := "konstruksi "
+            pesan = pesan + nama
+            pesan = pesan + " tidak didukung subset macho"
+            m_galat(gadai ubah k, pesan)
+            balik
+        }
+        simpan_pos := k.pos
+        simpan_tok := k.tok
+        simpan_teks := k.tok_teks
+        simpan_angka := k.tok_angka
+        m_maju(gadai ubah k)
+        kalau (k.tok == 17 atau k.tok == 18) {
+            deklarasi := 0
+            kalau (k.tok == 17) {
+                deklarasi = 1
+            }
+            m_maju(gadai ubah k)
+            tipe := m_urai_ekspresi(gadai ubah k)
+            kalau (k.galat != "") {
+                balik
+            }
+            kalau (tipe == 3) {
+                tipe = m_wujudkan(gadai ubah k, tipe)
+            }
+            kalau (tipe == 2) {
+                pesan := "variabel "
+                pesan = pesan + nama
+                pesan = pesan + " tidak bisa diisi nilai nol dalam subset macho"
+                m_galat(gadai ubah k, pesan)
+                balik
+            }
+            slot := m_cari_var(gadai baca k, gadai baca nama)
+            kalau (slot < 0) {
+                kalau (deklarasi == 0) {
+                    pesan := "penugasan ke variabel "
+                    pesan = pesan + nama
+                    pesan = pesan + " yang belum dideklarasikan dengan :="
+                    m_galat(gadai ubah k, pesan)
+                    balik
+                }
+                slot = m_tambah_var(gadai ubah k, gadai baca nama, tipe)
+            } kalau tidak {
+                kalau (m_var_tipe(gadai baca k, slot) != tipe) {
+                    pesan := "tipe nilai untuk variabel "
+                    pesan = pesan + nama
+                    pesan = pesan + " berubah dari deklarasinya dalam subset macho"
+                    m_galat(gadai ubah k, pesan)
+                    balik
+                }
+            }
+            m_emit_simpan_var(gadai ubah k, slot, tipe)
+            balik
+        }
+        k.pos = simpan_pos
+        k.tok = simpan_tok
+        k.tok_teks = simpan_teks
+        k.tok_angka = simpan_angka
+    }
+    tipe_e := m_urai_ekspresi(gadai ubah k)
+    kalau (tipe_e == 3) {
+        k.hasil_teks = ""
+    }
+}
+
+// ---------- Header fungsi dan tingkat atas ----------
+f m_urai_tipe(gadai ubah k: KeadaanMacho) hasil angka {
+    kalau (k.tok == 32) {
+        m_galat(gadai ubah k, "tipe daftar [...] tidak didukung subset macho")
+        balik 0
+    }
+    kalau (k.tok != 1) {
+        m_galat(gadai ubah k, "diharapkan nama tipe angka, teks, atau nol")
+        balik 0
+    }
+    nama := k.tok_teks
+    m_maju(gadai ubah k)
+    kalau (nama == "angka" atau nama == "logika") {
+        balik 0
+    }
+    kalau (nama == "teks") {
+        balik 1
+    }
+    kalau (nama == "nol") {
+        balik 2
+    }
+    pesan := "tipe "
+    pesan = pesan + nama
+    pesan = pesan + " tidak didukung subset macho (hanya angka, teks, nol, logika)"
+    m_galat(gadai ubah k, pesan)
+    balik 0
+}
+
+// Urai header f/fu, kembalikan parameter terkode
+// "nama|tipe;" dan isi fn_nama/fn_hasil/dalam_fu.
+f m_urai_header(gadai ubah k: KeadaanMacho) hasil teks {
+    adalah_fu := 0
+    kalau (k.tok_teks == "fu") {
+        adalah_fu = 1
+    }
+    m_maju(gadai ubah k)
+    nama := "fu"
+    kalau (adalah_fu == 0) {
+        kalau (k.tok != 1) {
+            m_galat(gadai ubah k, "diharapkan nama fungsi sesudah f")
+            balik ""
+        }
+        nama = k.tok_teks
+        kalau (m_adalah_kata_kunci(gadai baca nama) == 1) {
+            pesan := "nama fungsi "
+            pesan = pesan + nama
+            pesan = pesan + " adalah kata kunci dan tidak bisa dipakai"
+            m_galat(gadai ubah k, pesan)
+            balik ""
+        }
+        m_maju(gadai ubah k)
+    }
+    m_harap(gadai ubah k, 10, "kurung buka parameter fungsi")
+    params := ""
+    nparam := 0
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok != 11) {
+                kalau (adalah_fu == 1) {
+                    m_galat(gadai ubah k, "fu tidak menerima parameter dalam subset macho")
+                    balik ""
+                }
+                m_lewati_gadai_baca(gadai ubah k)
+                kalau (k.tok != 1) {
+                    m_galat(gadai ubah k, "diharapkan nama parameter")
+                    balik ""
+                }
+                nama_p := k.tok_teks
+                kalau (m_adalah_kata_kunci(gadai baca nama_p) == 1) {
+                    pesan := "nama parameter "
+                    pesan = pesan + nama_p
+                    pesan = pesan + " adalah kata kunci dan tidak bisa dipakai"
+                    m_galat(gadai ubah k, pesan)
+                    balik ""
+                }
+                m_maju(gadai ubah k)
+                m_harap(gadai ubah k, 15, "titik dua tipe parameter")
+                tipe_p := m_urai_tipe(gadai ubah k)
+                kalau (tipe_p == 2) {
+                    m_galat(gadai ubah k, "parameter bertipe nol tidak didukung subset macho")
+                    balik ""
+                }
+                ganda := 0
+                t := 0
+                selama (t < nparam) {
+                    entri := m_bidang(gadai baca params, t, 59)
+                    kalau (m_bidang(gadai baca entri, 0, 124) == nama_p) {
+                        ganda = 1
+                    }
+                    t = t + 1
+                }
+                kalau (ganda == 1) {
+                    pesan := "parameter "
+                    pesan = pesan + nama_p
+                    pesan = pesan + " dideklarasikan dua kali"
+                    m_galat(gadai ubah k, pesan)
+                    balik ""
+                }
+                params = params + nama_p
+                params = params + "|"
+                params = params + m_itoa(tipe_p)
+                params = params + ";"
+                nparam = nparam + 1
+                kalau (k.tok == 14) {
+                    m_maju(gadai ubah k)
+                    jalan = 1
+                }
+            }
+        }
+    }
+    m_harap(gadai ubah k, 11, "kurung tutup parameter fungsi")
+    kalau (k.tok != 1) {
+        m_galat(gadai ubah k, "diharapkan kata hasil sesudah parameter fungsi")
+        balik ""
+    }
+    kalau (k.tok_teks != "hasil") {
+        pesan := "diharapkan kata hasil sesudah parameter fungsi, ketemu "
+        pesan = pesan + k.tok_teks
+        m_galat(gadai ubah k, pesan)
+        balik ""
+    }
+    m_maju(gadai ubah k)
+    hasil_tipe := m_urai_tipe(gadai ubah k)
+    kalau (adalah_fu == 1) {
+        kalau (hasil_tipe == 1) {
+            m_galat(gadai ubah k, "fu hasil teks tidak didukung subset macho; fu harus hasil angka")
+            balik ""
+        }
+    }
+    reg_total := 0
+    t2 := 0
+    selama (t2 < nparam) {
+        entri2 := m_bidang(gadai baca params, t2, 59)
+        kalau (m_angka_dari_teks(m_bidang(gadai baca entri2, 1, 124)) == 1) {
+            reg_total = reg_total + 2
+        } kalau tidak {
+            reg_total = reg_total + 1
+        }
+        t2 = t2 + 1
+    }
+    reg_maks := 8
+    kalau (k.arch == 1) {
+        reg_maks = 6
+    }
+    kalau (reg_total > reg_maks) {
+        pesan := "fungsi "
+        pesan = pesan + nama
+        pesan = pesan + " memakai "
+        pesan = pesan + m_itoa(reg_total)
+        pesan = pesan + " register argumen, melebihi batas subset macho "
+        pesan = pesan + m_itoa(reg_maks)
+        pesan = pesan + " untuk arsitektur ini"
+        m_galat(gadai ubah k, pesan)
+        balik ""
+    }
+    k.fn_nama = nama
+    k.fn_hasil = hasil_tipe
+    k.dalam_fu = adalah_fu
+    balik params
+}
+
+f m_urai_masukan(gadai ubah k: KeadaanMacho) hasil nol {
+    m_maju(gadai ubah k)
+    kalau (k.tok == 21) {
+        m_maju(gadai ubah k)
+        kalau (k.tok != 1) {
+            m_galat(gadai ubah k, "diharapkan nama modul di dalam masukan <...>")
+            balik
+        }
+        modul := k.tok_teks
+        m_maju(gadai ubah k)
+        m_harap(gadai ubah k, 23, "tanda > penutup masukan")
+        kalau (modul != "arus") {
+            pesan := "modul <"
+            pesan = pesan + modul
+            pesan = pesan + "> tidak didukung subset macho (hanya masukan <arus>)"
+            m_galat(gadai ubah k, pesan)
+        }
+        balik
+    }
+    kalau (k.tok == 3) {
+        pesan := "masukan berkas "
+        pesan = pesan + k.tok_teks
+        pesan = pesan + " tidak didukung subset macho (satu berkas sumber saja)"
+        m_galat(gadai ubah k, pesan)
+        balik
+    }
+    m_galat(gadai ubah k, "bentuk masukan tidak dikenal dalam subset macho (hanya masukan <arus>)")
+}
+
+// Lintasan pertama: kumpulkan tanda tangan fungsi agar
+// panggilan maju dan rekursi bisa diurai, validasi masukan
+// dan tingkat atas, lewati badan fungsi dengan hitung
+// kurung kurawal.
+f m_pindai(gadai ubah k: KeadaanMacho) hasil nol {
+    k.pos = 0
+    m_maju(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok != 0) {
+                jalan = 1
+                kalau (k.tok == 30) {
+                    m_maju(gadai ubah k)
+                } kalau tidak {
+                    kalau (k.tok == 1) {
+                        kalau (k.tok_teks == "masukan") {
+                            m_urai_masukan(gadai ubah k)
+                        } kalau tidak {
+                            kalau (k.tok_teks == "f" atau k.tok_teks == "fu") {
+                                params := m_urai_header(gadai ubah k)
+                                kalau (k.galat == "") {
+                                    kalau (k.dalam_fu == 1) {
+                                        kalau (k.fu_ada == 1) {
+                                            m_galat(gadai ubah k, "program punya fu ganda; titik masuk harus tepat satu")
+                                        }
+                                        k.fu_ada = 1
+                                    } kalau tidak {
+                                        kalau (m_cari_fn(gadai baca k, gadai baca k.fn_nama) >= 0) {
+                                            pesan := "fungsi "
+                                            pesan = pesan + k.fn_nama
+                                            pesan = pesan + " didefinisikan dua kali"
+                                            m_galat(gadai ubah k, pesan)
+                                        } kalau tidak {
+                                            kalau (k.nfns >= 64) {
+                                                m_galat(gadai ubah k, "terlalu banyak fungsi untuk subset macho (maksimal 64)")
+                                            } kalau tidak {
+                                                tipes := ""
+                                                nparam := m_hitung_byte(gadai baca params, 59)
+                                                t := 0
+                                                selama (t < nparam) {
+                                                    entri := m_bidang(gadai baca params, t, 59)
+                                                    tipes = tipes + m_bidang(gadai baca entri, 1, 124)
+                                                    t = t + 1
+                                                }
+                                                nama_fn := k.fn_nama
+                                                k.fns = k.fns + nama_fn
+                                                k.fns = k.fns + "|"
+                                                k.fns = k.fns + m_itoa(k.fn_hasil)
+                                                k.fns = k.fns + "|"
+                                                k.fns = k.fns + m_itoa(nparam)
+                                                k.fns = k.fns + "|"
+                                                k.fns = k.fns + tipes
+                                                k.fns = k.fns + "|-1;"
+                                                k.nfns = k.nfns + 1
+                                            }
+                                        }
+                                    }
+                                }
+                                kalau (k.galat == "") {
+                                    kalau (k.tok != 12) {
+                                        m_galat(gadai ubah k, "diharapkan kurung kurawal buka badan fungsi")
+                                    } kalau tidak {
+                                        dalam := 0
+                                        lewati := 1
+                                        selama (lewati == 1) {
+                                            lewati = 0
+                                            kalau (k.tok == 0) {
+                                                m_galat(gadai ubah k, "badan fungsi tidak ditutup sampai akhir berkas")
+                                            } kalau tidak {
+                                                kalau (k.tok == 12) {
+                                                    dalam = dalam + 1
+                                                }
+                                                kalau (k.tok == 13) {
+                                                    dalam = dalam - 1
+                                                }
+                                                m_maju(gadai ubah k)
+                                                kalau (dalam > 0) {
+                                                    lewati = 1
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } kalau tidak {
+                                pesan := "konstruksi tingkat atas "
+                                pesan = pesan + k.tok_teks
+                                pesan = pesan + " tidak didukung subset macho (hanya masukan <arus>, f, dan fu)"
+                                m_galat(gadai ubah k, pesan)
+                            }
+                        }
+                    } kalau tidak {
+                        m_galat(gadai ubah k, "konstruksi tingkat atas tidak dikenal dalam subset macho (hanya masukan <arus>, f, dan fu)")
+                    }
+                }
+            }
+        }
+    }
+    kalau (k.galat == "") {
+        kalau (k.fu_ada == 0) {
+            m_galat(gadai ubah k, "program tidak punya fu() hasil angka sebagai titik masuk")
+        }
+    }
+}
+
+// Lintasan kedua: terbitkan kode tiap fungsi urut sumber.
+// Byte pertama kode adalah lompat ke fu karena LC_MAIN
+// masuk di awal kode; runtime cetak angka di akhir.
+f m_kompilasi_badan(gadai ubah k: KeadaanMacho, gadai baca params: teks) hasil nol {
+    p := m_pos(gadai baca k)
+    kalau (k.dalam_fu == 1) {
+        m_label_letak(gadai ubah k, k.fu_label, p)
+    } kalau tidak {
+        idx := m_cari_fn(gadai baca k, gadai baca k.fn_nama)
+        m_fn_atur_pos(gadai ubah k, idx, p)
+    }
+    k.vars = ""
+    k.nvars = 0
+    nparam := m_hitung_byte(gadai baca params, 59)
+    t := 0
+    selama (t < nparam) {
+        entri := m_bidang(gadai baca params, t, 59)
+        nama_p := m_bidang(gadai baca entri, 0, 124)
+        tipe_p := m_angka_dari_teks(m_bidang(gadai baca entri, 1, 124))
+        slot := m_tambah_var(gadai ubah k, gadai baca nama_p, tipe_p)
+        t = t + 1
+    }
+    pos_frame := m_emit_prolog(gadai ubah k)
+    reg := 0
+    t2 := 0
+    selama (t2 < nparam) {
+        entri2 := m_bidang(gadai baca params, t2, 59)
+        tipe2 := m_angka_dari_teks(m_bidang(gadai baca entri2, 1, 124))
+        m_emit_param_ke_slot(gadai ubah k, reg, t2, tipe2)
+        kalau (tipe2 == 1) {
+            reg = reg + 2
+        } kalau tidak {
+            reg = reg + 1
+        }
+        t2 = t2 + 1
+    }
+    m_urai_blok(gadai ubah k)
+    kalau (k.galat != "") {
+        balik
+    }
+    m_nilai_bawaan(gadai ubah k)
+    m_emit_epilog(gadai ubah k)
+    m_tambal_frame(gadai ubah k, pos_frame, k.nvars)
+}
+
+f m_kompilasi(gadai ubah k: KeadaanMacho) hasil nol {
+    m_emit_lompat(gadai ubah k, k.fu_label, 0 - 1)
+    k.pos = 0
+    m_maju(gadai ubah k)
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (k.galat == "") {
+            kalau (k.tok != 0) {
+                jalan = 1
+                kalau (k.tok == 30) {
+                    m_maju(gadai ubah k)
+                } kalau tidak {
+                    kalau (k.tok == 1) {
+                        kalau (k.tok_teks == "masukan") {
+                            m_urai_masukan(gadai ubah k)
+                        } kalau tidak {
+                            kalau (k.tok_teks == "f" atau k.tok_teks == "fu") {
+                                params := m_urai_header(gadai ubah k)
+                                kalau (k.galat == "") {
+                                    m_kompilasi_badan(gadai ubah k, gadai baca params)
+                                }
+                            } kalau tidak {
+                                pesan := "konstruksi tingkat atas "
+                                pesan = pesan + k.tok_teks
+                                pesan = pesan + " tidak didukung subset macho"
+                                m_galat(gadai ubah k, pesan)
+                            }
+                        }
+                    } kalau tidak {
+                        m_galat(gadai ubah k, "konstruksi tingkat atas tidak dikenal dalam subset macho")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tambal semua perbaikan alamat sesudah panjang kode dan
+// data final diketahui.
+f m_tambal_semua(gadai ubah k: KeadaanMacho) hasil nol {
+    m_flush_kode(gadai ubah k)
+    m_flush_data(gadai ubah k)
+    kode_len := teks::panjang(gadai baca k.kode)
+    jumlah := m_hitung_byte(gadai baca k.fix, 59)
+    i := 0
+    selama (i < jumlah) {
+        entri := m_bidang(gadai baca k.fix, i, 59)
+        jenis := m_angka_dari_teks(m_bidang(gadai baca entri, 0, 44))
+        pos := m_angka_dari_teks(m_bidang(gadai baca entri, 1, 44))
+        indeks := m_angka_dari_teks(m_bidang(gadai baca entri, 2, 44))
+        extra := m_angka_dari_teks(m_bidang(gadai baca entri, 3, 44))
+        kalau (jenis == 1) {
+            off := m_angka_dari_teks(m_bidang(gadai baca k.str_off, indeks, 44))
+            kalau (k.arch == 0) {
+                alamat := 640 + kode_len + off
+                m_tambal(gadai ubah k, pos, u32le(3531603968 + alamat * 32))
+            } kalau tidak {
+                disp := kode_len + off - pos - 4
+                m_tambal(gadai ubah k, pos, u32le(disp))
+            }
+        } kalau tidak {
+            target := 0 - 1
+            kalau (jenis == 0) {
+                target = m_angka_dari_teks(m_fn_bidang(gadai baca k, indeks, 4))
+            } kalau tidak {
+                target = m_label_pos_ambil(gadai baca k, indeks)
+            }
+            kalau (target < 0) {
+                m_galat(gadai ubah k, "kesalahan internal alat macho: alamat tujuan lompat tidak terbit")
+                balik
+            }
+            kalau (k.arch == 0) {
+                kata := (target - pos) / 4
+                kalau (jenis == 3) {
+                    bungkus := kata % 67108864
+                    kalau (bungkus < 0) {
+                        bungkus = bungkus + 67108864
+                    }
+                    m_tambal(gadai ubah k, pos, u32le(2483027968 + bungkus))
+                }
+                kalau (jenis == 0) {
+                    bungkus2 := kata % 67108864
+                    kalau (bungkus2 < 0) {
+                        bungkus2 = bungkus2 + 67108864
+                    }
+                    m_tambal(gadai ubah k, pos, u32le(2483027968 + bungkus2))
+                }
+                kalau (jenis == 2) {
+                    kalau (extra < 0) {
+                        bungkus3 := kata % 67108864
+                        kalau (bungkus3 < 0) {
+                            bungkus3 = bungkus3 + 67108864
+                        }
+                        m_tambal(gadai ubah k, pos, u32le(335544320 + bungkus3))
+                    } kalau tidak {
+                        bungkus4 := kata % 524288
+                        kalau (bungkus4 < 0) {
+                            bungkus4 = bungkus4 + 524288
+                        }
+                        m_tambal(gadai ubah k, pos, u32le(1409286144 + bungkus4 * 32 + extra))
+                    }
+                }
+            } kalau tidak {
+                disp2 := target - pos - 4
+                m_tambal(gadai ubah k, pos, u32le(disp2))
+            }
+        }
+        i = i + 1
+    }
+}
+
+f m_pangkas(gadai baca s: teks) hasil teks {
+    n := teks::panjang(gadai baca s)
+    awal := 0
+    jalan := 1
+    selama (jalan == 1) {
+        jalan = 0
+        kalau (awal < n) {
+            c := teks::byte_di(gadai baca s, awal)
+            kalau (c == 32 atau c == 9 atau c == 13) {
+                awal = awal + 1
+                jalan = 1
+            }
+        }
+    }
+    akhir := n
+    jalan2 := 1
+    selama (jalan2 == 1) {
+        jalan2 = 0
+        kalau (akhir > awal) {
+            c2 := teks::byte_di(gadai baca s, akhir - 1)
+            kalau (c2 == 32 atau c2 == 9 atau c2 == 13) {
+                akhir = akhir - 1
+                jalan2 = 1
+            }
+        }
+    }
+    balik teks::potong(gadai baca s, awal, akhir)
+}
+
+f m_cetak_galat(gadai baca pesan: teks) hasil angka {
+    arus::baris("galat macho: " + pesan)
+    balik 1
+}
+
+f m_jalankan() hasil angka {
+    permintaan := berkas::baca("sementara/macho-permintaan.txt")
+    kalau (permintaan == "") {
+        balik m_cetak_galat("berkas permintaan sementara/macho-permintaan.txt tidak ditemukan atau kosong")
+    }
+    sumber := m_pangkas(m_bidang(gadai baca permintaan, 0, 10))
+    arch_teks := m_pangkas(m_bidang(gadai baca permintaan, 1, 10))
+    keluaran := m_pangkas(m_bidang(gadai baca permintaan, 2, 10))
+    ident := m_pangkas(m_bidang(gadai baca permintaan, 3, 10))
+    kalau (sumber == "") {
+        balik m_cetak_galat("baris sumber pada sementara/macho-permintaan.txt kosong")
+    }
+    kalau (keluaran == "") {
+        balik m_cetak_galat("baris keluaran pada sementara/macho-permintaan.txt kosong")
+    }
+    arch := 0 - 1
+    kalau (arch_teks == "arm64") {
+        arch = 0
+    }
+    kalau (arch_teks == "x86_64") {
+        arch = 1
+    }
+    kalau (arch < 0) {
+        pesan := "arsitektur tidak dikenal: "
+        pesan = pesan + arch_teks
+        pesan = pesan + " (pilih arm64 atau x86_64)"
+        balik m_cetak_galat(gadai baca pesan)
+    }
+    kalau (ident == "") {
+        ident = "vue-lang"
+    }
+    src := berkas::baca(sumber)
+    kalau (src == "") {
+        pesan := "berkas sumber tidak ditemukan atau kosong: "
+        pesan = pesan + sumber
+        balik m_cetak_galat(gadai baca pesan)
+    }
+    k := KeadaanMacho {
+        src: src,
+        nsrc: teks::panjang(gadai baca src),
+        pos: 0,
+        tok: 0,
+        tok_teks: "",
+        tok_angka: 0,
+        arch: arch,
+        kode: "",
+        kode_buf: "",
+        data: "",
+        data_buf: "",
+        galat: "",
+        fns: "",
+        nfns: 0,
+        fix: "",
+        label_pos: "",
+        nlabel: 0,
+        vars: "",
+        nvars: 0,
+        str_off: "",
+        nstr: 0,
+        hasil_teks: "",
+        fu_ada: 0,
+        fu_label: 0,
+        cetak_label: 0,
+        fn_hasil: 0,
+        fn_nama: "",
+        dalam_fu: 0
+    }
+    m_pindai(gadai ubah k)
+    kalau (k.galat != "") {
+        balik m_cetak_galat(gadai baca k.galat)
+    }
+    k.fu_label = m_label_baru(gadai ubah k)
+    k.cetak_label = m_label_baru(gadai ubah k)
+    m_kompilasi(gadai ubah k)
+    kalau (k.galat != "") {
+        balik m_cetak_galat(gadai baca k.galat)
+    }
+    m_emit_runtime(gadai ubah k)
+    m_flush_kode(gadai ubah k)
+    m_flush_data(gadai ubah k)
+    kode_len := teks::panjang(gadai baca k.kode)
+    data_len := teks::panjang(gadai baca k.data)
+    halaman := 16384
+    kalau (arch == 1) {
+        halaman = 4096
+    }
+    kalau (640 + kode_len + data_len > halaman) {
+        pesan := "kode dan data hasil kompilasi "
+        pesan = pesan + m_itoa(kode_len + data_len)
+        pesan = pesan + " byte melebihi batas satu halaman Mach-O "
+        pesan = pesan + arch_teks
+        pesan = pesan + " (maksimal "
+        pesan = pesan + m_itoa(halaman - 640)
+        pesan = pesan + " byte); perkecil program atau pecah fungsi"
+        balik m_cetak_galat(gadai baca pesan)
+    }
+    m_tambal_semua(gadai ubah k)
+    kalau (k.galat != "") {
+        balik m_cetak_galat(gadai baca k.galat)
+    }
+    hasil_macho := bungkus_macho(arch, gadai baca k.kode, gadai baca k.data, gadai baca ident)
+    kalau (hasil_macho == "") {
+        balik m_cetak_galat("pembungkus Mach-O menolak kode yang tidak muat satu halaman")
+    }
+    rc := berkas::tulis(gadai baca keluaran, gadai baca hasil_macho)
+    kalau (rc != 0) {
+        pesan := "gagal menulis keluaran Mach-O ke "
+        pesan = pesan + keluaran
+        balik m_cetak_galat(gadai baca pesan)
+    }
+    arus::baris("MACHO_ALAT:ok")
+    balik 0
+}
+
+fu() hasil angka {
+    balik m_jalankan()
+}

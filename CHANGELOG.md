@@ -3,6 +3,31 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Fase 13: Berries + Perify + target macOS
+
+- Berries jauh lebih cepat di proyek besar: Perify batch
+  (satu proses per 128 berkas, dulu per modul), tabel hash
+  memo/graf, sidik graf dipakai ulang. Cache-hit 1000 modul
+  A/B sesi sama 1782,4 -> 308,4 ms = 5,78x, `br jalankan`
+  1000 modul 6,47x; dingin 3,74x dan inkremental 4,20x
+  dicatat jujur di bawah 5x. TOCTOU memo-hit ditutup
+  (sidik ulang sebelum putusan memo dipakai).
+- Target macOS rasa sama: `backend "macho"` +
+  `arsitektur "ganda"` di `berries.vue` membangun Mach-O
+  ARM64 + x86_64 lewat subset compiler
+  `arsitek-vu/macho-alat.vu`, Perify yang sama sebelum
+  bangun, validasi Mach-O keluaran, cache per-sasaran
+  (`elf64-<host>`/`macho-arm64`/`macho-x86_64` tidak
+  tercampur). Di luar subset ditolak fail-closed.
+  Contoh `contoh/macos-halo`, workflow `macos-fase13.yml`.
+  Runtime macOS penuh dan `br` di Mac belum ada.
+- Perify mengenali escape kepemilikan ke field bentuk
+  `gadai ubah` (timpa tanpa bebas tetap ditolak), sehingga
+  tabel hash Berries lolos Perify di x86_64 + Termux ARM64.
+- Hijau sandbox x86_64 + Termux ARM64 asli via MCP
+  (macho ganda bangun di HP 0,433 dtk, cache-hit 0,039 dtk).
+- Laporan: `benchmark/Fase13-Benchmark-Laporan.md`.
+
 ## [Belum rilis] — Fase 12: bahasa inti + fondasi Mach-O macOS
 
 - Compiler x86_64: trap indeks/bagi nol/ukuran larik/kosong

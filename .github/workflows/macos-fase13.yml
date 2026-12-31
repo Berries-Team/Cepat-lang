@@ -1,0 +1,98 @@
+name: macOS fase 13
+
+# Target macOS di Berries/Perify rasa sama: biner uji/macos/br-*
+# adalah hasil `br bangun` proyek backend "macho" arsitektur
+# "ganda" (contoh/macos-halo dan program fib rekursif), dibangun
+# Berries dengan Perify ketat lalu subset compiler
+# arsitek-vu/macho-alat.vu. Biner macos-* fase 12 tetap diuji
+# sebagai pembanding angka dasar. Biner Intel x86_64 di runner
+# Apple Silicon hanya bukti jalan lewat Rosetta, bukan benchmark
+# native Intel. br sendiri belum jalan di Mac (ELF Linux), jadi
+# yang dibuktikan di sini adalah Mach-O hasil bangun bertanda
+# tangan ad-hoc sah dan jalan native; gerbang berries.vue,
+# penolakan Perify, dan cache per-sasaran dibuktikan di sandbox
+# x86_64 + Termux ARM64 asli.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "uji/macos/**"
+      - "arsitek-vu/macho.vu"
+      - "arsitek-vu/macho-alat.vu"
+      - "arsitek-vu/br-pipeline.vu"
+      - "arsitek-vu/br-cache.vu"
+      - "contoh/macos-halo/**"
+      - ".github/workflows/macos-fase13.yml"
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      # Tanpa actions/checkout: repo ini git SHA-256 dan git
+      # runner SHA-1 gagal fetch ("mismatched algorithms:
+      # client sha1; server sha256", run 53014815688). Biner uji
+      # diunduh dari raw main repo publik yang sama.
+      - name: Unduh biner uji dari main
+        run: |
+          mkdir -p uji/macos
+          for f in macos-halo-arm64 macos-fib-arm64 macos-halo-x86_64 macos-fib-x86_64 br-halo-arm64 br-fib-arm64 br-halo-x86_64 br-fib-x86_64; do
+            curl -fsSL -o "uji/macos/$f" "https://raw.githubusercontent.com/Berries-Team/Vue-Lang/main/uji/macos/$f"
+          done
+          ls -l uji/macos
+          shasum -a 256 uji/macos/*
+      - name: Info runner
+        run: |
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+          sw_vers
+          file uji/macos/*
+      - name: Verifikasi tanda tangan ad-hoc
+        run: |
+          for f in uji/macos/*; do
+            echo "== $f"
+            codesign --verify --verbose=2 "$f"
+          done
+      - name: Jalankan native arsitektur runner
+        run: |
+          chmod +x uji/macos/*
+          arch="$(uname -m)"
+          echo "arsitektur runner: $arch"
+          if [ "$arch" = "arm64" ]; then sfx=arm64; else sfx=x86_64; fi
+          out="$(./uji/macos/macos-halo-$sfx)"
+          echo "macos-halo-$sfx: $out"
+          test "$out" = "Halo dari Vue-Lang di macOS!"
+          out="$(./uji/macos/macos-fib-$sfx)"
+          echo "macos-fib-$sfx: $out"
+          test "$out" = "6765"
+          out="$(./uji/macos/br-halo-$sfx)"
+          echo "br-halo-$sfx: $out"
+          test "$out" = "halo dari Vue-Lang 3.1 (contoh)
+          jumlah 1..5 = 15"
+          out="$(./uji/macos/br-fib-$sfx)"
+          echo "br-fib-$sfx: $out"
+          test "$out" = "6765"
+      - name: Angka fib native fase 13 lawan fase 12 (200x fib20)
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then sfx=arm64; else sfx=x86_64; fi
+          for bin in macos-fib-$sfx br-fib-$sfx; do
+            start=$(python3 -c 'import time; print(time.time_ns())')
+            i=0
+            while [ $i -lt 200 ]; do "./uji/macos/$bin" > /dev/null; i=$((i+1)); done
+            end=$(python3 -c 'import time; print(time.time_ns())')
+            python3 -c "print(f'$bin native 200x: {($end-$start)/1e6:.1f} ms total, {($end-$start)/200/1e6:.3f} ms/run')"
+          done
+      - name: Biner arsitektur lain (Rosetta, hanya bukti jalan)
+        continue-on-error: true
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then
+            arch -x86_64 ./uji/macos/br-halo-x86_64
+            arch -x86_64 ./uji/macos/br-fib-x86_64
+            arch -x86_64 ./uji/macos/macos-halo-x86_64
+            arch -x86_64 ./uji/macos/macos-fib-x86_64
+          else
+            echo "runner Intel: biner arm64 tidak bisa jalan di sini"
+          fi

@@ -214,94 +214,12 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     balik sha_sesudah
 }
 
-// Perify banyak berkas dalam satu proses. Cara lama memulai
-// proses Perify per modul sehingga proyek besar membayar biaya
-// mulai proses ratusan kali dalam satu bangun, dan itu pula
-// yang membuat cache terasa tidak memotong. Berkas yang sudah
-// lolos dengan isi dan biner Perify yang sama dalam proses ini
-// dilewati lewat memo. Bila mode batch gagal, setiap berkas
-// diperiksa ulang satu per satu sebagai penentu akhir, jadi
-// biner Perify lama tanpa mode batch tetap fail-closed dan
-// pesan penolakan tetap per berkas.
+// Perify banyak berkas: inti batch satu sapuan ada di
+// br-cache.vu supaya jalur bangun proyek, jalankan satu
+// berkas, dan perintah kustom memakai mesin yang sama.
+// Pembungkus ini untuk daftar tanpa sidik graf siap pakai.
 f pipe_perify_batch(gadai ubah k: BrKeadaan, daftar: teks) hasil angka {
-    kalau (daftar == "") {
-        balik 0
-    }
-    pbin := pipe_pbin(gadai ubah k)
-    kalau (sis_jenis(gadai ubah k, pbin) == 3 atau sis_bisa_eksekusi(gadai ubah k, pbin) == 0) {
-        balik ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
-    }
-    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
-    sha_pbin := ""
-    kalau (pin_sha != "") {
-        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
-        kalau (sha_pbin != pin_sha) {
-            balik ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
-        }
-    } kalau tidak {
-        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
-    }
-    perlu := ""
-    perlu_sha := ""
-    jml := sis_daftar_jumlah(daftar)
-    i := 0
-    selama (i < jml) {
-        jalur := sis_daftar_ambil(daftar, i)
-        kalau (sis_jenis(gadai ubah k, jalur) == 3) {
-            balik ui_eror_blok(gadai ubah k, jalur, "berkas tidak boleh symlink")
-        }
-        kalau (sis_jenis(gadai ubah k, jalur) != 1) {
-            balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak ditemukan")
-        }
-        sha := sis_sha_berkas(gadai ubah k, jalur)
-        kalau (sha == "") {
-            balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak bisa dibaca fail-closed")
-        }
-        kalau (sis_memo_perify_ada(gadai ubah k, jalur, sha, sha_pbin) == 0) {
-            perlu = sis_daftar_tambah(perlu, jalur)
-            perlu_sha = sis_daftar_tambah(perlu_sha, sha)
-        }
-        i = i + 1
-    }
-    jml_perlu := sis_daftar_jumlah(perlu)
-    awal := 0
-    selama (awal < jml_perlu) {
-        akhir := awal + 128
-        kalau (akhir > jml_perlu) {
-            akhir = jml_perlu
-        }
-        sep := teks::dari_byte(31)
-        argv := pbin + sep + "--batch"
-        j := awal
-        selama (j < akhir) {
-            argv = argv + sep + sis_daftar_ambil(perlu, j)
-            j = j + 1
-        }
-        rc_batch := sis_jalan_tangkap(gadai ubah k, argv, "")
-        kalau (rc_batch != 0) {
-            j2 := awal
-            selama (j2 < akhir) {
-                sha_satu := pipe_perify_satu(gadai ubah k, sis_daftar_ambil(perlu, j2))
-                kalau (sha_satu == "") {
-                    balik 1
-                }
-                j2 = j2 + 1
-            }
-        } kalau tidak {
-            j3 := awal
-            selama (j3 < akhir) {
-                jalur3 := sis_daftar_ambil(perlu, j3)
-                sha_sesudah := sis_sha_berkas(gadai ubah k, jalur3)
-                kalau (sha_sesudah != sis_daftar_ambil(perlu_sha, j3)) {
-                    balik ui_eror_blok(gadai ubah k, jalur3, "isi berkas berubah saat pemindaian Perify")
-                }
-                rc_memo := sis_memo_perify_catat(gadai ubah k, jalur3, sha_sesudah, sha_pbin)
-                j3 = j3 + 1
-            }
-        }
-        awal = akhir
-    }
-    balik 0
+    balik cache_perify_batch(gadai ubah k, daftar, "")
 }
 
 f pipe_kumpul_vu(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka, sumber_proyek: angka) hasil teks {
@@ -569,6 +487,8 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
     k.bv_mode = ""
     k.bv_sumber = ""
     k.bv_arch = "ganda"
+    k.bv_backend = ""
+    k.bv_sasaran = ""
     k.bv_grafis = "auto"
     k.bv_hasil = "hasil"
     k.bv_jalankan = ""
@@ -738,6 +658,18 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                         balik bebas_galat(gadai ubah k, baris, "arsitektur tidak dikenal " + nilai, saran_a)
                     }
                 }
+                kalau (kunci == "backend") {
+                    // Backend fase 13: elf64 jalur lama dan
+                    // macho untuk macOS. Nilai lain ditolak
+                    // fail-closed dan tidak pernah jatuh diam
+                    // diam ke ELF.
+                    kalau (nilai != "elf64" dan nilai != "macho") {
+                        mirip_b := ui_saran_mirip(nilai, "elf64\nmacho")
+                        saran_b := "pilih backend \"elf64\" untuk Linux dan Termux atau \"macho\" untuk macOS"
+                        kalau (mirip_b != "") { saran_b = "mungkin maksudmu backend \"" + mirip_b + "\"" }
+                        balik bebas_galat(gadai ubah k, baris, "backend tidak dikenal " + nilai, saran_b)
+                    }
+                }
                 kalau (kunci == "tema" atau (seksi == "tema" dan kunci == "nama")) {
                     kalau (ui_valid_tema(nilai) == 0) {
                         mirip_t := ui_saran_mirip(nilai, ui_daftar_tema())
@@ -801,6 +733,7 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                 }
                 kalau (seksi == "pembangunan") {
                     kalau (kunci == "sumber") { k.bv_sumber = nilai; k.bv_baris_sumber = baris }
+                    kalau (kunci == "backend") { k.bv_backend = nilai }
                     kalau (kunci == "arsitektur") { k.bv_arch = nilai }
                     kalau (kunci == "grafis") { k.bv_grafis = nilai }
                     kalau (kunci == "hasil") { k.bv_hasil = nilai }
@@ -910,7 +843,7 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
         rec_lama := nama_lama + "|" + sis_teks_dari(k.bv_jenis) + "|" + sis_teks_dari(k.bv_sumber)
         rec_lama = rec_lama + "|" + sis_teks_dari(k.bv_hasil) + "|" + sis_teks_dari(k.bv_arch)
         rec_lama = rec_lama + "||" + sis_teks_angka(k.bv_baris_jenis) + "|" + sis_teks_dari(k.bv_paket)
-        rec_lama = rec_lama + "|" + sis_teks_dari(k.bv_jalankan) + "||" + sis_teks_angka(k.bv_baris_sumber) + "|lama"
+        rec_lama = rec_lama + "|" + sis_teks_dari(k.bv_jalankan) + "|" + sis_teks_dari(k.bv_backend) + "|" + sis_teks_angka(k.bv_baris_sumber) + "|lama"
         k.bv_target = rec_lama
     }
     // Warisi nilai identitas dan pembangunan ke target bebas
@@ -926,6 +859,7 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
         kalau (diag_urai(rec3, 3) == "") { rec3 = bebas_rec_isi(rec3, 3, sis_teks_dari(k.bv_hasil)) }
         kalau (diag_urai(rec3, 4) == "") { rec3 = bebas_rec_isi(rec3, 4, sis_teks_dari(k.bv_arch)) }
         kalau (diag_urai(rec3, 7) == "") { rec3 = bebas_rec_isi(rec3, 7, sis_teks_dari(k.bv_paket)) }
+        kalau (diag_urai(rec3, 9) == "") { rec3 = bebas_rec_isi(rec3, 9, sis_teks_dari(k.bv_backend)) }
         k.bv_target = bebas_rec_ganti(sis_teks_dari(k.bv_target), t, rec3)
         t = t + 1
     }
@@ -936,6 +870,9 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
         baris_t := sis_angka_teks(diag_urai(rec4, 6))
         kalau (diag_urai(rec4, 1) == "") {
             balik bebas_galat(gadai ubah k, baris_t, "target " + diag_urai(rec4, 0) + " belum punya jenis", "isi jenis di #target " + diag_urai(rec4, 0) + " atau jenis di #identitas")
+        }
+        kalau (diag_urai(rec4, 9) == "macho" dan (diag_urai(rec4, 1) == "apk" atau diag_urai(rec4, 1) == "pustaka")) {
+            balik bebas_galat(gadai ubah k, baris_t, "backend macho tidak bisa untuk jenis " + diag_urai(rec4, 1) + " target " + diag_urai(rec4, 0), "backend \"macho\" hanya untuk biner macOS; jenis apk dan pustaka memakai backend \"elf64\"")
         }
         kalau (diag_urai(rec4, 2) != "") {
             kalau (sis_jenis(gadai ubah k, diag_urai(rec4, 2)) == 3) {
@@ -1094,6 +1031,11 @@ f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
 // sebelum ELF cache boleh dipakai, dan ELF cache diverifikasi
 // sidiknya terhadap manifest.
 f pipe_kompilasi_cache(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
+    // Jalur ini selalu ELF host: jalankan satu berkas,
+    // perintah kustom, alat toolchain, dan pemeriksaan
+    // kompilasi APK. Sasaran ditetapkan ulang di sini agar
+    // sisa sasaran macho target sebelumnya tidak bocor.
+    k.bv_sasaran = "elf64-" + sis_teks_dari(k.ars_label)
     rc_cache := cache_cek(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin))
     kalau (rc_cache == 4) {
         rc_cetak := sis_cetak_err(gadai ubah k, sis_teks_dari(k.tangkap_out))
@@ -1170,7 +1112,7 @@ f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, manifest) == 3) {
         balik ui_eror_blok(gadai ubah k, manifest, "gagal mencatat manifest hash Perify native")
     }
-    k.memo_perify = ""
+    rc_memo_kosong := sis_memo_perify_kosong(gadai ubah k)
     k.sidik_perify = ""
     rc_man := sis_tulis_berkas(gadai ubah k, manifest, sha_sumber + "\n", 384)
     kalau (rc_man != 0) {
@@ -1597,7 +1539,7 @@ f bebas_perify_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
         balik ui_eror_blok(gadai ubah k, sumber, "graf modul masukan tidak valid dan pembangunan dihentikan fail-closed")
     }
     daftar := sis_teks_dari(k.graf_daftar)
-    balik pipe_perify_batch(gadai ubah k, daftar)
+    balik cache_perify_batch(gadai ubah k, daftar, sis_teks_dari(k.graf_hash))
 }
 
 f bebas_perify_dir_vu(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka) hasil angka {
@@ -1650,6 +1592,7 @@ f bebas_keluaran_target(gadai ubah k: BrKeadaan, rec: teks) hasil teks {
 }
 
 f bebas_bangun_biner_ke(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) hasil angka {
+    k.bv_sasaran = "elf64-" + sis_teks_dari(k.ars_label)
     rc_p := ui_progres(gadai ubah k, "kompilasi", 1, 2, sumber)
     rc_perify := bebas_perify_graf(gadai ubah k, sumber)
     kalau (rc_perify != 0) { balik 1 }
@@ -1697,6 +1640,7 @@ f bebas_bangun_biner_ke(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) h
 }
 
 f bebas_bangun_pustaka(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) hasil angka {
+    k.bv_sasaran = "elf64-" + sis_teks_dari(k.ars_label)
     rc_p := ui_progres(gadai ubah k, "kompilasi", 1, 2, sumber)
     rc_perify := bebas_perify_graf(gadai ubah k, sumber)
     kalau (rc_perify != 0) { balik 1 }
@@ -1932,6 +1876,234 @@ f bebas_validasi_so(gadai ubah k: BrKeadaan, jalur: teks, mesin: angka) hasil an
     kalau (sis_ada_sub(isi, "libGLES") == 1 atau sis_ada_sub(isi, "libEGL") == 1 atau sis_ada_sub(isi, "libvulkan") == 1) {
         balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak klaim backend grafis yang belum terikat di libvueapp.so CPU")
     }
+    balik 0
+}
+
+// Backend macho fase 13 macOS rasa sama: perintah, manifest,
+// Perify, dan cache sama seperti jalur elf64, hanya artefak
+// akhirnya Mach-O. Arsitektur kosong atau ganda menghasilkan
+// kedua Mach-O arm64 dan x86_64, satu arsitektur menghasilkan
+// satu Mach-O dengan nama keluaran apa adanya.
+f bebas_macho_daftar_arch(rec: teks) hasil teks {
+    arch := diag_urai(rec, 4)
+    kalau (arch == "" atau arch == "ganda") {
+        balik "arm64\nx86_64"
+    }
+    balik arch
+}
+
+f bebas_macho_keluaran_akhir(keluaran: teks, arch: teks, jml_arch: angka) hasil teks {
+    kalau (jml_arch > 1) {
+        balik keluaran + "-" + arch
+    }
+    balik keluaran
+}
+
+// Ident untuk alat Mach-O dari nama target tersaring: hanya
+// huruf angka garis bawah dan strip yang lolos.
+f bebas_macho_ident(nama: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(nama)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(nama, i)
+        ok := 0
+        kalau (b >= 97 dan b <= 122) { ok = 1 }
+        kalau (b >= 65 dan b <= 90) { ok = 1 }
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b == 95 atau b == 45) { ok = 1 }
+        kalau (ok == 1) {
+            hasil = hasil + teks::dari_byte(b)
+        } kalau tidak {
+            hasil = hasil + "-"
+        }
+        i = i + 1
+    }
+    kalau (hasil == "") {
+        balik "app"
+    }
+    balik hasil
+}
+
+f bebas_u32_le(isi: teks, pos: angka) hasil angka {
+    balik teks::byte_di(isi, pos) + teks::byte_di(isi, pos + 1) * 256 + teks::byte_di(isi, pos + 2) * 65536 + teks::byte_di(isi, pos + 3) * 16777216
+}
+
+// Validasi semantik keluaran Mach-O meniru bebas_validasi_so:
+// magic Mach-O 64, cputype sesuai arsitektur sasaran, ada
+// LC_CODE_SIGNATURE, dan ukuran lebih dari nol. Keluaran yang
+// gagal tidak pernah dianggap hasil bangun.
+f bebas_validasi_macho(gadai ubah k: BrKeadaan, jalur: teks, arch: teks) hasil angka {
+    kalau (sis_jenis(gadai ubah k, jalur) != 1 atau sis_ukuran(gadai ubah k, jalur) <= 0) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O kosong atau bukan berkas reguler untuk macOS " + arch)
+    }
+    isi := berkas::baca(jalur)
+    n := teks::panjang(isi)
+    kalau (n < 32) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O terlalu kecil untuk macOS " + arch)
+    }
+    kalau (teks::byte_di(isi, 0) != 207 atau teks::byte_di(isi, 1) != 250 atau teks::byte_di(isi, 2) != 237 atau teks::byte_di(isi, 3) != 254) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak keluaran bukan Mach-O 64 untuk macOS " + arch)
+    }
+    cputype := bebas_u32_le(isi, 4)
+    cputype_wajib := 16777223
+    kalau (arch == "arm64") {
+        cputype_wajib = 16777228
+    }
+    kalau (cputype != cputype_wajib) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O cputype tidak sesuai arsitektur macOS " + arch)
+    }
+    jml_cmd := bebas_u32_le(isi, 16)
+    ukuran_cmd := bebas_u32_le(isi, 20)
+    kalau (jml_cmd <= 0 atau jml_cmd > 512 atau ukuran_cmd <= 0 atau 32 + ukuran_cmd > n) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O daftar perintah muat tidak valid untuk macOS " + arch)
+    }
+    ada_tanda := 0
+    offset := 32
+    batas := 32 + ukuran_cmd
+    c := 0
+    selama (c < jml_cmd) {
+        kalau (offset + 8 > batas) {
+            balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O perintah muat terpotong untuk macOS " + arch)
+        }
+        cmd := bebas_u32_le(isi, offset)
+        ukuran_satu := bebas_u32_le(isi, offset + 4)
+        kalau (ukuran_satu < 8 atau offset + ukuran_satu > batas) {
+            balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O ukuran perintah muat tidak valid untuk macOS " + arch)
+        }
+        kalau (cmd == 29) {
+            ada_tanda = 1
+        }
+        offset = offset + ukuran_satu
+        c = c + 1
+    }
+    kalau (ada_tanda == 0) {
+        balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O tanpa LC_CODE_SIGNATURE untuk macOS " + arch)
+    }
+    balik 0
+}
+
+f bebas_bangun_macho_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) hasil angka {
+    nama := diag_urai(rec, 0)
+    sumber := diag_urai(rec, 2)
+    daftar_arch := bebas_macho_daftar_arch(rec)
+    jml_arch := sis_daftar_jumlah(daftar_arch)
+    rc_p := ui_progres(gadai ubah k, "kompilasi", 1, 2, sumber)
+    // Keluaran akhir lama dibuang lebih dulu agar kegagalan
+    // tidak menyisakan Mach-O lama yang terlihat seperti hasil
+    // baru, sama seperti invalidasi jalur biner.
+    a := 0
+    selama (a < jml_arch) {
+        arch_awal := sis_daftar_ambil(daftar_arch, a)
+        akhir_awal := bebas_macho_keluaran_akhir(keluaran, arch_awal, jml_arch)
+        dir_awal := sis_dir_induk(akhir_awal)
+        kalau (bebas_dir_rantai(gadai ubah k, dir_awal) != 0) {
+            balik ui_eror_blok(gadai ubah k, dir_awal, "direktori hasil Mach-O tidak valid atau symlink")
+        }
+        kalau (sis_jenis(gadai ubah k, akhir_awal) == 3) {
+            balik ui_eror_blok(gadai ubah k, akhir_awal, "keluaran Mach-O tidak boleh symlink")
+        }
+        kalau (sis_jenis(gadai ubah k, akhir_awal) == 1) {
+            rc_hapus_awal := sis_hapus(gadai ubah k, akhir_awal)
+        }
+        a = a + 1
+    }
+    // Perify graf lebih dulu persis jalur biner: penolakan
+    // sumber atau modulnya sama, backend macho bukan jalan
+    // pintas melewati Perify.
+    rc_perify := bebas_perify_graf(gadai ubah k, sumber)
+    kalau (rc_perify != 0) { balik 1 }
+    graf_daftar_awal := sis_teks_dari(k.graf_daftar)
+    graf_hash_awal := sis_teks_dari(k.graf_hash)
+    alat := bebas_alat_toolchain(gadai ubah k, "macho-alat.vu")
+    kalau (sis_jenis(gadai ubah k, alat) != 1) {
+        balik ui_eror_blok(gadai ubah k, alat, "alat Mach-O toolchain tidak ditemukan dan pembangunan macOS dihentikan fail-closed. Saran: pasang ulang paket Vue-Lang yang memuat arsitek-vu/macho-alat.vu")
+    }
+    ident := bebas_macho_ident(nama)
+    i := 0
+    selama (i < jml_arch) {
+        arch := sis_daftar_ambil(daftar_arch, i)
+        sementara_macho := "sementara/macho-keluaran-" + arch
+        // Graf sumber dipulihkan sebelum kunci cache tiap
+        // arsitektur karena kompilasi alat Mach-O di host
+        // menimpa graf dan kunci cache dengan graf alatnya.
+        k.graf_daftar = graf_daftar_awal
+        k.graf_hash = graf_hash_awal
+        k.bv_sasaran = "macho-" + arch
+        // Alat Mach-O jadi pengikat kunci cache menggantikan
+        // kompilator host: isi alat yang berubah tidak boleh
+        // memakai Mach-O cache lama.
+        rc_cache := cache_cek_dari_graf(gadai ubah k, alat)
+        kalau (rc_cache == 2) {
+            balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
+        }
+        kalau (sis_jenis(gadai ubah k, sementara_macho) == 3) {
+            balik ui_eror_blok(gadai ubah k, sementara_macho, "berkas sementara Mach-O tidak boleh symlink")
+        }
+        rc_hapus_sementara := sis_hapus(gadai ubah k, sementara_macho)
+        kalau (rc_cache == 0) {
+            rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), sementara_macho, 448)
+            kalau (rc_salin != 0) {
+                balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai Mach-O cache")
+            }
+            rc_info_cache := ui_info(gadai ubah k, "cache incremental dipakai untuk " + sumber + " sasaran macho-" + arch)
+            rc_valid_cache := bebas_validasi_macho(gadai ubah k, sementara_macho, arch)
+            kalau (rc_valid_cache != 0) {
+                rc_hapus_gagal := sis_hapus(gadai ubah k, sementara_macho)
+                balik 1
+            }
+        } kalau tidak {
+            kunci_macho := sis_teks_dari(k.kunci_cache)
+            kalau (sis_jenis(gadai ubah k, "sementara/macho-permintaan.txt") == 3) {
+                balik ui_eror_blok(gadai ubah k, "sementara/macho-permintaan.txt", "berkas permintaan Mach-O tidak boleh symlink")
+            }
+            permintaan := sumber + "\n" + arch + "\n" + sementara_macho + "\n" + ident + "\n"
+            rc_tulis := sis_tulis_berkas(gadai ubah k, "sementara/macho-permintaan.txt", permintaan, 384)
+            kalau (rc_tulis != 0) {
+                balik ui_eror_blok(gadai ubah k, "sementara/macho-permintaan.txt", "gagal menulis permintaan Mach-O")
+            }
+            rc_alat := bebas_kompilasi_jalankan_alat(gadai ubah k, alat, "MACHO_ALAT:ok")
+            kalau (rc_alat != 0) {
+                rc_hapus_alat := sis_hapus(gadai ubah k, sementara_macho)
+                balik 1
+            }
+            kalau (sis_jenis(gadai ubah k, sementara_macho) != 1) {
+                balik ui_eror_blok(gadai ubah k, sementara_macho, "alat Mach-O tidak menghasilkan keluaran untuk macOS " + arch)
+            }
+            rc_valid := bebas_validasi_macho(gadai ubah k, sementara_macho, arch)
+            kalau (rc_valid != 0) {
+                rc_hapus_valid := sis_hapus(gadai ubah k, sementara_macho)
+                balik 1
+            }
+            // Simpan cache hanya bila graf sumber tidak berubah
+            // selama alat jalan, memakai kunci sasaran macho
+            // yang dihitung sebelum alat menimpa keadaan cache.
+            rc_graf_ulang := cache_graf(gadai ubah k, sumber)
+            kalau (rc_graf_ulang == 0 dan sis_teks_dari(k.graf_hash) == graf_hash_awal dan kunci_macho != "") {
+                k.kunci_cache = kunci_macho
+                k.bv_sasaran = "macho-" + arch
+                sha_alat := sis_sidik_compiler(gadai ubah k, alat)
+                rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, sementara_macho, 0)
+            }
+        }
+        i = i + 1
+    }
+    // Semua arsitektur lolos validasi baru dipindah ke keluaran
+    // akhir, jadi target ganda tidak setengah jadi.
+    j := 0
+    selama (j < jml_arch) {
+        arch_akhir := sis_daftar_ambil(daftar_arch, j)
+        sementara_akhir := "sementara/macho-keluaran-" + arch_akhir
+        akhir := bebas_macho_keluaran_akhir(keluaran, arch_akhir, jml_arch)
+        rc_nama := sis_ganti_nama(gadai ubah k, sementara_akhir, akhir)
+        kalau (rc_nama != 0) {
+            balik ui_eror_blok(gadai ubah k, akhir, "gagal memindahkan Mach-O hasil bangun")
+        }
+        rc_chmod := sis_chmod(gadai ubah k, akhir, 448)
+        rc_info := ui_info(gadai ubah k, "Mach-O macOS " + arch_akhir + " di " + akhir)
+        j = j + 1
+    }
+    rc_p2 := ui_progres(gadai ubah k, "bangun", 2, 2, keluaran)
     balik 0
 }
 
@@ -2407,6 +2579,7 @@ f pipe_runner_cache_simpan(gadai ubah k: BrKeadaan, kunci: teks, ok: angka, berk
 }
 
 f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
+    k.bv_sasaran = "elf64-" + sis_teks_dari(k.ars_label)
     kalau (sis_bisa_eksekusi(gadai ubah k, sis_teks_dari(k.perify_bin)) == 0) {
         balik ui_eror_blok(gadai ubah k, sis_teks_dari(k.perify_bin), "biner Perify wajib ada sebelum uji apa pun dijalankan fail-closed")
     }
@@ -2664,6 +2837,7 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
         p = p + 1
     }
     keluaran_daftar := ""
+    keluaran_semua := ""
     jalankan_target := ""
     ringkas_target := ""
     jml_u := sis_daftar_jumlah(urutan)
@@ -2674,15 +2848,38 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
         rec := sis_daftar_ambil(sis_teks_dari(k.bv_target), idx)
         jenis := diag_urai(rec, 1)
         sumber := diag_urai(rec, 2)
+        backend := diag_urai(rec, 9)
+        kalau (backend == "") { backend = "elf64" }
         keluaran := bebas_keluaran_target(gadai ubah k, rec)
         kalau (sumber == "") {
             rc_meta := ui_info(gadai ubah k, "target kelompok " + nama + " selesai dari bergantungnya")
         } kalau tidak {
-            kalau (jenis != "apk" dan sis_jenis(gadai ubah k, keluaran) == 1) {
+            // Tabrakan keluaran antar target ditolak sebelum
+            // berkas apa pun dibuang atau ditimpa. Target macho
+            // ganda menempati keluaran-arm64 dan
+            // keluaran-x86_64, bukan nama dasarnya.
+            daftar_keluaran_ini := keluaran
+            kalau (backend == "macho" dan sis_daftar_jumlah(bebas_macho_daftar_arch(rec)) > 1) {
+                daftar_keluaran_ini = keluaran + "-arm64\n" + keluaran + "-x86_64"
+            }
+            jml_keluaran_ini := sis_daftar_jumlah(daftar_keluaran_ini)
+            kk := 0
+            selama (kk < jml_keluaran_ini) {
+                satu_keluaran := sis_daftar_ambil(daftar_keluaran_ini, kk)
+                kalau (sis_daftar_ada(keluaran_semua, satu_keluaran) == 1) {
+                    balik bebas_galat(gadai ubah k, sis_angka_teks(diag_urai(rec, 6)), "keluaran target " + nama + " bertabrakan dengan target lain di " + satu_keluaran, "ganti hasil atau keluaran salah satu target di berries.vue")
+                }
+                keluaran_semua = sis_daftar_tambah(keluaran_semua, satu_keluaran)
+                kk = kk + 1
+            }
+            kalau (jenis != "apk" dan backend != "macho" dan sis_jenis(gadai ubah k, keluaran) == 1) {
                 rc_inv := sis_hapus(gadai ubah k, keluaran)
             }
             rc_inv2 := sis_hapus(gadai ubah k, "sementara/v5_keluaran.elf")
-            kalau (jenis == "apk") {
+            kalau (backend == "macho") {
+                rc_macho := bebas_bangun_macho_target(gadai ubah k, rec, keluaran)
+                kalau (rc_macho != 0) { balik 1 }
+            } kalau tidak kalau (jenis == "apk") {
                 rc_apk := bebas_bangun_apk_target(gadai ubah k, rec, keluaran)
                 kalau (rc_apk != 0) { balik 1 }
             } kalau tidak {
@@ -2703,12 +2900,19 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
                     rc_info_b := ui_info(gadai ubah k, "jenis bebas " + jenis + " target " + nama + " dibangun sebagai biner Vue native")
                 }
             }
-            keluaran_daftar = sis_daftar_tambah(keluaran_daftar, nama + "|" + keluaran)
-            kalau (jalankan_target == "" dan jenis != "apk" dan jenis != "pustaka") {
+            keluaran_catat := keluaran
+            kalau (backend == "macho" dan sis_daftar_jumlah(bebas_macho_daftar_arch(rec)) > 1) {
+                keluaran_catat = keluaran + "-arm64," + keluaran + "-x86_64"
+            }
+            keluaran_daftar = sis_daftar_tambah(keluaran_daftar, nama + "|" + keluaran_catat)
+            // Target macho tidak pernah jadi target jalankan:
+            // Mach-O macOS tidak dieksekusi di host Linux dan
+            // Termux, br jalankan memberi info saja.
+            kalau (jalankan_target == "" dan jenis != "apk" dan jenis != "pustaka" dan backend != "macho") {
                 jalankan_target = keluaran
             }
             kalau (ringkas_target != "") { ringkas_target = ringkas_target + " " }
-            ringkas_target = ringkas_target + nama + "->" + keluaran
+            ringkas_target = ringkas_target + nama + "->" + keluaran_catat
         }
         u = u + 1
     }
@@ -2724,9 +2928,13 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
     }
     rc_kunci := bebas_tulis_kunci(gadai ubah k, keluaran_daftar)
     kalau (rc_kunci != 0) { balik 1 }
-    kalau (jalankan_target != "") {
-        rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", jalankan_target + "\n", 384)
-    }
+    // Penanda "-" berarti bangun terakhir tidak punya target
+    // yang boleh dijalankan di host ini, contoh target macho
+    // saja. Tanpa penanda, br jalankan bisa jatuh ke
+    // hasil/app ELF basi dari bangun sebelumnya.
+    target_catat := jalankan_target
+    kalau (target_catat == "") { target_catat = "-" }
+    rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", target_catat + "\n", 384)
     rc_bersih := ui_progres_bersih(gadai ubah k)
     kalau (sis_jenis(gadai ubah k, "sementara/.bangun_selesai") == 3) {
         balik ui_eror_blok(gadai ubah k, "sementara/.bangun_selesai", "berkas sementara tidak boleh symlink")
@@ -2777,6 +2985,9 @@ f pipe_bangun(gadai ubah k: BrKeadaan) hasil angka {
     }
     kalau (sis_di_akar_toolchain(gadai ubah k) == 0) {
         balik pipe_bangun_proyek(gadai ubah k)
+    }
+    kalau (sis_teks_dari(k.bv_backend) == "macho") {
+        balik bebas_galat(gadai ubah k, 0, "backend macho di akar toolchain tidak dibangun sebagai ELF diam diam", "backend \"macho\" dipakai di proyek pengguna; akar toolchain memakai backend \"elf64\"")
     }
     // Bagian G keluaran atomik: invalidasi hanya target keluaran
     // terkonfigurasi dan ELF sementara sebelum Perify atau

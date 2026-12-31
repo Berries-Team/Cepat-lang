@@ -41,6 +41,8 @@ bentuk BrKeadaan {
     bv_mode: teks,
     bv_sumber: teks,
     bv_arch: teks,
+    bv_backend: teks,
+    bv_sasaran: teks,
     bv_grafis: teks,
     bv_hasil: teks,
     bv_jalankan: teks,
@@ -65,6 +67,19 @@ bentuk BrKeadaan {
     inti_ok: angka,
     total_uji: angka,
     memo_perify: teks,
+    memo_tabel: angka,
+    memo_kap: angka,
+    memo_jumlah: angka,
+    memo_arena: angka,
+    memo_arena_kap: angka,
+    memo_arena_pakai: angka,
+    graf_tabel: angka,
+    graf_kap: angka,
+    graf_jumlah: angka,
+    graf_arena: angka,
+    graf_arena_kap: angka,
+    graf_arena_pakai: angka,
+    env_daftar_cache: teks,
     sidik_perify: teks,
     sidik_compiler: teks
 }
@@ -189,15 +204,23 @@ f sis_ada_sub(isi: teks, sub: teks) hasil angka {
     balik 0
 }
 
+// Banding awalan dan akhiran byte demi byte tanpa mengalokasi
+// teks::potong. Keduanya dipanggil per baris dan per jalur di
+// jalur bangun, jadi alokasi potongan kecilnya menumpuk pada
+// proyek banyak modul.
 f sis_mulai(s: teks, awalan: teks) hasil angka {
     n := teks::panjang(awalan)
     kalau (teks::panjang(s) < n) {
         balik 0
     }
-    kalau (teks::potong(s, 0, n) == awalan) {
-        balik 1
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(s, i) != teks::byte_di(awalan, i)) {
+            balik 0
+        }
+        i = i + 1
     }
-    balik 0
+    balik 1
 }
 
 f sis_akhir(s: teks, akhiran: teks) hasil angka {
@@ -206,10 +229,15 @@ f sis_akhir(s: teks, akhiran: teks) hasil angka {
     kalau (n < m) {
         balik 0
     }
-    kalau (teks::potong(s, n - m, n) == akhiran) {
-        balik 1
+    dasar := n - m
+    i := 0
+    selama (i < m) {
+        kalau (teks::byte_di(s, dasar + i) != teks::byte_di(akhiran, i)) {
+            balik 0
+        }
+        i = i + 1
     }
-    balik 0
+    balik 1
 }
 
 f sis_pos_sub(isi: teks, sub: teks, mulai: angka) hasil angka {
@@ -252,10 +280,19 @@ f sis_hitung_sub(isi: teks, sub: teks) hasil angka {
 }
 
 f sis_daftar_jumlah(daftar: teks) hasil angka {
-    kalau (daftar == "") {
+    n := teks::panjang(daftar)
+    kalau (n == 0) {
         balik 0
     }
-    balik sis_hitung_sub(daftar, "\n") + 1
+    jml := 1
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(daftar, i) == 10) {
+            jml = jml + 1
+        }
+        i = i + 1
+    }
+    balik jml
 }
 
 f sis_daftar_ambil(daftar: teks, idx: angka) hasil teks {
@@ -305,8 +342,27 @@ f sis_daftar_ada(daftar: teks, item: teks) hasil angka {
             }
         }
         kalau (akhir_b == 1) {
-            kalau (teks::potong(daftar, awal, i) == item) {
-                balik 1
+            // Saring panjang segmen dulu dan banding byte
+            // tanpa mengalokasi potongan per segmen. Cara
+            // lama mengalokasi teks::potong untuk setiap
+            // segmen pada setiap pencarian, sehingga memo
+            // Perify dan graf modul proyek besar membayar
+            // ratusan ribu alokasi arena dalam satu bangun.
+            kalau (i - awal == teks::panjang(item)) {
+                cocok := 1
+                j := 0
+                m := teks::panjang(item)
+                selama (j < m) {
+                    kalau (teks::byte_di(daftar, awal + j) != teks::byte_di(item, j)) {
+                        cocok = 0
+                        j = m
+                    } kalau tidak {
+                        j = j + 1
+                    }
+                }
+                kalau (cocok == 1) {
+                    balik 1
+                }
             }
             awal = i + 1
         }
@@ -350,29 +406,48 @@ f sis_banding_teks(a: teks, b: teks) hasil angka {
     balik 0
 }
 
+// Urut sisip dengan satu sapuan per daftar: segmen dibaca
+// berurutan dari posisi terakhir, bukan sis_daftar_ambil per
+// indeks yang memindai ulang dari awal. Direktori berisi
+// ratusan berkas tidak lagi kuadratik di pemindaian daftar;
+// perbandingan sisipnya sendiri tetap sama seperti dulu.
 f sis_daftar_urut(daftar: teks) hasil teks {
-    jml := sis_daftar_jumlah(daftar)
     hasil := ""
+    n := teks::panjang(daftar)
+    awal := 0
     i := 0
-    selama (i < jml) {
-        item := sis_daftar_ambil(daftar, i)
-        jml_h := sis_daftar_jumlah(hasil)
-        baru := ""
-        tersisip := 0
-        j := 0
-        selama (j < jml_h) {
-            lama := sis_daftar_ambil(hasil, j)
-            kalau (tersisip == 0 dan sis_banding_teks(item, lama) < 0) {
-                baru = sis_daftar_tambah(baru, item)
-                tersisip = 1
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(daftar, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1 dan n > 0) {
+            item := teks::potong(daftar, awal, i)
+            baru := ""
+            tersisip := 0
+            nh := teks::panjang(hasil)
+            awal_h := 0
+            j := 0
+            selama (j <= nh) {
+                akhir_h := 0
+                kalau (j == nh) { akhir_h = 1 }
+                kalau (j < nh dan teks::byte_di(hasil, j) == 10) { akhir_h = 1 }
+                kalau (akhir_h == 1 dan nh > 0) {
+                    lama := teks::potong(hasil, awal_h, j)
+                    kalau (tersisip == 0 dan sis_banding_teks(item, lama) < 0) {
+                        baru = sis_daftar_tambah(baru, item)
+                        tersisip = 1
+                    }
+                    baru = sis_daftar_tambah(baru, lama)
+                    awal_h = j + 1
+                }
+                j = j + 1
             }
-            baru = sis_daftar_tambah(baru, lama)
-            j = j + 1
+            kalau (tersisip == 0) {
+                baru = sis_daftar_tambah(baru, item)
+            }
+            hasil = baru
+            awal = i + 1
         }
-        kalau (tersisip == 0) {
-            baru = sis_daftar_tambah(baru, item)
-        }
-        hasil = baru
         i = i + 1
     }
     balik hasil
@@ -601,6 +676,13 @@ f sis_baca_fd_semua(gadai ubah k: BrKeadaan, fd: angka, maks: angka) hasil teks 
     }
     nr := sis_nr(gadai ubah k, 1)
     hasil := ""
+    // Kumpulkan byte dalam potongan 8192 sebelum digabung ke
+    // hasil. Cara lama menggabung satu byte sekali jalan
+    // sehingga menyalin ulang seluruh hasil untuk tiap byte:
+    // keluaran batch Perify puluhan ribu byte menjadi
+    // kuadratik dan mendominasi waktu bangun proyek besar.
+    potongan := ""
+    panjang_hasil := 0
     selesai := 0
     selama (selesai == 0) {
         nr_baca := sys::panggil3(nr, fd, buf, 65536)
@@ -609,14 +691,20 @@ f sis_baca_fd_semua(gadai ubah k: BrKeadaan, fd: angka, maks: angka) hasil teks 
         } kalau tidak {
             i := 0
             selama (i < nr_baca) {
-                kalau (teks::panjang(hasil) < maks) {
+                kalau (panjang_hasil + teks::panjang(potongan) < maks) {
                     byte_baca := mem::baca_u8(buf, i)
-                    hasil = hasil + teks::dari_byte(byte_baca)
+                    potongan = potongan + teks::dari_byte(byte_baca)
+                    kalau (teks::panjang(potongan) >= 8192) {
+                        hasil = hasil + potongan
+                        panjang_hasil = panjang_hasil + teks::panjang(potongan)
+                        potongan = ""
+                    }
                 }
                 i = i + 1
             }
         }
     }
+    hasil = hasil + potongan
     rb := mem::bebas(buf, 65536)
     balik hasil
 }
@@ -1135,16 +1223,330 @@ f sis_sidik_compiler(gadai ubah k: BrKeadaan, compiler: teks) hasil teks {
     balik sha
 }
 
+// Tabel hash kunci penuh di arena untuk memo Perify dan
+// himpunan graf modul. Cara lama memindai daftar teks dari
+// awal untuk tiap berkas dan menyalin ulang daftar itu untuk
+// tiap catatan, kuadratik pada proyek ratusan modul dan
+// terukur mendominasi tahap Perify dan graf. Tabrakan hash
+// tidak pernah meloloskan berkas atau modul: slot yang
+// hash-nya sama tetap dibandingkan byte demi byte dengan
+// kunci penuh di arena. pilihan 0 memo Perify, 1 graf modul.
+f sis_tabel_hash(kunci: teks) hasil angka {
+    h := 1469598103934665603
+    n := teks::panjang(kunci)
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, teks::byte_di(kunci, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    kalau (h == 0) {
+        h = 1
+    }
+    balik h
+}
+
+f sis_tabel_ambil(gadai ubah k: BrKeadaan, pilihan: angka, kolom: angka) hasil angka {
+    kalau (pilihan == 1) {
+        kalau (kolom == 0) { balik k.graf_tabel }
+        kalau (kolom == 1) { balik k.graf_kap }
+        kalau (kolom == 2) { balik k.graf_jumlah }
+        kalau (kolom == 3) { balik k.graf_arena }
+        kalau (kolom == 4) { balik k.graf_arena_kap }
+        balik k.graf_arena_pakai
+    }
+    kalau (kolom == 0) { balik k.memo_tabel }
+    kalau (kolom == 1) { balik k.memo_kap }
+    kalau (kolom == 2) { balik k.memo_jumlah }
+    kalau (kolom == 3) { balik k.memo_arena }
+    kalau (kolom == 4) { balik k.memo_arena_kap }
+    balik k.memo_arena_pakai
+}
+
+f sis_tabel_taruh(gadai ubah k: BrKeadaan, pilihan: angka, kolom: angka, nilai: angka) hasil angka {
+    kalau (pilihan == 1) {
+        kalau (kolom == 0) { k.graf_tabel = nilai }
+        kalau (kolom == 1) { k.graf_kap = nilai }
+        kalau (kolom == 2) { k.graf_jumlah = nilai }
+        kalau (kolom == 3) { k.graf_arena = nilai }
+        kalau (kolom == 4) { k.graf_arena_kap = nilai }
+        kalau (kolom == 5) { k.graf_arena_pakai = nilai }
+        balik nilai
+    }
+    kalau (kolom == 0) { k.memo_tabel = nilai }
+    kalau (kolom == 1) { k.memo_kap = nilai }
+    kalau (kolom == 2) { k.memo_jumlah = nilai }
+    kalau (kolom == 3) { k.memo_arena = nilai }
+    kalau (kolom == 4) { k.memo_arena_kap = nilai }
+    kalau (kolom == 5) { k.memo_arena_pakai = nilai }
+    balik nilai
+}
+
+f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
+    kalau (sis_tabel_ambil(gadai ubah k, pilihan, 0) != 0) {
+        balik 1
+    }
+    kap := 16384
+    // Batas kapasitas sebelum perkalian ukuran slot. Kapasitas
+    // selalu pangkat dua dan dibatasi 2 pangkat 26 slot sehingga
+    // ukuran tabel tidak pernah meluap angka 64 bit.
+    kalau (kap <= 0 atau kap > 67108864) {
+        balik 0
+    }
+    ukuran_tabel := kap * 24
+    tabel := mem::alok(ukuran_tabel)
+    kalau (tabel == 0) {
+        balik 0
+    }
+    // Kepemilikan tabel langsung dialihkan ke field bentuk
+    // sesaat sesudah alokasi berhasil, bukan lewat fungsi
+    // penyimpan, supaya pemiliknya eksplisit di titik alokasi.
+    kalau (pilihan == 1) {
+        k.graf_tabel = tabel
+    } kalau tidak {
+        k.memo_tabel = tabel
+    }
+    arena := mem::alok(1048576)
+    kalau (arena == 0) {
+        // Kegagalan sebagian wajib membebas tabel yang sudah
+        // teralokasi dan mengosongkan fieldnya lagi agar
+        // percobaan berikutnya tidak memakai penunjuk bebas.
+        rb_gagal := mem::bebas(tabel, ukuran_tabel)
+        kalau (pilihan == 1) {
+            k.graf_tabel = 0
+        } kalau tidak {
+            k.memo_tabel = 0
+        }
+        balik 0
+    }
+    i := 0
+    selama (i < kap * 3) {
+        rz := mem::tulis_u64(tabel, i * 8, 0)
+        i = i + 1
+    }
+    kalau (pilihan == 1) {
+        k.graf_arena = arena
+    } kalau tidak {
+        k.memo_arena = arena
+    }
+    rc2 := sis_tabel_taruh(gadai ubah k, pilihan, 1, kap)
+    rc3 := sis_tabel_taruh(gadai ubah k, pilihan, 2, 0)
+    rc5 := sis_tabel_taruh(gadai ubah k, pilihan, 4, 1048576)
+    rc6 := sis_tabel_taruh(gadai ubah k, pilihan, 5, 0)
+    balik 1
+}
+
+f sis_tabel_kosong(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
+    tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    kalau (tabel != 0) {
+        i := 0
+        batas := sis_tabel_ambil(gadai ubah k, pilihan, 1) * 3
+        selama (i < batas) {
+            rz := mem::tulis_u64(tabel, i * 8, 0)
+            i = i + 1
+        }
+    }
+    rc1 := sis_tabel_taruh(gadai ubah k, pilihan, 2, 0)
+    rc2 := sis_tabel_taruh(gadai ubah k, pilihan, 5, 0)
+    balik 0
+}
+
+f sis_tabel_cari(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks, h: angka) hasil angka {
+    tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    kalau (tabel == 0) {
+        balik 0 - 1
+    }
+    arena := sis_tabel_ambil(gadai ubah k, pilihan, 3)
+    kap := sis_tabel_ambil(gadai ubah k, pilihan, 1)
+    idx := bit::and(h, kap - 1)
+    n := teks::panjang(kunci)
+    coba := 0
+    selama (coba < kap) {
+        dasar := idx * 24
+        slot_h := mem::baca_u64(tabel, dasar)
+        kalau (slot_h == 0) {
+            balik 0 - 1
+        }
+        kalau (slot_h == h dan mem::baca_u64(tabel, dasar + 16) == n) {
+            offset := mem::baca_u64(tabel, dasar + 8)
+            cocok := 1
+            j := 0
+            selama (j < n) {
+                kalau (mem::baca_u8(arena, offset + j) != teks::byte_di(kunci, j)) {
+                    cocok = 0
+                    j = n
+                } kalau tidak {
+                    j = j + 1
+                }
+            }
+            kalau (cocok == 1) {
+                balik idx
+            }
+        }
+        idx = bit::and(idx + 1, kap - 1)
+        coba = coba + 1
+    }
+    balik 0 - 1
+}
+
+f sis_tabel_ada(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil angka {
+    kalau (sis_tabel_cari(gadai ubah k, pilihan, kunci, sis_tabel_hash(kunci)) >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f sis_tabel_tumbuh(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
+    kap_lama := sis_tabel_ambil(gadai ubah k, pilihan, 1)
+    tabel_lama := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    kap_baru := kap_lama * 2
+    // Tolak kapasitas tidak masuk akal sebelum perkalian
+    // ukuran. Kapasitas lama yang rusak atau terlalu besar
+    // membuat kap_baru nol, negatif, atau di atas 2 pangkat
+    // 26 slot, dan pertumbuhan gagal tertutup tanpa alokasi.
+    kalau (kap_baru <= 0 atau kap_baru > 67108864) {
+        balik 0
+    }
+    ukuran_baru := kap_baru * 24
+    tabel_baru := mem::alok(ukuran_baru)
+    kalau (tabel_baru == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < kap_baru * 3) {
+        rz := mem::tulis_u64(tabel_baru, i * 8, 0)
+        i = i + 1
+    }
+    j := 0
+    selama (j < kap_lama) {
+        dasar := j * 24
+        slot_h := mem::baca_u64(tabel_lama, dasar)
+        kalau (slot_h != 0) {
+            idx := bit::and(slot_h, kap_baru - 1)
+            selama (mem::baca_u64(tabel_baru, idx * 24) != 0) {
+                idx = bit::and(idx + 1, kap_baru - 1)
+            }
+            rw1 := mem::tulis_u64(tabel_baru, idx * 24, slot_h)
+            rw2 := mem::tulis_u64(tabel_baru, idx * 24 + 8, mem::baca_u64(tabel_lama, dasar + 8))
+            rw3 := mem::tulis_u64(tabel_baru, idx * 24 + 16, mem::baca_u64(tabel_lama, dasar + 16))
+        }
+        j = j + 1
+    }
+    rb := mem::bebas(tabel_lama, kap_lama * 24)
+    // Kepemilikan tabel baru langsung ke field bentuk. Tabel
+    // lama sudah dibebas di atas, jadi field tidak pernah
+    // menimpa penunjuk hidup tanpa bebas.
+    kalau (pilihan == 1) {
+        k.graf_tabel = tabel_baru
+    } kalau tidak {
+        k.memo_tabel = tabel_baru
+    }
+    rc2 := sis_tabel_taruh(gadai ubah k, pilihan, 1, kap_baru)
+    balik 1
+}
+
+f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil angka {
+    kalau (sis_tabel_siapkan(gadai ubah k, pilihan) == 0) {
+        balik 0
+    }
+    h := sis_tabel_hash(kunci)
+    kalau (sis_tabel_cari(gadai ubah k, pilihan, kunci, h) >= 0) {
+        balik 1
+    }
+    jumlah := sis_tabel_ambil(gadai ubah k, pilihan, 2)
+    kalau ((jumlah + 1) * 2 > sis_tabel_ambil(gadai ubah k, pilihan, 1)) {
+        // Tumbuh gagal (memori habis) wajib fail-closed. Cara
+        // lama mengabaikan kegagalan ini sehingga tabel terus
+        // terisi sampai penuh lalu loop sisip di bawah berputar
+        // selamanya mencari slot kosong yang tidak ada.
+        rc_tumbuh := sis_tabel_tumbuh(gadai ubah k, pilihan)
+        kalau (rc_tumbuh == 0) {
+            balik 0
+        }
+    }
+    n := teks::panjang(kunci)
+    arena_pakai := sis_tabel_ambil(gadai ubah k, pilihan, 5)
+    arena_kap := sis_tabel_ambil(gadai ubah k, pilihan, 4)
+    kalau (arena_pakai + n > arena_kap) {
+        // Batas arena 2 pangkat 30 byte. Kapasitas rusak atau
+        // kebutuhan di atas batas gagal tertutup sebelum
+        // penggandaan bisa meluap atau berputar tanpa akhir.
+        kalau (arena_kap <= 0 atau arena_kap > 536870912 atau arena_pakai < 0 atau arena_pakai > arena_kap) {
+            balik 0
+        }
+        perlu := arena_pakai + n
+        kalau (perlu <= 0 atau perlu > 1073741824) {
+            balik 0
+        }
+        kap_baru := arena_kap * 2
+        selama (kap_baru < perlu) {
+            kap_baru = kap_baru * 2
+        }
+        arena_baru := mem::alok(kap_baru)
+        kalau (arena_baru == 0) {
+            balik 0
+        }
+        arena_lama := sis_tabel_ambil(gadai ubah k, pilihan, 3)
+        i := 0
+        selama (i < arena_pakai) {
+            rw := mem::tulis_u8(arena_baru, i, mem::baca_u8(arena_lama, i))
+            i = i + 1
+        }
+        rb := mem::bebas(arena_lama, arena_kap)
+        // Kepemilikan arena baru langsung ke field bentuk
+        // sesudah arena lama dibebas.
+        kalau (pilihan == 1) {
+            k.graf_arena = arena_baru
+        } kalau tidak {
+            k.memo_arena = arena_baru
+        }
+        rc2 := sis_tabel_taruh(gadai ubah k, pilihan, 4, kap_baru)
+    }
+    arena := sis_tabel_ambil(gadai ubah k, pilihan, 3)
+    offset := arena_pakai
+    j := 0
+    selama (j < n) {
+        rw2 := mem::tulis_u8(arena, offset + j, teks::byte_di(kunci, j))
+        j = j + 1
+    }
+    rc3 := sis_tabel_taruh(gadai ubah k, pilihan, 5, offset + n)
+    tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    kap := sis_tabel_ambil(gadai ubah k, pilihan, 1)
+    idx := bit::and(h, kap - 1)
+    // Loop sisip dibatasi kapasitas tabel sebagai pertahanan
+    // berlapis: tabel penuh berarti gagal fail-closed, bukan
+    // berputar selamanya.
+    coba_sisip := 0
+    selama (mem::baca_u64(tabel, idx * 24) != 0) {
+        idx = bit::and(idx + 1, kap - 1)
+        coba_sisip = coba_sisip + 1
+        kalau (coba_sisip >= kap) {
+            balik 0
+        }
+    }
+    rw3 := mem::tulis_u64(tabel, idx * 24, h)
+    rw4 := mem::tulis_u64(tabel, idx * 24 + 8, offset)
+    rw5 := mem::tulis_u64(tabel, idx * 24 + 16, n)
+    rc4 := sis_tabel_taruh(gadai ubah k, pilihan, 2, jumlah + 1)
+    balik 1
+}
+
 // Memo putusan Perify lolos dalam satu proses. Kunci mengikat
 // jalur, sidik isi berkas yang baru dihitung pemanggil, dan
 // sidik biner Perify, jadi isi atau alat yang berubah tidak
 // pernah memakai putusan lama. Putusan gagal tidak dimemo.
+f sis_memo_perify_kosong(gadai ubah k: BrKeadaan) hasil angka {
+    rc := sis_tabel_kosong(gadai ubah k, 0)
+    k.memo_perify = ""
+    balik 0
+}
+
 f sis_memo_perify_ada(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha_pbin: teks) hasil angka {
     kalau (sha_isi == "" atau sha_pbin == "") {
         balik 0
     }
     kunci := jalur + "|" + sha_isi + "|" + sha_pbin
-    balik sis_daftar_ada(sis_teks_dari(k.memo_perify), kunci)
+    balik sis_tabel_ada(gadai ubah k, 0, kunci)
 }
 
 f sis_memo_perify_catat(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha_pbin: teks) hasil angka {
@@ -1152,10 +1554,7 @@ f sis_memo_perify_catat(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha
         balik 0
     }
     kunci := jalur + "|" + sha_isi + "|" + sha_pbin
-    kalau (sis_daftar_ada(sis_teks_dari(k.memo_perify), kunci) == 0) {
-        k.memo_perify = sis_daftar_tambah(sis_teks_dari(k.memo_perify), kunci)
-    }
-    balik 1
+    balik sis_tabel_catat(gadai ubah k, 0, kunci)
 }
 
 f sis_waktu(gadai ubah k: BrKeadaan, jam: angka) hasil angka {
@@ -1400,6 +1799,13 @@ f sis_pecah_enc(enc: teks) hasil teks {
 }
 
 f sis_env_daftar(gadai ubah k: BrKeadaan, tambahan: teks) hasil teks {
+    // Lingkungan proses tidak berubah selama satu perintah
+    // br, jadi daftar env tanpa tambahan cukup dibangun
+    // sekali. Cara lama membangun ulang daftar puluhan entri
+    // untuk setiap proses anak yang dijalankan.
+    kalau (tambahan == "" dan sis_teks_dari(k.env_daftar_cache) != "") {
+        balik sis_teks_dari(k.env_daftar_cache)
+    }
     hasil := ""
     env := sis_teks_dari(k.env)
     n := teks::panjang(env)
@@ -1447,6 +1853,9 @@ f sis_env_daftar(gadai ubah k: BrKeadaan, tambahan: teks) hasil teks {
         hasil = sis_daftar_tambah(hasil, sis_daftar_ambil(tambahan, j2))
         j2 = j2 + 1
     }
+    kalau (tambahan == "") {
+        k.env_daftar_cache = hasil
+    }
     balik hasil
 }
 
@@ -1459,10 +1868,27 @@ f sis_susun_argv(daftar: teks, jumlah: angka) hasil angka {
     kalau (arr == 0) {
         balik 0
     }
+    // Satu sapuan daftar: sis_daftar_ambil per indeks
+    // memindai ulang dari awal untuk tiap argumen, kuadratik
+    // pada batch Perify 128 berkas.
+    n := teks::panjang(daftar)
+    awal := 0
     i := 0
+    pos := 0
+    selama (pos <= n dan i < jumlah) {
+        akhir_b := 0
+        kalau (pos == n) { akhir_b = 1 }
+        kalau (pos < n dan teks::byte_di(daftar, pos) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            p := sis_cstr(teks::potong(daftar, awal, pos))
+            rw := mem::tulis_u64(arr, i * 8, p)
+            i = i + 1
+            awal = pos + 1
+        }
+        pos = pos + 1
+    }
     selama (i < jumlah) {
-        p := sis_cstr(sis_daftar_ambil(daftar, i))
-        rw := mem::tulis_u64(arr, i * 8, p)
+        rw2 := mem::tulis_u64(arr, i * 8, 0)
         i = i + 1
     }
     rw2 := mem::tulis_u64(arr, jumlah * 8, 0)
@@ -1470,14 +1896,23 @@ f sis_susun_argv(daftar: teks, jumlah: angka) hasil angka {
 }
 
 f sis_bebas_argv(arr: angka, daftar: teks, jumlah: angka) hasil angka {
+    n := teks::panjang(daftar)
+    awal := 0
     i := 0
-    selama (i < jumlah) {
-        p := mem::baca_u64(arr, i * 8)
-        kalau (p != 0) {
-            item_arg := sis_daftar_ambil(daftar, i)
-            rb := mem::bebas(p, teks::panjang(item_arg) + 1)
+    pos := 0
+    selama (pos <= n dan i < jumlah) {
+        akhir_b := 0
+        kalau (pos == n) { akhir_b = 1 }
+        kalau (pos < n dan teks::byte_di(daftar, pos) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            p := mem::baca_u64(arr, i * 8)
+            kalau (p != 0) {
+                rb := mem::bebas(p, pos - awal + 1)
+            }
+            i = i + 1
+            awal = pos + 1
         }
-        i = i + 1
+        pos = pos + 1
     }
     ukuran := (jumlah + 1) * 8
     rb2 := mem::bebas(arr, ukuran)

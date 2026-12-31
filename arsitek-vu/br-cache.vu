@@ -10,7 +10,21 @@ masukan "arsitek-vu/br-ui.vu"
 masukan "arsitek-vu/br-diagnostik.vu"
 
 f cache_versi() hasil teks {
-    balik "vue-cache-3.1-a4"
+    balik "vue-cache-fase13-a1"
+}
+
+// Sasaran tujuan artefak cache fase 13 macOS rasa sama.
+// bv_sasaran ditetapkan jalur bangun sebelum cek dan simpan
+// cache: elf64-<host> untuk jalur lama dan macho-<arch>
+// untuk target Mach-O, supaya artefak antar sasaran tidak
+// pernah saling memakai cache walau sumbernya sama. Jalur
+// lama yang belum menetapkan sasaran jatuh ke elf64 host,
+// bukan ke sasaran kosong yang bisa tercampur.
+f cache_sasaran(gadai ubah k: BrKeadaan) hasil teks {
+    kalau (sis_teks_dari(k.bv_sasaran) != "") {
+        balik sis_teks_dari(k.bv_sasaran)
+    }
+    balik "elf64-" + sis_teks_dari(k.ars_label)
 }
 
 f cache_impor_dari_baris(ln: teks) hasil teks {
@@ -103,7 +117,7 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
         balik 0 - 1
     }
     normal := sis_normal_jalur(jalur)
-    kalau (sis_daftar_ada(sis_teks_dari(k.graf_daftar), normal) == 1) {
+    kalau (sis_tabel_ada(gadai ubah k, 1, normal) == 1) {
         balik 0
     }
     kalau (sis_jenis(gadai ubah k, normal) != 1) {
@@ -111,6 +125,14 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
         balik 0 - 1
     }
     k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), normal)
+    rc_catat_graf := sis_tabel_catat(gadai ubah k, 1, normal)
+    kalau (rc_catat_graf == 0) {
+        // Catat tabel gagal (memori habis) wajib fail-closed:
+        // tanpa catatan, modul yang sama bisa dikunjungi ulang
+        // diam diam dan graf tidak lagi bisa dipercaya.
+        k.galat = 1
+        balik 0 - 1
+    }
     isi := berkas::baca(normal)
     kalau (teks::panjang(isi) != sis_ukuran(gadai ubah k, normal)) {
         k.galat = 4
@@ -163,6 +185,7 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
 f cache_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
     k.graf_daftar = ""
     k.graf_hash = ""
+    rc_kosong_graf := sis_tabel_kosong(gadai ubah k, 1)
     k.galat = 0
     kalau (sis_akhir(sumber, ".vu") == 0) {
         k.galat = 5
@@ -217,8 +240,13 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
                     balik ""
                 }
                 hasil = hasil + teks::potong(isi, awal_seg, awal)
-                kalau (sis_daftar_ada(sis_teks_dari(k.graf_daftar), anak) == 0) {
+                kalau (sis_tabel_ada(gadai ubah k, 1, anak) == 0) {
                     k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), anak)
+                    rc_catat_anak := sis_tabel_catat(gadai ubah k, 1, anak)
+                    kalau (rc_catat_anak == 0) {
+                        k.galat = 1
+                        balik ""
+                    }
                     bagian := cache_gabung_kunjungi(gadai ubah k, anak, kedalaman + 1)
                     kalau (k.galat != 0) {
                         balik ""
@@ -239,7 +267,13 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
 
 f cache_gabung_modul(gadai ubah k: BrKeadaan, sumber: teks) hasil teks {
     k.graf_daftar = sis_normal_jalur(sumber)
+    rc_kosong_gabung := sis_tabel_kosong(gadai ubah k, 1)
+    rc_catat_sumber := sis_tabel_catat(gadai ubah k, 1, sis_teks_dari(k.graf_daftar))
     k.galat = 0
+    kalau (rc_catat_sumber == 0) {
+        k.galat = 1
+        balik ""
+    }
     kalau (sis_akhir(sumber, ".vu") == 0) {
         k.galat = 5
         balik ""
@@ -252,6 +286,226 @@ f cache_gabung_modul(gadai ubah k: BrKeadaan, sumber: teks) hasil teks {
 }
 
 // Kunci dari graf yang sudah dibangun dan sudah lolos Perify
+// Perify satu berkas sebagai penentu akhir bila mode batch
+// gagal, supaya biner Perify lama tanpa mode batch tetap
+// fail-closed dan pesan penolakan tetap per berkas.
+f cache_perify_satu(gadai ubah k: BrKeadaan, jalur: teks, sha_pbin: teks) hasil angka {
+    pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
+    sha_sebelum := sis_sha_berkas(gadai ubah k, jalur)
+    kalau (sha_sebelum == "") {
+        balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak bisa dibaca fail-closed")
+    }
+    kalau (sis_memo_perify_ada(gadai ubah k, jalur, sha_sebelum, sha_pbin) == 1) {
+        balik 0
+    }
+    sep := teks::dari_byte(31)
+    rc_p := sis_jalan_tangkap(gadai ubah k, pbin + sep + jalur, "")
+    keluaran := sis_teks_dari(k.tangkap_out)
+    kalau (rc_p != 0) {
+        rc5 := sis_cetak_err(gadai ubah k, keluaran)
+        balik ui_eror_blok(gadai ubah k, jalur, "ditolak Perify")
+    }
+    sha_sesudah := sis_sha_berkas(gadai ubah k, jalur)
+    kalau (sha_sebelum != sha_sesudah) {
+        balik ui_eror_blok(gadai ubah k, jalur, "isi berkas berubah saat pemindaian Perify")
+    }
+    rc_memo := sis_memo_perify_catat(gadai ubah k, jalur, sha_sesudah, sha_pbin)
+    balik 0
+}
+
+// Satu potongan batch paling banyak 128 berkas: jalankan
+// Perify sekali untuk semuanya, lalu sidik ulang tiap berkas
+// dan cocokkan dengan sidik sebelum pindai. Bila batch gagal,
+// tiap berkas diperiksa ulang satu per satu.
+f cache_perify_potong(gadai ubah k: BrKeadaan, perlu: teks, perlu_sha: teks, sha_pbin: teks) hasil angka {
+    kalau (perlu == "") {
+        balik 0
+    }
+    pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
+    sep := teks::dari_byte(31)
+    argv := pbin + sep + "--batch"
+    n := teks::panjang(perlu)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(perlu, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            argv = argv + sep + teks::potong(perlu, awal, i)
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    rc_batch := sis_jalan_tangkap(gadai ubah k, argv, "")
+    kalau (rc_batch != 0) {
+        awal2 := 0
+        j := 0
+        selama (j <= n) {
+            akhir_j := 0
+            kalau (j == n) { akhir_j = 1 }
+            kalau (j < n dan teks::byte_di(perlu, j) == 10) { akhir_j = 1 }
+            kalau (akhir_j == 1) {
+                rc_satu := cache_perify_satu(gadai ubah k, teks::potong(perlu, awal2, j), sha_pbin)
+                kalau (rc_satu != 0) {
+                    balik 1
+                }
+                awal2 = j + 1
+            }
+            j = j + 1
+        }
+        balik 0
+    }
+    ns := teks::panjang(perlu_sha)
+    awal_p := 0
+    awal_s := 0
+    p := 0
+    s := 0
+    selama (p <= n) {
+        akhir_p := 0
+        kalau (p == n) { akhir_p = 1 }
+        kalau (p < n dan teks::byte_di(perlu, p) == 10) { akhir_p = 1 }
+        kalau (akhir_p == 1) {
+            jalur := teks::potong(perlu, awal_p, p)
+            akhir_s := s
+            selama (akhir_s < ns dan teks::byte_di(perlu_sha, akhir_s) != 10) {
+                akhir_s = akhir_s + 1
+            }
+            sha_sebelum := teks::potong(perlu_sha, awal_s, akhir_s)
+            sha_sesudah := sis_sha_berkas(gadai ubah k, jalur)
+            kalau (sha_sesudah == "" atau sha_sesudah != sha_sebelum) {
+                balik ui_eror_blok(gadai ubah k, jalur, "isi berkas berubah saat pemindaian Perify")
+            }
+            rc_memo := sis_memo_perify_catat(gadai ubah k, jalur, sha_sesudah, sha_pbin)
+            awal_p = p + 1
+            awal_s = akhir_s + 1
+            s = akhir_s + 1
+        }
+        p = p + 1
+    }
+    balik 0
+}
+
+// Perify banyak berkas dalam satu proses dan satu sapuan
+// daftar. daftar_sha boleh kosong, atau daftar sejajar
+// berbentuk jalur spasi sidik dari graf modul yang baru
+// dibangun pemanggil; sidik graf itu dipakai sebagai sidik
+// sebelum pindai sehingga berkas tidak dibaca dan dihash
+// ulang hanya untuk Perify. Sidik sesudah pindai tetap
+// dihitung dan dicocokkan, jadi perubahan isi di antara
+// graf dan akhir pindai tetap tertangkap fail-closed.
+f cache_perify_batch(gadai ubah k: BrKeadaan, daftar: teks, daftar_sha: teks) hasil angka {
+    kalau (daftar == "") {
+        balik 0
+    }
+    pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
+    kalau (sis_jenis(gadai ubah k, pbin) == 3 atau sis_bisa_eksekusi(gadai ubah k, pbin) == 0) {
+        balik ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
+    }
+    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
+    sha_pbin := ""
+    kalau (pin_sha != "") {
+        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
+        kalau (sha_pbin != pin_sha) {
+            balik ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
+        }
+    } kalau tidak {
+        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
+    }
+    pakai_sha := 0
+    kalau (daftar_sha != "") {
+        pakai_sha = 1
+    }
+    perlu := ""
+    perlu_sha := ""
+    jml_perlu := 0
+    n := teks::panjang(daftar)
+    ns := teks::panjang(daftar_sha)
+    awal := 0
+    awal_s := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(daftar, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            jalur := teks::potong(daftar, awal, i)
+            sha := ""
+            kalau (pakai_sha == 1) {
+                akhir_s := awal_s
+                selama (akhir_s < ns dan teks::byte_di(daftar_sha, akhir_s) != 10) {
+                    akhir_s = akhir_s + 1
+                }
+                baris_sha := teks::potong(daftar_sha, awal_s, akhir_s)
+                nb := teks::panjang(baris_sha)
+                kalau (nb < 66 atau teks::byte_di(baris_sha, nb - 65) != 32) {
+                    balik ui_eror_blok(gadai ubah k, jalur, "sidik graf modul tidak valid dan pembangunan dihentikan fail-closed")
+                }
+                sha = teks::potong(baris_sha, nb - 64, nb)
+                awal_s = akhir_s + 1
+            }
+            jenis := sis_jenis(gadai ubah k, jalur)
+            kalau (jenis == 3) {
+                balik ui_eror_blok(gadai ubah k, jalur, "berkas tidak boleh symlink")
+            }
+            kalau (jenis != 1) {
+                balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak ditemukan")
+            }
+            kalau (pakai_sha == 0) {
+                sha = sis_sha_berkas(gadai ubah k, jalur)
+                kalau (sha == "") {
+                    balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak bisa dibaca fail-closed")
+                }
+            }
+            memo_kena := sis_memo_perify_ada(gadai ubah k, jalur, sha, sha_pbin)
+            kalau (memo_kena == 1 dan pakai_sha == 1) {
+                // Memo kena pada jalur sidik graf tidak boleh
+                // percaya sidik lama begitu saja: berkas bisa
+                // berubah sesudah graf dibangun dan sebelum
+                // Perify, lalu isi baru yang belum dipindai
+                // lolos memakai putusan memo isi lama. Sidik
+                // ulang berkas sekarang dan cocokkan dengan
+                // sidik graf; tidak cocok berarti tolak
+                // fail-closed, sama seperti perubahan yang
+                // tertangkap sesudah pindai batch.
+                sha_aktual := sis_sha_berkas(gadai ubah k, jalur)
+                kalau (sha_aktual == "" atau sha_aktual != sha) {
+                    balik ui_eror_blok(gadai ubah k, jalur, "isi berkas berubah sesudah graf modul dibangun dan pembangunan dihentikan fail-closed")
+                }
+            }
+            kalau (memo_kena == 0) {
+                perlu = sis_daftar_tambah(perlu, jalur)
+                perlu_sha = sis_daftar_tambah(perlu_sha, sha)
+                jml_perlu = jml_perlu + 1
+                kalau (jml_perlu >= 128) {
+                    rc_potong := cache_perify_potong(gadai ubah k, perlu, perlu_sha, sha_pbin)
+                    kalau (rc_potong != 0) {
+                        balik 1
+                    }
+                    perlu = ""
+                    perlu_sha = ""
+                    jml_perlu = 0
+                }
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik cache_perify_potong(gadai ubah k, perlu, perlu_sha, sha_pbin)
+}
+
 // oleh pemanggil. Pemisahan ini akar perbaikan cache yang
 // tidak memotong. Cara lama membangun graf dan menjalankan
 // Perify ulang di cek, lalu sekali lagi di simpan, sehingga
@@ -291,6 +545,7 @@ f cache_kunci_dari_graf(gadai ubah k: BrKeadaan, compiler: teks) hasil angka {
     // kuadratik pada proyek besar. Sidik digabung bertahap agar
     // bahan kunci tidak disalin ulang per modul.
     bahan := cache_versi() + teks::dari_byte(0) + sis_teks_dari(k.ars_label)
+    bahan = bahan + teks::dari_byte(0) + cache_sasaran(gadai ubah k)
     bahan = bahan + teks::dari_byte(0) + sis_teks_dari(k.bv_grafis)
     bahan = bahan + teks::dari_byte(0) + sha_compiler
     bahan = bahan + teks::dari_byte(0) + sha_perify
@@ -305,10 +560,22 @@ f cache_kunci_dari_graf(gadai ubah k: BrKeadaan, compiler: teks) hasil angka {
     }
     bahan = bahan + teks::dari_byte(0) + sha_desugar
     kunci := sis_sha_teks(bahan)
-    jml := sis_daftar_jumlah(sis_teks_dari(k.graf_hash))
+    // Rantai sidik dibaca satu sapuan berurutan. Cara lama
+    // sis_daftar_ambil per indeks memindai ulang daftar sidik
+    // dari awal untuk tiap modul, kuadratik pada proyek besar.
+    // Nilai kunci yang dihasilkan sama persis seperti dulu.
+    daftar_hash := sis_teks_dari(k.graf_hash)
+    nh := teks::panjang(daftar_hash)
+    awal_h := 0
     j := 0
-    selama (j < jml) {
-        kunci = sis_sha_teks(kunci + teks::dari_byte(0) + sis_daftar_ambil(sis_teks_dari(k.graf_hash), j))
+    selama (j <= nh) {
+        akhir_h := 0
+        kalau (j == nh) { akhir_h = 1 }
+        kalau (j < nh dan teks::byte_di(daftar_hash, j) == 10) { akhir_h = 1 }
+        kalau (akhir_h == 1) {
+            kunci = sis_sha_teks(kunci + teks::dari_byte(0) + teks::potong(daftar_hash, awal_h, j))
+            awal_h = j + 1
+        }
         j = j + 1
     }
     k.kunci_cache = kunci
@@ -322,15 +589,15 @@ f cache_kunci(gadai ubah k: BrKeadaan, sumber: teks, compiler: teks) hasil angka
         k.kunci_cache = ""
         balik 2
     }
-    jml := sis_daftar_jumlah(sis_teks_dari(k.graf_daftar))
-    i := 0
-    selama (i < jml) {
-        jalur := sis_daftar_ambil(sis_teks_dari(k.graf_daftar), i)
-        ok := diag_perify_berkas(gadai ubah k, jalur)
-        kalau (ok == 0) {
-            balik 3
-        }
-        i = i + 1
+    // Perify graf dalam mode batch memakai sidik graf yang
+    // baru dibangun, bukan satu proses Perify per modul
+    // seperti cara lama di jalur jalankan satu berkas dan
+    // perintah kustom. Penolakan tetap fail-closed dan
+    // pesan per berkas tetap muncul dari pemeriksaan ulang.
+    rc_perify := cache_perify_batch(gadai ubah k, sis_teks_dari(k.graf_daftar), sis_teks_dari(k.graf_hash))
+    kalau (rc_perify != 0) {
+        k.tangkap_out = ""
+        balik 3
     }
     balik cache_kunci_dari_graf(gadai ubah k, compiler)
 }
@@ -396,6 +663,9 @@ f cache_cek_manifest(gadai ubah k: BrKeadaan) hasil angka {
         balik 3
     }
     kalau (cache_ambil_json_teks(isi, "arch") != sis_teks_dari(k.ars_label)) {
+        balik 3
+    }
+    kalau (cache_ambil_json_teks(isi, "sasaran") != cache_sasaran(gadai ubah k)) {
         balik 3
     }
     kalau (cache_ambil_json_teks(isi, "sha_compiler") != sis_teks_dari(k.sha_compiler)) {
@@ -475,6 +745,7 @@ f cache_simpan_dari_kunci(gadai ubah k: BrKeadaan, sumber: teks, elf: teks, uji_
     man = man + " \"versi\": \"" + cache_versi() + "\",\n"
     man = man + " \"kunci\": \"" + sis_teks_dari(k.kunci_cache) + "\",\n"
     man = man + " \"arch\": \"" + sis_teks_dari(k.ars_label) + "\",\n"
+    man = man + " \"sasaran\": \"" + cache_sasaran(gadai ubah k) + "\",\n"
     man = man + " \"sumber\": \"" + sumber + "\",\n"
     man = man + " \"sha_compiler\": \"" + sis_teks_dari(k.sha_compiler) + "\",\n"
     man = man + " \"sha_elf\": \"" + sha_elf + "\",\n"
@@ -522,6 +793,7 @@ f cache_sidik_pbin(gadai ubah k: BrKeadaan) hasil teks {
 f cache_kunci_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil teks {
     bahan := cache_versi() + " " + sha_sumber + " " + sis_teks_dari(k.sha_compiler)
     bahan = bahan + " " + cache_sidik_pbin(gadai ubah k) + " " + sis_teks_dari(k.ars_label)
+    bahan = bahan + " " + cache_sasaran(gadai ubah k)
     bahan = bahan + " " + sis_teks_dari(k.bv_grafis)
     balik sis_sha_teks(bahan)
 }
