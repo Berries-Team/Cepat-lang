@@ -186,3 +186,18 @@ taskset -c 2 ./bin/br-x86_64 jalankan uji/tes_cherry_glb_instance_pbr_fase11.vu
 - Fungsi bebas hanya sekali per objek; bebas ganda tidak
   dijamin. Belum teruji Termux ARM64 asli dan macOS (pekerja
   lain); belum push.
+
+## Catatan Termux + macOS sesudah push
+
+Isi fase 16 ter-push `main` head
+`a484695811d142c8feda899bc74ced203d6e912176574a4623971794df4c781e`
+(12 berkas). Termux ARM64 asli via MCP: FASE16_LULUS 60 cek
+rc 0 dalam 4,054 detik, `br bangun` tanpa `berries.vue` rc 1,
+`br jalankan halo.vu` langsung rc 0, RAM avail 1.801.356 kB.
+GitHub Actions `macos-fase16` run 53048491241 HIJAU di
+`macos-latest`: unduh biner raw main, verifikasi tanda tangan
+ad-hoc, jalankan native arsitektur runner (keluaran cocok
+`cherry-dunia-fase16.expected`), angka dasar 100x tanpa klaim
+rasio, biner x86_64 jalan lewat Rosetta hanya bukti jalan
+(bukan benchmark native Intel). Subset macho-alat hanya arus;
+Cherry asli dan runtime macOS penuh belum ada.
