@@ -117,12 +117,26 @@ diagnostik `VUE013`; pakai `selama` dan rantai
 
 ## 6. Teks dan larik
 
+Teks digabung dengan `+`, panjangnya dihitung `teks::panjang`. Larik
+dibuat dengan `larik::baru(jumlah)`, isinya diubah dengan
+`larik::ubah(larik, indeks, nilai)`, dan dibaca dengan
+`larik::ambil(larik, indeks)`. Contoh lengkap ini mencetak
+`halo dunia`, lalu `10`, lalu `7`:
+
 ```vue
+masukan <arus>
 masukan <teks>
 masukan <larik>
-// s := "halo" + " dunia"            -> "halo dunia"
-// teks::panjang(gadai baca s)       -> 10
-// a := larik::baru(3); larik::ubah(a, 0, 7); larik::ambil(a, 0) -> 7
+
+fu() hasil angka {
+    s := "halo" + " dunia"
+    arus::baris(s)
+    arus::baris(teks::panjang(gadai baca s))
+    a := larik::baru(3)
+    larik::ubah(a, 0, 7)
+    arus::baris(larik::ambil(a, 0))
+    balik 0
+}
 ```
 
 Escape di dalam literal teks terurai menjadi byte aslinya:
