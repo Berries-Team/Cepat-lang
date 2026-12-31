@@ -10,13 +10,37 @@ f adler32_hitung_buf(buf: angka, len: angka) hasil angka {
     b := 0
     modv := 65521
     i := 0
+    // Modulo ditunda per blok 32768 byte a maks sekitar 8,4 juta
+    // dan b maks sekitar 2,8e11 jauh di bawah batas i64 hasil
+    // persis sama modulo per byte lama tanpa dua pembagian
+    // per byte Delapan byte sekali dari satu muatan u64
     selama (i < len) {
-        bi := mem::baca_u8(buf, i)
-        at := a + bi
-        a = at % modv
-        bt := b + a
-        b = bt % modv
-        i = i + 1
+        blok := len - i
+        kalau (blok > 32768) {
+            blok = 32768
+        }
+        akhir := i + blok
+        selama (i + 8 <= akhir) {
+            kata := mem::baca_u64(buf, i)
+            b0 := bit::dan(kata, 255)
+            b1 := bit::dan(bit::geser_kanan(kata, 8), 255)
+            b2 := bit::dan(bit::geser_kanan(kata, 16), 255)
+            b3 := bit::dan(bit::geser_kanan(kata, 24), 255)
+            b4 := bit::dan(bit::geser_kanan(kata, 32), 255)
+            b5 := bit::dan(bit::geser_kanan(kata, 40), 255)
+            b6 := bit::dan(bit::geser_kanan(kata, 48), 255)
+            b7 := bit::dan(bit::geser_kanan(kata, 56), 255)
+            b = b + 8 * a + 8 * b0 + 7 * b1 + 6 * b2 + 5 * b3 + 4 * b4 + 3 * b5 + 2 * b6 + b7
+            a = a + b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7
+            i = i + 8
+        }
+        selama (i < akhir) {
+            a = a + mem::baca_u8(buf, i)
+            b = b + a
+            i = i + 1
+        }
+        a = a % modv
+        b = b % modv
     }
     sh := bit::geser_kiri(b, 16)
     balik bit::or(sh, a)

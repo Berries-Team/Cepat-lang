@@ -39,27 +39,24 @@ f bersihkan_baris_kode(ln: teks) hasil teks {
     kalau (n == 0) {
         balik ""
     }
+    // Salin segmen utuh antar literal dan komentar. Cara lama
+    // menggabung satu byte sekali jalan sehingga baris panjang
+    // kuadratik. Isi hasil sama persis termasuk spasi pengganti
+    // kutip pembuka dan komentar yang memotong sisa baris.
     out := ""
     di_str := 0
+    awal_seg := 0
     i := 0
     selama (i < n) {
         b := teks::byte_di(ln, i)
         kalau (di_str == 0) {
-            kalau (b == 47) {
-                nx := i + 1
-                kalau (nx < n) {
-                    b2 := teks::byte_di(ln, nx)
-                    kalau (b2 == 47) {
-                        balik out
-                    }
-                }
+            kalau (b == 47 dan i + 1 < n dan teks::byte_di(ln, i + 1) == 47) {
+                balik out + teks::potong(ln, awal_seg, i)
             }
             kalau (b == 34) {
+                out = out + teks::potong(ln, awal_seg, i) + " "
                 di_str = 1
-                out = out + " "
-            } kalau tidak {
-                ch := teks::dari_byte(b + 0)
-                out = out + ch
+                awal_seg = i + 1
             }
         } kalau tidak {
             kalau (b == 92) {
@@ -67,10 +64,14 @@ f bersihkan_baris_kode(ln: teks) hasil teks {
             } kalau tidak {
                 kalau (b == 34) {
                     di_str = 0
+                    awal_seg = i + 1
                 }
             }
         }
         i = i + 1
+    }
+    kalau (di_str == 0) {
+        out = out + teks::potong(ln, awal_seg, n)
     }
     balik out
 }
@@ -112,6 +113,22 @@ f ekstrak_komentar(ln: teks) hasil teks {
     balik ""
 }
 
+// Pindai subteks byte demi byte tanpa teks::potong per posisi.
+// Cara lama mengalokasi dan menyalin potongan di setiap posisi
+// untuk setiap pola, sehingga satu berkas kecil pun dipindai
+// puluhan kali dengan alokasi kuadratik di arena teks. Hasil
+// dan urutan penolakan sama persis, hanya alokasinya hilang.
+f cocok_di(isi: teks, sub: teks, i: angka, m: angka) hasil angka {
+    j := 1
+    selama (j < m) {
+        kalau (teks::byte_di(isi, i + j) != teks::byte_di(sub, j)) {
+            balik 0
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
 f ada_subteks(isi: teks, sub: teks) hasil angka {
     n := teks::panjang(isi)
     m := teks::panjang(sub)
@@ -121,13 +138,14 @@ f ada_subteks(isi: teks, sub: teks) hasil angka {
     kalau (n < m) {
         balik 0
     }
+    b0 := teks::byte_di(sub, 0)
     batas := n - m
     i := 0
     selama (i <= batas) {
-        akhir := i + m
-        pot := teks::potong(isi, i, akhir)
-        kalau (pot == sub) {
-            balik 1
+        kalau (teks::byte_di(isi, i) == b0) {
+            kalau (cocok_di(isi, sub, i, m) == 1) {
+                balik 1
+            }
         }
         i = i + 1
     }
@@ -143,13 +161,16 @@ f hitung_subteks(isi: teks, sub: teks) hasil angka {
     kalau (n < m) {
         balik 0
     }
+    b0 := teks::byte_di(sub, 0)
     batas := n - m
     i := 0
     jml := 0
     selama (i <= batas) {
-        akhir := i + m
-        pot := teks::potong(isi, i, akhir)
-        kalau (pot == sub) {
+        cocok := 0
+        kalau (teks::byte_di(isi, i) == b0) {
+            cocok = cocok_di(isi, sub, i, m)
+        }
+        kalau (cocok == 1) {
             jml = jml + 1
             i = i + m
         } kalau tidak {
@@ -843,11 +864,15 @@ f cari_subteks_dari(isi: teks, sub: teks, mulai: angka) hasil angka {
     }
     batas := n - m
     i := mulai
+    kalau (i < 0) {
+        i = 0
+    }
+    b0 := teks::byte_di(sub, 0)
     selama (i <= batas) {
-        akhir := i + m
-        pot := teks::potong(isi, i, akhir)
-        kalau (pot == sub) {
-            balik i
+        kalau (teks::byte_di(isi, i) == b0) {
+            kalau (cocok_di(isi, sub, i, m) == 1) {
+                balik i
+            }
         }
         i = i + 1
     }
@@ -1766,6 +1791,16 @@ f cek_escape_tak_dikenal(isi: teks) hasil angka {
 // bukan adalah negasi logika. untuk dan pola blok pilih
 // ditolak sejalan VUE013 kedua backend. Balik nomor baris
 // pelanggaran pertama atau nol bila bersih.
+f kata_sama(isi: teks, awal: angka, akhir: angka, kata: teks) hasil angka {
+    kalau (akhir - awal != teks::panjang(kata)) {
+        balik 0
+    }
+    kalau (teks::byte_di(isi, awal) != teks::byte_di(kata, 0)) {
+        balik 0
+    }
+    balik cocok_di(isi, kata, awal, akhir - awal)
+}
+
 f cek_kata_kunci_h(isi: teks) hasil angka {
     n := teks::panjang(isi)
     i := 0
@@ -1829,14 +1864,13 @@ f cek_kata_kunci_h(isi: teks) hasil angka {
                                         selama (e_h < n dan ((teks::byte_di(isi, e_h) >= 65 dan teks::byte_di(isi, e_h) <= 90) atau (teks::byte_di(isi, e_h) >= 97 dan teks::byte_di(isi, e_h) <= 122) atau (teks::byte_di(isi, e_h) >= 48 dan teks::byte_di(isi, e_h) <= 57) atau teks::byte_di(isi, e_h) == 95)) {
                                             e_h = e_h + 1
                                         }
-                                        w_h := teks::potong(isi, i, e_h)
-                                        kalau (w_h == "selama") {
+                                        kalau (kata_sama(isi, i, e_h, "selama") == 1) {
                                             pending = 3
                                         }
-                                        kalau (w_h == "untuk") {
+                                        kalau (kata_sama(isi, i, e_h, "untuk") == 1) {
                                             balik baris
                                         }
-                                        kalau (w_h == "pilih") {
+                                        kalau (kata_sama(isi, i, e_h, "pilih") == 1) {
                                             j_p := e_h
                                             selama (j_p < n dan (teks::byte_di(isi, j_p) == 32 atau teks::byte_di(isi, j_p) == 9 atau teks::byte_di(isi, j_p) == 10)) {
                                                 j_p = j_p + 1
@@ -1861,7 +1895,7 @@ f cek_kata_kunci_h(isi: teks) hasil angka {
                                                 }
                                             }
                                         }
-                                        kalau (w_h == "henti" atau w_h == "lanjut") {
+                                        kalau (kata_sama(isi, i, e_h, "henti") == 1 atau kata_sama(isi, i, e_h, "lanjut") == 1) {
                                             j_h := e_h
                                             selama (j_h < n dan (teks::byte_di(isi, j_h) == 32 atau teks::byte_di(isi, j_h) == 9)) {
                                                 j_h = j_h + 1
@@ -1871,10 +1905,10 @@ f cek_kata_kunci_h(isi: teks) hasil angka {
                                                 sendiri_h = benar
                                             }
                                             klaim_h := salah
-                                            kalau (w_h == "henti") {
+                                            kalau (kata_sama(isi, i, e_h, "henti") == 1) {
                                                 klaim_h = benar
                                             }
-                                            kalau (w_h == "lanjut" dan sendiri_h) {
+                                            kalau (kata_sama(isi, i, e_h, "lanjut") == 1 dan sendiri_h) {
                                                 klaim_h = benar
                                             }
                                             kalau (klaim_h) {
@@ -1906,8 +1940,11 @@ f cek_kata_kunci_h(isi: teks) hasil angka {
     balik 0
 }
 
-fu() hasil angka {
-    target := sistem::arg_ambil(1)
+// Satu berkas Perify. Mode batch memanggil fungsi yang sama
+// untuk banyak berkas dalam satu proses agar biaya mulai
+// proses tidak dibayar per modul pada proyek besar. Putusan
+// dan pesan per berkas sama persis dengan panggilan tunggal.
+f perify_satu(target: teks, mode_batch: angka) hasil angka {
     tn := teks::panjang(target)
     kalau (target == "--bebas") {
         arus::baris("x gagal")
@@ -1964,7 +2001,10 @@ fu() hasil angka {
         _ce0 := cetak_item_eror(1, target, "berkas tidak ditemukan", "196")
         balik 1
     }
-    ekstra := sistem::arg_ambil(2)
+    ekstra := ""
+    kalau (mode_batch == 0) {
+        ekstra = sistem::arg_ambil(2)
+    }
     kalau (teks::panjang(ekstra) > 0) {
         arus::baris("x gagal")
         _ce2 := cetak_item_eror(1, target, "argumen ekstra tidak dikenal (ditolak demi keamanan)", "196")
@@ -2014,13 +2054,44 @@ fu() hasil angka {
     leak_baris := 0
     http_baris := 0
     ada_kred := cek_kredensial(isi)
-    ada_cmd := cek_perintah_bahaya(isi)
+    // Saringan awal mentah yang aman. Kedua cek di bawah hanya
+    // bisa positif bila pola jalankan ada di kode, dan kode
+    // adalah subhimpunan isi mentah, jadi pola yang absen dari
+    // isi pasti absen dari kode. Ini melewati pembuatan salinan
+    // kode_saja berulang pada berkas tanpa pola itu sama sekali.
+    ada_jalankan := ada_subteks(isi, "sistem::jalankan(")
+    ada_cmd := 0
+    kalau (ada_jalankan == 1) {
+        ada_cmd = cek_perintah_bahaya(isi)
+    }
     trav_baris := 0
-    ada_taint_cmd := cek_taint_sink_cmd(isi)
+    ada_taint_cmd := 0
+    kalau (ada_jalankan == 1) {
+        ada_taint_cmd = cek_taint_sink_cmd(isi)
+    }
     ada_bp_gate := cek_blueprint_akses(target, isi)
     ada_own_leak := cek_kepemilikan_balik(isi)
-    escape_baris := cek_escape_tak_dikenal(isi)
+    escape_baris := 0
+    kalau (ada_subteks(isi, "\\") == 1) {
+        escape_baris = cek_escape_tak_dikenal(isi)
+    }
     kata_h_baris := cek_kata_kunci_h(isi)
+    // Saringan pola se-berkas untuk loop per baris. Setiap cek
+    // per baris di bawah hanya bisa positif bila polanya ada di
+    // isi mentah, jadi pola yang absen membuat cek itu pasti
+    // negatif di semua baris dan boleh dilewati utuh.
+    ada_mem := ada_subteks(isi, "mem::")
+    ada_miliki := ada_subteks(isi, "_miliki(")
+    ada_http := ada_subteks(isi, "http" + "://")
+    ada_https := ada_subteks(isi, "https" + "://")
+    ada_arus_baris := ada_subteks(isi, "arus::" + "baris(")
+    ada_trav := 0
+    kalau (ada_subteks(isi, "../") == 1) { ada_trav = 1 }
+    kalau (ada_subteks(isi, "..\\") == 1) { ada_trav = 1 }
+    kalau (ada_subteks(isi, "%2e%2e") == 1) { ada_trav = 1 }
+    kalau (ada_subteks(isi, "/etc/") == 1) { ada_trav = 1 }
+    kalau (ada_subteks(isi, "/proc/") == 1) { ada_trav = 1 }
+    kalau (ada_subteks(isi, "/sys/") == 1) { ada_trav = 1 }
     alok_nol_baris := 0
     alok_ovf_baris := 0
     dbl_baris := 0
@@ -2043,46 +2114,47 @@ fu() hasil angka {
                 ln := teks::potong(isi, awal, i)
                 ln_kode := bersihkan_baris_kode(ln)
                 ln_nocom = potong_komentar_baris(ln)
-                al_l := hitung_subteks(ln_kode, "mem::alok(")
-                be_l := hitung_subteks(ln_kode, "mem::bebas(")
-                u1_l := hitung_subteks(ln_kode, "mem::baca_u16(")
-                u2_l := hitung_subteks(ln_kode, "mem::tulis_u16(")
+                al_l := 0
+                be_l := 0
+                j_baca := 0
+                kalau (ada_mem == 1) {
+                    al_l = hitung_subteks(ln_kode, "mem::alok(")
+                    be_l = hitung_subteks(ln_kode, "mem::bebas(")
+                    u16_jml = u16_jml + hitung_subteks(ln_kode, "mem::baca_u16(")
+                    u16_jml = u16_jml + hitung_subteks(ln_kode, "mem::tulis_u16(")
+                    j_baca = hitung_subteks(ln_kode, "mem::baca_u64(")
+                }
                 alok_jml = alok_jml + al_l
                 bebas_jml = bebas_jml + be_l
-                u16_jml = u16_jml + u1_l
-                u16_jml = u16_jml + u2_l
-                j_baca := hitung_subteks(ln_kode, "mem::baca_u64(")
             kalau (j_baca >= 2) {
                 kalau (dup_baris == 0) {
                     dup_baris = baris_no
                 }
             }
-            kalau (1 == 1) {
-                // Kompatibilitas compiler ARM64 lama: konkatenasi teks tidak
-                // boleh langsung menjadi argumen panggilan; tampung dulu.
+            kalau (ada_http == 1 atau ada_https == 1 atau ada_trav == 1) {
                 gabung_baris := ln_prev + " " + ln_nocom
-                kalau (cek_bocor_alamat(gabung_baris) == 1) {
+                kalau (ada_arus_baris == 1 dan cek_bocor_alamat(gabung_baris) == 1) {
                     kalau (leak_baris == 0) {
                         leak_baris = baris_no
                     }
                 }
-                kalau (cek_http_polos(ln_nocom) == 1) {
+                kalau (ada_http == 1 dan cek_http_polos(ln_nocom) == 1) {
                     kalau (http_baris == 0) {
                         http_baris = baris_no
                     }
                 }
-                kalau (cek_path_traversal(gabung_baris) == 1) {
+                kalau (ada_trav == 1 dan cek_path_traversal(gabung_baris) == 1) {
                     kalau (trav_baris == 0) {
                         trav_baris = baris_no
                     }
                 }
             }
-            kalau (cek_alok_nol(ln_kode) == 1) {
+            kalau (ada_mem == 1 dan cek_alok_nol(ln_kode) == 1) {
                 kalau (alok_nol_baris == 0) {
                     alok_nol_baris = baris_no
                 }
             }
-            kalau (cek_alok_overflow(ln_kode) == 1) {
+            kalau (ada_mem == 1 dan cek_alok_overflow(ln_kode) == 1) {
                 kalau (alok_ovf_baris == 0) {
                     alok_ovf_baris = baris_no
                 }
@@ -2138,12 +2210,15 @@ fu() hasil angka {
                     }
                 }
             }
-            kalau (cek_pakai_uaf(ln_kode, tumpukan) == 1) {
+            kalau (ada_mem == 1 dan cek_pakai_uaf(ln_kode, tumpukan) == 1) {
                 kalau (uaf_baris == 0) {
                     uaf_baris = baris_no
                 }
             }
-            p_beb := ambil_arg_ptr(ln_kode, "mem::bebas(")
+            p_beb := ""
+            kalau (be_l > 0) {
+                p_beb = ambil_arg_ptr(ln_kode, "mem::bebas(")
+            }
             kalau (teks::panjang(p_beb) > 0) {
                 kalau (tumpuk_ada_bebas(tumpukan, p_beb) == 1) {
                     kalau (dbl_baris == 0) {
@@ -2166,14 +2241,20 @@ fu() hasil angka {
                     }
                 }
             }
-            esc_simpan := ambil_escape_simpan(ln_kode)
+            esc_simpan := ""
+            kalau (ada_mem == 1) {
+                esc_simpan = ambil_escape_simpan(ln_kode)
+            }
             kalau (teks::panjang(esc_simpan) > 0) {
                 ada_esc := ada_entri(daftar_alok, esc_simpan)
                 kalau (ada_esc == 1) {
                     daftar_escape = tambah_entri(daftar_escape, esc_simpan)
                 }
             }
-            esc_miliki := escape_miliki_baris(ln_kode, isi, daftar_alok)
+            esc_miliki := ""
+            kalau (ada_miliki == 1) {
+                esc_miliki = escape_miliki_baris(ln_kode, isi, daftar_alok)
+            }
             kalau (teks::panjang(esc_miliki) > 0) {
                 daftar_escape = daftar_escape + esc_miliki
             }
@@ -2446,4 +2527,36 @@ fu() hasil angka {
         arus::baris(msg_ok)
     }
     balik 0
+}
+
+fu() hasil angka {
+    arg1 := sistem::arg_ambil(1)
+    kalau (arg1 == "--batch") {
+        jumlah := sistem::arg_jumlah()
+        kalau (jumlah < 3) {
+            arus::baris("x gagal")
+            arus::baris("")
+            _ce_batch := cetak_item_eror(1, "--batch", "mode batch wajib menyebut minimal satu berkas", "196")
+            balik 1
+        }
+        gagal := 0
+        i := 2
+        selama (i < jumlah) {
+            berkas_batch := sistem::arg_ambil(i)
+            kalau (berkas_batch == "") {
+                gagal = gagal + 1
+            } kalau tidak {
+                rc_batch := perify_satu(berkas_batch, 1)
+                kalau (rc_batch != 0) {
+                    gagal = gagal + 1
+                }
+            }
+            i = i + 1
+        }
+        kalau (gagal > 0) {
+            balik 1
+        }
+        balik 0
+    }
+    balik perify_satu(arg1, 0)
 }

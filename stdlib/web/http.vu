@@ -121,23 +121,30 @@ f http_kecil_byte(b: angka) hasil angka {
 }
 
 f http_hex_nilai(b: angka) hasil angka {
-    kalau (b >= 48 dan b <= 57) {
-        balik b - 48
+    d := b - 48
+    kalau (d >= 0 dan d <= 9) {
+        balik d
     }
-    kalau (b >= 97 dan b <= 102) {
-        t := b - 97
-        balik t + 10
-    }
-    kalau (b >= 65 dan b <= 70) {
-        t2 := b - 65
-        balik t2 + 10
+    l := bit::atau(b, 32) - 97
+    kalau (l >= 0 dan l <= 5) {
+        balik l + 10
     }
     balik 0 - 1
 }
 
 f http_urldecode(gadai baca s: teks) hasil teks {
     n := teks::panjang(gadai baca s)
-    out := ""
+    kalau (n == 0) {
+        balik ""
+    }
+    // Keluaran tidak pernah lebih panjang dari masukan ditulis
+    // ke satu penyangga mem lalu satu salinan bulk dari_mem
+    // Rentang polos disalin kemas delapan byte sekali
+    buf := mem::alok(n)
+    kalau (buf == 0) {
+        balik ""
+    }
+    pos := 0
     i := 0
     selama (i < n) {
         mulai := i
@@ -150,39 +157,58 @@ f http_urldecode(gadai baca s: teks) hasil teks {
                 i = i + 1
             }
         }
-        kalau (i - mulai >= 8) {
-            out = out + teks::potong(gadai baca s, mulai, i)
-        } kalau tidak {
-            ri := mulai
-            selama (ri < i) {
-                out = out + teks::dari_byte(teks::byte_di(gadai baca s, ri))
-                ri = ri + 1
-            }
+        ri := mulai
+        selama (ri + 8 <= i) {
+            kata := teks::byte_di(gadai baca s, ri)
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 1), 8))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 2), 16))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 3), 24))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 4), 32))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 5), 40))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 6), 48))
+            kata = bit::atau(kata, bit::geser_kiri(teks::byte_di(gadai baca s, ri + 7), 56))
+            w := mem::tulis_u64(buf, pos, kata)
+            pos = pos + 8
+            ri = ri + 8
+        }
+        selama (ri < i) {
+            w2 := mem::tulis_u8(buf, pos, teks::byte_di(gadai baca s, ri))
+            pos = pos + 1
+            ri = ri + 1
         }
         kalau (i < n) {
             b2 := teks::byte_di(gadai baca s, i)
             kalau (b2 == 43) {
-                out = out + " "
+                w3 := mem::tulis_u8(buf, pos, 32)
+                pos = pos + 1
                 i = i + 1
             } kalau tidak {
                 kalau (i + 2 < n) {
                     hi := http_hex_nilai(teks::byte_di(gadai baca s, i + 1))
                     lo := http_hex_nilai(teks::byte_di(gadai baca s, i + 2))
                     kalau (hi >= 0 dan lo >= 0) {
-                        out = out + teks::dari_byte(hi * 16 + lo)
+                        w4 := mem::tulis_u8(buf, pos, hi * 16 + lo)
+                        pos = pos + 1
                         i = i + 3
                     } kalau tidak {
-                        out = out + "%"
+                        w5 := mem::tulis_u8(buf, pos, 37)
+                        pos = pos + 1
                         i = i + 1
                     }
                 } kalau tidak {
-                    out = out + "%"
+                    w6 := mem::tulis_u8(buf, pos, 37)
+                    pos = pos + 1
                     i = i + 1
                 }
             }
         }
     }
-    balik out
+    hasil := teks::dari_mem(buf, pos)
+    bebas_buf := mem::bebas(buf, n)
+    kalau (teks::panjang(gadai baca hasil) != pos) {
+        balik ""
+    }
+    balik hasil
 }
 f http_ambil_metode(gadai baca req: teks) hasil teks {
     n := teks::panjang(gadai baca req)

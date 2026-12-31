@@ -178,11 +178,8 @@ f kz3_deflate_tetap(gadai baca s: teks, p: angka) hasil angka {
         b6 := mem::bebas(keadaan, 32)
         balik 0 - 1
     }
-    i := 0
-    selama (i < 16384) {
-        w := mem::tulis_u64(kepala, i * 8, 0 - 1)
-        i = i + 1
-    }
+    // Kepala hash menyimpan posisi tambah satu nol dari alok
+    // berarti kosong tanpa inisialisasi 16384 entri minus satu
     w0 := mem::tulis_u64(keadaan, 0, p)
     w1 := mem::tulis_u64(keadaan, 8, 0)
     w2 := mem::tulis_u64(keadaan, 16, 0)
@@ -193,8 +190,9 @@ f kz3_deflate_tetap(gadai baca s: teks, p: angka) hasil angka {
         cocok_panjang := 0
         cocok_jarak := 0
         kalau (pos + 2 < n) {
-            h := kz3_hash3(gadai baca s, pos)
-            kandidat := mem::baca_u64(kepala, h * 8)
+            hv := teks::byte_di(gadai baca s, pos) * 65536 + teks::byte_di(gadai baca s, pos + 1) * 256 + teks::byte_di(gadai baca s, pos + 2)
+            h := bit::and(bit::xor(hv, bit::geser_kanan(hv, 10)), 16383)
+            kandidat := mem::baca_u64(kepala, h * 8) - 1
             rantai := 0
             selama (kandidat >= 0 dan pos - kandidat <= 32768 dan rantai < 64) {
                 maks := n - pos
@@ -215,11 +213,11 @@ f kz3_deflate_tetap(gadai baca s: teks, p: angka) hasil angka {
                         rantai = 999
                     }
                 }
-                kandidat = mem::baca_u64(sebelum, kandidat * 8)
+                kandidat = mem::baca_u64(sebelum, kandidat * 8) - 1
                 rantai = rantai + 1
             }
             ws := mem::tulis_u64(sebelum, pos * 8, mem::baca_u64(kepala, h * 8))
-            wk := mem::tulis_u64(kepala, h * 8, pos)
+            wk := mem::tulis_u64(kepala, h * 8, pos + 1)
         }
         kalau (cocok_panjang >= 3) {
             r2 := kz3_simbol_panjang(cocok_panjang, kotak)
@@ -245,9 +243,10 @@ f kz3_deflate_tetap(gadai baca s: teks, p: angka) hasil angka {
             selama (lompat < cocok_panjang) {
                 pp := pos + lompat
                 kalau (pp + 2 < n) {
-                    hh := kz3_hash3(gadai baca s, pp)
+                    hv2 := teks::byte_di(gadai baca s, pp) * 65536 + teks::byte_di(gadai baca s, pp + 1) * 256 + teks::byte_di(gadai baca s, pp + 2)
+                    hh := bit::and(bit::xor(hv2, bit::geser_kanan(hv2, 10)), 16383)
                     ws2 := mem::tulis_u64(sebelum, pp * 8, mem::baca_u64(kepala, hh * 8))
-                    wk2 := mem::tulis_u64(kepala, hh * 8, pp)
+                    wk2 := mem::tulis_u64(kepala, hh * 8, pp + 1)
                 }
                 lompat = lompat + 1
             }
@@ -493,6 +492,18 @@ f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil 
         balik 0 - 1
     }
     i := 0
+    selama (i + 8 <= n) {
+        kata := teks::byte_di(gadai baca s, i)
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 1), 8))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 2), 16))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 3), 24))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 4), 32))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 5), 40))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 6), 48))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 7), 56))
+        w := mem::tulis_u64(src, i, kata)
+        i = i + 8
+    }
     selama (i < n) {
         w := mem::tulis_u8(src, i, teks::byte_di(gadai baca s, i))
         i = i + 1

@@ -159,6 +159,15 @@ f pipe_saring_sumber(p: teks) hasil angka {
     balik 1
 }
 
+f pipe_pbin(gadai ubah k: BrKeadaan) hasil teks {
+    pbin := sis_teks_dari(k.perify_bin)
+    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin != "") {
+        pbin = pin
+    }
+    balik pbin
+}
+
 f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     kalau (sis_jenis(gadai ubah k, jalur) == 3) {
         rc := ui_eror_blok(gadai ubah k, jalur, "berkas tidak boleh symlink")
@@ -168,21 +177,26 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         rc2 := ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak ditemukan")
         balik ""
     }
-    pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
+    pbin := pipe_pbin(gadai ubah k)
     kalau (sis_jenis(gadai ubah k, pbin) == 3 atau sis_bisa_eksekusi(gadai ubah k, pbin) == 0) {
         rc3 := ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
         balik ""
     }
     pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
-    kalau (pin_sha != "" dan sis_sha_berkas(gadai ubah k, pbin) != pin_sha) {
-        rc4 := ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
-        balik ""
+    sha_pbin := ""
+    kalau (pin_sha != "") {
+        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
+        kalau (sha_pbin != pin_sha) {
+            rc4 := ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
+            balik ""
+        }
+    } kalau tidak {
+        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
     }
     sha_sebelum := sis_sha_berkas(gadai ubah k, jalur)
+    kalau (sis_memo_perify_ada(gadai ubah k, jalur, sha_sebelum, sha_pbin) == 1) {
+        balik sha_sebelum
+    }
     sep := teks::dari_byte(31)
     rc_p := sis_jalan_tangkap(gadai ubah k, pbin + sep + jalur, "")
     keluaran := sis_teks_dari(k.tangkap_out)
@@ -196,43 +210,168 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         rc7 := ui_eror_blok(gadai ubah k, jalur, "isi berkas berubah saat pemindaian Perify")
         balik ""
     }
+    rc_memo := sis_memo_perify_catat(gadai ubah k, jalur, sha_sesudah, sha_pbin)
     balik sha_sesudah
 }
 
-f pipe_perify_dir(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka) hasil angka {
+// Perify banyak berkas dalam satu proses. Cara lama memulai
+// proses Perify per modul sehingga proyek besar membayar biaya
+// mulai proses ratusan kali dalam satu bangun, dan itu pula
+// yang membuat cache terasa tidak memotong. Berkas yang sudah
+// lolos dengan isi dan biner Perify yang sama dalam proses ini
+// dilewati lewat memo. Bila mode batch gagal, setiap berkas
+// diperiksa ulang satu per satu sebagai penentu akhir, jadi
+// biner Perify lama tanpa mode batch tetap fail-closed dan
+// pesan penolakan tetap per berkas.
+f pipe_perify_batch(gadai ubah k: BrKeadaan, daftar: teks) hasil angka {
+    kalau (daftar == "") {
+        balik 0
+    }
+    pbin := pipe_pbin(gadai ubah k)
+    kalau (sis_jenis(gadai ubah k, pbin) == 3 atau sis_bisa_eksekusi(gadai ubah k, pbin) == 0) {
+        balik ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
+    }
+    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
+    sha_pbin := ""
+    kalau (pin_sha != "") {
+        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
+        kalau (sha_pbin != pin_sha) {
+            balik ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
+        }
+    } kalau tidak {
+        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
+    }
+    perlu := ""
+    perlu_sha := ""
+    jml := sis_daftar_jumlah(daftar)
+    i := 0
+    selama (i < jml) {
+        jalur := sis_daftar_ambil(daftar, i)
+        kalau (sis_jenis(gadai ubah k, jalur) == 3) {
+            balik ui_eror_blok(gadai ubah k, jalur, "berkas tidak boleh symlink")
+        }
+        kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+            balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak ditemukan")
+        }
+        sha := sis_sha_berkas(gadai ubah k, jalur)
+        kalau (sha == "") {
+            balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak bisa dibaca fail-closed")
+        }
+        kalau (sis_memo_perify_ada(gadai ubah k, jalur, sha, sha_pbin) == 0) {
+            perlu = sis_daftar_tambah(perlu, jalur)
+            perlu_sha = sis_daftar_tambah(perlu_sha, sha)
+        }
+        i = i + 1
+    }
+    jml_perlu := sis_daftar_jumlah(perlu)
+    awal := 0
+    selama (awal < jml_perlu) {
+        akhir := awal + 128
+        kalau (akhir > jml_perlu) {
+            akhir = jml_perlu
+        }
+        sep := teks::dari_byte(31)
+        argv := pbin + sep + "--batch"
+        j := awal
+        selama (j < akhir) {
+            argv = argv + sep + sis_daftar_ambil(perlu, j)
+            j = j + 1
+        }
+        rc_batch := sis_jalan_tangkap(gadai ubah k, argv, "")
+        kalau (rc_batch != 0) {
+            j2 := awal
+            selama (j2 < akhir) {
+                sha_satu := pipe_perify_satu(gadai ubah k, sis_daftar_ambil(perlu, j2))
+                kalau (sha_satu == "") {
+                    balik 1
+                }
+                j2 = j2 + 1
+            }
+        } kalau tidak {
+            j3 := awal
+            selama (j3 < akhir) {
+                jalur3 := sis_daftar_ambil(perlu, j3)
+                sha_sesudah := sis_sha_berkas(gadai ubah k, jalur3)
+                kalau (sha_sesudah != sis_daftar_ambil(perlu_sha, j3)) {
+                    balik ui_eror_blok(gadai ubah k, jalur3, "isi berkas berubah saat pemindaian Perify")
+                }
+                rc_memo := sis_memo_perify_catat(gadai ubah k, jalur3, sha_sesudah, sha_pbin)
+                j3 = j3 + 1
+            }
+        }
+        awal = akhir
+    }
+    balik 0
+}
+
+f pipe_kumpul_vu(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka, sumber_proyek: angka) hasil teks {
     kalau (kedalaman > 16) {
-        balik 0 - 1
+        k.galat = 1
+        kalau (sumber_proyek == 1) {
+            rc := ui_eror_blok(gadai ubah k, dir, "direktori sumber terlalu dalam untuk audit Perify")
+        }
+        balik ""
     }
     kalau (sis_jenis(gadai ubah k, dir) == 3) {
-        rc := ui_eror_blok(gadai ubah k, dir, "direktori blueprint tidak boleh symlink")
-        balik 0 - 1
+        k.galat = 1
+        kalau (sumber_proyek == 1) {
+            rc2 := ui_eror_blok(gadai ubah k, dir, "direktori sumber tidak boleh symlink")
+        } kalau tidak {
+            rc3 := ui_eror_blok(gadai ubah k, dir, "direktori blueprint tidak boleh symlink")
+        }
+        balik ""
     }
     isi := sis_daftar_dir(gadai ubah k, dir)
     kalau (k.galat != 0) {
-        balik 0 - 1
+        kalau (sumber_proyek == 1) {
+            rc4 := ui_eror_blok(gadai ubah k, dir, "direktori sumber tidak bisa dibaca Perify")
+        }
+        balik ""
     }
+    hasil := ""
     jml := sis_daftar_jumlah(isi)
     i := 0
     selama (i < jml) {
         anak := dir + "/" + sis_daftar_ambil(isi, i)
         jenis := sis_jenis(gadai ubah k, anak)
         kalau (jenis == 3) {
-            rc2 := ui_eror_blok(gadai ubah k, anak, "blueprint memuat symlink dan ditolak")
-            balik 0 - 1
+            k.galat = 1
+            kalau (sumber_proyek == 1) {
+                rc5 := ui_eror_blok(gadai ubah k, anak, "sumber proyek memuat symlink dan ditolak Perify")
+            } kalau tidak {
+                rc6 := ui_eror_blok(gadai ubah k, anak, "blueprint memuat symlink dan ditolak")
+            }
+            balik ""
         }
         kalau (jenis == 2) {
-            rc_sub := pipe_perify_dir(gadai ubah k, anak, kedalaman + 1)
-            kalau (rc_sub != 0) {
-                balik rc_sub
+            sub := pipe_kumpul_vu(gadai ubah k, anak, kedalaman + 1, sumber_proyek)
+            kalau (k.galat != 0) {
+                balik ""
+            }
+            kalau (sub != "") {
+                kalau (hasil == "") {
+                    hasil = sub
+                } kalau tidak {
+                    hasil = hasil + "\n" + sub
+                }
             }
         }
         kalau (jenis == 1 dan sis_akhir(anak, ".vu") == 1) {
-            sha := pipe_perify_satu(gadai ubah k, anak)
-            kalau (sha == "") {
-                balik 0 - 1
-            }
+            hasil = sis_daftar_tambah(hasil, anak)
         }
         i = i + 1
+    }
+    balik hasil
+}
+
+f pipe_perify_dir(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka) hasil angka {
+    k.galat = 0
+    daftar := pipe_kumpul_vu(gadai ubah k, dir, kedalaman, 0)
+    kalau (k.galat != 0) {
+        balik 0 - 1
+    }
+    kalau (pipe_perify_batch(gadai ubah k, daftar) != 0) {
+        balik 0 - 1
     }
     balik 0
 }
@@ -884,16 +1023,7 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
 // Berry Cair 3.2.3: deteksi sumber deklaratif Berry agar desugar
 // resmi berjalan di dalam alur bangun/jalankan (Perify tetap lebih dulu).
 f pipe_ada_kata(s: teks, kata: teks) hasil angka {
-    ns := teks::panjang(s)
-    nk := teks::panjang(kata)
-    kalau (nk == 0) { balik 1 }
-    kalau (nk > ns) { balik 0 }
-    i := 0
-    selama (i + nk <= ns) {
-        kalau (teks::potong(s, i, i + nk) == kata) { balik 1 }
-        i = i + 1
-    }
-    balik 0
+    balik sis_ada_sub(s, kata)
 }
 
 f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
@@ -935,7 +1065,7 @@ f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
     // buffer teks gabungan tidak boleh diandalkan sesudah
     // alokasi berkas berikutnya di ARM64.
     sha_gabungan := sis_sha_teks(gabungan)
-    rc_tulis := sis_tulis_berkas(gadai ubah k, "sementara/v5_masukan.vu", gabungan, 384)
+    rc_tulis := sis_tulis_berkas_cepat(gadai ubah k, "sementara/v5_masukan.vu", gabungan, 384)
     kalau (rc_tulis != 0) {
         rc4 := ui_eror_blok(gadai ubah k, sumber, "gagal menulis masukan kompilasi")
         balik 1
@@ -953,6 +1083,42 @@ f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
         balik 1
     }
     rc_chmod := sis_chmod(gadai ubah k, "sementara/v5_keluaran.elf", 448)
+    balik 0
+}
+
+
+// Kompilasi dengan cache incremental untuk jalur yang dulu
+// selalu mengompilasi ulang walau sumber dan alat tidak
+// berubah. Alat APK, perintah kustom, dan jalankan satu
+// berkas. Perify graf modul tetap jalan di dalam cek cache
+// sebelum ELF cache boleh dipakai, dan ELF cache diverifikasi
+// sidiknya terhadap manifest.
+f pipe_kompilasi_cache(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
+    rc_cache := cache_cek(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin))
+    kalau (rc_cache == 4) {
+        rc_cetak := sis_cetak_err(gadai ubah k, sis_teks_dari(k.tangkap_out))
+        balik ui_eror_blok(gadai ubah k, sumber, "ditolak Perify dan pembangunan dihentikan fail-closed")
+    }
+    kalau (rc_cache == 2) {
+        balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
+    }
+    kalau (rc_cache == 0) {
+        rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+        kalau (rc_salin != 0) {
+            balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai ELF cache")
+        }
+        rc_chmod := sis_chmod(gadai ubah k, "sementara/v5_keluaran.elf", 448)
+        balik 0
+    }
+    kunci_sebelum := sis_teks_dari(k.kunci_cache)
+    rc_cmp := pipe_kompilasi(gadai ubah k, sumber)
+    kalau (rc_cmp != 0) {
+        balik 1
+    }
+    kalau (kunci_sebelum != "") {
+        k.kunci_cache = kunci_sebelum
+        rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, "sementara/v5_keluaran.elf", 0)
+    }
     balik 0
 }
 
@@ -985,7 +1151,7 @@ f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
         balik 0
     }
     isi := berkas::baca(sumber)
-    rc_tulis := sis_tulis_berkas(gadai ubah k, "sementara/v5_masukan.vu", isi, 384)
+    rc_tulis := sis_tulis_berkas_cepat(gadai ubah k, "sementara/v5_masukan.vu", isi, 384)
     kalau (sis_sha_berkas(gadai ubah k, "sementara/v5_masukan.vu") != sha_sumber) {
         balik ui_eror_blok(gadai ubah k, sumber, "isi sumber Perify berubah saat disalin")
     }
@@ -1004,6 +1170,8 @@ f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, manifest) == 3) {
         balik ui_eror_blok(gadai ubah k, manifest, "gagal mencatat manifest hash Perify native")
     }
+    k.memo_perify = ""
+    k.sidik_perify = ""
     rc_man := sis_tulis_berkas(gadai ubah k, manifest, sha_sumber + "\n", 384)
     kalau (rc_man != 0) {
         balik ui_eror_blok(gadai ubah k, manifest, "gagal mencatat manifest hash Perify native")
@@ -1059,7 +1227,7 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
     target = target + "\narsitek-vu/berry-desugar.vu\narsitek-vu/vue-axml-dyn.vu\narsitek-vu/vue-so-dinamis.vu"
     target = target + "\narsitek-vu/vue-apk-pack.vu\narsitek-vu/vue-apk-sign-dyn.vu"
     kalau (sis_teks_dari(k.bv_sumber) != "" dan sis_akhir(sis_teks_dari(k.bv_sumber), ".vu") == 1) {
-        kalau (sis_jenis(gadai ubah k, sis_teks_dari(k.bv_sumber)) == 1) {
+        kalau (sis_jenis(gadai ubah k, sis_teks_dari(k.bv_sumber)) == 1 dan sis_daftar_ada(target, sis_teks_dari(k.bv_sumber)) == 0) {
             target = sis_daftar_tambah(target, sis_teks_dari(k.bv_sumber))
         }
     }
@@ -1118,21 +1286,21 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
     galat_native := 0
     pesan_galat := ""
     jml_semua := sis_daftar_jumlah(target)
+    rc_p2 := ui_progres(gadai ubah k, "perify", 2, 3, "target-toolchain")
+    target_ada := ""
     j := 0
     selama (j < jml_semua) {
         jalur2 := sis_daftar_ambil(target, j)
-        rc_p2 := ui_progres(gadai ubah k, "perify", j + 1, jml_semua, jalur2)
         kalau (sis_jenis(gadai ubah k, jalur2) != 1) {
             galat_native = galat_native + 1
             pesan_galat = pesan_galat + "target Perify hilang fail-closed: " + jalur2 + "\n"
         } kalau tidak {
-            rc_p := sis_jalan_tangkap(gadai ubah k, sis_teks_dari(k.perify_bin) + sep + jalur2, "")
-            kalau (rc_p != 0) {
-                galat_native = galat_native + 1
-                pesan_galat = pesan_galat + sis_teks_dari(k.tangkap_out) + "\n"
-            }
+            target_ada = sis_daftar_tambah(target_ada, jalur2)
         }
         j = j + 1
+    }
+    kalau (pipe_perify_batch(gadai ubah k, target_ada) != 0) {
+        galat_native = galat_native + 1
     }
     akar_bp := "blueprint\nsementara/bp_cache"
     jml_bp := sis_daftar_jumlah(akar_bp)
@@ -1316,7 +1484,7 @@ f pipe_bangun_apk(gadai ubah k: BrKeadaan) hasil angka {
         kalau (sha == "") {
             balik 1
         }
-        rc_cmp := pipe_kompilasi(gadai ubah k, vu)
+        rc_cmp := pipe_kompilasi_cache(gadai ubah k, vu)
         kalau (rc_cmp != 0) {
             balik 1
         }
@@ -1355,7 +1523,7 @@ f pipe_bangun_apk(gadai ubah k: BrKeadaan) hasil angka {
             balik ui_eror_blok(gadai ubah k, "hasil/vueapp-signed-dyn.apk", "keluaran APK tidak boleh symlink")
         }
         rc_hapus := sis_hapus(gadai ubah k, "hasil/vueapp-signed-dyn.apk")
-        rc_cmp2 := pipe_kompilasi(gadai ubah k, "arsitek-vu/vue-apk-sign-dyn.vu")
+        rc_cmp2 := pipe_kompilasi_cache(gadai ubah k, "arsitek-vu/vue-apk-sign-dyn.vu")
         kalau (rc_cmp2 != 0) {
             balik 1
         }
@@ -1429,52 +1597,19 @@ f bebas_perify_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
         balik ui_eror_blok(gadai ubah k, sumber, "graf modul masukan tidak valid dan pembangunan dihentikan fail-closed")
     }
     daftar := sis_teks_dari(k.graf_daftar)
-    jml := sis_daftar_jumlah(daftar)
-    i := 0
-    selama (i < jml) {
-        jalur := sis_daftar_ambil(daftar, i)
-        sha := pipe_perify_satu(gadai ubah k, jalur)
-        kalau (sha == "") {
-            balik 1
-        }
-        i = i + 1
-    }
-    balik 0
+    balik pipe_perify_batch(gadai ubah k, daftar)
 }
 
 f bebas_perify_dir_vu(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka) hasil angka {
-    kalau (kedalaman > 16) {
-        balik ui_eror_blok(gadai ubah k, dir, "direktori sumber terlalu dalam untuk audit Perify")
-    }
-    kalau (sis_jenis(gadai ubah k, dir) == 3) {
-        balik ui_eror_blok(gadai ubah k, dir, "direktori sumber tidak boleh symlink")
-    }
-    kalau (sis_jenis(gadai ubah k, dir) != 2) {
+    kalau (sis_jenis(gadai ubah k, dir) != 2 dan sis_jenis(gadai ubah k, dir) != 3) {
         balik 0
     }
-    isi := sis_daftar_dir(gadai ubah k, dir)
+    k.galat = 0
+    daftar := pipe_kumpul_vu(gadai ubah k, dir, kedalaman, 1)
     kalau (k.galat != 0) {
-        balik ui_eror_blok(gadai ubah k, dir, "direktori sumber tidak bisa dibaca Perify")
+        balik 1
     }
-    jml := sis_daftar_jumlah(isi)
-    i := 0
-    selama (i < jml) {
-        anak := dir + "/" + sis_daftar_ambil(isi, i)
-        jenis := sis_jenis(gadai ubah k, anak)
-        kalau (jenis == 3) {
-            balik ui_eror_blok(gadai ubah k, anak, "sumber proyek memuat symlink dan ditolak Perify")
-        }
-        kalau (jenis == 2) {
-            rc_sub := bebas_perify_dir_vu(gadai ubah k, anak, kedalaman + 1)
-            kalau (rc_sub != 0) { balik rc_sub }
-        }
-        kalau (jenis == 1 dan sis_akhir(anak, ".vu") == 1) {
-            sha := pipe_perify_satu(gadai ubah k, anak)
-            kalau (sha == "") { balik 1 }
-        }
-        i = i + 1
-    }
-    balik 0
+    balik pipe_perify_batch(gadai ubah k, daftar)
 }
 
 f bebas_keluaran_target(gadai ubah k: BrKeadaan, rec: teks) hasil teks {
@@ -1518,20 +1653,29 @@ f bebas_bangun_biner_ke(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) h
     rc_p := ui_progres(gadai ubah k, "kompilasi", 1, 2, sumber)
     rc_perify := bebas_perify_graf(gadai ubah k, sumber)
     kalau (rc_perify != 0) { balik 1 }
-    rc_cache := cache_cek(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin))
+    // Graf dan Perify baru saja selesai di atas. Kunci cache
+    // diturunkan dari graf yang sama tanpa membangun graf dan
+    // menjalankan Perify ulang seperti cara lama.
+    graf_hash_sebelum := sis_teks_dari(k.graf_hash)
+    rc_cache := cache_cek_dari_graf(gadai ubah k, sis_teks_dari(k.compiler_bin))
     kalau (rc_cache == 2) {
         balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
     }
     kalau (rc_cache == 0) {
-        rc_salin := sis_salin(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+        rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
         kalau (rc_salin != 0) {
             balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai ELF cache")
         }
         rc_info := ui_info(gadai ubah k, "cache incremental dipakai untuk " + sumber)
     } kalau tidak {
+        kunci_sebelum := sis_teks_dari(k.kunci_cache)
         rc_cmp := pipe_kompilasi(gadai ubah k, sumber)
         kalau (rc_cmp != 0) { balik 1 }
-        rc_simpan := cache_simpan(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin), "sementara/v5_keluaran.elf", 0)
+        rc_graf_ulang := cache_graf(gadai ubah k, sumber)
+        kalau (rc_graf_ulang == 0 dan sis_teks_dari(k.graf_hash) == graf_hash_sebelum dan kunci_sebelum != "") {
+            k.kunci_cache = kunci_sebelum
+            rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, "sementara/v5_keluaran.elf", 0)
+        }
     }
     kalau (sis_jenis(gadai ubah k, "sementara/v5_keluaran.elf") != 1) {
         balik ui_eror_blok(gadai ubah k, sumber, "keluaran kompilasi tidak valid")
@@ -1566,7 +1710,7 @@ f bebas_bangun_pustaka(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) ha
     kalau (sis_jenis(gadai ubah k, "sementara/pustaka_gabung.vu") == 3) {
         balik ui_eror_blok(gadai ubah k, "sementara/pustaka_gabung.vu", "berkas sementara tidak boleh symlink")
     }
-    rc_tulis := sis_tulis_berkas(gadai ubah k, "sementara/pustaka_gabung.vu", gabungan, 384)
+    rc_tulis := sis_tulis_berkas_cepat(gadai ubah k, "sementara/pustaka_gabung.vu", gabungan, 384)
     kalau (rc_tulis != 0) {
         balik ui_eror_blok(gadai ubah k, sumber, "gagal menyiapkan gabungan pustaka")
     }
@@ -1594,7 +1738,7 @@ f bebas_jalankan_perintah(gadai ubah k: BrKeadaan, rec: teks) hasil angka {
     rc_p := ui_progres(gadai ubah k, "perintah", 1, 2, nama)
     rc_perify := bebas_perify_graf(gadai ubah k, sumber)
     kalau (rc_perify != 0) { balik 1 }
-    rc_cmp := pipe_kompilasi(gadai ubah k, sumber)
+    rc_cmp := pipe_kompilasi_cache(gadai ubah k, sumber)
     kalau (rc_cmp != 0) { balik 1 }
     rc_chmod := sis_chmod(gadai ubah k, "sementara/v5_keluaran.elf", 448)
     sep := teks::dari_byte(31)
@@ -1628,7 +1772,7 @@ f bebas_kompilasi_jalankan_alat(gadai ubah k: BrKeadaan, jalur_vu: teks, penanda
     }
     sha := pipe_perify_satu(gadai ubah k, jalur_vu)
     kalau (sha == "") { balik 1 }
-    rc_cmp := pipe_kompilasi(gadai ubah k, jalur_vu)
+    rc_cmp := pipe_kompilasi_cache(gadai ubah k, jalur_vu)
     kalau (rc_cmp != 0) { balik 1 }
     rc_chmod := sis_chmod(gadai ubah k, "sementara/v5_keluaran.elf", 448)
     rc_jalan := sis_jalan_tangkap(gadai ubah k, "./sementara/v5_keluaran.elf", "")
@@ -1804,7 +1948,7 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
     }
     rc_conf := bebas_siapkan_app_conf(gadai ubah k, rec)
     kalau (rc_conf != 0) { balik 1 }
-    rc_cmp := pipe_kompilasi(gadai ubah k, sumber)
+    rc_cmp := pipe_kompilasi_cache(gadai ubah k, sumber)
     kalau (rc_cmp != 0) { balik 1 }
     rc_info := ui_info(gadai ubah k, "sumber aplikasi lolos Perify dan kompilasi pemeriksaan " + sumber)
     kalau (bebas_dir_rantai(gadai ubah k, "hasil") != 0) {
@@ -1868,13 +2012,13 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
     // Sumber aplikasi pengguna masuk libvueapp.so kedua ABI:
     // utama.vu ke vdk_app_utama.vu, app_warna.vu ke vdk_so_masukan.vu.
     rc_hapus_utama := sis_hapus(gadai ubah k, "sementara/vdk_app_utama.vu")
-    rc_salin_utama := sis_salin(gadai ubah k, sumber, "sementara/vdk_app_utama.vu", 384)
+    rc_salin_utama := sis_salin_cepat(gadai ubah k, sumber, "sementara/vdk_app_utama.vu", 384)
     kalau (rc_salin_utama != 0) {
         balik ui_eror_blok(gadai ubah k, sumber, "gagal menyiapkan sumber utama aplikasi APK")
     }
     rc_hapus_warna := sis_hapus(gadai ubah k, "sementara/vdk_so_masukan.vu")
     kalau (sis_jenis(gadai ubah k, warna) == 1) {
-        rc_salin_warna := sis_salin(gadai ubah k, warna, "sementara/vdk_so_masukan.vu", 384)
+        rc_salin_warna := sis_salin_cepat(gadai ubah k, warna, "sementara/vdk_so_masukan.vu", 384)
         kalau (rc_salin_warna != 0) {
             balik ui_eror_blok(gadai ubah k, warna, "gagal menyiapkan warna aplikasi APK")
         }
@@ -2110,7 +2254,7 @@ f bebas_tulis_kunci(gadai ubah k: BrKeadaan, keluaran_daftar: teks) hasil angka 
         p = p + 1
     }
     isi = isi + "merkle_root \"" + sis_sha_teks(isi) + "\"\n"
-    rc_tulis := sis_tulis_berkas(gadai ubah k, "berries.kunci", isi, 384)
+    rc_tulis := sis_tulis_berkas_cepat(gadai ubah k, "berries.kunci", isi, 384)
     kalau (rc_tulis != 0) {
         balik ui_eror_blok(gadai ubah k, "berries.kunci", "gagal menulis berkas kunci Berries")
     }
@@ -2128,15 +2272,145 @@ f pipe_bangun_biner(gadai ubah k: BrKeadaan) hasil angka {
     }
     rc_biner := bebas_bangun_biner_ke(gadai ubah k, sis_teks_dari(k.bv_sumber), keluaran)
     kalau (rc_biner != 0) { balik 1 }
-    rc_target := sis_tulis_berkas(gadai ubah k, "sementara/.br_jalankan_target", keluaran + "\n", 384)
+    rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", keluaran + "\n", 384)
     balik 0
+}
+
+
+// Sidik seluruh pohon masukan suite uji VDK. Runner adalah
+// bagian terbesar br bangun akar dan dulu tidak memakai cache
+// sama sekali, sehingga bangun ulang tanpa perubahan apa pun
+// tetap menjalankan ratusan kasus dari awal. Kunci mengikat
+// isi setiap berkas sumber, biner, contoh, dan pustaka native
+// hasil yang dibaca runner, bukan waktu ubah berkas. Symlink
+// atau berkas yang tidak bisa dibaca membatalkan cache dan
+// runner jalan penuh seperti biasa.
+f pipe_sidik_pohon_jalan(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka, kunci: teks) hasil teks {
+    kalau (kedalaman > 32) {
+        balik ""
+    }
+    jenis := sis_jenis(gadai ubah k, jalur)
+    kalau (jenis == 3) {
+        balik ""
+    }
+    kalau (jenis == 1) {
+        sha := sis_sha_berkas(gadai ubah k, jalur)
+        kalau (sha == "") {
+            balik ""
+        }
+        balik sis_sha_teks(kunci + teks::dari_byte(0) + jalur + teks::dari_byte(0) + sha)
+    }
+    kalau (jenis == 2) {
+        isi := sis_daftar_dir(gadai ubah k, jalur)
+        kalau (k.galat != 0) {
+            balik ""
+        }
+        hasil := sis_sha_teks(kunci + teks::dari_byte(0) + jalur + teks::dari_byte(0) + "dir")
+        jml := sis_daftar_jumlah(isi)
+        i := 0
+        selama (i < jml) {
+            hasil = pipe_sidik_pohon_jalan(gadai ubah k, jalur + "/" + sis_daftar_ambil(isi, i), kedalaman + 1, hasil)
+            kalau (hasil == "") {
+                balik ""
+            }
+            i = i + 1
+        }
+        balik hasil
+    }
+    balik sis_sha_teks(kunci + teks::dari_byte(0) + jalur + teks::dari_byte(0) + "jenis" + sis_teks_angka(jenis))
+}
+
+f pipe_sidik_pohon(gadai ubah k: BrKeadaan) hasil teks {
+    kunci := sis_sha_teks(cache_versi() + teks::dari_byte(0) + "runner-vdk" + teks::dari_byte(0) + sis_teks_dari(k.ars_label))
+    akar := "arsitek-vu\nstdlib\nuji\ncontoh\nbin\nblueprint\ntools\nalat\nberries-vu\ncherry-fase0\ncherry-fase2-web\nassets\ndocs\nbenchmark\narsitek\naudit"
+    jml := sis_daftar_jumlah(akar)
+    i := 0
+    selama (i < jml) {
+        dir := sis_daftar_ambil(akar, i)
+        kalau (sis_jenis(gadai ubah k, dir) == 0) {
+            kunci = sis_sha_teks(kunci + teks::dari_byte(0) + dir + teks::dari_byte(0) + "tidak-ada")
+        } kalau tidak {
+            kunci = pipe_sidik_pohon_jalan(gadai ubah k, dir, 0, kunci)
+            kalau (kunci == "") {
+                balik ""
+            }
+        }
+        i = i + 1
+    }
+    berkas_akar := "berries.vue\ninstall.sh\nREADME.md\nLICENSE\nCOPYRIGHT.md\nCHANGELOG.md\nhasil/libvue_arm64.so\nhasil/libvue_x86_64.so"
+    jml2 := sis_daftar_jumlah(berkas_akar)
+    j := 0
+    selama (j < jml2) {
+        jalur := sis_daftar_ambil(berkas_akar, j)
+        kalau (sis_jenis(gadai ubah k, jalur) == 0) {
+            kunci = sis_sha_teks(kunci + teks::dari_byte(0) + jalur + teks::dari_byte(0) + "tidak-ada")
+        } kalau tidak {
+            kunci = pipe_sidik_pohon_jalan(gadai ubah k, jalur, 0, kunci)
+            kalau (kunci == "") {
+                balik ""
+            }
+        }
+        j = j + 1
+    }
+    balik kunci
+}
+
+f pipe_runner_cache_cek(gadai ubah k: BrKeadaan, kunci: teks) hasil teks {
+    kalau (kunci == "") {
+        balik ""
+    }
+    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
+        balik ""
+    }
+    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries/runner") == 3) {
+        balik ""
+    }
+    meta := "sementara/cache_berries/runner/" + kunci + ".meta"
+    kalau (sis_jenis(gadai ubah k, meta) != 1) {
+        balik ""
+    }
+    isi := sis_pangkas(berkas::baca(meta))
+    pos := sis_pos_sub(isi, " ", 0)
+    kalau (pos <= 0) {
+        balik ""
+    }
+    ok := sis_angka_teks(teks::potong(isi, 0, pos))
+    berkas := sis_angka_teks(sis_pangkas(teks::potong(isi, pos + 1, teks::panjang(isi))))
+    kalau (ok <= 0 atau berkas < 0) {
+        balik ""
+    }
+    balik sis_teks_angka(ok) + " " + sis_teks_angka(berkas)
+}
+
+f pipe_runner_cache_simpan(gadai ubah k: BrKeadaan, kunci: teks, ok: angka, berkas: angka) hasil angka {
+    kalau (kunci == "" atau ok <= 0) {
+        balik 0 - 1
+    }
+    dir_cache := cache_dir(gadai ubah k)
+    kalau (dir_cache == "") {
+        balik 0 - 1
+    }
+    dir := dir_cache + "/runner"
+    kalau (sis_dir_aman(gadai ubah k, dir, 448) != 0) {
+        balik 0 - 1
+    }
+    meta := dir + "/" + kunci + ".meta"
+    kalau (sis_jenis(gadai ubah k, meta) == 3) {
+        balik 0 - 1
+    }
+    tmp := meta + ".tmp"
+    isi := sis_teks_angka(ok) + " " + sis_teks_angka(berkas) + "\n"
+    kalau (sis_tulis_berkas(gadai ubah k, tmp, isi, 384) != 0) {
+        balik 0 - 1
+    }
+    balik sis_ganti_nama(gadai ubah k, tmp, meta)
 }
 
 f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_bisa_eksekusi(gadai ubah k, sis_teks_dari(k.perify_bin)) == 0) {
         balik ui_eror_blok(gadai ubah k, sis_teks_dari(k.perify_bin), "biner Perify wajib ada sebelum uji apa pun dijalankan fail-closed")
     }
-    k.sha_compiler = sis_sha_berkas(gadai ubah k, sis_teks_dari(k.compiler_bin))
+    k.sha_compiler = sis_sidik_compiler(gadai ubah k, sis_teks_dari(k.compiler_bin))
     daftar_uji_dir := sis_daftar_dir(gadai ubah k, "uji")
     vdk_sh := ""
     inti := ""
@@ -2168,32 +2442,48 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
     kalau (ada_runner == 1) {
         kini = kini + 1
         rc_p := ui_progres(gadai ubah k, "menguji", kini, total, runner)
-        rc_runner := sis_jalan_tangkap(gadai ubah k, "./" + runner, "")
-        log_runner := sis_teks_dari(k.tangkap_out)
-        gagal_runner := sis_hitung_sub(log_runner, "\nFAIL:") 
-        kalau (sis_mulai(log_runner, "FAIL:") == 1) {
-            gagal_runner = gagal_runner + 1
-        }
-        ok_runner := sis_hitung_sub(log_runner, "\nOK:")
-        kalau (sis_mulai(log_runner, "OK:") == 1) {
-            ok_runner = ok_runner + 1
-        }
-        kalau (rc_runner != 0 atau gagal_runner > 0) {
-            rc_inti := ui_cetak_eror_inti(gadai ubah k, "Menguji", runner, rc_runner, log_runner)
-            balik 1
-        }
-        k.kasus_vdk = ok_runner
-        pos_berkas := sis_pos_sub(log_runner, "BERKAS:", 0)
-        kalau (pos_berkas >= 0) {
-            sisa_berkas := sis_pangkas(teks::potong(log_runner, pos_berkas + 7, teks::panjang(log_runner)))
-            pos_nl := sis_pos_sub(sisa_berkas, "\n", 0)
-            angka_berkas := sisa_berkas
-            kalau (pos_nl >= 0) {
-                angka_berkas = teks::potong(sisa_berkas, 0, pos_nl)
+        kunci_runner := pipe_sidik_pohon(gadai ubah k)
+        cache_runner := pipe_runner_cache_cek(gadai ubah k, kunci_runner)
+        kalau (cache_runner != "") {
+            pos_sp_runner := sis_pos_sub(cache_runner, " ", 0)
+            k.kasus_vdk = sis_angka_teks(teks::potong(cache_runner, 0, pos_sp_runner))
+            berkas_cache := sis_angka_teks(teks::potong(cache_runner, pos_sp_runner + 1, teks::panjang(cache_runner)))
+            kalau (berkas_cache > 0) {
+                k.total_uji = sis_daftar_jumlah(inti) + berkas_cache
             }
-            berkas_vdk := sis_angka_teks(sis_pangkas(angka_berkas))
-            kalau (berkas_vdk > 0) {
-                k.total_uji = sis_daftar_jumlah(inti) + berkas_vdk
+            rc_info_runner := ui_info(gadai ubah k, "cache uji VDK dipakai, pohon masukan tidak berubah sejak lolos penuh")
+        } kalau tidak {
+            rc_runner := sis_jalan_tangkap(gadai ubah k, "./" + runner, "")
+            log_runner := sis_teks_dari(k.tangkap_out)
+            gagal_runner := sis_hitung_sub(log_runner, "\nFAIL:")
+            kalau (sis_mulai(log_runner, "FAIL:") == 1) {
+                gagal_runner = gagal_runner + 1
+            }
+            ok_runner := sis_hitung_sub(log_runner, "\nOK:")
+            kalau (sis_mulai(log_runner, "OK:") == 1) {
+                ok_runner = ok_runner + 1
+            }
+            kalau (rc_runner != 0 atau gagal_runner > 0) {
+                rc_inti := ui_cetak_eror_inti(gadai ubah k, "Menguji", runner, rc_runner, log_runner)
+                balik 1
+            }
+            k.kasus_vdk = ok_runner
+            berkas_vdk := 0
+            pos_berkas := sis_pos_sub(log_runner, "BERKAS:", 0)
+            kalau (pos_berkas >= 0) {
+                sisa_berkas := sis_pangkas(teks::potong(log_runner, pos_berkas + 7, teks::panjang(log_runner)))
+                pos_nl := sis_pos_sub(sisa_berkas, "\n", 0)
+                angka_berkas := sisa_berkas
+                kalau (pos_nl >= 0) {
+                    angka_berkas = teks::potong(sisa_berkas, 0, pos_nl)
+                }
+                berkas_vdk = sis_angka_teks(sis_pangkas(angka_berkas))
+                kalau (berkas_vdk > 0) {
+                    k.total_uji = sis_daftar_jumlah(inti) + berkas_vdk
+                }
+            }
+            kalau (kunci_runner != "" dan pipe_sidik_pohon(gadai ubah k) == kunci_runner) {
+                rc_simpan_runner := pipe_runner_cache_simpan(gadai ubah k, kunci_runner, ok_runner, berkas_vdk)
             }
         }
     }
@@ -2213,7 +2503,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
                 rc_h := sis_hapus(gadai ubah k, "sementara/t.json")
             }
             isi_json := "{\"nama\":\"Budi\",\"umur\":21,\"skor\":-15,\"kota\":\"Pemalang\"}"
-            rc_json := sis_tulis_berkas(gadai ubah k, "sementara/t.json", isi_json, 384)
+            rc_json := sis_tulis_berkas_cepat(gadai ubah k, "sementara/t.json", isi_json, 384)
         }
         cache_uji_ok := 1
         kalau (sis_akhir(vu, "tes_modul_json.vu") == 1) { cache_uji_ok = 0 }
@@ -2225,6 +2515,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
         rc_cache := 3
         cache_cepat := 0
         sha_uji := ""
+        kunci_uji := ""
         kalau (cache_uji_ok == 1) {
             isi_vu := berkas::baca(vu)
             punya_impor := 0
@@ -2247,6 +2538,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
             }
             kalau (punya_impor == 1) {
                 rc_cache = cache_cek(gadai ubah k, vu, sis_teks_dari(k.compiler_bin))
+                kunci_uji = sis_teks_dari(k.kunci_cache)
                 kalau (rc_cache == 2) {
                     balik ui_eror_blok(gadai ubah k, vu, "cache incremental menolak integritas fail-closed")
                 }
@@ -2264,7 +2556,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
             k.inti_ok = k.inti_ok + 1
         } kalau tidak {
             kalau (rc_cache == 0) {
-                rc_salin := sis_salin(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+                rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
                 kalau (rc_salin != 0) {
                     balik ui_eror_blok(gadai ubah k, vu, "gagal memakai ELF cache")
                 }
@@ -2285,7 +2577,10 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
                 kalau (cache_cepat == 1) {
                     rc_simpan := cache_simpan_cepat(gadai ubah k, sha_uji)
                 } kalau tidak {
-                    rc_simpan2 := cache_simpan(gadai ubah k, vu, sis_teks_dari(k.compiler_bin), "sementara/v5_keluaran.elf", 1)
+                    kalau (kunci_uji != "") {
+                        k.kunci_cache = kunci_uji
+                        rc_simpan2 := cache_simpan_dari_kunci(gadai ubah k, vu, "sementara/v5_keluaran.elf", 1)
+                    }
                 }
             }
             k.inti_ok = k.inti_ok + 1
@@ -2430,13 +2725,13 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
     rc_kunci := bebas_tulis_kunci(gadai ubah k, keluaran_daftar)
     kalau (rc_kunci != 0) { balik 1 }
     kalau (jalankan_target != "") {
-        rc_target := sis_tulis_berkas(gadai ubah k, "sementara/.br_jalankan_target", jalankan_target + "\n", 384)
+        rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", jalankan_target + "\n", 384)
     }
     rc_bersih := ui_progres_bersih(gadai ubah k)
     kalau (sis_jenis(gadai ubah k, "sementara/.bangun_selesai") == 3) {
         balik ui_eror_blok(gadai ubah k, "sementara/.bangun_selesai", "berkas sementara tidak boleh symlink")
     }
-    rc_selesai := sis_tulis_berkas(gadai ubah k, "sementara/.bangun_selesai", sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n", 384)
+    rc_selesai := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.bangun_selesai", sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n", 384)
     durasi := sis_waktu(gadai ubah k, 1) - k.waktu_mulai
     kalau (durasi < 0) { durasi = 0 }
     ringkas := "hasil bangun proyek · " + ringkas_target
@@ -2498,7 +2793,7 @@ f pipe_bangun(gadai ubah k: BrKeadaan) hasil angka {
         rc_inv3 := sis_hapus(gadai ubah k, "sementara/v5_keluaran.elf.tmp")
     }
     kalau (sis_teks_dari(k.bv_jalankan) != "") {
-        rc_target := sis_tulis_berkas(gadai ubah k, "sementara/.br_jalankan_target", sis_teks_dari(k.bv_jalankan) + "\n", 384)
+        rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", sis_teks_dari(k.bv_jalankan) + "\n", 384)
     }
     jml_bp := sis_daftar_jumlah(sis_teks_dari(k.bv_blueprints))
     b := 0
@@ -2552,7 +2847,7 @@ f pipe_bangun(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, "sementara/.bangun_selesai") == 3) {
         balik ui_eror_blok(gadai ubah k, "sementara/.bangun_selesai", "berkas sementara tidak boleh symlink")
     }
-    rc_selesai := sis_tulis_berkas(gadai ubah k, "sementara/.bangun_selesai", sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n", 384)
+    rc_selesai := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.bangun_selesai", sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n", 384)
     ringkas := "hasil bangun · " + sis_teks_angka(k.total_uji) + " berkas"
     kalau (k.dirapikan > 0) {
         ringkas = ringkas + " · " + sis_teks_angka(k.dirapikan) + " dirapikan"

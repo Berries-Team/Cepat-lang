@@ -1,5 +1,5 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// CRC32 IEEE slice-by-4 bertabel untuk masukan besar, bitwise untuk
+// CRC32 IEEE slice-by-8 masukan besar slice-by-4 menengah bitwise untuk
 // masukan kecil agar biaya bangun tabel tidak mendominasi.
 f crc32_tabel_buat(tabel: angka) hasil angka {
     i := 0
@@ -57,13 +57,40 @@ f crc32_hitung_buf(buf: angka, len: angka) hasil angka {
     kalau (len < 512) {
         balik bit::and(bit::xor(crc32_bitwise_buf(buf, len, 4294967295), 4294967295), 4294967295)
     }
-    tabel := mem::alok(4096)
+    kap_tabel := 4096
+    kalau (len >= 16384) {
+        kap_tabel = 8192
+    }
+    tabel := mem::alok(kap_tabel)
     kalau (tabel == 0) {
         balik bit::and(bit::xor(crc32_bitwise_buf(buf, len, 4294967295), 4294967295), 4294967295)
     }
     bt := crc32_tabel_buat(tabel)
+    kalau (kap_tabel == 8192) {
+        tingkat := 4
+        selama (tingkat < 8) {
+            dasar := tingkat * 1024
+            sebelum := dasar - 1024
+            ti := 0
+            selama (ti < 256) {
+                tv := mem::baca_u32(tabel, sebelum + ti * 4)
+                tw := mem::tulis_u32(tabel, dasar + ti * 4, bit::xor(bit::geser_kanan(tv, 8), mem::baca_u32(tabel, bit::and(tv, 255) * 4)))
+                ti = ti + 1
+            }
+            tingkat = tingkat + 1
+        }
+    }
     crc := 4294967295
     i := 0
+    kalau (kap_tabel == 8192) {
+        selama (i + 8 <= len) {
+            v8 := bit::xor(crc, mem::baca_u32(buf, i))
+            w8 := mem::baca_u32(buf, i + 4)
+            crc = bit::xor(bit::xor(mem::baca_u32(tabel, 7168 + bit::and(v8, 255) * 4), mem::baca_u32(tabel, 6144 + bit::and(bit::geser_kanan(v8, 8), 255) * 4)), bit::xor(mem::baca_u32(tabel, 5120 + bit::and(bit::geser_kanan(v8, 16), 255) * 4), mem::baca_u32(tabel, 4096 + bit::and(bit::geser_kanan(v8, 24), 255) * 4)))
+            crc = bit::xor(crc, bit::xor(bit::xor(mem::baca_u32(tabel, 3072 + bit::and(w8, 255) * 4), mem::baca_u32(tabel, 2048 + bit::and(bit::geser_kanan(w8, 8), 255) * 4)), bit::xor(mem::baca_u32(tabel, 1024 + bit::and(bit::geser_kanan(w8, 16), 255) * 4), mem::baca_u32(tabel, bit::and(bit::geser_kanan(w8, 24), 255) * 4))))
+            i = i + 8
+        }
+    }
     selama (i + 16 <= len) {
         j := 0
         selama (j < 4) {
@@ -82,7 +109,7 @@ f crc32_hitung_buf(buf: angka, len: angka) hasil angka {
         crc = bit::xor(bit::geser_kanan(crc, 8), mem::baca_u32(tabel, bit::and(bit::xor(crc, mem::baca_u8(buf, i)), 255) * 4))
         i = i + 1
     }
-    bb := mem::bebas(tabel, 4096)
+    bb := mem::bebas(tabel, kap_tabel)
     balik bit::and(bit::xor(crc, 4294967295), 4294967295)
 }
 f crc32_hitung_teks(gadai baca s: teks) hasil angka {
@@ -113,6 +140,16 @@ f crc32_hitung_teks(gadai baca s: teks) hasil angka {
     bt := crc32_tabel_buat(tabel)
     crc2 := 4294967295
     i2 := 0
+    // Empat byte teks dikemas jadi satu kata slice-by-4
+    selama (i2 + 4 <= n) {
+        kata := teks::byte_di(gadai baca s, i2)
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i2 + 1), 8))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i2 + 2), 16))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i2 + 3), 24))
+        v := bit::xor(crc2, kata)
+        crc2 = bit::xor(bit::xor(mem::baca_u32(tabel, 3072 + bit::and(v, 255) * 4), mem::baca_u32(tabel, 2048 + bit::and(bit::geser_kanan(v, 8), 255) * 4)), bit::xor(mem::baca_u32(tabel, 1024 + bit::and(bit::geser_kanan(v, 16), 255) * 4), mem::baca_u32(tabel, bit::and(bit::geser_kanan(v, 24), 255) * 4)))
+        i2 = i2 + 4
+    }
     selama (i2 < n) {
         crc2 = bit::xor(bit::geser_kanan(crc2, 8), mem::baca_u32(tabel, bit::and(bit::xor(crc2, teks::byte_di(gadai baca s, i2)), 255) * 4))
         i2 = i2 + 1

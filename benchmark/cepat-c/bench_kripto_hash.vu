@@ -1,0 +1,350 @@
+// Benchmark slice C hash kripto base64 hex crc adler
+// Varian mateng dibuat penggerak dengan mengganti awalan stdlib
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <waktu>
+masukan <kripto>
+masukan "../../stdlib/kripto_tier1.vu"
+masukan "../../stdlib/kripto/hkdf_sha256.vu"
+masukan "../../stdlib/kripto/sha512.vu"
+masukan "../../stdlib/kripto/sha1.vu"
+masukan "../../stdlib/kripto/chacha20.vu"
+masukan "../../stdlib/sistem/crc32_cepat.vu"
+masukan "../../stdlib/sistem/fnv1a_64.vu"
+masukan "../../stdlib/sistem/murmur3_32.vu"
+masukan "../../stdlib/sistem/adler32.vu"
+masukan "../../stdlib/sistem/base64_murni.vu"
+masukan "../../stdlib/sistem/heks_murni.vu"
+masukan "../../stdlib/data/kompresi.vu"
+
+f cek_teks(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    cek := n
+    i := 0
+    selama (i < n) {
+        cek = (cek * 131 + teks::byte_di(gadai baca s, i) + 1) % 1000000007
+        i = i + 997
+    }
+    kalau (n > 0) {
+        cek = cek + teks::byte_di(gadai baca s, n - 1)
+    }
+    balik cek
+}
+
+f buat_pola(n: angka) hasil teks {
+    blok := "Vue-Lang cepat 0123456789 abcdefghijklmnopqrstuvwxyz!@#"
+    s := blok
+    selama (teks::panjang(gadai baca s) < n) {
+        s = s + s
+    }
+    balik teks::potong(gadai baca s, 0, n)
+}
+
+fu() hasil angka {
+    data := buat_pola(65536)
+    buf := mem::alok(262144)
+    arena := mem::alok(8192)
+    keluar := mem::alok(8192)
+    kalau (buf == 0 atau arena == 0 atau keluar == 0) { balik 1 }
+    i := 0
+    selama (i < 262144) {
+        w := mem::tulis_u8(buf, i, (i * 37 + 11) % 256)
+        i = i + 1
+    }
+
+    h256 := kripto::sha256(gadai baca data)
+    arus::baris("cek_sha256")
+    arus::baris(cek_teks(gadai baca h256))
+    terbaik := 0
+    putaran := 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            hh := kripto::sha256(gadai baca data)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("sha256_intrinsik_64k_us")
+    arus::baris(terbaik)
+
+    r512 := sha512_hitung(buf, 65536, keluar, arena)
+    arus::baris("sha512_rc")
+    arus::baris(r512)
+    arus::baris("sha512_b0")
+    arus::baris(mem::baca_u8(keluar, 0) + mem::baca_u8(keluar, 63) * 256)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 10) {
+            rr := sha512_hitung(buf, 65536, keluar, arena)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("sha512_64k_us")
+    arus::baris(terbaik)
+
+    r1 := sha1_hitung(buf, 65536, keluar, arena)
+    arus::baris("sha1_rc")
+    arus::baris(r1)
+    arus::baris("sha1_b0")
+    arus::baris(mem::baca_u8(keluar, 0) + mem::baca_u8(keluar, 19) * 256)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 10) {
+            rr := sha1_hitung(buf, 65536, keluar, arena)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("sha1_64k_us")
+    arus::baris(terbaik)
+
+    arus::baris("crc32_256k_nilai")
+    arus::baris(crc32_hitung_buf(buf, 262144))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := crc32_hitung_buf(buf, 262144)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("crc32_256k_us")
+    arus::baris(terbaik)
+
+    arus::baris("crc32_4k_nilai")
+    arus::baris(crc32_hitung_buf(buf, 4096))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 200) {
+            v := crc32_hitung_buf(buf, 4096)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 200000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("crc32_4k_us")
+    arus::baris(terbaik)
+
+    arus::baris("fnv_256k_nilai")
+    arus::baris(fnv1a_hitung_buf(buf, 262144))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := fnv1a_hitung_buf(buf, 262144)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("fnv_256k_us")
+    arus::baris(terbaik)
+
+    arus::baris("murmur_256k_nilai")
+    arus::baris(mm3_hitung_buf(buf, 262144, 0))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := mm3_hitung_buf(buf, 262144, 0)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("murmur_256k_us")
+    arus::baris(terbaik)
+
+    arus::baris("adler_256k_nilai")
+    arus::baris(adler32_hitung_buf(buf, 262144))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := adler32_hitung_buf(buf, 262144)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("adler_256k_us")
+    arus::baris(terbaik)
+
+    b64 := base64_encode(gadai baca data)
+    arus::baris("b64_bytes")
+    arus::baris(teks::panjang(gadai baca b64))
+    arus::baris("cek_b64")
+    arus::baris(cek_teks(gadai baca b64))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 5) {
+            bb := base64_encode(gadai baca data)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 5000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("base64_teks_64k_us")
+    arus::baris(terbaik)
+
+    hexs := kripto::hex_encode(gadai baca data)
+    arus::baris("hex_bytes")
+    arus::baris(teks::panjang(gadai baca hexs))
+    hd := hex_decode(gadai baca hexs)
+    arus::baris("cek_hex_decode")
+    arus::baris(cek_teks(gadai baca hd))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 5) {
+            hh2 := hex_decode(gadai baca hexs)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 5000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("hex_decode_128k_us")
+    arus::baris(terbaik)
+
+    dst := mem::alok(200000)
+    kalau (dst == 0) { balik 1 }
+    nb := b64_sandi_buf(buf, 65536, dst, 200000)
+    arus::baris("b64_buf_bytes")
+    arus::baris(nb)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := b64_sandi_buf(buf, 65536, dst, 200000)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("base64_buf_64k_us")
+    arus::baris(terbaik)
+
+    nh := hx_sandi_buf(buf, 65536, dst, 200000)
+    arus::baris("hex_buf_bytes")
+    arus::baris(nh)
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 20) {
+            v := hx_sandi_buf(buf, 65536, dst, 200000)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("hex_buf_64k_us")
+    arus::baris(terbaik)
+
+    gz := kz3_sandi_gzip(gadai baca data)
+    arus::baris("gzip_bytes")
+    arus::baris(teks::panjang(gadai baca gz))
+    arus::baris("cek_gzip")
+    arus::baris(cek_teks(gadai baca gz))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 10) {
+            gg := kz3_sandi_gzip(gadai baca data)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("gzip_sandi_64k_us")
+    arus::baris(terbaik)
+
+    buka := kz3_buka_gzip(gadai baca gz)
+    arus::baris("cek_gzip_buka")
+    arus::baris(cek_teks(gadai baca buka))
+    terbaik = 0
+    putaran = 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        j := 0
+        selama (j < 10) {
+            bb2 := kz3_buka_gzip(gadai baca gz)
+            j = j + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 10000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("gzip_buka_us")
+    arus::baris(terbaik)
+    bd := mem::bebas(dst, 200000)
+    bb3 := mem::bebas(buf, 262144)
+    ba := mem::bebas(arena, 8192)
+    bk := mem::bebas(keluar, 8192)
+    balik 0
+}

@@ -63,7 +63,10 @@ bentuk BrKeadaan {
     audit_bin: teks,
     kasus_vdk: angka,
     inti_ok: angka,
-    total_uji: angka
+    total_uji: angka,
+    memo_perify: teks,
+    sidik_perify: teks,
+    sidik_compiler: teks
 }
 
 f sis_teks_dari(s: teks) hasil teks {
@@ -149,6 +152,20 @@ f sis_pangkas(s: teks) hasil teks {
     balik teks::potong(s, a, z + 1)
 }
 
+// Pindai subteks byte demi byte tanpa teks::potong per posisi.
+// Cara lama mengalokasi potongan di setiap posisi sehingga
+// pencarian pola pada berkas besar kuadratik di arena teks.
+f sis_cocok_di(isi: teks, sub: teks, i: angka, m: angka) hasil angka {
+    j := 1
+    selama (j < m) {
+        kalau (teks::byte_di(isi, i + j) != teks::byte_di(sub, j)) {
+            balik 0
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
 f sis_ada_sub(isi: teks, sub: teks) hasil angka {
     n := teks::panjang(isi)
     m := teks::panjang(sub)
@@ -158,11 +175,14 @@ f sis_ada_sub(isi: teks, sub: teks) hasil angka {
     kalau (n < m) {
         balik 0
     }
+    b0 := teks::byte_di(sub, 0)
     i := 0
     batas := n - m
     selama (i <= batas) {
-        kalau (teks::potong(isi, i, i + m) == sub) {
-            balik 1
+        kalau (teks::byte_di(isi, i) == b0) {
+            kalau (sis_cocok_di(isi, sub, i, m) == 1) {
+                balik 1
+            }
         }
         i = i + 1
     }
@@ -195,11 +215,20 @@ f sis_akhir(s: teks, akhiran: teks) hasil angka {
 f sis_pos_sub(isi: teks, sub: teks, mulai: angka) hasil angka {
     n := teks::panjang(isi)
     m := teks::panjang(sub)
+    kalau (m == 0) {
+        balik 0 - 1
+    }
     i := mulai
+    kalau (i < 0) {
+        i = 0
+    }
+    b0 := teks::byte_di(sub, 0)
     batas := n - m
     selama (i <= batas) {
-        kalau (teks::potong(isi, i, i + m) == sub) {
-            balik i
+        kalau (teks::byte_di(isi, i) == b0) {
+            kalau (sis_cocok_di(isi, sub, i, m) == 1) {
+                balik i
+            }
         }
         i = i + 1
     }
@@ -207,6 +236,9 @@ f sis_pos_sub(isi: teks, sub: teks, mulai: angka) hasil angka {
 }
 
 f sis_hitung_sub(isi: teks, sub: teks) hasil angka {
+    kalau (teks::panjang(sub) == 0) {
+        balik 0
+    }
     jml := 0
     pos := 0
     selama (pos >= 0) {
@@ -776,20 +808,38 @@ f sis_baca_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     balik isi
 }
 
-f sis_tulis_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka) hasil angka {
+f sis_tulis_berkas_inti(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka, pakai_fsync: angka) hasil angka {
     fd := sis_buka(gadai ubah k, jalur, 577, mode)
     kalau (fd < 0) {
         balik 0 - 1
     }
     rc := sis_tulis_fd(gadai ubah k, fd, isi)
-    nr_fsync := sis_nr(gadai ubah k, 27)
-    rf := sys::panggil1(nr_fsync, fd)
+    kalau (pakai_fsync == 1) {
+        nr_fsync := sis_nr(gadai ubah k, 27)
+        rf := sys::panggil1(nr_fsync, fd)
+    }
     rc_tutup := sis_tutup(gadai ubah k, fd)
     kalau (rc < 0) {
         balik 0 - 1
     }
     rc_chmod := sis_chmod(gadai ubah k, jalur, mode)
     balik 0
+}
+
+f sis_tulis_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka) hasil angka {
+    balik sis_tulis_berkas_inti(gadai ubah k, jalur, isi, mode, 1)
+}
+
+// Tulis berkas sementara dan penanda bangun tanpa fsync.
+// Berkas ini bisa dibuat ulang dari bangun berikutnya dan
+// tidak pernah menjadi bukti integritas. Fsync per berkas
+// sementara mendominasi bangun proyek kecil pada filesystem
+// lambat, sedangkan entri direktori hasil bangun memang
+// tidak pernah di-fsync sehingga jaminan tahan crash lama
+// pun tidak utuh. Berkas kunci, manifest cache, dan tema
+// tetap memakai jalur fsync di atas.
+f sis_tulis_berkas_cepat(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka) hasil angka {
+    balik sis_tulis_berkas_inti(gadai ubah k, jalur, isi, mode, 0)
 }
 
 f sis_tambah_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks) hasil angka {
@@ -1017,6 +1067,20 @@ f sis_salin(gadai ubah k: BrKeadaan, dari: teks, ke: teks, mode: angka) hasil an
     balik sis_tulis_berkas(gadai ubah k, ke, isi, mode)
 }
 
+f sis_salin_cepat(gadai ubah k: BrKeadaan, dari: teks, ke: teks, mode: angka) hasil angka {
+    kalau (sis_jenis(gadai ubah k, dari) != 1) {
+        balik 0 - 1
+    }
+    kalau (sis_jenis(gadai ubah k, ke) == 3) {
+        balik 0 - 1
+    }
+    isi := berkas::baca(dari)
+    kalau (teks::panjang(isi) != sis_ukuran(gadai ubah k, dari)) {
+        balik 0 - 1
+    }
+    balik sis_tulis_berkas_cepat(gadai ubah k, ke, isi, mode)
+}
+
 f sis_sha_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     kalau (sis_jenis(gadai ubah k, jalur) != 1) {
         balik ""
@@ -1030,6 +1094,68 @@ f sis_sha_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
 
 f sis_sha_teks(s: teks) hasil teks {
     balik kripto::sha256(s)
+}
+
+// Sidik biner alat toolchain dihitung sekali per proses br.
+// Cara lama membaca dan menghash kompilator serta Perify pada
+// setiap cek cache, setiap berkas uji, dan setiap target,
+// padahal alat yang sama dipakai sepanjang satu perintah.
+// Cache ini hanya hidup di memori proses dan dikosongkan bila
+// Perify dibangun ulang di tengah perintah yang sama. Bila pin
+// sidik dari lingkungan dipasang, pemanggil wajib memakai
+// jalur segar agar penggantian biner tetap terdeteksi.
+f sis_sidik_perify(gadai ubah k: BrKeadaan, pbin: teks) hasil teks {
+    simpan := sis_teks_dari(k.sidik_perify)
+    pos := sis_pos_sub(simpan, "\n", 0)
+    kalau (pos > 0) {
+        kalau (teks::potong(simpan, 0, pos) == pbin) {
+            balik teks::potong(simpan, pos + 1, teks::panjang(simpan))
+        }
+    }
+    sha := sis_sha_berkas(gadai ubah k, pbin)
+    kalau (sha != "") {
+        k.sidik_perify = pbin + "\n" + sha
+    }
+    balik sha
+}
+
+f sis_sidik_compiler(gadai ubah k: BrKeadaan, compiler: teks) hasil teks {
+    simpan := sis_teks_dari(k.sidik_compiler)
+    pos := sis_pos_sub(simpan, "\n", 0)
+    kalau (pos > 0) {
+        kalau (teks::potong(simpan, 0, pos) == compiler) {
+            balik teks::potong(simpan, pos + 1, teks::panjang(simpan))
+        }
+    }
+    sha := sis_sha_berkas(gadai ubah k, compiler)
+    kalau (sha != "") {
+        k.sidik_compiler = compiler + "\n" + sha
+        k.sha_compiler = sha
+    }
+    balik sha
+}
+
+// Memo putusan Perify lolos dalam satu proses. Kunci mengikat
+// jalur, sidik isi berkas yang baru dihitung pemanggil, dan
+// sidik biner Perify, jadi isi atau alat yang berubah tidak
+// pernah memakai putusan lama. Putusan gagal tidak dimemo.
+f sis_memo_perify_ada(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha_pbin: teks) hasil angka {
+    kalau (sha_isi == "" atau sha_pbin == "") {
+        balik 0
+    }
+    kunci := jalur + "|" + sha_isi + "|" + sha_pbin
+    balik sis_daftar_ada(sis_teks_dari(k.memo_perify), kunci)
+}
+
+f sis_memo_perify_catat(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha_pbin: teks) hasil angka {
+    kalau (sha_isi == "" atau sha_pbin == "") {
+        balik 0
+    }
+    kunci := jalur + "|" + sha_isi + "|" + sha_pbin
+    kalau (sis_daftar_ada(sis_teks_dari(k.memo_perify), kunci) == 0) {
+        k.memo_perify = sis_daftar_tambah(sis_teks_dari(k.memo_perify), kunci)
+    }
+    balik 1
 }
 
 f sis_waktu(gadai ubah k: BrKeadaan, jam: angka) hasil angka {

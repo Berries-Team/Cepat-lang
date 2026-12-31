@@ -3,18 +3,17 @@ masukan <arus>
 masukan <teks>
 masukan <berkas>
 masukan <kripto>
+masukan <mem>
+masukan <bit>
 
 f hex_nilai(c: angka) hasil angka {
-    kalau (c >= 48 dan c <= 57) {
-        balik c - 48
+    d := c - 48
+    kalau (d >= 0 dan d <= 9) {
+        balik d
     }
-    kalau (c >= 97 dan c <= 102) {
-        t := c - 97
-        balik t + 10
-    }
-    kalau (c >= 65 dan c <= 70) {
-        t := c - 65
-        balik t + 10
+    l := bit::atau(c, 32) - 97
+    kalau (l >= 0 dan l <= 5) {
+        balik l + 10
     }
     balik 99
 }
@@ -24,71 +23,123 @@ f hex_decode(h: teks) hasil teks {
     kalau (n % 2 != 0) {
         balik ""
     }
-    out := ""
+    kalau (n == 0) {
+        balik ""
+    }
+    // Satu penyangga mem dan salinan bulk dari_mem mengganti
+    // append teks per byte yang kuadratik pada masukan besar
+    buf := mem::alok(n / 2)
+    kalau (buf == 0) {
+        balik ""
+    }
     i := 0
+    o := 0
+    geser := 0
+    acc := 0
     selama (i + 1 < n) {
-        c0 := teks::byte_di(h, i)
-        c1 := teks::byte_di(h, i + 1)
-        hi := hex_nilai(c0)
-        lo := hex_nilai(c1)
+        hi := hex_nilai(teks::byte_di(h, i))
+        lo := hex_nilai(teks::byte_di(h, i + 1))
         kalau (hi == 99 atau lo == 99) {
+            bebas_gagal := mem::bebas(buf, n / 2)
             balik ""
         }
-        bval := hi * 16
-        bval = bval + lo
-        out = out + teks::dari_byte(bval)
+        acc = bit::atau(acc, bit::geser_kiri(hi * 16 + lo, geser))
+        geser = geser + 8
+        o = o + 1
         i = i + 2
+        kalau (geser == 64) {
+            w := mem::tulis_u64(buf, o - 8, acc)
+            acc = 0
+            geser = 0
+        }
     }
-    balik out
+    kalau (geser > 0) {
+        sisa_pos := o - geser / 8
+        selama (geser > 0) {
+            w2 := mem::tulis_u8(buf, sisa_pos, bit::dan(acc, 255))
+            acc = bit::geser_kanan(acc, 8)
+            sisa_pos = sisa_pos + 1
+            geser = geser - 8
+        }
+    }
+    hasil := teks::dari_mem(buf, n / 2)
+    bebas_buf := mem::bebas(buf, n / 2)
+    kalau (teks::panjang(gadai baca hasil) != n / 2) {
+        balik ""
+    }
+    balik hasil
 }
 
 f ulang_byte(b: angka, n: angka) hasil teks {
-    out := ""
-    ch := teks::dari_byte(b)
+    kalau (n <= 0) {
+        balik ""
+    }
+    buf := mem::alok(n)
+    kalau (buf == 0) {
+        balik ""
+    }
+    nilai := b % 256
+    kalau (nilai < 0) {
+        nilai = nilai + 256
+    }
+    pola := nilai
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 8))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 16))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 24))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 32))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 40))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 48))
+    pola = bit::atau(pola, bit::geser_kiri(nilai, 56))
     i := 0
+    selama (i + 8 <= n) {
+        w := mem::tulis_u64(buf, i, pola)
+        i = i + 8
+    }
     selama (i < n) {
-        out = out + ch
+        w2 := mem::tulis_u8(buf, i, nilai)
         i = i + 1
     }
-    balik out
+    hasil := teks::dari_mem(buf, n)
+    bebas_buf := mem::bebas(buf, n)
+    kalau (teks::panjang(gadai baca hasil) != n) {
+        balik ""
+    }
+    balik hasil
 }
 
 f xor_byte(a: angka, b: angka) hasil angka {
-    out := 0
-    bit := 1
-    i := 0
-    selama (i < 8) {
-        qa := a / bit
-        ba := qa % 2
-        qb := b / bit
-        bb := qb % 2
-        kalau (ba != bb) {
-            out = out + bit
-        }
-        bit = bit * 2
-        i = i + 1
-    }
-    balik out
+    balik bit::xatau(bit::dan(a, 255), bit::dan(b, 255))
 }
 
 f xor_blok(a: teks, b: teks, n: angka) hasil teks {
-    out := ""
+    kalau (n <= 0) {
+        balik ""
+    }
+    buf := mem::alok(n)
+    kalau (buf == 0) {
+        balik ""
+    }
+    len_a := teks::panjang(a)
+    len_b := teks::panjang(b)
     i := 0
     selama (i < n) {
         va := 0
-        len_a := teks::panjang(a)
         kalau (i < len_a) {
             va = teks::byte_di(a, i)
         }
         vb := 0
-        len_b := teks::panjang(b)
         kalau (i < len_b) {
             vb = teks::byte_di(b, i)
         }
-        out = out + teks::dari_byte(xor_byte(va, vb))
+        w := mem::tulis_u8(buf, i, bit::xatau(va, vb))
         i = i + 1
     }
-    balik out
+    hasil := teks::dari_mem(buf, n)
+    bebas_buf := mem::bebas(buf, n)
+    kalau (teks::panjang(gadai baca hasil) != n) {
+        balik ""
+    }
+    balik hasil
 }
 
 f hmac_sha256_raw(kunci: teks, pesan: teks) hasil teks {
@@ -151,7 +202,17 @@ f hkdf_expand(prk: teks, info: teks, panjang: angka) hasil teks {
 
 f b64_enc_tbl(s: teks, tbl: teks, pakai_pad: angka) hasil teks {
     n := teks::panjang(s)
-    out := ""
+    kalau (n == 0) {
+        balik ""
+    }
+    // Keluaran maks empat byte per tiga masukan satu penyangga
+    // mem dan salinan bulk dari_mem bukan append per karakter
+    kap := (n + 2) / 3 * 4
+    buf := mem::alok(kap)
+    kalau (buf == 0) {
+        balik ""
+    }
+    pos := 0
     i := 0
     selama (i < n) {
         b0 := teks::byte_di(s, i)
@@ -168,25 +229,36 @@ f b64_enc_tbl(s: teks, tbl: teks, pakai_pad: angka) hasil teks {
             ada2 = 1
         }
         tri := (b0 * 65536) + (b1 * 256) + b2
-        out = out + teks::potong(tbl, (tri / 262144) % 64, ((tri / 262144) % 64) + 1)
-        out = out + teks::potong(tbl, (tri / 4096) % 64, ((tri / 4096) % 64) + 1)
+        w0 := mem::tulis_u8(buf, pos, teks::byte_di(tbl, (tri / 262144) % 64))
+        pos = pos + 1
+        w1 := mem::tulis_u8(buf, pos, teks::byte_di(tbl, (tri / 4096) % 64))
+        pos = pos + 1
         kalau (ada1 == 1) {
-            out = out + teks::potong(tbl, (tri / 64) % 64, ((tri / 64) % 64) + 1)
+            w2 := mem::tulis_u8(buf, pos, teks::byte_di(tbl, (tri / 64) % 64))
+            pos = pos + 1
         } kalau tidak {
             kalau (pakai_pad == 1) {
-                out = out + "="
+                w2 := mem::tulis_u8(buf, pos, 61)
+                pos = pos + 1
             }
         }
         kalau (ada2 == 1) {
-            out = out + teks::potong(tbl, tri % 64, (tri % 64) + 1)
+            w3 := mem::tulis_u8(buf, pos, teks::byte_di(tbl, tri % 64))
+            pos = pos + 1
         } kalau tidak {
             kalau (pakai_pad == 1) {
-                out = out + "="
+                w3 := mem::tulis_u8(buf, pos, 61)
+                pos = pos + 1
             }
         }
         i = i + 3
     }
-    balik out
+    hasil := teks::dari_mem(buf, pos)
+    bebas_buf := mem::bebas(buf, kap)
+    kalau (teks::panjang(gadai baca hasil) != pos) {
+        balik ""
+    }
+    balik hasil
 }
 
 f base64_encode(s: teks) hasil teks {
@@ -201,24 +273,30 @@ f base64url_encode(s: teks) hasil teks {
 
 f biner_encode(s: teks) hasil teks {
     n := teks::panjang(s)
-    out := ""
+    kalau (n == 0) {
+        balik ""
+    }
+    buf := mem::alok(n * 8)
+    kalau (buf == 0) {
+        balik ""
+    }
     i := 0
     selama (i < n) {
         v := teks::byte_di(s, i)
-        bit := 128
-        selama (bit > 0) {
-            q := v / bit
-            m := q % 2
-            kalau (m == 1) {
-                out = out + "1"
-            } kalau tidak {
-                out = out + "0"
-            }
-            bit = bit / 2
+        geser := 7
+        selama (geser >= 0) {
+            digit := bit::dan(bit::geser_kanan(v, geser), 1)
+            w := mem::tulis_u8(buf, i * 8 + 7 - geser, 48 + digit)
+            geser = geser - 1
         }
         i = i + 1
     }
-    balik out
+    hasil := teks::dari_mem(buf, n * 8)
+    bebas_buf := mem::bebas(buf, n * 8)
+    kalau (teks::panjang(gadai baca hasil) != n * 8) {
+        balik ""
+    }
+    balik hasil
 }
 
 f uji_kesehatan_entropi(sampel: teks, batas_ulang: angka) hasil angka {

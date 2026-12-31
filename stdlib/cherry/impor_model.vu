@@ -2,12 +2,45 @@
 // Cherry impor model awal fase 1 OBJ teks dan GLB biner
 // Parser native titik tetap milli tanpa pustaka luar
 // Batas awal verteks dan muka diperiksa pemanggil dan Perify situs
+// Kemas batch memakai penyangga mem dan bit pemanggil wajib
+// masukan teks mem bit sebelum berkas ini
 
-f model_cari(gadai baca data: teks, gadai baca pola: teks, mulai: angka) hasil angka {
+// Akhir eksklusif chunk JSON GLB sah atau panjang data penuh
+// bila kepala bukan GLB Kunci JSON tidak pernah dicari di BIN
+// pencarian kunci tak ada lama memindai seluruh BIN berulang
+f glb_json_akhir(gadai baca data: teks) hasil angka {
     n := teks::panjang(gadai baca data)
+    kalau (n < 20) {
+        balik n
+    }
+    kalau (teks::byte_di(gadai baca data, 0) != 103 atau teks::byte_di(gadai baca data, 1) != 108) {
+        balik n
+    }
+    kalau (teks::byte_di(gadai baca data, 2) != 84 atau teks::byte_di(gadai baca data, 3) != 70) {
+        balik n
+    }
+    kalau (teks::byte_di(gadai baca data, 16) != 74 atau teks::byte_di(gadai baca data, 17) != 83) {
+        balik n
+    }
+    kalau (teks::byte_di(gadai baca data, 18) != 79 atau teks::byte_di(gadai baca data, 19) != 78) {
+        balik n
+    }
+    akhir := 20 + model_u32le(gadai baca data, 12)
+    kalau (akhir < 20 atau akhir > n) {
+        balik n
+    }
+    balik akhir
+}
+
+f model_cari_batas(gadai baca data: teks, gadai baca pola: teks, mulai: angka, akhir: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    batas := akhir
+    kalau (batas > n) {
+        batas = n
+    }
     m := teks::panjang(gadai baca pola)
     i := mulai
-    selama (i + m <= n) {
+    selama (i + m <= batas) {
         cocok := 1
         j := 0
         selama (j < m dan cocok == 1) {
@@ -22,6 +55,10 @@ f model_cari(gadai baca data: teks, gadai baca pola: teks, mulai: angka) hasil a
         i = i + 1
     }
     balik 0 - 1
+}
+
+f model_cari(gadai baca data: teks, gadai baca pola: teks, mulai: angka) hasil angka {
+    balik model_cari_batas(gadai baca data, gadai baca pola, mulai, teks::panjang(gadai baca data))
 }
 
 f model_angka_setelah(gadai baca data: teks, pos: angka) hasil angka {
@@ -196,7 +233,7 @@ f glb_objek_ke(gadai baca data: teks, gadai baca kunci_larik: teks, idx: angka) 
         balik 0 - 1
     }
     i := p + teks::panjang(gadai baca kunci_larik)
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     ke := 0 - 1
     selama (i < n) {
         c := teks::byte_di(gadai baca data, i)
@@ -234,7 +271,7 @@ f glb_kunci_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks
     }
     // Batas akhir adalah kurung tutup objek ini sendiri. Kunci dari
     // objek berikutnya tidak boleh terbaca sebagai milik objek ini.
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     dalam := 0
     akhir := objek
     selesai := 0
@@ -256,7 +293,7 @@ f glb_kunci_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks
     kalau (selesai == 0) {
         balik 0 - 1
     }
-    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, objek, akhir)
     kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
         balik 0 - 1
     }
@@ -264,7 +301,7 @@ f glb_kunci_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks
 }
 
 f glb_akses_jumlah(gadai baca data: teks, gadai baca kunci_atribut: teks) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci_atribut, 0)
+    p := model_cari_batas(gadai baca data, gadai baca kunci_atribut, 0, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0 - 1
     }
@@ -282,9 +319,9 @@ f glb_indeks_jumlah(gadai baca data: teks) hasil angka {
 }
 
 // Float32 bit menjadi milli tanpa float native
-f model_f32_milli(bit: angka) hasil angka {
+f model_f32_milli(bit_f32: angka) hasil angka {
     tanda := 1
-    b := bit
+    b := bit_f32
     kalau (b >= 2147483648) {
         tanda = 0 - 1
         b = b - 2147483648
@@ -307,36 +344,23 @@ f model_f32_milli(bit: angka) hasil angka {
     kalau (geser >= 64) {
         balik 0
     }
+    // Nilai positif di bawah dua pangkat 34 geser kanan sama
+    // persis bagi pangkat dua terpotong geser kiri sama persis
+    // kali dua berulang modulo dua pangkat 64 kedua arsitektur
     kalau (geser >= 0) {
-        i := 0
-        selama (i < geser) {
-            nilai = nilai * 2
-            i = i + 1
-        }
+        nilai = bit::geser_kiri(nilai, geser)
     } kalau tidak {
         turun := 0 - geser
         kalau (turun >= 34) {
             balik 0
         }
-        pembagi := 1
-        basis := 2
-        e := turun
-        selama (e > 0) {
-            kalau (e % 2 == 1) {
-                pembagi = pembagi * basis
-            }
-            e = e / 2
-            kalau (e > 0) {
-                basis = basis * basis
-            }
-        }
-        nilai = nilai / pembagi
+        nilai = bit::geser_kanan(nilai, turun)
     }
     balik tanda * nilai
 }
 
 f glb_posisi_pertama_milli(gadai baca data: teks, sumbu: angka) hasil angka {
-    p := model_cari(gadai baca data, "\"POSITION\":", 0)
+    p := model_cari_batas(gadai baca data, "\"POSITION\":", 0, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
@@ -852,7 +876,7 @@ f glb_larik_jumlah(gadai baca data: teks, gadai baca kunci_larik: teks) hasil an
         balik 0
     }
     i := p + teks::panjang(gadai baca kunci_larik)
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     hitung := 0
     selama (i < n) {
         c := teks::byte_di(gadai baca data, i)
@@ -946,7 +970,7 @@ f glb_tangen_jumlah(gadai baca data: teks) hasil angka {
 
 // Indeks akses atribut pertama minus satu bila tidak ada
 f glb_atribut_akses(gadai baca data: teks, gadai baca kunci_atribut: teks) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci_atribut, 0)
+    p := model_cari_batas(gadai baca data, gadai baca kunci_atribut, 0, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0 - 1
     }
@@ -971,7 +995,7 @@ f glb_akses_komponen_jumlah(gadai baca data: teks, akses: angka) hasil angka {
     kalau (objek < 0) {
         balik 0
     }
-    p := model_cari(gadai baca data, "\"type\":\"", objek)
+    p := model_cari_batas(gadai baca data, "\"type\":\"", objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
@@ -1102,13 +1126,13 @@ f glb_akses_baca_milli(gadai baca data: teks, akses: angka, elemen: angka, kompo
     }
     pos := glb_bin_dasar(gadai baca data) + geser_tampilan + geser_akses + elemen * stride + komponen * glb_komponen_byte(jenis_komponen)
     ternormal := 0
-    p_norm := model_cari(gadai baca data, "\"normalized\":true", objek)
+    p_norm := model_cari_batas(gadai baca data, "\"normalized\":true", objek, glb_json_akhir(gadai baca data))
     kalau (p_norm >= 0) {
         // Hanya sah bila masih di dalam objek akses ini
         dalam := 0
         akhir := objek
         selesai := 0
-        selama (akhir < teks::panjang(gadai baca data) dan selesai == 0) {
+        selama (akhir < glb_json_akhir(gadai baca data) dan selesai == 0) {
             d := teks::byte_di(gadai baca data, akhir)
             kalau (d == 123) {
                 dalam = dalam + 1
@@ -1259,14 +1283,14 @@ f glb_akses_batas_milli(gadai baca data: teks, akses: angka, sumbu: angka, maks:
     kalau (maks == 1) {
         kunci = "\"max\":["
     }
-    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
     q := p + teks::panjang(gadai baca kunci)
     s := 0
     selama (s < sumbu) {
-        selama (q < teks::panjang(gadai baca data) dan teks::byte_di(gadai baca data, q) != 44) {
+        selama (q < glb_json_akhir(gadai baca data) dan teks::byte_di(gadai baca data, q) != 44) {
             q = q + 1
         }
         q = q + 1
@@ -1277,12 +1301,12 @@ f glb_akses_batas_milli(gadai baca data: teks, akses: angka, sumbu: angka, maks:
 
 // Larik bilangan bulat JSON sesudah kunci di dalam objek
 f glb_larik_bulat_jumlah(gadai baca data: teks, objek: angka, gadai baca kunci: teks) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
     i := p + teks::panjang(gadai baca kunci)
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     hitung := 0
     dalam_angka := 0
     selama (i < n dan teks::byte_di(gadai baca data, i) != 93) {
@@ -1303,12 +1327,12 @@ f glb_larik_bulat_jumlah(gadai baca data: teks, objek: angka, gadai baca kunci: 
 }
 
 f glb_larik_bulat_ke(gadai baca data: teks, objek: angka, gadai baca kunci: teks, ke: angka) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0 - 1
     }
     i := p + teks::panjang(gadai baca kunci)
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     hitung := 0 - 1
     selama (i < n dan teks::byte_di(gadai baca data, i) != 93) {
         c := teks::byte_di(gadai baca data, i)
@@ -1366,13 +1390,13 @@ f glb_animasi_saluran_jumlah(gadai baca data: teks, animasi_ke: angka) hasil ang
     kalau (objek < 0) {
         balik 0
     }
-    p := model_cari(gadai baca data, "\"channels\":[", objek)
+    p := model_cari_batas(gadai baca data, "\"channels\":[", objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
     // Hitung objek tingkat atas larik saluran manual
     i := p + 12
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     hitung := 0
     selama (i < n) {
         c := teks::byte_di(gadai baca data, i)
@@ -1405,12 +1429,12 @@ f glb_animasi_sampel_jumlah(gadai baca data: teks, animasi_ke: angka) hasil angk
     kalau (objek < 0) {
         balik 0
     }
-    p := model_cari(gadai baca data, "\"samplers\":[", objek)
+    p := model_cari_batas(gadai baca data, "\"samplers\":[", objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
     i := p + 12
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     hitung := 0
     selama (i < n) {
         c := teks::byte_di(gadai baca data, i)
@@ -1444,7 +1468,7 @@ f glb_animasi_kunci_jumlah(gadai baca data: teks, animasi_ke: angka) hasil angka
     kalau (objek < 0) {
         balik 0
     }
-    p := model_cari(gadai baca data, "\"input\":", objek)
+    p := model_cari_batas(gadai baca data, "\"input\":", objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
@@ -1458,7 +1482,7 @@ f glb_animasi_interpolasi(gadai baca data: teks, animasi_ke: angka) hasil angka 
     kalau (objek < 0) {
         balik 0 - 1
     }
-    p := model_cari(gadai baca data, "\"interpolation\":\"", objek)
+    p := model_cari_batas(gadai baca data, "\"interpolation\":\"", objek, glb_json_akhir(gadai baca data))
     kalau (p < 0) {
         balik 0
     }
@@ -1592,9 +1616,9 @@ f model_segitiga_jumlah(gadai baca data: teks) hasil angka {
 // sejenis seperti nodes milik scenes dilewati hasil posisi kunci
 f model_cari_larik_objek(gadai baca data: teks, gadai baca kunci_larik: teks, mulai: angka) hasil angka {
     pos := mulai
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     selama (pos < n) {
-        p := model_cari(gadai baca data, gadai baca kunci_larik, pos)
+        p := model_cari_batas(gadai baca data, gadai baca kunci_larik, pos, n)
         kalau (p < 0) {
             balik 0 - 1
         }
@@ -1612,7 +1636,7 @@ f model_cari_larik_objek(gadai baca data: teks, gadai baca kunci_larik: teks, mu
 
 // Posisi kurung tutup objek yang mulai di objek negatif rusak
 f glb_objek_akhir(gadai baca data: teks, objek: angka) hasil angka {
-    n := teks::panjang(gadai baca data)
+    n := glb_json_akhir(gadai baca data)
     kalau (objek < 0 atau objek >= n atau teks::byte_di(gadai baca data, objek) != 123) {
         balik 0 - 1
     }
@@ -1640,7 +1664,7 @@ f glb_cari_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks)
     kalau (akhir < 0) {
         balik 0 - 1
     }
-    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, objek, akhir)
     kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
         balik 0 - 1
     }
@@ -2204,7 +2228,7 @@ f glb_node_instans_akses(gadai baca data: teks, node_ke: angka, jenis: angka) ha
         balik 0 - 1
     }
     akhir := glb_objek_akhir(gadai baca data, objek)
-    p := model_cari(gadai baca data, gadai baca kunci, p_ekstensi)
+    p := model_cari_batas(gadai baca data, gadai baca kunci, p_ekstensi, akhir)
     kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
         balik 0 - 1
     }
@@ -2740,7 +2764,28 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         s_ternormal = glb_deskriptor_bidang(gadai baca desk_skala, 5)
         s_byte = glb_komponen_byte(s_jenis)
     }
-    hasil := ""
+    // Rekaman ditulis langsung ke penyangga mem ukuran persis
+    // lalu satu salinan bulk dari_mem di akhir Rantai konkatenasi
+    // teks lama menyalin ulang hasil tumbuh pada tiap instance
+    // sehingga kemas batch kuadratik terhadap jumlah instance
+    total_byte := jumlah * 64
+    buf := mem::alok(total_byte)
+    kalau (buf == 0) {
+        balik ""
+    }
+    bahan_rendah := teks::byte_di(gadai baca bahan, 0)
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 1), 8))
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 2), 16))
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 3), 24))
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 4), 32))
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 5), 40))
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(teks::byte_di(gadai baca bahan, 6), 48))
+    bendera_byte := teks::byte_di(gadai baca bahan, 7) + bendera_tambah
+    bahan_rendah = bit::or(bahan_rendah, bit::geser_kiri(bendera_byte % 256, 56))
+    bahan_tinggi := teks::byte_di(gadai baca bahan, 8)
+    bahan_tinggi = bit::or(bahan_tinggi, bit::geser_kiri(teks::byte_di(gadai baca bahan, 9), 8))
+    bahan_tinggi = bit::or(bahan_tinggi, bit::geser_kiri(teks::byte_di(gadai baca bahan, 10), 16))
+    bahan_tinggi = bit::or(bahan_tinggi, bit::geser_kiri(teks::byte_di(gadai baca bahan, 11), 24))
     ke := 0
     selama (ke < jumlah) {
         inst_tx := 0
@@ -2770,9 +2815,11 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
             inst_sz = glb_deskriptor_baca_cepat(gadai baca data, s_dasar, s_stride, s_hitung, s_komponen, s_jenis, s_ternormal, s_byte, ke, 2)
         }
         kalau (model_mutlak(inst_qx) > 10000 atau model_mutlak(inst_qy) > 10000 atau model_mutlak(inst_qz) > 10000 atau model_mutlak(inst_qw) > 10000) {
+            bebas_gagal := mem::bebas(buf, total_byte)
             balik ""
         }
         kalau (inst_qx * inst_qx + inst_qy * inst_qy + inst_qz * inst_qz + inst_qw * inst_qw == 0) {
+            bebas_gagal2 := mem::bebas(buf, total_byte)
             balik ""
         }
         panjang_inst := model_akar_bulat(inst_qx * inst_qx + inst_qy * inst_qy + inst_qz * inst_qz + inst_qw * inst_qw)
@@ -2784,6 +2831,7 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         skala_y := node_sy * inst_sy / 1000
         skala_z := node_sz * inst_sz / 1000
         kalau (model_mutlak(skala_x) > 100000000 atau model_mutlak(skala_y) > 100000000 atau model_mutlak(skala_z) > 100000000) {
+            bebas_gagal3 := mem::bebas(buf, total_byte)
             balik ""
         }
         geser_skala_x := inst_tx * node_sx / 1000
@@ -2793,6 +2841,7 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
         akhir_ty := node_ty + model_kuaternion_putar_milli(node_qx, node_qy, node_qz, node_qw, geser_skala_x, geser_skala_y, geser_skala_z, 1)
         akhir_tz := node_tz + model_kuaternion_putar_milli(node_qx, node_qy, node_qz, node_qw, geser_skala_x, geser_skala_y, geser_skala_z, 2)
         kalau (model_mutlak(akhir_tx) > 2000000000 atau model_mutlak(akhir_ty) > 2000000000 atau model_mutlak(akhir_tz) > 2000000000) {
+            bebas_gagal4 := mem::bebas(buf, total_byte)
             balik ""
         }
         mentah_qx := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 0)
@@ -2810,23 +2859,28 @@ f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, 
             akhir_qz = mentah_qz * 1000 / panjang_akhir
             akhir_qw = mentah_qw * 1000 / panjang_akhir
         }
-        hasil = hasil + model_i32le_teks(akhir_tx) + model_i32le_teks(akhir_ty) + model_i32le_teks(akhir_tz)
-        hasil = hasil + model_i32le_teks(akhir_qx) + model_i32le_teks(akhir_qy)
-        hasil = hasil + model_i32le_teks(akhir_qz) + model_i32le_teks(akhir_qw)
-        hasil = hasil + model_i32le_teks(skala_x) + model_i32le_teks(skala_y) + model_i32le_teks(skala_z)
-        byte_ke := 0
-        selama (byte_ke < 12) {
-            nilai_byte := teks::byte_di(gadai baca bahan, byte_ke)
-            kalau (byte_ke == 7) {
-                nilai_byte = nilai_byte + bendera_tambah
-            }
-            hasil = hasil + model_byte_teks(nilai_byte)
-            byte_ke = byte_ke + 1
-        }
-        hasil = hasil + model_i32le_teks(material_ke)
-        hasil = hasil + model_i32le_teks(mesh_ke)
-        hasil = hasil + model_i32le_teks(node_ke)
+        dasar_rekaman := ke * 64
+        t0 := mem::tulis_u32(buf, dasar_rekaman, akhir_tx)
+        t1 := mem::tulis_u32(buf, dasar_rekaman + 4, akhir_ty)
+        t2 := mem::tulis_u32(buf, dasar_rekaman + 8, akhir_tz)
+        t3 := mem::tulis_u32(buf, dasar_rekaman + 12, akhir_qx)
+        t4 := mem::tulis_u32(buf, dasar_rekaman + 16, akhir_qy)
+        t5 := mem::tulis_u32(buf, dasar_rekaman + 20, akhir_qz)
+        t6 := mem::tulis_u32(buf, dasar_rekaman + 24, akhir_qw)
+        t7 := mem::tulis_u32(buf, dasar_rekaman + 28, skala_x)
+        t8 := mem::tulis_u32(buf, dasar_rekaman + 32, skala_y)
+        t9 := mem::tulis_u32(buf, dasar_rekaman + 36, skala_z)
+        t10 := mem::tulis_u64(buf, dasar_rekaman + 40, bahan_rendah)
+        t11 := mem::tulis_u32(buf, dasar_rekaman + 48, bahan_tinggi)
+        t12 := mem::tulis_u32(buf, dasar_rekaman + 52, material_ke)
+        t13 := mem::tulis_u32(buf, dasar_rekaman + 56, mesh_ke)
+        t14 := mem::tulis_u32(buf, dasar_rekaman + 60, node_ke)
         ke = ke + 1
+    }
+    hasil := teks::dari_mem(buf, total_byte)
+    bebas_buf := mem::bebas(buf, total_byte)
+    kalau (teks::panjang(gadai baca hasil) != total_byte) {
+        balik ""
     }
     balik hasil
 }
