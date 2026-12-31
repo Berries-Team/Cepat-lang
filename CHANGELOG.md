@@ -3,6 +3,25 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Fase 12: bahasa inti + fondasi Mach-O macOS
+
+- Compiler x86_64: trap indeks/bagi nol/ukuran larik/kosong
+  jadi stub bersama rel32, kompaksi prolog dan geser posisi
+  call/relokasi di tempat. Kompilasi 600 fungsi A/B sesi sama
+  14,98x pra-fase 12 (median), ELF 434.432 -> 262.212 byte;
+  800 fungsi yang dulu segfault kini selesai. Self-host
+  fixed-point, cek batas dan pesan galat tidak dilonggarkan.
+- Stdlib `matriks`: kernel i32 vektor i32x4 (SSE/NEON) +
+  jalur angka umum, fail-closed termasuk alias C=A/C=B.
+  n=128 vektor 3,26x jalur angka sandbox, 2,60x Termux.
+- Fondasi macOS: `arsitek-vu/macho.vu` full .vu menulis
+  Mach-O ARM64 + x86_64 bertanda tangan ad-hoc buatan
+  sendiri. GitHub Actions macos-latest hijau: codesign
+  valid, native ARM64 halo + fib 6765, angka dasar fib20
+  3,204 ms/run, Intel jalan lewat Rosetta (bukan benchmark
+  native). Runtime macOS penuh belum ada.
+- Laporan: `benchmark/Fase12-Benchmark-Laporan.md`.
+
 ## [Belum rilis] — Pematangan bahasa pra-fase 12: Berries, Perify, compiler, stdlib
 
 - Berries: `br jalankan` memeriksa Perify seluruh graf

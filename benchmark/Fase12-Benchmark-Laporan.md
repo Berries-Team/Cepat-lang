@@ -64,7 +64,7 @@ menolak tes double-free itu). Termux ARM64 asli via MCP:
 tes matriks 0, penulis Mach-O `MACHO:ok`, fib 9227465,
 tes codegen ekor keluaran sama sandbox.
 
-## macOS (fondasi, angka dasar menyusul)
+## macOS (fondasi, angka dasar pertama tercatat)
 
 `arsitek-vu/macho.vu` full .vu menulis Mach-O 64-bit
 MH_EXECUTE LC_MAIN Apple Silicon ARM64 dan Intel x86_64
@@ -75,11 +75,19 @@ tanpa codesign eksternal. Empat biner uji di `uji/macos/`
 dihasilkan dari sandbox x86_64 dan Termux ARM64 asli.
 Validasi lokal: header/load command diperiksa, hash halaman
 tanda tangan cocok, kode ARM64 diemulasi subset (halo dan
-fib 6765), kode x86_64 didisassembly. Itu belum bukti jalan
-di Mac: angka dasar dan bukti jalan native menunggu GitHub
-Actions `macos-latest` (`.github/workflows/macos-fase12.yml`).
-Belum ada klaim 5x macOS; biner Intel di runner Apple Silicon
-hanya bukti jalan Rosetta, bukan benchmark native Intel.
+fib 6765), kode x86_64 didisassembly. Bukti Mac asli: GitHub
+Actions `macos-latest` run 53015071558 hijau
+(`.github/workflows/macos-fase12.yml`), runner
+macos-26-arm64 macOS 26.7.3. `codesign --verify` keempat
+biner: valid on disk, satisfies its Designated Requirement,
+Signature=adhoc. Native ARM64: halo mencetak
+`Halo dari Vue-Lang di macOS!`, fib mencetak 6765. Angka
+dasar pertama: fib20 native 200x 640,9 ms total, 3,204 ms/run
+termasuk startup proses. Biner Intel x86_64 jalan lewat
+Rosetta (halo + 6765), itu hanya bukti jalan, bukan benchmark
+native Intel. Belum ada klaim 5x macOS. Catatan workflow:
+repo ini git SHA-256 sehingga actions/checkout gagal fetch
+di runner SHA-1; workflow mengunduh biner uji dari raw main.
 Runtime macOS penuh (mmap, berkas, jaringan, thread Darwin)
 belum ada, pekerjaan fase berikutnya.
 
