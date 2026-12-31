@@ -1,0 +1,266 @@
+// Benchmark fase 15 jalur baru Cherry gpu_hd adegan sama bench lama
+// Grid 100 ribu instance kamera 60 satuan post 1280 kali 720
+// Instance kotor 1 persen per bingkai dan kotor semua pembanding
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan <waktu>
+masukan "../../stdlib/cherry/render3d.vu"
+masukan "../../stdlib/cherry/efek_lanjutan.vu"
+masukan "../../stdlib/cherry/gpu_hd.vu"
+f cek_mem(ptr: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i + 8 <= n) {
+        h = bit::xor(h, mem::baca_u64(ptr, i))
+        h = h * 1099511628211
+        i = i + 8
+    }
+    balik h
+}
+fu() hasil angka {
+    jumlah := 100000
+    posisi := mem::alok(jumlah * 12)
+    kelas := mem::alok(jumlah)
+    keluar := mem::alok(64 + jumlah * 16)
+    sel := mem::alok(2304 * 4)
+    kerja := mem::alok(jumlah * 4)
+    kalau (posisi == 0 atau kelas == 0 atau keluar == 0 atau sel == 0 atau kerja == 0) { balik 1 }
+    i := 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u32(posisi, i * 12, r3_posisi(i, 250, 400, 0))
+        w1 := mem::tulis_u32(posisi, i * 12 + 4, r3_posisi(i, 250, 400, 1))
+        w2 := mem::tulis_u32(posisi, i * 12 + 8, r3_posisi(i, 250, 400, 2))
+        i = i + 1
+    }
+    k15 := r3_konfig_buat(1000, jumlah, 250, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    t0 := waktu::sekarang_ns()
+    terlihat := 0
+    r := 0
+    selama (r < 20) {
+        terlihat = gh_saring_cepat(k15, posisi, kelas, keluar, sel, kerja)
+        r = r + 1
+    }
+    t1 := waktu::sekarang_ns()
+    arus::baris("saring_cepat15_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat15")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar15")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    arus::baris("cek_kelas15")
+    arus::baris(cek_mem(kelas, jumlah))
+    // klaster bangun sekali saring berkali kamera sama
+    t0 = waktu::sekarang_ns()
+    kl := gh_klaster_buat(posisi, jumlah, 25000)
+    t1 = waktu::sekarang_ns()
+    kalau (kl == 0) { balik 1 }
+    arus::baris("klaster_bangun_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("klaster_jumlah_sel")
+    arus::baris(gh_klaster_jumlah_sel(kl))
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 100) {
+        terlihat = gh_klaster_saring(kl, k15, kelas, keluar, sel)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("klaster_saring15_100x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("klaster_terlihat15")
+    arus::baris(terlihat)
+    arus::baris("klaster_sel_dikunjungi")
+    arus::baris(gh_klaster_sel_dikunjungi(kl))
+    arus::baris("klaster_instance_dikunjungi")
+    arus::baris(gh_klaster_instance_dikunjungi(kl))
+    arus::baris("cek_kelas_klaster15")
+    arus::baris(cek_mem(kelas, jumlah))
+    bk15 := r3_konfig_bebas(k15)
+    k13 := r3_konfig_buat(1000, jumlah, 250, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 0)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        terlihat = gh_saring_cepat(k13, posisi, kelas, keluar, sel, kerja)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("saring_cepat13_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat13")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar13")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    // instance kotor 1 persen 1000 dari 100 ribu per bingkai
+    t0 = waktu::sekarang_ns()
+    inst := gh_inst_buat(k13, posisi)
+    t1 = waktu::sekarang_ns()
+    kalau (inst == 0) { balik 1 }
+    arus::baris("inst_bangun_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("inst_terlihat_awal")
+    arus::baris(gh_inst_terlihat(inst))
+    t0 = waktu::sekarang_ns()
+    bingkai := 0
+    selama (bingkai < 100) {
+        j := 0
+        selama (j < 1000) {
+            idx := j * 100
+            x_lama := gh_baca_i32(posisi, idx * 3)
+            geser := 10
+            kalau (bingkai % 2 == 1) {
+                geser = 0 - 10
+            }
+            w := mem::tulis_u32(posisi, idx * 12, x_lama + geser)
+            rt := gh_inst_tandai_kotor(inst, idx)
+            j = j + 1
+        }
+        terlihat = gh_inst_perbarui(inst)
+        bingkai = bingkai + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("inst_kotor1persen_100bingkai_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("inst_terlihat_kotor1")
+    arus::baris(terlihat)
+    arus::baris("inst_rentang_awal")
+    arus::baris(gh_inst_rentang_awal(inst))
+    arus::baris("inst_rentang_akhir")
+    arus::baris(gh_inst_rentang_akhir(inst))
+    // kotor semua pembanding jujur kamera atau adegan berubah total
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        rs := gh_inst_tandai_semua(inst)
+        terlihat = gh_inst_perbarui(inst)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("inst_kotor_semua_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("inst_terlihat_semua")
+    arus::baris(terlihat)
+    binst := gh_inst_bebas(inst)
+    bk13 := r3_konfig_bebas(k13)
+    // kamera jauh terlihat banyak klaster dan saring cepat
+    k_jauh := r3_konfig_buat(1000, jumlah, 250, 400000, 1600, 15, 30000, 70000, 900000, 2000, 120000, 0)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        terlihat = gh_saring_cepat(k_jauh, posisi, kelas, keluar, sel, kerja)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("saring_cepat_jauh_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat_jauh")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar_jauh")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        terlihat = gh_klaster_saring(kl, k_jauh, kelas, keluar, sel)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("klaster_jauh_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("klaster_terlihat_jauh")
+    arus::baris(terlihat)
+    arus::baris("klaster_instance_dikunjungi_jauh")
+    arus::baris(gh_klaster_instance_dikunjungi(kl))
+    bk_jauh := r3_konfig_bebas(k_jauh)
+    bkl := gh_klaster_bebas(kl)
+    // post LUT 1280 kali 720 masker 59
+    piksel := 921600
+    dasar := mem::alok(piksel * 12)
+    ibl := mem::alok(piksel * 12)
+    bloom := mem::alok(piksel * 12)
+    ssr := mem::alok(piksel * 12)
+    ao := mem::alok(piksel * 4)
+    keluar_px := mem::alok(piksel * 4)
+    kalau (dasar == 0 atau ibl == 0 atau bloom == 0 atau ssr == 0 atau ao == 0 atau keluar_px == 0) { balik 1 }
+    i = 0
+    selama (i < piksel * 3) {
+        w0 := mem::tulis_u32(dasar, i * 4, (i * 2654435761) % 32001)
+        w1 := mem::tulis_u32(ibl, i * 4, (i * 40503) % 2001)
+        w2 := mem::tulis_u32(bloom, i * 4, (i * 65599) % 1501)
+        w3 := mem::tulis_u32(ssr, i * 4, (i * 12289) % 1001)
+        i = i + 1
+    }
+    i = 0
+    selama (i < piksel) {
+        w := mem::tulis_u32(ao, i * 4, (i * 37) % 1001)
+        i = i + 1
+    }
+    t0 = waktu::sekarang_ns()
+    pos := gh_pos_buat(59, 1200)
+    t1 = waktu::sekarang_ns()
+    kalau (pos == 0) { balik 1 }
+    arus::baris("post_lut_bangun_us")
+    arus::baris((t1 - t0) / 1000)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        rp := gh_pos_jalankan(pos, dasar, ibl, ao, bloom, ssr, keluar_px, piksel)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("post_lut_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("cek_post")
+    arus::baris(cek_mem(keluar_px, piksel * 4))
+    bpos := gh_pos_bebas(pos)
+    // radix transparansi 100 ribu kunci segar tiap repetisi
+    kunci_induk := mem::alok(jumlah * 4)
+    kunci := mem::alok(jumlah * 4)
+    indeks := mem::alok(jumlah * 4)
+    kalau (kunci_induk == 0 atau kunci == 0 atau indeks == 0) { balik 1 }
+    i = 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u32(kunci_induk, i * 4, (i * 2654435761) % 200001)
+        i = i + 1
+    }
+    urut := gh_urut_buat(jumlah)
+    kalau (urut == 0) { balik 1 }
+    total_ns := 0
+    r = 0
+    selama (r < 20) {
+        i = 0
+        selama (i < jumlah) {
+            w0 := mem::tulis_u32(kunci, i * 4, mem::baca_u32(kunci_induk, i * 4))
+            w1 := mem::tulis_u32(indeks, i * 4, i)
+            i = i + 1
+        }
+        t0 = waktu::sekarang_ns()
+        ru := gh_urut_transparan(urut, kunci, indeks, jumlah)
+        t1 = waktu::sekarang_ns()
+        total_ns = total_ns + (t1 - t0)
+        r = r + 1
+    }
+    arus::baris("radix_100k_20x_us")
+    arus::baris(total_ns / 1000)
+    arus::baris("cek_kunci_radix")
+    arus::baris(cek_mem(kunci, jumlah * 4))
+    arus::baris("kunci_pertama_radix")
+    arus::baris(mem::baca_u32(kunci, 0))
+    arus::baris("kunci_terakhir_radix")
+    arus::baris(mem::baca_u32(kunci, (jumlah - 1) * 4))
+    burut := gh_urut_bebas(urut)
+    b1 := mem::bebas(posisi, jumlah * 12)
+    b2 := mem::bebas(kelas, jumlah)
+    b3 := mem::bebas(keluar, 64 + jumlah * 16)
+    b4 := mem::bebas(sel, 2304 * 4)
+    b5 := mem::bebas(kerja, jumlah * 4)
+    b6 := mem::bebas(dasar, piksel * 12)
+    b7 := mem::bebas(ibl, piksel * 12)
+    b8 := mem::bebas(bloom, piksel * 12)
+    b9 := mem::bebas(ssr, piksel * 12)
+    b10 := mem::bebas(ao, piksel * 4)
+    b11 := mem::bebas(keluar_px, piksel * 4)
+    b12 := mem::bebas(kunci_induk, jumlah * 4)
+    b13 := mem::bebas(kunci, jumlah * 4)
+    b14 := mem::bebas(indeks, jumlah * 4)
+    balik 0
+}

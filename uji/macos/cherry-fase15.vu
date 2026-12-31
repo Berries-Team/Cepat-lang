@@ -1,0 +1,155 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Setara-Cherry macOS fase 15: contoh program yang benar-benar
+// bisa dibangun jadi Mach-O ARM64 + x86_64 oleh subset
+// arsitek-vu/macho-alat.vu saat ini.
+//
+// Batas jujur: subset macho HANYA menerima masukan <arus> dan
+// arus::baris/arus::cetak (teks literal/variabel/parameter dan
+// angka), fungsi/rekursi, variabel angka/teks, selama,
+// kalau/kalau tidak, ekspresi angka. Modul Cherry/stdlib asli
+// (<cherry>, <json>, ...), daftar [...], teks runtime, dan
+// berkas ditolak fail-closed; satu-satunya syscall yang
+// diterbitkan codegen adalah write stdout + exit. Jadi berkas
+// ini BUKAN impor Cherry dan BUKAN runtime Cherry macOS:
+// aritmetika inti yang relevan dengan Cherry fase 15 (frustum
+// culling, pengelompokan instancing per mesh, pemilihan LOD
+// dari jarak kuadrat) ditulis ulang sebagai fungsi pengguna
+// murni integer di dalam subset, atas 256 entitas deterministik
+// hasil rumus (bukan daftar). Pola keluaran sengaja hanya
+// arus::cetak(literal teks) + arus::baris(angka) penutup baris,
+// sama seperti stdlib-fase14.vu, supaya keluaran persis sama
+// di host ELF dan di Mach-O.
+
+masukan <arus>
+
+f mutlak(x: angka) hasil angka {
+    kalau (x < 0) {
+        balik 0 - x
+    }
+    balik x
+}
+
+// Frustum kamera di titik asal menghadap +z: dekat 1, jauh 100,
+// setengah sudut bukaan dengan tan = 1/2 (2*|x| <= z+r dan
+// 2*|y| <= z+r), bola pembatas berjari-jari r. Balik 1 bila
+// entitas lolos culling (terlihat), 0 bila terbuang.
+f terlihat(x: angka, y: angka, z: angka, r: angka) hasil angka {
+    kalau (z + r < 1) {
+        balik 0
+    }
+    kalau (z - r > 100) {
+        balik 0
+    }
+    kalau (mutlak(x) * 2 > z + r) {
+        balik 0
+    }
+    kalau (mutlak(y) * 2 > z + r) {
+        balik 0
+    }
+    balik 1
+}
+
+fu() hasil angka {
+    arus::baris("cherry-macos-fase15")
+    n_terlihat := 0
+    n_terbuang := 0
+    jumlah_indeks := 0
+    jumlah_jarak2 := 0
+    lod0 := 0
+    lod1 := 0
+    lod2 := 0
+    mesh0 := 0
+    mesh1 := 0
+    mesh2 := 0
+    mesh3 := 0
+    jumlah_instans := 0
+    i := 0
+    selama (i < 256) {
+        x := (i * 37) % 41 - 20
+        y := (i * 53) % 31 - 15
+        z := (i * 29) % 120 - 10
+        r := 1 + i % 3
+        kalau (terlihat(x, y, z, r) == 1) {
+            n_terlihat = n_terlihat + 1
+            jumlah_indeks = jumlah_indeks + i
+            jarak2 := x * x + y * y + z * z
+            jumlah_jarak2 = jumlah_jarak2 + jarak2
+            kalau (jarak2 < 900) {
+                lod0 = lod0 + 1
+            }
+            kalau (jarak2 >= 900 dan jarak2 < 3600) {
+                lod1 = lod1 + 1
+            }
+            kalau (jarak2 >= 3600) {
+                lod2 = lod2 + 1
+            }
+            m := i % 4
+            kalau (m == 0) {
+                mesh0 = mesh0 + 1
+            }
+            kalau (m == 1) {
+                mesh1 = mesh1 + 1
+            }
+            kalau (m == 2) {
+                mesh2 = mesh2 + 1
+            }
+            kalau (m == 3) {
+                mesh3 = mesh3 + 1
+            }
+            // Transform instans sederhana: skala 1..5 pada x,
+            // digeser z; jumlahnya checksum instancing.
+            jumlah_instans = jumlah_instans + x * (1 + i % 5) + z
+        }
+        kalau (terlihat(x, y, z, r) == 0) {
+            n_terbuang = n_terbuang + 1
+        }
+        i = i + 1
+    }
+    arus::cetak("entitas: ")
+    arus::baris(256)
+    arus::cetak("culling-terlihat: ")
+    arus::baris(n_terlihat)
+    arus::cetak("culling-terbuang: ")
+    arus::baris(n_terbuang)
+    arus::cetak("culling-jumlah-indeks: ")
+    arus::baris(jumlah_indeks)
+    arus::cetak("jarak2-jumlah: ")
+    arus::baris(jumlah_jarak2)
+    arus::cetak("lod0: ")
+    arus::baris(lod0)
+    arus::cetak("lod1: ")
+    arus::baris(lod1)
+    arus::cetak("lod2: ")
+    arus::baris(lod2)
+    arus::cetak("instans-mesh0: ")
+    arus::baris(mesh0)
+    arus::cetak("instans-mesh1: ")
+    arus::baris(mesh1)
+    arus::cetak("instans-mesh2: ")
+    arus::baris(mesh2)
+    arus::cetak("instans-mesh3: ")
+    arus::baris(mesh3)
+    // Instancing: satu draw call per kelompok mesh tak-kosong,
+    // lawan satu draw call per entitas terlihat tanpa instancing.
+    kelompok := 0
+    kalau (mesh0 > 0) {
+        kelompok = kelompok + 1
+    }
+    kalau (mesh1 > 0) {
+        kelompok = kelompok + 1
+    }
+    kalau (mesh2 > 0) {
+        kelompok = kelompok + 1
+    }
+    kalau (mesh3 > 0) {
+        kelompok = kelompok + 1
+    }
+    arus::cetak("draw-call-instans: ")
+    arus::baris(kelompok)
+    arus::cetak("draw-call-tanpa-instans: ")
+    arus::baris(n_terlihat)
+    arus::cetak("instans-checksum: ")
+    arus::baris(jumlah_instans)
+    arus::baris("cherry-asli: belum-didukung")
+    balik 0
+}

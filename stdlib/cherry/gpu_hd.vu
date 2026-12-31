@@ -1,0 +1,1682 @@
+// Vue Lang - Copyright C 2026 Viana Studio Apache-2.0
+// Cherry fase 15 GPU HD kernel CPU acuan untuk instancing dan post
+// Pemanggil wajib masukan bit dan mem lalu render3d dan efek_lanjutan
+// sebelum berkas ini urutan sama seperti uji fase 15
+//
+// Ini kernel CPU jujur bukan klaim jalan di GPU. Keluarannya penyangga
+// terkemas siap unggah WebGPU WebGL2 atau dipakai jalur CPU situs
+// Smart On Demand API tersedia tidak berarti aktif tiap bingkai
+// instance tak berubah dilewati tahap post mati tidak dibaca dan
+// sel klaster di luar frustum tidak dikunjungi sama sekali
+//
+// Lima hal baru fase 15
+// 1 gh_saring_cepat saring posisi satu lintasan konfig diangkat
+//  keluar loop sudut dari tabel hasil byte sama r3_saring_posisi
+// 2 gh_inst instance slot tetap tanda kotor per instance rentang
+//  unggah tergabung hanya yang kotor dihitung ulang per bingkai
+// 3 gh_klaster grid spasial statis sel di luar frustum dilewati
+//  kepala dan kelas sama r3_saring_posisi urutan rekaman per sel
+// 4 gh_pos post chain fusi LUT tonemap gamma satu lintasan SoA
+//  keluar RGBA8 hasil sama efek_piksel_kanal dalam rentang sah
+// 5 gh_urut radix stabil transparansi jauh ke dekat kunci u32
+//
+// Semua fungsi bebas hanya boleh dipanggil sekali per objek
+// Semua jarak milli seperti render3d kelas 0 1 2 LOD terlihat
+// 3 frustum 4 oklusi 5 jauh rekaman 16 byte sudut indeks lod bayang
+
+f gh_baca_i32(ptr: angka, indeks: angka) hasil angka {
+    v := mem::baca_u32(ptr, indeks * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f gh_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+// Kelas satu instance rumus persis r3_kelas_satu tetapi parameter
+// konfig sudah diangkat pemanggil jadi tidak baca memori konfig
+// per instance dan tidak ada panggilan bersarang
+f gh_kelas_hoist(jarak: angka, aspek: angka, bendera: angka, dekat: angka, sedang: angka, jauh: angka, ukuran: angka, margin: angka, x: angka, y: angka, z: angka) hasil angka {
+    dz := jarak - z
+    radius := ukuran * 3 / 4
+    kalau (bit::and(bendera, 1) != 0) {
+        kalau (dz + radius < 500) {
+            balik 3
+        }
+        setengah_tinggi := dz * 3 / 5
+        batas_y := setengah_tinggi + radius + setengah_tinggi * margin / 1000
+        kalau (gh_mutlak(y) > batas_y) {
+            balik 3
+        }
+        setengah_lebar := setengah_tinggi * aspek / 1000
+        batas_x := setengah_lebar + radius + setengah_lebar * margin / 1000
+        kalau (gh_mutlak(x) > batas_x) {
+            balik 3
+        }
+    }
+    kalau (bit::and(bendera, 4) != 0) {
+        kalau (dz <= dekat) {
+            balik 0
+        }
+        kalau (dz <= sedang) {
+            balik 1
+        }
+        kalau (dz <= jauh) {
+            balik 2
+        }
+        balik 5
+    }
+    balik 0
+}
+
+// Indeks sel oklusi rumus persis r3_sel parameter terangkat
+f gh_sel_hoist(jarak: angka, aspek: angka, x: angka, y: angka, z: angka) hasil angka {
+    dz := jarak - z
+    kalau (dz < 500) {
+        balik 0 - 1
+    }
+    setengah_tinggi := dz * 3 / 5
+    setengah_lebar := setengah_tinggi * aspek / 1000
+    kalau (setengah_tinggi < 36 atau setengah_lebar < 64) {
+        balik 0 - 1
+    }
+    kol := (x + setengah_lebar) * 32 / setengah_lebar
+    bar := (setengah_tinggi - y) * 18 / setengah_tinggi
+    kalau (kol < 0) {
+        kol = 0
+    }
+    kalau (kol > 63) {
+        kol = 63
+    }
+    kalau (bar < 0) {
+        bar = 0
+    }
+    kalau (bar > 35) {
+        bar = 35
+    }
+    balik bar * 64 + kol
+}
+
+// Tabel sudut per waktu t isi 100 entri u64 untuk b 50 sampai 149
+// nilai tmod kali b bagi 100 modulo 6283 dihitung sekali saja
+// Pemanggil membebaskan dengan mem bebas tabel 800
+f gh_tabel_sudut_buat(t: angka) hasil angka {
+    tabel := mem::alok(800)
+    kalau (tabel == 0) {
+        balik 0
+    }
+    tmod := t % 628300
+    kalau (tmod < 0) {
+        tmod = 0
+    }
+    b := 50
+    selama (b < 150) {
+        w := mem::tulis_u64(tabel, (b - 50) * 8, (tmod * b / 100) % 6283)
+        b = b + 1
+    }
+    balik tabel
+}
+
+// Sudut instance hasil persis r3_sudut_milli tanpa modulo besar
+// a di bawah 6283 d di bawah 6283 jumlah cukup dikurang sekali
+f gh_sudut_tabel(tabel: angka, i: angka) hasil angka {
+    a := (i * 137) % 6283
+    d := mem::baca_u64(tabel, ((i * 29) % 100) * 8)
+    s := a + d
+    kalau (s >= 6283) {
+        s = s - 6283
+    }
+    balik s
+}
+
+// Pelempar bayangan rumus persis r3_pelempar parameter terangkat
+f gh_pelempar_hoist(bendera: angka, jangkauan: angka, kelas: angka, x: angka, y: angka) hasil angka {
+    kalau (bit::and(bendera, 8) == 0) {
+        balik 0
+    }
+    kalau (kelas > 1) {
+        balik 0
+    }
+    kalau (jangkauan > 0 dan (gh_mutlak(x) > jangkauan atau gh_mutlak(y) > jangkauan)) {
+        balik 0
+    }
+    balik 1
+}
+
+// Saring posisi cepat hasil byte sama persis r3_saring_posisi
+// kepala kelas dan rekaman terkelompok LOD urutan indeks sama
+// kerja penyangga u32 jumlah entri milik pemanggil untuk daftar
+// terlihat agar lintasan oklusi dan kemas hanya menyentuh terlihat
+// bukan memindai semua instance tiga kali seperti jalur lama
+f gh_saring_cepat(k: angka, posisi: angka, kelas: angka, keluar: angka, sel: angka, kerja: angka) hasil angka {
+    kalau (r3_konfig_sah(k) == 0 atau posisi == 0 atau kelas == 0 atau keluar == 0 atau kerja == 0) {
+        balik 0 - 1
+    }
+    jumlah := r3_bidang(k, 16)
+    jarak := r3_bidang(k, 32)
+    aspek := r3_bidang(k, 40)
+    bendera := r3_bidang(k, 48)
+    dekat := r3_bidang(k, 56)
+    sedang := r3_bidang(k, 64)
+    jauh := r3_bidang(k, 72)
+    ukuran := r3_bidang(k, 80)
+    jangkauan := r3_bidang(k, 88)
+    margin := r3_bidang(k, 96)
+    t := r3_bidang(k, 8)
+    oklusi := 0
+    kalau (bit::and(bendera, 3) == 3) {
+        oklusi = 1
+    }
+    kalau (oklusi == 1 dan sel == 0) {
+        balik 0 - 1
+    }
+    tabel := gh_tabel_sudut_buat(t)
+    kalau (tabel == 0) {
+        balik 0 - 1
+    }
+    kalau (oklusi == 1) {
+        s := 0
+        selama (s < 1152) {
+            w := mem::tulis_u64(sel, s * 8, 8589934594000000000)
+            s = s + 1
+        }
+    }
+    lod0 := 0
+    lod1 := 0
+    lod2 := 0
+    buang_frustum := 0
+    buang_jauh := 0
+    n_terlihat := 0
+    radius_awal := ukuran * 3 / 4
+    frustum_nyala := bit::and(bendera, 1)
+    lod_nyala := bit::and(bendera, 4)
+    i := 0
+    selama (i < jumlah) {
+        // Kelas inline persis gh_kelas_hoist baca posisi seperlunya
+        // x hanya dibaca bila y lolos frustum hemat sentuhan memori
+        z_mentah := mem::baca_u32(posisi, i * 12 + 8)
+        z := z_mentah
+        kalau (z >= 2147483648) {
+            z = z - 4294967296
+        }
+        dz_awal := jarak - z
+        kelas_i := 0
+        x := 0
+        y := 0
+        lolos := 1
+        kalau (frustum_nyala != 0) {
+            kalau (dz_awal + radius_awal < 500) {
+                kelas_i = 3
+                lolos = 0
+            }
+            kalau (lolos == 1) {
+                setengah_tinggi := dz_awal * 3 / 5
+                batas_y := setengah_tinggi + radius_awal
+                kalau (margin != 0) {
+                    batas_y = batas_y + setengah_tinggi * margin / 1000
+                }
+                y_mentah := mem::baca_u32(posisi, i * 12 + 4)
+                y = y_mentah
+                kalau (y >= 2147483648) {
+                    y = y - 4294967296
+                }
+                kalau (y > batas_y atau y < 0 - batas_y) {
+                    kelas_i = 3
+                    lolos = 0
+                }
+                kalau (lolos == 1) {
+                    setengah_lebar := setengah_tinggi * aspek / 1000
+                    batas_x := setengah_lebar + radius_awal
+                    kalau (margin != 0) {
+                        batas_x = batas_x + setengah_lebar * margin / 1000
+                    }
+                    x_mentah := mem::baca_u32(posisi, i * 12)
+                    x = x_mentah
+                    kalau (x >= 2147483648) {
+                        x = x - 4294967296
+                    }
+                    kalau (x > batas_x atau x < 0 - batas_x) {
+                        kelas_i = 3
+                        lolos = 0
+                    }
+                }
+            }
+        }
+        kalau (lolos == 1) {
+            kalau (frustum_nyala == 0) {
+                x = gh_baca_i32(posisi, i * 3)
+                y = gh_baca_i32(posisi, i * 3 + 1)
+            }
+            kalau (lod_nyala != 0) {
+                kelas_i = 5
+                kalau (dz_awal <= jauh) {
+                    kelas_i = 2
+                }
+                kalau (dz_awal <= sedang) {
+                    kelas_i = 1
+                }
+                kalau (dz_awal <= dekat) {
+                    kelas_i = 0
+                }
+            }
+        }
+        wk := mem::tulis_u8(kelas, i, kelas_i)
+        kalau (kelas_i <= 2) {
+            kalau (kelas_i == 0) {
+                lod0 = lod0 + 1
+            }
+            kalau (kelas_i == 1) {
+                lod1 = lod1 + 1
+            }
+            kalau (kelas_i == 2) {
+                lod2 = lod2 + 1
+            }
+            wd := mem::tulis_u32(kerja, n_terlihat * 4, i)
+            n_terlihat = n_terlihat + 1
+            kalau (oklusi == 1) {
+                indeks_sel := gh_sel_hoist(jarak, aspek, x, y, z)
+                kalau (indeks_sel >= 0) {
+                    dz := jarak - z
+                    lama := mem::baca_u32(sel, indeks_sel * 4)
+                    kalau (dz < lama) {
+                        ws := mem::tulis_u32(sel, indeks_sel * 4, dz)
+                    }
+                }
+            }
+        }
+        kalau (kelas_i == 3) {
+            buang_frustum = buang_frustum + 1
+        }
+        kalau (kelas_i == 5) {
+            buang_jauh = buang_jauh + 1
+        }
+        i = i + 1
+    }
+    buang_oklusi := 0
+    kalau (oklusi == 1) {
+        radius := ukuran * 3 / 4
+        j := 0
+        selama (j < n_terlihat) {
+            idx := mem::baca_u32(kerja, j * 4)
+            kelas_j := mem::baca_u8(kelas, idx)
+            kalau (kelas_j == 1 atau kelas_j == 2) {
+                x2 := gh_baca_i32(posisi, idx * 3)
+                y2 := gh_baca_i32(posisi, idx * 3 + 1)
+                z2 := gh_baca_i32(posisi, idx * 3 + 2)
+                dz2 := jarak - z2
+                indeks_sel2 := gh_sel_hoist(jarak, aspek, x2, y2, z2)
+                kalau (indeks_sel2 >= 0) {
+                    terdepan := mem::baca_u32(sel, indeks_sel2 * 4)
+                    kalau (dz2 > terdepan + 6000 dan radius * 36 >= dz2 * 3 / 5) {
+                        w4 := mem::tulis_u8(kelas, idx, 4)
+                        buang_oklusi = buang_oklusi + 1
+                        kalau (kelas_j == 1) {
+                            lod1 = lod1 - 1
+                        }
+                        kalau (kelas_j == 2) {
+                            lod2 = lod2 - 1
+                        }
+                    }
+                }
+            }
+            j = j + 1
+        }
+    }
+    kursor0 := 0
+    kursor1 := lod0
+    kursor2 := lod0 + lod1
+    pelempar := 0
+    m := 0
+    selama (m < n_terlihat) {
+        idx2 := mem::baca_u32(kerja, m * 4)
+        kelas_m := mem::baca_u8(kelas, idx2)
+        kalau (kelas_m <= 2) {
+            xm := gh_baca_i32(posisi, idx2 * 3)
+            ym := gh_baca_i32(posisi, idx2 * 3 + 1)
+            bayang := gh_pelempar_hoist(bendera, jangkauan, kelas_m, xm, ym)
+            pelempar = pelempar + bayang
+            urut := kursor0
+            kalau (kelas_m == 0) {
+                kursor0 = kursor0 + 1
+            }
+            kalau (kelas_m == 1) {
+                urut = kursor1
+                kursor1 = kursor1 + 1
+            }
+            kalau (kelas_m == 2) {
+                urut = kursor2
+                kursor2 = kursor2 + 1
+            }
+            dasar_rek := keluar + 64 + urut * 16
+            w0 := mem::tulis_u64(dasar_rek, 0, gh_sudut_tabel(tabel, idx2) + idx2 * 4294967296)
+            w1 := mem::tulis_u64(dasar_rek, 8, kelas_m + bayang * 4294967296)
+        }
+        m = m + 1
+    }
+    bt := mem::bebas(tabel, 800)
+    balik r3_tulis_kepala(keluar, lod0, lod1, lod2, pelempar, buang_frustum, buang_oklusi, buang_jauh)
+}
+
+// Instance slot tetap Smart On Demand adegan kebanyakan statis
+// Slot i selalu instance i isi sudut indeks lod bayang 16 byte
+// siap unggah penyangga instance GPU yang tak terlihat lod di
+// atas 2 dilewati shader atau pemanggil memakai kemas terlihat
+// Konfig dan posisi dipinjam pemanggil wajib menjaga tetap hidup
+// dan posisi hanya berubah lewat tandai kotor sesudah diubah
+// Bendera oklusi ditolak fail closed oklusi bergantung sel global
+// pakai gh_saring_cepat atau gh_klaster_saring untuk oklusi
+// Sudut slot dari t konfig saat klasifikasi ubah t tandai semua
+f gh_inst_ajaib() hasil angka {
+    balik 151515151
+}
+
+f gh_inst_sah(inst: angka) hasil angka {
+    kalau (inst == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(inst, 0) != gh_inst_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+// Sesuaikan hitungan kelas delta plus satu atau minus satu
+f gh_inst_hitung(inst: angka, kelas: angka, delta: angka) hasil angka {
+    geser := 0
+    kalau (kelas == 0) {
+        geser = 72
+    }
+    kalau (kelas == 1) {
+        geser = 80
+    }
+    kalau (kelas == 2) {
+        geser = 88
+    }
+    kalau (kelas == 3) {
+        geser = 104
+    }
+    kalau (kelas == 5) {
+        geser = 112
+    }
+    kalau (geser == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(inst, geser, mem::baca_u64(inst, geser) + delta)
+    balik 0
+}
+
+// Klasifikasi satu instance tulis kelas dan slot hitungan diatur
+// pemanggil delta lama dan baru agar fungsi ini murni tulis
+f gh_inst_satu(inst: angka, i: angka, jarak: angka, aspek: angka, bendera: angka, dekat: angka, sedang: angka, jauh: angka, ukuran: angka, jangkauan: angka, margin: angka) hasil angka {
+    k := mem::baca_u64(inst, 8)
+    posisi := mem::baca_u64(inst, 16)
+    kelas_ptr := mem::baca_u64(inst, 32)
+    slot := mem::baca_u64(inst, 40)
+    tabel := mem::baca_u64(inst, 144)
+    x := gh_baca_i32(posisi, i * 3)
+    y := gh_baca_i32(posisi, i * 3 + 1)
+    z := gh_baca_i32(posisi, i * 3 + 2)
+    kelas_i := gh_kelas_hoist(jarak, aspek, bendera, dekat, sedang, jauh, ukuran, margin, x, y, z)
+    bayang := 0
+    kalau (kelas_i <= 2) {
+        bayang = gh_pelempar_hoist(bendera, jangkauan, kelas_i, x, y)
+    }
+    wk := mem::tulis_u8(kelas_ptr, i, kelas_i)
+    dasar_slot := slot + i * 16
+    w0 := mem::tulis_u64(dasar_slot, 0, gh_sudut_tabel(tabel, i) + i * 4294967296)
+    w1 := mem::tulis_u64(dasar_slot, 8, kelas_i + bayang * 4294967296)
+    balik kelas_i
+}
+
+f gh_inst_buat(k: angka, posisi: angka) hasil angka {
+    kalau (r3_konfig_sah(k) == 0 atau posisi == 0) {
+        balik 0
+    }
+    bendera := r3_bidang(k, 48)
+    kalau (bit::and(bendera, 2) != 0) {
+        balik 0
+    }
+    jumlah := r3_bidang(k, 16)
+    kalau (jumlah < 1 atau jumlah > 100000) {
+        balik 0
+    }
+    inst := mem::alok(256)
+    kalau (inst == 0) {
+        balik 0
+    }
+    kelas_ptr := mem::alok(jumlah)
+    slot := mem::alok(jumlah * 16)
+    flag := mem::alok(jumlah)
+    daftar := mem::alok(jumlah * 4)
+    tabel := gh_tabel_sudut_buat(r3_bidang(k, 8))
+    kalau (kelas_ptr == 0 atau slot == 0 atau flag == 0 atau daftar == 0 atau tabel == 0) {
+        kalau (kelas_ptr != 0) {
+            b1 := mem::bebas(kelas_ptr, jumlah)
+        }
+        kalau (slot != 0) {
+            b2 := mem::bebas(slot, jumlah * 16)
+        }
+        kalau (flag != 0) {
+            b3 := mem::bebas(flag, jumlah)
+        }
+        kalau (daftar != 0) {
+            b4 := mem::bebas(daftar, jumlah * 4)
+        }
+        kalau (tabel != 0) {
+            b5 := mem::bebas(tabel, 800)
+        }
+        b6 := mem::bebas(inst, 256)
+        balik 0
+    }
+    w0 := mem::tulis_u64(inst, 0, gh_inst_ajaib())
+    w1 := mem::tulis_u64(inst, 8, k)
+    w2 := mem::tulis_u64(inst, 16, posisi)
+    w3 := mem::tulis_u64(inst, 24, jumlah)
+    w4 := mem::tulis_u64(inst, 32, kelas_ptr)
+    w5 := mem::tulis_u64(inst, 40, slot)
+    w6 := mem::tulis_u64(inst, 48, flag)
+    w7 := mem::tulis_u64(inst, 56, daftar)
+    w8 := mem::tulis_u64(inst, 64, 0)
+    w9 := mem::tulis_u64(inst, 72, 0)
+    w10 := mem::tulis_u64(inst, 80, 0)
+    w11 := mem::tulis_u64(inst, 88, 0)
+    w12 := mem::tulis_u64(inst, 96, 0)
+    w13 := mem::tulis_u64(inst, 104, 0)
+    w14 := mem::tulis_u64(inst, 112, 0)
+    w15 := mem::tulis_u64(inst, 120, 0)
+    w16 := mem::tulis_u64(inst, 128, jumlah - 1)
+    w17 := mem::tulis_u64(inst, 136, 2)
+    w18 := mem::tulis_u64(inst, 144, tabel)
+    w19 := mem::tulis_u64(inst, 152, r3_bidang(k, 32))
+    w20 := mem::tulis_u64(inst, 160, r3_bidang(k, 40))
+    w21 := mem::tulis_u64(inst, 168, r3_bidang(k, 48))
+    w22 := mem::tulis_u64(inst, 176, r3_bidang(k, 56))
+    w23 := mem::tulis_u64(inst, 184, r3_bidang(k, 64))
+    w24 := mem::tulis_u64(inst, 192, r3_bidang(k, 72))
+    w25 := mem::tulis_u64(inst, 200, r3_bidang(k, 80))
+    w26 := mem::tulis_u64(inst, 208, r3_bidang(k, 88))
+    w27 := mem::tulis_u64(inst, 216, r3_bidang(k, 96))
+    jarak_c := r3_bidang(k, 32)
+    aspek_c := r3_bidang(k, 40)
+    bendera_c := r3_bidang(k, 48)
+    dekat_c := r3_bidang(k, 56)
+    sedang_c := r3_bidang(k, 64)
+    jauh_c := r3_bidang(k, 72)
+    ukuran_c := r3_bidang(k, 80)
+    jangkauan_c := r3_bidang(k, 88)
+    margin_c := r3_bidang(k, 96)
+    i := 0
+    selama (i < jumlah) {
+        wf := mem::tulis_u8(flag, i, 0)
+        kelas_i := gh_inst_satu(inst, i, jarak_c, aspek_c, bendera_c, dekat_c, sedang_c, jauh_c, ukuran_c, jangkauan_c, margin_c)
+        h := gh_inst_hitung(inst, kelas_i, 1)
+        bayang := mem::baca_u32(slot + i * 16, 12)
+        kalau (bayang == 1) {
+            wp := mem::tulis_u64(inst, 96, mem::baca_u64(inst, 96) + 1)
+        }
+        i = i + 1
+    }
+    balik inst
+}
+
+// Tandai satu instance kotor sesudah posisinya diubah pemanggil
+// Tanda ganda diabaikan rentang unggah melebar mencakup semua
+f gh_inst_tandai_kotor(inst: angka, i: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(inst, 24)
+    kalau (i < 0 atau i >= jumlah) {
+        balik 0 - 1
+    }
+    flag := mem::baca_u64(inst, 48)
+    kalau (mem::baca_u8(flag, i) == 1) {
+        balik 0
+    }
+    wf := mem::tulis_u8(flag, i, 1)
+    daftar := mem::baca_u64(inst, 56)
+    kotor := mem::baca_u64(inst, 64)
+    wd := mem::tulis_u32(daftar, kotor * 4, i)
+    wk := mem::tulis_u64(inst, 64, kotor + 1)
+    keadaan := mem::baca_u64(inst, 136)
+    kalau (keadaan != 1) {
+        wa := mem::tulis_u64(inst, 120, i)
+        wb := mem::tulis_u64(inst, 128, i)
+        wc := mem::tulis_u64(inst, 136, 1)
+        balik 0
+    }
+    kalau (i < mem::baca_u64(inst, 120)) {
+        wa2 := mem::tulis_u64(inst, 120, i)
+    }
+    kalau (i > mem::baca_u64(inst, 128)) {
+        wb2 := mem::tulis_u64(inst, 128, i)
+    }
+    balik 0
+}
+
+f gh_inst_tandai_semua(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(inst, 24)
+    flag := mem::baca_u64(inst, 48)
+    daftar := mem::baca_u64(inst, 56)
+    kotor := mem::baca_u64(inst, 64)
+    i := 0
+    selama (i < jumlah) {
+        kalau (mem::baca_u8(flag, i) == 0) {
+            wf := mem::tulis_u8(flag, i, 1)
+            wd := mem::tulis_u32(daftar, kotor * 4, i)
+            kotor = kotor + 1
+        }
+        i = i + 1
+    }
+    wk := mem::tulis_u64(inst, 64, kotor)
+    wa := mem::tulis_u64(inst, 120, 0)
+    wb := mem::tulis_u64(inst, 128, jumlah - 1)
+    wc := mem::tulis_u64(inst, 136, 1)
+    balik 0
+}
+
+// Proses hanya instance kotor hasil jumlah terlihat terbaru
+// Rentang unggah tetap terbaca sampai tanda kotor berikutnya
+f gh_inst_perbarui(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    kelas_ptr := mem::baca_u64(inst, 32)
+    slot := mem::baca_u64(inst, 40)
+    flag := mem::baca_u64(inst, 48)
+    daftar := mem::baca_u64(inst, 56)
+    kotor := mem::baca_u64(inst, 64)
+    jarak_c := mem::baca_u64(inst, 152)
+    aspek_c := mem::baca_u64(inst, 160)
+    bendera_c := mem::baca_u64(inst, 168)
+    dekat_c := mem::baca_u64(inst, 176)
+    sedang_c := mem::baca_u64(inst, 184)
+    jauh_c := mem::baca_u64(inst, 192)
+    ukuran_c := mem::baca_u64(inst, 200)
+    jangkauan_c := mem::baca_u64(inst, 208)
+    margin_c := mem::baca_u64(inst, 216)
+    lod0 := mem::baca_u64(inst, 72)
+    lod1 := mem::baca_u64(inst, 80)
+    lod2 := mem::baca_u64(inst, 88)
+    pelempar := mem::baca_u64(inst, 96)
+    buang_f := mem::baca_u64(inst, 104)
+    buang_j := mem::baca_u64(inst, 112)
+    j := 0
+    selama (j < kotor) {
+        i := mem::baca_u32(daftar, j * 4)
+        kelas_lama := mem::baca_u8(kelas_ptr, i)
+        bayang_lama := mem::baca_u32(slot + i * 16, 12)
+        kalau (kelas_lama == 0) {
+            lod0 = lod0 - 1
+        }
+        kalau (kelas_lama == 1) {
+            lod1 = lod1 - 1
+        }
+        kalau (kelas_lama == 2) {
+            lod2 = lod2 - 1
+        }
+        kalau (kelas_lama == 3) {
+            buang_f = buang_f - 1
+        }
+        kalau (kelas_lama == 5) {
+            buang_j = buang_j - 1
+        }
+        pelempar = pelempar - bayang_lama
+        kelas_baru := gh_inst_satu(inst, i, jarak_c, aspek_c, bendera_c, dekat_c, sedang_c, jauh_c, ukuran_c, jangkauan_c, margin_c)
+        kalau (kelas_baru == 0) {
+            lod0 = lod0 + 1
+        }
+        kalau (kelas_baru == 1) {
+            lod1 = lod1 + 1
+        }
+        kalau (kelas_baru == 2) {
+            lod2 = lod2 + 1
+        }
+        kalau (kelas_baru == 3) {
+            buang_f = buang_f + 1
+        }
+        kalau (kelas_baru == 5) {
+            buang_j = buang_j + 1
+        }
+        pelempar = pelempar + mem::baca_u32(slot + i * 16, 12)
+        wf := mem::tulis_u8(flag, i, 0)
+        j = j + 1
+    }
+    w72 := mem::tulis_u64(inst, 72, lod0)
+    w80 := mem::tulis_u64(inst, 80, lod1)
+    w88 := mem::tulis_u64(inst, 88, lod2)
+    w96 := mem::tulis_u64(inst, 96, pelempar)
+    w104 := mem::tulis_u64(inst, 104, buang_f)
+    w112 := mem::tulis_u64(inst, 112, buang_j)
+    wk := mem::tulis_u64(inst, 64, 0)
+    kalau (mem::baca_u64(inst, 136) == 1) {
+        wc := mem::tulis_u64(inst, 136, 2)
+    }
+    balik lod0 + lod1 + lod2
+}
+
+f gh_inst_terlihat(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    lod0 := mem::baca_u64(inst, 72)
+    lod1 := mem::baca_u64(inst, 80)
+    lod2 := mem::baca_u64(inst, 88)
+    balik lod0 + lod1 + lod2
+}
+
+f gh_inst_jumlah_kotor(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(inst, 64)
+}
+
+// Rentang slot kotor awal dan akhir inklusif minus satu bila
+// belum ada rentang byte unggah sama rentang kali 16
+f gh_inst_rentang_awal(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau mem::baca_u64(inst, 136) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(inst, 120)
+}
+
+f gh_inst_rentang_akhir(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau mem::baca_u64(inst, 136) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(inst, 128)
+}
+
+f gh_inst_kelas(inst: angka, i: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau i < 0 atau i >= mem::baca_u64(inst, 24)) {
+        balik 0 - 1
+    }
+    balik mem::baca_u8(mem::baca_u64(inst, 32), i)
+}
+
+// Bidang slot 0 sudut 1 indeks 2 lod 3 bayang
+f gh_inst_slot(inst: angka, i: angka, bidang: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau i < 0 atau i >= mem::baca_u64(inst, 24)) {
+        balik 0 - 1
+    }
+    kalau (bidang < 0 atau bidang > 3) {
+        balik 0 - 1
+    }
+    balik mem::baca_u32(mem::baca_u64(inst, 40) + i * 16, bidang * 4)
+}
+
+// Kepala sama bidang r3_baca_kepala 0 terlihat 1 lod0 2 lod1
+// 3 lod2 4 pelempar 5 buang frustum 6 buang oklusi 7 buang jauh
+// 8 segitiga 9 ukuran kepala
+f gh_inst_kepala(inst: angka, bidang: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau bidang < 0 atau bidang > 9) {
+        balik 0 - 1
+    }
+    lod0 := mem::baca_u64(inst, 72)
+    lod1 := mem::baca_u64(inst, 80)
+    lod2 := mem::baca_u64(inst, 88)
+    kalau (bidang == 0) {
+        balik lod0 + lod1 + lod2
+    }
+    kalau (bidang == 1) {
+        balik lod0
+    }
+    kalau (bidang == 2) {
+        balik lod1
+    }
+    kalau (bidang == 3) {
+        balik lod2
+    }
+    kalau (bidang == 4) {
+        balik mem::baca_u64(inst, 96)
+    }
+    kalau (bidang == 5) {
+        balik mem::baca_u64(inst, 104)
+    }
+    kalau (bidang == 6) {
+        balik 0
+    }
+    kalau (bidang == 7) {
+        balik mem::baca_u64(inst, 112)
+    }
+    kalau (bidang == 8) {
+        balik lod0 * 12 + lod1 * 8 + lod2 * 2
+    }
+    balik 64
+}
+
+// Kemas rekaman terlihat terkelompok LOD dari cache kelas dan
+// slot hasil byte sama r3_saring_posisi tanpa oklusi
+f gh_inst_kemas_terlihat(inst: angka, keluar: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0 atau keluar == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(inst, 24)
+    kelas_ptr := mem::baca_u64(inst, 32)
+    slot := mem::baca_u64(inst, 40)
+    kursor0 := 0
+    kursor1 := mem::baca_u64(inst, 72)
+    kursor2 := kursor1 + mem::baca_u64(inst, 80)
+    i := 0
+    selama (i < jumlah) {
+        kelas_i := mem::baca_u8(kelas_ptr, i)
+        kalau (kelas_i <= 2) {
+            urut := kursor0
+            kalau (kelas_i == 0) {
+                kursor0 = kursor0 + 1
+            }
+            kalau (kelas_i == 1) {
+                urut = kursor1
+                kursor1 = kursor1 + 1
+            }
+            kalau (kelas_i == 2) {
+                urut = kursor2
+                kursor2 = kursor2 + 1
+            }
+            dasar_rek := keluar + 64 + urut * 16
+            dasar_slot := slot + i * 16
+            w0 := mem::tulis_u64(dasar_rek, 0, mem::baca_u64(dasar_slot, 0))
+            w1 := mem::tulis_u64(dasar_rek, 8, mem::baca_u64(dasar_slot, 8))
+        }
+        i = i + 1
+    }
+    lod0 := mem::baca_u64(inst, 72)
+    lod1 := mem::baca_u64(inst, 80)
+    lod2 := mem::baca_u64(inst, 88)
+    pelempar := mem::baca_u64(inst, 96)
+    buang_f := mem::baca_u64(inst, 104)
+    buang_j := mem::baca_u64(inst, 112)
+    balik r3_tulis_kepala(keluar, lod0, lod1, lod2, pelempar, buang_f, 0, buang_j)
+}
+
+f gh_inst_bebas(inst: angka) hasil angka {
+    kalau (gh_inst_sah(inst) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(inst, 24)
+    kelas_ptr := mem::baca_u64(inst, 32)
+    slot := mem::baca_u64(inst, 40)
+    flag := mem::baca_u64(inst, 48)
+    daftar := mem::baca_u64(inst, 56)
+    tabel := mem::baca_u64(inst, 144)
+    w := mem::tulis_u64(inst, 0, 0)
+    b1 := mem::bebas(kelas_ptr, jumlah)
+    b2 := mem::bebas(slot, jumlah * 16)
+    b3 := mem::bebas(flag, jumlah)
+    b4 := mem::bebas(daftar, jumlah * 4)
+    b5 := mem::bebas(tabel, 800)
+    balik mem::bebas(inst, 256)
+}
+
+// Klaster grid spasial statis untuk frustum culling batch
+// Dibangun sekali dari posisi statis tiap bingkai hanya sel yang
+// mungkin berpotongan frustum dikunjungi sel lain kelasnya pasti
+// 3 frustum karena uji sel konservatif terhadap rumus kelas lama
+// Kepala dan kelas hasil sama r3_saring_posisi urutan rekaman di
+// dalam tiap LOD urutan sel bukan urutan indeks sah untuk GPU
+// Posisi dipinjam wajib hidup dan statis pindah berarti bangun
+// ulang bendera frustum wajib nyala oklusi boleh ikut
+f gh_klaster_ajaib() hasil angka {
+    balik 252525252
+}
+
+f gh_klaster_sah(kl: angka) hasil angka {
+    kalau (kl == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(kl, 0) != gh_klaster_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f gh_klaster_buat(posisi: angka, jumlah: angka, ukuran_sel: angka) hasil angka {
+    kalau (posisi == 0 atau jumlah < 1 atau jumlah > 1000000) {
+        balik 0
+    }
+    kalau (ukuran_sel < 1000 atau ukuran_sel > 10000000) {
+        balik 0
+    }
+    minx := gh_baca_i32(posisi, 0)
+    miny := gh_baca_i32(posisi, 1)
+    minz := gh_baca_i32(posisi, 2)
+    maksx := minx
+    maksy := miny
+    maksz := minz
+    i := 1
+    selama (i < jumlah) {
+        x := gh_baca_i32(posisi, i * 3)
+        y := gh_baca_i32(posisi, i * 3 + 1)
+        z := gh_baca_i32(posisi, i * 3 + 2)
+        kalau (x < minx) {
+            minx = x
+        }
+        kalau (x > maksx) {
+            maksx = x
+        }
+        kalau (y < miny) {
+            miny = y
+        }
+        kalau (y > maksy) {
+            maksy = y
+        }
+        kalau (z < minz) {
+            minz = z
+        }
+        kalau (z > maksz) {
+            maksz = z
+        }
+        i = i + 1
+    }
+    dimx := (maksx - minx) / ukuran_sel + 1
+    dimy := (maksy - miny) / ukuran_sel + 1
+    dimz := (maksz - minz) / ukuran_sel + 1
+    kalau (dimx > 4096 atau dimy > 4096 atau dimz > 4096) {
+        balik 0
+    }
+    jumlah_sel := dimx * dimy * dimz
+    kalau (jumlah_sel < 1 atau jumlah_sel > 262144) {
+        balik 0
+    }
+    maks_daftar := jumlah
+    kalau (jumlah_sel > maks_daftar) {
+        maks_daftar = jumlah_sel
+    }
+    kl := mem::alok(256)
+    awal := mem::alok((jumlah_sel + 1) * 4)
+    daftar := mem::alok(jumlah * 4)
+    terlihat_daftar := mem::alok(maks_daftar * 4)
+    kalau (kl == 0 atau awal == 0 atau daftar == 0 atau terlihat_daftar == 0) {
+        kalau (awal != 0) {
+            b1 := mem::bebas(awal, (jumlah_sel + 1) * 4)
+        }
+        kalau (daftar != 0) {
+            b2 := mem::bebas(daftar, jumlah * 4)
+        }
+        kalau (terlihat_daftar != 0) {
+            b3 := mem::bebas(terlihat_daftar, maks_daftar * 4)
+        }
+        kalau (kl != 0) {
+            b4 := mem::bebas(kl, 256)
+        }
+        balik 0
+    }
+    s := 0
+    selama (s <= jumlah_sel) {
+        w := mem::tulis_u32(awal, s * 4, 0)
+        s = s + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        cx := (gh_baca_i32(posisi, i * 3) - minx) / ukuran_sel
+        cy := (gh_baca_i32(posisi, i * 3 + 1) - miny) / ukuran_sel
+        cz := (gh_baca_i32(posisi, i * 3 + 2) - minz) / ukuran_sel
+        sel_idx := (cz * dimy + cy) * dimx + cx
+        w2 := mem::tulis_u32(awal, (sel_idx + 1) * 4, mem::baca_u32(awal, (sel_idx + 1) * 4) + 1)
+        i = i + 1
+    }
+    s = 0
+    selama (s < jumlah_sel) {
+        berikut := mem::baca_u32(awal, (s + 1) * 4)
+        kini := mem::baca_u32(awal, s * 4)
+        w3 := mem::tulis_u32(awal, (s + 1) * 4, berikut + kini)
+        s = s + 1
+    }
+  // Isi daftar memakai kursor sementara di terlihat_daftar
+    s = 0
+    selama (s < jumlah_sel) {
+        w4 := mem::tulis_u32(terlihat_daftar, s * 4, mem::baca_u32(awal, s * 4))
+        s = s + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        cx2 := (gh_baca_i32(posisi, i * 3) - minx) / ukuran_sel
+        cy2 := (gh_baca_i32(posisi, i * 3 + 1) - miny) / ukuran_sel
+        cz2 := (gh_baca_i32(posisi, i * 3 + 2) - minz) / ukuran_sel
+        sel2 := (cz2 * dimy + cy2) * dimx + cx2
+        kursor := mem::baca_u32(terlihat_daftar, sel2 * 4)
+        w5 := mem::tulis_u32(daftar, kursor * 4, i)
+        w6 := mem::tulis_u32(terlihat_daftar, sel2 * 4, kursor + 1)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(kl, 0, gh_klaster_ajaib())
+    w1 := mem::tulis_u64(kl, 8, posisi)
+    w2 := mem::tulis_u64(kl, 16, jumlah)
+    w3 := mem::tulis_u64(kl, 24, ukuran_sel)
+    w4 := mem::tulis_u64(kl, 32, minx)
+    w5 := mem::tulis_u64(kl, 40, miny)
+    w6 := mem::tulis_u64(kl, 48, minz)
+    w7 := mem::tulis_u64(kl, 56, dimx)
+    w8 := mem::tulis_u64(kl, 64, dimy)
+    w9 := mem::tulis_u64(kl, 72, dimz)
+    w10 := mem::tulis_u64(kl, 80, jumlah_sel)
+    w11 := mem::tulis_u64(kl, 88, awal)
+    w12 := mem::tulis_u64(kl, 96, daftar)
+    w13 := mem::tulis_u64(kl, 104, terlihat_daftar)
+    w14 := mem::tulis_u64(kl, 112, 0)
+    w15 := mem::tulis_u64(kl, 120, 0)
+    balik kl
+}
+
+f gh_klaster_jumlah_sel(kl: angka) hasil angka {
+    kalau (gh_klaster_sah(kl) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(kl, 80)
+}
+
+f gh_klaster_sel_dikunjungi(kl: angka) hasil angka {
+    kalau (gh_klaster_sah(kl) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(kl, 112)
+}
+
+f gh_klaster_instance_dikunjungi(kl: angka) hasil angka {
+    kalau (gh_klaster_sah(kl) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(kl, 120)
+}
+
+// Batas y frustum pada dz rumus persis gh_kelas_hoist
+f gh_batas_y(dz: angka, radius: angka, margin: angka) hasil angka {
+    setengah := dz * 3 / 5
+    balik setengah + radius + setengah * margin / 1000
+}
+
+f gh_batas_x(dz: angka, aspek: angka, radius: angka, margin: angka) hasil angka {
+    setengah := dz * 3 / 5
+    lebar := setengah * aspek / 1000
+    balik lebar + radius + lebar * margin / 1000
+}
+
+f gh_klaster_saring(kl: angka, k: angka, kelas: angka, keluar: angka, sel: angka) hasil angka {
+    kalau (gh_klaster_sah(kl) == 0 atau r3_konfig_sah(k) == 0 atau kelas == 0 atau keluar == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(kl, 16)
+    kalau (r3_bidang(k, 16) != jumlah) {
+        balik 0 - 1
+    }
+    bendera := r3_bidang(k, 48)
+    kalau (bit::and(bendera, 1) == 0) {
+        balik 0 - 1
+    }
+    oklusi := 0
+    kalau (bit::and(bendera, 3) == 3) {
+        oklusi = 1
+    }
+    kalau (oklusi == 1 dan sel == 0) {
+        balik 0 - 1
+    }
+    posisi := mem::baca_u64(kl, 8)
+    ukuran_sel := mem::baca_u64(kl, 24)
+    minx := mem::baca_u64(kl, 32)
+    miny := mem::baca_u64(kl, 40)
+    minz := mem::baca_u64(kl, 48)
+    dimx := mem::baca_u64(kl, 56)
+    dimy := mem::baca_u64(kl, 64)
+    dimz := mem::baca_u64(kl, 72)
+    jumlah_sel := mem::baca_u64(kl, 80)
+    awal := mem::baca_u64(kl, 88)
+    daftar := mem::baca_u64(kl, 96)
+    terlihat_daftar := mem::baca_u64(kl, 104)
+    jarak := r3_bidang(k, 32)
+    aspek := r3_bidang(k, 40)
+    dekat := r3_bidang(k, 56)
+    sedang := r3_bidang(k, 64)
+    jauh := r3_bidang(k, 72)
+    ukuran := r3_bidang(k, 80)
+    jangkauan := r3_bidang(k, 88)
+    margin := r3_bidang(k, 96)
+    radius := ukuran * 3 / 4
+    tabel := gh_tabel_sudut_buat(r3_bidang(k, 8))
+    kalau (tabel == 0) {
+        balik 0 - 1
+    }
+  // Semua kelas awal 3 sel yang dikunjungi menimpa kelasnya
+    kata := 0
+    selama (kata + 8 <= jumlah) {
+        w := mem::tulis_u64(kelas, kata, 217020518514230019)
+        kata = kata + 8
+    }
+    selama (kata < jumlah) {
+        w2 := mem::tulis_u8(kelas, kata, 3)
+        kata = kata + 1
+    }
+    kalau (oklusi == 1) {
+        s := 0
+        selama (s < 1152) {
+            w3 := mem::tulis_u64(sel, s * 8, 8589934594000000000)
+            s = s + 1
+        }
+    }
+    lod0 := 0
+    lod1 := 0
+    lod2 := 0
+    buang_jauh := 0
+    dikunjungi_sel := 0
+    dikunjungi_inst := 0
+    n_terlihat := 0
+    cz := 0
+    selama (cz < dimz) {
+        z_min := minz + cz * ukuran_sel
+        z_maks := z_min + ukuran_sel - 1
+        dz_maks := jarak - z_min
+        cy := 0
+        selama (cy < dimy) {
+            y_min := miny + cy * ukuran_sel
+            y_maks := y_min + ukuran_sel - 1
+            cx := 0
+            selama (cx < dimx) {
+                x_min := minx + cx * ukuran_sel
+                x_maks := x_min + ukuran_sel - 1
+                lewati := 0
+                kalau (dz_maks + radius < 500) {
+                    lewati = 1
+                }
+                kalau (lewati == 0) {
+                    by := gh_batas_y(dz_maks, radius, margin)
+                    kalau (y_min > by atau y_maks < 0 - by) {
+                        lewati = 1
+                    }
+                }
+                kalau (lewati == 0) {
+                    bx := gh_batas_x(dz_maks, aspek, radius, margin)
+                    kalau (x_min > bx atau x_maks < 0 - bx) {
+                        lewati = 1
+                    }
+                }
+                kalau (lewati == 0) {
+                    dikunjungi_sel = dikunjungi_sel + 1
+                    sel_idx := (cz * dimy + cy) * dimx + cx
+                    dari := mem::baca_u32(awal, sel_idx * 4)
+                    sampai := mem::baca_u32(awal, (sel_idx + 1) * 4)
+                    dikunjungi_inst = dikunjungi_inst + (sampai - dari)
+                    j := dari
+                    selama (j < sampai) {
+                        idx := mem::baca_u32(daftar, j * 4)
+                        x := gh_baca_i32(posisi, idx * 3)
+                        y := gh_baca_i32(posisi, idx * 3 + 1)
+                        z := gh_baca_i32(posisi, idx * 3 + 2)
+                        kelas_i := gh_kelas_hoist(jarak, aspek, bendera, dekat, sedang, jauh, ukuran, margin, x, y, z)
+                        wk := mem::tulis_u8(kelas, idx, kelas_i)
+                        kalau (kelas_i <= 2) {
+                            kalau (kelas_i == 0) {
+                                lod0 = lod0 + 1
+                            }
+                            kalau (kelas_i == 1) {
+                                lod1 = lod1 + 1
+                            }
+                            kalau (kelas_i == 2) {
+                                lod2 = lod2 + 1
+                            }
+                            wd := mem::tulis_u32(terlihat_daftar, n_terlihat * 4, idx)
+                            n_terlihat = n_terlihat + 1
+                            kalau (oklusi == 1) {
+                                indeks_sel := gh_sel_hoist(jarak, aspek, x, y, z)
+                                kalau (indeks_sel >= 0) {
+                                    dz := jarak - z
+                                    lama := mem::baca_u32(sel, indeks_sel * 4)
+                                    kalau (dz < lama) {
+                                        ws := mem::tulis_u32(sel, indeks_sel * 4, dz)
+                                    }
+                                }
+                            }
+                        }
+                        kalau (kelas_i == 5) {
+                            buang_jauh = buang_jauh + 1
+                        }
+                        j = j + 1
+                    }
+                }
+                cx = cx + 1
+            }
+            cy = cy + 1
+        }
+        cz = cz + 1
+    }
+    buang_oklusi := 0
+    kalau (oklusi == 1) {
+        j2 := 0
+        selama (j2 < n_terlihat) {
+            idx2 := mem::baca_u32(terlihat_daftar, j2 * 4)
+            kelas_j := mem::baca_u8(kelas, idx2)
+            kalau (kelas_j == 1 atau kelas_j == 2) {
+                x2 := gh_baca_i32(posisi, idx2 * 3)
+                y2 := gh_baca_i32(posisi, idx2 * 3 + 1)
+                z2 := gh_baca_i32(posisi, idx2 * 3 + 2)
+                dz2 := jarak - z2
+                indeks_sel2 := gh_sel_hoist(jarak, aspek, x2, y2, z2)
+                kalau (indeks_sel2 >= 0) {
+                    terdepan := mem::baca_u32(sel, indeks_sel2 * 4)
+                    kalau (dz2 > terdepan + 6000 dan radius * 36 >= dz2 * 3 / 5) {
+                        w4 := mem::tulis_u8(kelas, idx2, 4)
+                        buang_oklusi = buang_oklusi + 1
+                        kalau (kelas_j == 1) {
+                            lod1 = lod1 - 1
+                        }
+                        kalau (kelas_j == 2) {
+                            lod2 = lod2 - 1
+                        }
+                    }
+                }
+            }
+            j2 = j2 + 1
+        }
+    }
+    kursor0 := 0
+    kursor1 := lod0
+    kursor2 := lod0 + lod1
+    pelempar := 0
+    m := 0
+    selama (m < n_terlihat) {
+        idx3 := mem::baca_u32(terlihat_daftar, m * 4)
+        kelas_m := mem::baca_u8(kelas, idx3)
+        kalau (kelas_m <= 2) {
+            xm := gh_baca_i32(posisi, idx3 * 3)
+            ym := gh_baca_i32(posisi, idx3 * 3 + 1)
+            bayang := gh_pelempar_hoist(bendera, jangkauan, kelas_m, xm, ym)
+            pelempar = pelempar + bayang
+            urut := kursor0
+            kalau (kelas_m == 0) {
+                kursor0 = kursor0 + 1
+            }
+            kalau (kelas_m == 1) {
+                urut = kursor1
+                kursor1 = kursor1 + 1
+            }
+            kalau (kelas_m == 2) {
+                urut = kursor2
+                kursor2 = kursor2 + 1
+            }
+            dasar_rek := keluar + 64 + urut * 16
+            w0 := mem::tulis_u64(dasar_rek, 0, gh_sudut_tabel(tabel, idx3) + idx3 * 4294967296)
+            w1 := mem::tulis_u64(dasar_rek, 8, kelas_m + bayang * 4294967296)
+        }
+        m = m + 1
+    }
+    buang_frustum := jumlah - lod0 - lod1 - lod2 - buang_oklusi - buang_jauh
+    ws1 := mem::tulis_u64(kl, 112, dikunjungi_sel)
+    ws2 := mem::tulis_u64(kl, 120, dikunjungi_inst)
+    bt := mem::bebas(tabel, 800)
+    balik r3_tulis_kepala(keluar, lod0, lod1, lod2, pelempar, buang_frustum, buang_oklusi, buang_jauh)
+}
+
+f gh_klaster_bebas(kl: angka) hasil angka {
+    kalau (gh_klaster_sah(kl) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(kl, 16)
+    jumlah_sel := mem::baca_u64(kl, 80)
+    awal := mem::baca_u64(kl, 88)
+    daftar := mem::baca_u64(kl, 96)
+    terlihat_daftar := mem::baca_u64(kl, 104)
+    maks_daftar := jumlah
+    kalau (jumlah_sel > maks_daftar) {
+        maks_daftar = jumlah_sel
+    }
+    w := mem::tulis_u64(kl, 0, 0)
+    b1 := mem::bebas(awal, (jumlah_sel + 1) * 4)
+    b2 := mem::bebas(daftar, jumlah * 4)
+    b3 := mem::bebas(terlihat_daftar, maks_daftar * 4)
+    balik mem::bebas(kl, 256)
+}
+
+// Post chain fusi satu lintasan LUT tonemap dan gamma
+// Tata letak penyangga kanal SoA u32 tiga larik berurutan R lalu
+// G lalu B tiap larik jumlah piksel entri nilai linear milli
+// AO satu larik u32 per piksel faktor 0 sampai 1000
+// Keluar u32 per piksel RGBA8 R byte rendah alfa 255 siap unggah
+// tekstur WebGPU WebGL2 atau blit CPU
+// Urutan gabung persis efek_piksel_kanal dasar tambah IBL kali
+// AO tambah SSR tambah bloom jepit 32000 lalu tonemap LUT
+// Tahap mati penunjuknya boleh nol dan tidak dibaca sama sekali
+// Smart On Demand tahap nyala penunjuk wajib ada fail closed
+// Masukan di atas 32000 dijepit per tahap beda efek_piksel_kanal
+// yang menolak di dalam rentang sah hasil persis sama
+// LUT dibangun sekali per masker dan paparan biaya bangun 32001
+// entri teramortisasi lintas bingkai selama paparan tidak berubah
+f gh_pos_ajaib() hasil angka {
+    balik 353535353
+}
+
+f gh_pos_sah(pos: angka) hasil angka {
+    kalau (pos == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(pos, 0) != gh_pos_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f gh_pos_buat(masker: angka, paparan: angka) hasil angka {
+    kalau (masker < 0 atau masker > 63 atau paparan < 100 atau paparan > 8000) {
+        balik 0
+    }
+    pos := mem::alok(128)
+    lut := mem::alok(32064)
+    kalau (pos == 0 atau lut == 0) {
+        kalau (pos != 0) {
+            b1 := mem::bebas(pos, 128)
+        }
+        kalau (lut != 0) {
+            b2 := mem::bebas(lut, 32064)
+        }
+        balik 0
+    }
+    hdr := efek_bit(masker, 2)
+    w := 0
+    selama (w <= 32000) {
+        v := 0
+        kalau (masker == 0) {
+            v = w
+            kalau (v > 1000) {
+                v = 1000
+            }
+        }
+        kalau (masker != 0 dan hdr == 1) {
+            v = efek_gamma_srgb(efek_tonemap_aces(w, paparan))
+        }
+        kalau (masker != 0 dan hdr == 0) {
+            v = efek_tonemap_reinhard(w, paparan)
+        }
+        wl := mem::tulis_u8(lut, w, v * 255 / 1000)
+        w = w + 1
+    }
+    w0 := mem::tulis_u64(pos, 0, gh_pos_ajaib())
+    w1 := mem::tulis_u64(pos, 8, masker)
+    w2 := mem::tulis_u64(pos, 16, paparan)
+    w3 := mem::tulis_u64(pos, 24, lut)
+    w4 := mem::tulis_u64(pos, 32, efek_bit(masker, 1))
+    w5 := mem::tulis_u64(pos, 40, efek_bit(masker, 16))
+    w6 := mem::tulis_u64(pos, 48, efek_bit(masker, 8))
+    w7 := mem::tulis_u64(pos, 56, efek_bit(masker, 32))
+    balik pos
+}
+
+// Nilai LUT satu warna gabungan 0 sampai 32000 hasil u8
+f gh_pos_lut(pos: angka, warna: angka) hasil angka {
+    kalau (gh_pos_sah(pos) == 0 atau warna < 0 atau warna > 32000) {
+        balik 0 - 1
+    }
+    balik mem::baca_u8(mem::baca_u64(pos, 24), warna)
+}
+
+f gh_pos_jepit32000(v: angka) hasil angka {
+    kalau (v > 32000) {
+        balik 32000
+    }
+    balik v
+}
+
+// Jalur khusus semua tahap nyala jepit inline tanpa cabang
+// masker per piksel hasil persis jalur generik gh_pos_jalankan
+f gh_pos_jalankan_penuh(lut: angka, dasar: angka, ibl: angka, ao: angka, bloom: angka, ssr: angka, keluar: angka, piksel: angka) hasil angka {
+    geser_g := piksel * 4
+    geser_b := piksel * 8
+    p := 0
+    selama (p + 2 <= piksel) {
+        ao_v := mem::baca_u32(ao, (p) * 4)
+        kalau (ao_v > 1000) { ao_v = 1000 }
+        warna_ra := mem::baca_u32(dasar, (p) * 4)
+        kalau (warna_ra > 32000) { warna_ra = 32000 }
+        tambah_ra := mem::baca_u32(ibl, (p) * 4)
+        kalau (tambah_ra > 32000) { tambah_ra = 32000 }
+        warna_ra = (warna_ra + tambah_ra) * ao_v / 1000
+        tambah_ra = mem::baca_u32(ssr, (p) * 4)
+        kalau (tambah_ra > 32000) { tambah_ra = 32000 }
+        warna_ra = warna_ra + tambah_ra
+        tambah_ra = mem::baca_u32(bloom, (p) * 4)
+        kalau (tambah_ra > 32000) { tambah_ra = 32000 }
+        warna_ra = warna_ra + tambah_ra
+        kalau (warna_ra > 32000) { warna_ra = 32000 }
+        warna_ga := mem::baca_u32(dasar, geser_g + (p) * 4)
+        kalau (warna_ga > 32000) { warna_ga = 32000 }
+        tambah_ga := mem::baca_u32(ibl, geser_g + (p) * 4)
+        kalau (tambah_ga > 32000) { tambah_ga = 32000 }
+        warna_ga = (warna_ga + tambah_ga) * ao_v / 1000
+        tambah_ga = mem::baca_u32(ssr, geser_g + (p) * 4)
+        kalau (tambah_ga > 32000) { tambah_ga = 32000 }
+        warna_ga = warna_ga + tambah_ga
+        tambah_ga = mem::baca_u32(bloom, geser_g + (p) * 4)
+        kalau (tambah_ga > 32000) { tambah_ga = 32000 }
+        warna_ga = warna_ga + tambah_ga
+        kalau (warna_ga > 32000) { warna_ga = 32000 }
+        warna_ba := mem::baca_u32(dasar, geser_b + (p) * 4)
+        kalau (warna_ba > 32000) { warna_ba = 32000 }
+        tambah_ba := mem::baca_u32(ibl, geser_b + (p) * 4)
+        kalau (tambah_ba > 32000) { tambah_ba = 32000 }
+        warna_ba = (warna_ba + tambah_ba) * ao_v / 1000
+        tambah_ba = mem::baca_u32(ssr, geser_b + (p) * 4)
+        kalau (tambah_ba > 32000) { tambah_ba = 32000 }
+        warna_ba = warna_ba + tambah_ba
+        tambah_ba = mem::baca_u32(bloom, geser_b + (p) * 4)
+        kalau (tambah_ba > 32000) { tambah_ba = 32000 }
+        warna_ba = warna_ba + tambah_ba
+        kalau (warna_ba > 32000) { warna_ba = 32000 }
+        wka := mem::tulis_u32(keluar, (p) * 4, mem::baca_u8(lut, warna_ra) + mem::baca_u8(lut, warna_ga) * 256 + mem::baca_u8(lut, warna_ba) * 65536 + 4278190080)
+        ao_v := mem::baca_u32(ao, (p + 1) * 4)
+        kalau (ao_v > 1000) { ao_v = 1000 }
+        warna_rb := mem::baca_u32(dasar, (p + 1) * 4)
+        kalau (warna_rb > 32000) { warna_rb = 32000 }
+        tambah_rb := mem::baca_u32(ibl, (p + 1) * 4)
+        kalau (tambah_rb > 32000) { tambah_rb = 32000 }
+        warna_rb = (warna_rb + tambah_rb) * ao_v / 1000
+        tambah_rb = mem::baca_u32(ssr, (p + 1) * 4)
+        kalau (tambah_rb > 32000) { tambah_rb = 32000 }
+        warna_rb = warna_rb + tambah_rb
+        tambah_rb = mem::baca_u32(bloom, (p + 1) * 4)
+        kalau (tambah_rb > 32000) { tambah_rb = 32000 }
+        warna_rb = warna_rb + tambah_rb
+        kalau (warna_rb > 32000) { warna_rb = 32000 }
+        warna_gb := mem::baca_u32(dasar, geser_g + (p + 1) * 4)
+        kalau (warna_gb > 32000) { warna_gb = 32000 }
+        tambah_gb := mem::baca_u32(ibl, geser_g + (p + 1) * 4)
+        kalau (tambah_gb > 32000) { tambah_gb = 32000 }
+        warna_gb = (warna_gb + tambah_gb) * ao_v / 1000
+        tambah_gb = mem::baca_u32(ssr, geser_g + (p + 1) * 4)
+        kalau (tambah_gb > 32000) { tambah_gb = 32000 }
+        warna_gb = warna_gb + tambah_gb
+        tambah_gb = mem::baca_u32(bloom, geser_g + (p + 1) * 4)
+        kalau (tambah_gb > 32000) { tambah_gb = 32000 }
+        warna_gb = warna_gb + tambah_gb
+        kalau (warna_gb > 32000) { warna_gb = 32000 }
+        warna_bb := mem::baca_u32(dasar, geser_b + (p + 1) * 4)
+        kalau (warna_bb > 32000) { warna_bb = 32000 }
+        tambah_bb := mem::baca_u32(ibl, geser_b + (p + 1) * 4)
+        kalau (tambah_bb > 32000) { tambah_bb = 32000 }
+        warna_bb = (warna_bb + tambah_bb) * ao_v / 1000
+        tambah_bb = mem::baca_u32(ssr, geser_b + (p + 1) * 4)
+        kalau (tambah_bb > 32000) { tambah_bb = 32000 }
+        warna_bb = warna_bb + tambah_bb
+        tambah_bb = mem::baca_u32(bloom, geser_b + (p + 1) * 4)
+        kalau (tambah_bb > 32000) { tambah_bb = 32000 }
+        warna_bb = warna_bb + tambah_bb
+        kalau (warna_bb > 32000) { warna_bb = 32000 }
+        wkb := mem::tulis_u32(keluar, (p + 1) * 4, mem::baca_u8(lut, warna_rb) + mem::baca_u8(lut, warna_gb) * 256 + mem::baca_u8(lut, warna_bb) * 65536 + 4278190080)
+        p = p + 2
+    }
+    selama (p < piksel) {
+        ao_v := mem::baca_u32(ao, p * 4)
+        kalau (ao_v > 1000) { ao_v = 1000 }
+        warna_r := mem::baca_u32(dasar, p * 4)
+        kalau (warna_r > 32000) { warna_r = 32000 }
+        tambah_r := mem::baca_u32(ibl, p * 4)
+        kalau (tambah_r > 32000) { tambah_r = 32000 }
+        warna_r = (warna_r + tambah_r) * ao_v / 1000
+        tambah_r = mem::baca_u32(ssr, p * 4)
+        kalau (tambah_r > 32000) { tambah_r = 32000 }
+        warna_r = warna_r + tambah_r
+        tambah_r = mem::baca_u32(bloom, p * 4)
+        kalau (tambah_r > 32000) { tambah_r = 32000 }
+        warna_r = warna_r + tambah_r
+        kalau (warna_r > 32000) { warna_r = 32000 }
+        warna_g := mem::baca_u32(dasar, geser_g + p * 4)
+        kalau (warna_g > 32000) { warna_g = 32000 }
+        tambah_g := mem::baca_u32(ibl, geser_g + p * 4)
+        kalau (tambah_g > 32000) { tambah_g = 32000 }
+        warna_g = (warna_g + tambah_g) * ao_v / 1000
+        tambah_g = mem::baca_u32(ssr, geser_g + p * 4)
+        kalau (tambah_g > 32000) { tambah_g = 32000 }
+        warna_g = warna_g + tambah_g
+        tambah_g = mem::baca_u32(bloom, geser_g + p * 4)
+        kalau (tambah_g > 32000) { tambah_g = 32000 }
+        warna_g = warna_g + tambah_g
+        kalau (warna_g > 32000) { warna_g = 32000 }
+        warna_b := mem::baca_u32(dasar, geser_b + p * 4)
+        kalau (warna_b > 32000) { warna_b = 32000 }
+        tambah_b := mem::baca_u32(ibl, geser_b + p * 4)
+        kalau (tambah_b > 32000) { tambah_b = 32000 }
+        warna_b = (warna_b + tambah_b) * ao_v / 1000
+        tambah_b = mem::baca_u32(ssr, geser_b + p * 4)
+        kalau (tambah_b > 32000) { tambah_b = 32000 }
+        warna_b = warna_b + tambah_b
+        tambah_b = mem::baca_u32(bloom, geser_b + p * 4)
+        kalau (tambah_b > 32000) { tambah_b = 32000 }
+        warna_b = warna_b + tambah_b
+        kalau (warna_b > 32000) { warna_b = 32000 }
+        wk := mem::tulis_u32(keluar, p * 4, mem::baca_u8(lut, warna_r) + mem::baca_u8(lut, warna_g) * 256 + mem::baca_u8(lut, warna_b) * 65536 + 4278190080)
+        p = p + 1
+    }
+    balik 0
+}
+
+f gh_pos_jalankan(pos: angka, dasar: angka, ibl: angka, ao: angka, bloom: angka, ssr: angka, keluar: angka, piksel: angka) hasil angka {
+    kalau (gh_pos_sah(pos) == 0 atau dasar == 0 atau keluar == 0) {
+        balik 0 - 1
+    }
+    kalau (piksel < 1 atau piksel > 16777216) {
+        balik 0 - 1
+    }
+    masker := mem::baca_u64(pos, 8)
+    lut := mem::baca_u64(pos, 24)
+    ada_ibl := mem::baca_u64(pos, 32)
+    ada_ao := mem::baca_u64(pos, 40)
+    ada_bloom := mem::baca_u64(pos, 48)
+    ada_ssr := mem::baca_u64(pos, 56)
+    kalau (ada_ibl == 1 dan ibl == 0) {
+        balik 0 - 1
+    }
+    kalau (ada_ao == 1 dan ao == 0) {
+        balik 0 - 1
+    }
+    kalau (ada_bloom == 1 dan bloom == 0) {
+        balik 0 - 1
+    }
+    kalau (ada_ssr == 1 dan ssr == 0) {
+        balik 0 - 1
+    }
+    kalau (ada_ibl == 1 dan ada_ao == 1 dan ada_bloom == 1 dan ada_ssr == 1) {
+        balik gh_pos_jalankan_penuh(lut, dasar, ibl, ao, bloom, ssr, keluar, piksel)
+    }
+    geser_g := piksel * 4
+    geser_b := piksel * 8
+    p := 0
+    selama (p < piksel) {
+        ao_v := 1000
+        kalau (ada_ao == 1) {
+            ao_v = mem::baca_u32(ao, p * 4)
+            kalau (ao_v > 1000) {
+                ao_v = 1000
+            }
+        }
+    // Kanal R
+        warna_r := gh_pos_jepit32000(mem::baca_u32(dasar, p * 4))
+        kalau (masker != 0) {
+            kalau (ada_ibl == 1) {
+                warna_r = warna_r + gh_pos_jepit32000(mem::baca_u32(ibl, p * 4))
+            }
+            kalau (ada_ao == 1) {
+                warna_r = warna_r * ao_v / 1000
+            }
+            kalau (ada_ssr == 1) {
+                warna_r = warna_r + gh_pos_jepit32000(mem::baca_u32(ssr, p * 4))
+            }
+            kalau (ada_bloom == 1) {
+                warna_r = warna_r + gh_pos_jepit32000(mem::baca_u32(bloom, p * 4))
+            }
+            warna_r = gh_pos_jepit32000(warna_r)
+        }
+    // Kanal G
+        warna_g := gh_pos_jepit32000(mem::baca_u32(dasar, geser_g + p * 4))
+        kalau (masker != 0) {
+            kalau (ada_ibl == 1) {
+                warna_g = warna_g + gh_pos_jepit32000(mem::baca_u32(ibl, geser_g + p * 4))
+            }
+            kalau (ada_ao == 1) {
+                warna_g = warna_g * ao_v / 1000
+            }
+            kalau (ada_ssr == 1) {
+                warna_g = warna_g + gh_pos_jepit32000(mem::baca_u32(ssr, geser_g + p * 4))
+            }
+            kalau (ada_bloom == 1) {
+                warna_g = warna_g + gh_pos_jepit32000(mem::baca_u32(bloom, geser_g + p * 4))
+            }
+            warna_g = gh_pos_jepit32000(warna_g)
+        }
+    // Kanal B
+        warna_b := gh_pos_jepit32000(mem::baca_u32(dasar, geser_b + p * 4))
+        kalau (masker != 0) {
+            kalau (ada_ibl == 1) {
+                warna_b = warna_b + gh_pos_jepit32000(mem::baca_u32(ibl, geser_b + p * 4))
+            }
+            kalau (ada_ao == 1) {
+                warna_b = warna_b * ao_v / 1000
+            }
+            kalau (ada_ssr == 1) {
+                warna_b = warna_b + gh_pos_jepit32000(mem::baca_u32(ssr, geser_b + p * 4))
+            }
+            kalau (ada_bloom == 1) {
+                warna_b = warna_b + gh_pos_jepit32000(mem::baca_u32(bloom, geser_b + p * 4))
+            }
+            warna_b = gh_pos_jepit32000(warna_b)
+        }
+        keluar_v := mem::baca_u8(lut, warna_r) + mem::baca_u8(lut, warna_g) * 256 + mem::baca_u8(lut, warna_b) * 65536 + 4278190080
+        wk := mem::tulis_u32(keluar, p * 4, keluar_v)
+        p = p + 1
+    }
+    balik 0
+}
+
+f gh_pos_bebas(pos: angka) hasil angka {
+    kalau (gh_pos_sah(pos) == 0) {
+        balik 0 - 1
+    }
+    lut := mem::baca_u64(pos, 24)
+    w := mem::tulis_u64(pos, 0, 0)
+    b1 := mem::bebas(lut, 32064)
+    balik mem::bebas(pos, 128)
+}
+
+// Radix sortir transparansi stabil jauh ke dekat
+// Kunci u32 kedalaman makin besar makin jauh hasil urutan kunci
+// menurun kunci sama urutan asal dipertahankan stabil untuk
+// blending alfa yang benar antar objek transparan sekelas
+// Dua lintasan digit 16 bit komplemen kunci membuat
+// urutan menaik komplemen sama urutan menurun kunci asli
+// Ruang kerja dibuat sekali dipakai ulang tiap bingkai
+f gh_urut_ajaib() hasil angka {
+    balik 454545454
+}
+
+f gh_urut_sah(urut: angka) hasil angka {
+    kalau (urut == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(urut, 0) != gh_urut_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f gh_urut_buat(maks: angka) hasil angka {
+    kalau (maks < 1 atau maks > 4194304) {
+        balik 0
+    }
+    urut := mem::alok(128)
+    kunci_sementara := mem::alok(maks * 4)
+    indeks_sementara := mem::alok(maks * 4)
+    hitung := mem::alok(65536 * 4)
+    kalau (urut == 0 atau kunci_sementara == 0 atau indeks_sementara == 0 atau hitung == 0) {
+        kalau (kunci_sementara != 0) {
+            b1 := mem::bebas(kunci_sementara, maks * 4)
+        }
+        kalau (indeks_sementara != 0) {
+            b2 := mem::bebas(indeks_sementara, maks * 4)
+        }
+        kalau (hitung != 0) {
+            b3 := mem::bebas(hitung, 65536 * 4)
+        }
+        kalau (urut != 0) {
+            b4 := mem::bebas(urut, 128)
+        }
+        balik 0
+    }
+    w0 := mem::tulis_u64(urut, 0, gh_urut_ajaib())
+    w1 := mem::tulis_u64(urut, 8, maks)
+    w2 := mem::tulis_u64(urut, 16, kunci_sementara)
+    w3 := mem::tulis_u64(urut, 24, indeks_sementara)
+    w4 := mem::tulis_u64(urut, 32, hitung)
+    balik urut
+}
+
+f gh_radix_lintasan(kunci_dari: angka, indeks_dari: angka, kunci_ke: angka, indeks_ke: angka, jumlah: angka, geser: angka, hitung: angka) hasil angka {
+    i := 0
+    selama (i < 32768) {
+        w := mem::tulis_u64(hitung, i * 8, 0)
+        i = i + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        kunci := mem::baca_u32(kunci_dari, i * 4)
+        digit := bit::and(bit::geser_kanan(bit::xor(kunci, 4294967295), geser), 65535)
+        w2 := mem::tulis_u32(hitung, digit * 4, mem::baca_u32(hitung, digit * 4) + 1)
+        i = i + 1
+    }
+    total := 0
+    d := 0
+    selama (d < 65536) {
+        c := mem::baca_u32(hitung, d * 4)
+        w3 := mem::tulis_u32(hitung, d * 4, total)
+        total = total + c
+        d = d + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        kunci2 := mem::baca_u32(kunci_dari, i * 4)
+        digit2 := bit::and(bit::geser_kanan(bit::xor(kunci2, 4294967295), geser), 65535)
+        tempat := mem::baca_u32(hitung, digit2 * 4)
+        w4 := mem::tulis_u32(kunci_ke, tempat * 4, kunci2)
+        w5 := mem::tulis_u32(indeks_ke, tempat * 4, mem::baca_u32(indeks_dari, i * 4))
+        w6 := mem::tulis_u32(hitung, digit2 * 4, tempat + 1)
+        i = i + 1
+    }
+    balik 0
+}
+
+// Urutkan pasangan kunci indeks menurun stabil di tempat asal
+f gh_urut_transparan(urut: angka, kunci: angka, indeks: angka, jumlah: angka) hasil angka {
+    kalau (gh_urut_sah(urut) == 0 atau kunci == 0 atau indeks == 0) {
+        balik 0 - 1
+    }
+    kalau (jumlah < 0 atau jumlah > mem::baca_u64(urut, 8)) {
+        balik 0 - 1
+    }
+    kalau (jumlah <= 1) {
+        balik 0
+    }
+    kunci_sementara := mem::baca_u64(urut, 16)
+    indeks_sementara := mem::baca_u64(urut, 24)
+    hitung := mem::baca_u64(urut, 32)
+    r1 := gh_radix_lintasan(kunci, indeks, kunci_sementara, indeks_sementara, jumlah, 0, hitung)
+    r2 := gh_radix_lintasan(kunci_sementara, indeks_sementara, kunci, indeks, jumlah, 16, hitung)
+    balik 0
+}
+
+f gh_urut_bebas(urut: angka) hasil angka {
+    kalau (gh_urut_sah(urut) == 0) {
+        balik 0 - 1
+    }
+    maks := mem::baca_u64(urut, 8)
+    kunci_sementara := mem::baca_u64(urut, 16)
+    indeks_sementara := mem::baca_u64(urut, 24)
+    hitung := mem::baca_u64(urut, 32)
+    w := mem::tulis_u64(urut, 0, 0)
+    b1 := mem::bebas(kunci_sementara, maks * 4)
+    b2 := mem::bebas(indeks_sementara, maks * 4)
+    b3 := mem::bebas(hitung, 65536 * 4)
+    balik mem::bebas(urut, 128)
+}

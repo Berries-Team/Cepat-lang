@@ -1,0 +1,205 @@
+// Benchmark fase 15 jalur lama Cherry render3d dan efek per kanal
+// Saring posisi 100 ribu instance bendera 15 dan 13 kamera 60 satuan
+// Post per kanal 921600 piksel masker 59 dari penyangga SoA u32
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan <waktu>
+masukan "../../stdlib/cherry/render3d.vu"
+masukan "../../stdlib/cherry/efek_lanjutan.vu"
+// Sortir cepat pasangan kunci indeks menurun pembanding wajar
+// Cherry lama tidak punya sortir transparansi jadi ini bukan API
+// lama melainkan sortir umum yang akan ditulis pemanggil
+f sortir_cepat(kunci: angka, indeks: angka, lo: angka, hi: angka) hasil angka {
+    kalau (lo >= hi) {
+        balik 0
+    }
+    pivot := mem::baca_u32(kunci, (lo + hi) / 2 * 4)
+    a := lo
+    b := hi
+    selama (a <= b) {
+        selama (mem::baca_u32(kunci, a * 4) > pivot) {
+            a = a + 1
+        }
+        selama (mem::baca_u32(kunci, b * 4) < pivot) {
+            b = b - 1
+        }
+        kalau (a <= b) {
+            ka := mem::baca_u32(kunci, a * 4)
+            kb := mem::baca_u32(kunci, b * 4)
+            ia := mem::baca_u32(indeks, a * 4)
+            ib := mem::baca_u32(indeks, b * 4)
+            w1 := mem::tulis_u32(kunci, a * 4, kb)
+            w2 := mem::tulis_u32(kunci, b * 4, ka)
+            w3 := mem::tulis_u32(indeks, a * 4, ib)
+            w4 := mem::tulis_u32(indeks, b * 4, ia)
+            a = a + 1
+            b = b - 1
+        }
+    }
+    r1 := sortir_cepat(kunci, indeks, lo, b)
+    r2 := sortir_cepat(kunci, indeks, a, hi)
+    balik 0
+}
+f cek_mem(ptr: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i + 8 <= n) {
+        h = bit::xor(h, mem::baca_u64(ptr, i))
+        h = h * 1099511628211
+        i = i + 8
+    }
+    balik h
+}
+fu() hasil angka {
+    jumlah := 100000
+    posisi := mem::alok(jumlah * 12)
+    kelas := mem::alok(jumlah)
+    keluar := mem::alok(64 + jumlah * 16)
+    sel := mem::alok(2304 * 4)
+    kalau (posisi == 0 atau kelas == 0 atau keluar == 0 atau sel == 0) { balik 1 }
+    i := 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u32(posisi, i * 12, r3_posisi(i, 250, 400, 0))
+        w1 := mem::tulis_u32(posisi, i * 12 + 4, r3_posisi(i, 250, 400, 1))
+        w2 := mem::tulis_u32(posisi, i * 12 + 8, r3_posisi(i, 250, 400, 2))
+        i = i + 1
+    }
+    k15 := r3_konfig_buat(1000, jumlah, 250, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    t0 := waktu::sekarang_ns()
+    terlihat := 0
+    r := 0
+    selama (r < 20) {
+        terlihat = r3_saring_posisi(k15, posisi, kelas, keluar, sel)
+        r = r + 1
+    }
+    t1 := waktu::sekarang_ns()
+    arus::baris("saring_posisi15_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat15")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar15")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    arus::baris("cek_kelas15")
+    arus::baris(cek_mem(kelas, jumlah))
+    bk := r3_konfig_bebas(k15)
+    k13 := r3_konfig_buat(1000, jumlah, 250, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 0)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        terlihat = r3_saring_posisi(k13, posisi, kelas, keluar, sel)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("saring_posisi13_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat13")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar13")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    bk2 := r3_konfig_bebas(k13)
+    // post lama per kanal SoA 1280x720
+    piksel := 921600
+    dasar := mem::alok(piksel * 12)
+    ibl := mem::alok(piksel * 12)
+    bloom := mem::alok(piksel * 12)
+    ssr := mem::alok(piksel * 12)
+    ao := mem::alok(piksel * 4)
+    keluar_px := mem::alok(piksel * 4)
+    kalau (dasar == 0 atau ibl == 0 atau bloom == 0 atau ssr == 0 atau ao == 0 atau keluar_px == 0) { balik 1 }
+    i = 0
+    selama (i < piksel * 3) {
+        w0 := mem::tulis_u32(dasar, i * 4, (i * 2654435761) % 32001)
+        w1 := mem::tulis_u32(ibl, i * 4, (i * 40503) % 2001)
+        w2 := mem::tulis_u32(bloom, i * 4, (i * 65599) % 1501)
+        w3 := mem::tulis_u32(ssr, i * 4, (i * 12289) % 1001)
+        i = i + 1
+    }
+    i = 0
+    selama (i < piksel) {
+        w := mem::tulis_u32(ao, i * 4, (i * 37) % 1001)
+        i = i + 1
+    }
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 3) {
+        p := 0
+        selama (p < piksel) {
+            aov := mem::baca_u32(ao, p * 4)
+            rr := efek_piksel_kanal(59, mem::baca_u32(dasar, p * 4), mem::baca_u32(ibl, p * 4), aov, mem::baca_u32(bloom, p * 4), mem::baca_u32(ssr, p * 4), 1200)
+            gg := efek_piksel_kanal(59, mem::baca_u32(dasar, (piksel + p) * 4), mem::baca_u32(ibl, (piksel + p) * 4), aov, mem::baca_u32(bloom, (piksel + p) * 4), mem::baca_u32(ssr, (piksel + p) * 4), 1200)
+            bb := efek_piksel_kanal(59, mem::baca_u32(dasar, (piksel * 2 + p) * 4), mem::baca_u32(ibl, (piksel * 2 + p) * 4), aov, mem::baca_u32(bloom, (piksel * 2 + p) * 4), mem::baca_u32(ssr, (piksel * 2 + p) * 4), 1200)
+            w := mem::tulis_u32(keluar_px, p * 4, rr * 255 / 1000 + gg * 255 / 1000 * 256 + bb * 255 / 1000 * 65536 + 255 * 16777216)
+            p = p + 1
+        }
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("post_lama_3x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("cek_post")
+    arus::baris(cek_mem(keluar_px, piksel * 4))
+    // kamera jauh saring lama terlihat banyak
+    k_jauh := r3_konfig_buat(1000, jumlah, 250, 400000, 1600, 15, 30000, 70000, 900000, 2000, 120000, 0)
+    t0 = waktu::sekarang_ns()
+    r = 0
+    selama (r < 20) {
+        terlihat = r3_saring_posisi(k_jauh, posisi, kelas, keluar, sel)
+        r = r + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("saring_posisi_jauh_20x_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("terlihat_jauh")
+    arus::baris(terlihat)
+    arus::baris("cek_keluar_jauh")
+    arus::baris(cek_mem(keluar, 64 + terlihat * 16))
+    bk_jauh := r3_konfig_bebas(k_jauh)
+    // sortir cepat 100 ribu kunci segar tiap repetisi salin di luar ukur
+    kunci_induk := mem::alok(jumlah * 4)
+    kunci := mem::alok(jumlah * 4)
+    indeks := mem::alok(jumlah * 4)
+    kalau (kunci_induk == 0 atau kunci == 0 atau indeks == 0) { balik 1 }
+    i = 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u32(kunci_induk, i * 4, (i * 2654435761) % 200001)
+        i = i + 1
+    }
+    total_ns := 0
+    r = 0
+    selama (r < 20) {
+        i = 0
+        selama (i < jumlah) {
+            w0 := mem::tulis_u32(kunci, i * 4, mem::baca_u32(kunci_induk, i * 4))
+            w1 := mem::tulis_u32(indeks, i * 4, i)
+            i = i + 1
+        }
+        t0 = waktu::sekarang_ns()
+        rs := sortir_cepat(kunci, indeks, 0, jumlah - 1)
+        t1 = waktu::sekarang_ns()
+        total_ns = total_ns + (t1 - t0)
+        r = r + 1
+    }
+    arus::baris("sortir_cepat_100k_20x_us")
+    arus::baris(total_ns / 1000)
+    arus::baris("cek_kunci_sortir_cepat")
+    arus::baris(cek_mem(kunci, jumlah * 4))
+    arus::baris("kunci_pertama_sortir_cepat")
+    arus::baris(mem::baca_u32(kunci, 0))
+    arus::baris("kunci_terakhir_sortir_cepat")
+    arus::baris(mem::baca_u32(kunci, (jumlah - 1) * 4))
+    bk1 := mem::bebas(kunci_induk, jumlah * 4)
+    bk2 := mem::bebas(kunci, jumlah * 4)
+    bk3 := mem::bebas(indeks, jumlah * 4)
+    b1 := mem::bebas(posisi, jumlah * 12)
+    b2 := mem::bebas(kelas, jumlah)
+    b3 := mem::bebas(keluar, 64 + jumlah * 16)
+    b4 := mem::bebas(sel, 2304 * 4)
+    b5 := mem::bebas(dasar, piksel * 12)
+    b6 := mem::bebas(ibl, piksel * 12)
+    b7 := mem::bebas(bloom, piksel * 12)
+    b8 := mem::bebas(ssr, piksel * 12)
+    b9 := mem::bebas(ao, piksel * 4)
+    b10 := mem::bebas(keluar_px, piksel * 4)
+    balik 0
+}

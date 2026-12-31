@@ -1,0 +1,300 @@
+// Uji kebenaran fase 15 Cherry GPU HD saring cepat instance
+// kotor klaster frustum post LUT radix transparansi
+// Semua hasil dibandingkan jalur lama render3d dan efek per kanal
+masukan <arus>
+masukan <bit>
+masukan <mem>
+masukan "../stdlib/cherry/render3d.vu"
+masukan "../stdlib/cherry/efek_lanjutan.vu"
+masukan "../stdlib/cherry/gpu_hd.vu"
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+f sama_mem(a: angka, b: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        kalau (mem::baca_u8(a, i) != mem::baca_u8(b, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+fu() hasil angka {
+    gagal := 0
+    jumlah := 20000
+    posisi := mem::alok(jumlah * 12)
+    kelas_lama := mem::alok(jumlah)
+    kelas_baru := mem::alok(jumlah)
+    keluar_lama := mem::alok(64 + jumlah * 16)
+    keluar_baru := mem::alok(64 + jumlah * 16)
+    sel := mem::alok(2304 * 4)
+    kerja := mem::alok(jumlah * 4)
+    kalau (posisi == 0 atau kelas_lama == 0 atau kelas_baru == 0 atau keluar_lama == 0 atau keluar_baru == 0 atau sel == 0 atau kerja == 0) {
+        balik 1
+    }
+    i := 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u32(posisi, i * 12, (i * 7919) % 400001 - 200000)
+        w1 := mem::tulis_u32(posisi, i * 12 + 4, (i * 104729) % 300001 - 150000)
+        w2 := mem::tulis_u32(posisi, i * 12 + 8, 0 - (i * 37) % 50000)
+        i = i + 1
+    }
+    // sudut tabel persis r3_sudut_milli
+    tabel := gh_tabel_sudut_buat(123456)
+    sudut_sama := 1
+    i = 0
+    selama (i < 5000) {
+        kalau (gh_sudut_tabel(tabel, i * 37) != r3_sudut_milli(123456, i * 37)) {
+            sudut_sama = 0
+        }
+        i = i + 1
+    }
+    gagal = cek("sudut tabel sama lama", sudut_sama, gagal)
+    bt := mem::bebas(tabel, 800)
+    // saring cepat byte sama bendera 15 13 0 dan kamera jauh
+    k15 := r3_konfig_buat(1000, jumlah, 200, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat_lama := r3_saring_posisi(k15, posisi, kelas_lama, keluar_lama, sel)
+    terlihat_baru := gh_saring_cepat(k15, posisi, kelas_baru, keluar_baru, sel, kerja)
+    gagal = cek("saring cepat15 terlihat sama", terlihat_baru == terlihat_lama dan terlihat_lama > 0, gagal)
+    gagal = cek("saring cepat15 kelas byte sama", sama_mem(kelas_lama, kelas_baru, jumlah), gagal)
+    gagal = cek("saring cepat15 keluar byte sama", sama_mem(keluar_lama, keluar_baru, 64 + terlihat_lama * 16), gagal)
+    bk15 := r3_konfig_bebas(k15)
+    k13 := r3_konfig_buat(1000, jumlah, 200, 60000, 1600, 13, 30000, 70000, 160000, 2000, 120000, 50)
+    terlihat_lama = r3_saring_posisi(k13, posisi, kelas_lama, keluar_lama, sel)
+    terlihat_baru = gh_saring_cepat(k13, posisi, kelas_baru, keluar_baru, sel, kerja)
+    gagal = cek("saring cepat13 margin byte sama", terlihat_baru == terlihat_lama dan sama_mem(kelas_lama, kelas_baru, jumlah) dan sama_mem(keluar_lama, keluar_baru, 64 + terlihat_lama * 16), gagal)
+    k0 := r3_konfig_buat(0, jumlah, 200, 60000, 1600, 0, 30000, 70000, 160000, 2000, 120000, 0)
+    terlihat_lama = r3_saring_posisi(k0, posisi, kelas_lama, keluar_lama, sel)
+    terlihat_baru = gh_saring_cepat(k0, posisi, kelas_baru, keluar_baru, sel, kerja)
+    gagal = cek("saring cepat tanpa bendera semua terlihat", terlihat_baru == jumlah dan sama_mem(keluar_lama, keluar_baru, 64 + jumlah * 16), gagal)
+    bk0 := r3_konfig_bebas(k0)
+    k_jauh := r3_konfig_buat(2000, jumlah, 200, 400000, 1600, 15, 30000, 70000, 900000, 2000, 120000, 0)
+    terlihat_lama = r3_saring_posisi(k_jauh, posisi, kelas_lama, keluar_lama, sel)
+    terlihat_baru = gh_saring_cepat(k_jauh, posisi, kelas_baru, keluar_baru, sel, kerja)
+    gagal = cek("saring cepat kamera jauh byte sama", terlihat_baru == terlihat_lama dan sama_mem(kelas_lama, kelas_baru, jumlah) dan sama_mem(keluar_lama, keluar_baru, 64 + terlihat_lama * 16), gagal)
+    bk_jauh := r3_konfig_bebas(k_jauh)
+    gagal = cek("saring cepat kerja nol ditolak", gh_saring_cepat(k13, posisi, kelas_baru, keluar_baru, sel, 0) == 0 - 1, gagal)
+    // instance kotor slot tetap bendera 13
+    inst := gh_inst_buat(k13, posisi)
+    gagal = cek("inst buat", inst != 0, gagal)
+    terlihat_lama = r3_saring_posisi(k13, posisi, kelas_lama, keluar_lama, sel)
+    gagal = cek("inst kepala terlihat sama", gh_inst_kepala(inst, 0) == terlihat_lama dan gh_inst_kepala(inst, 8) == r3_baca_kepala(keluar_lama, 8), gagal)
+    gagal = cek("inst kemas byte sama", gh_inst_kemas_terlihat(inst, keluar_baru) == terlihat_lama dan sama_mem(keluar_lama, keluar_baru, 64 + terlihat_lama * 16), gagal)
+    gagal = cek("inst rentang awal penuh", gh_inst_rentang_awal(inst) == 0 dan gh_inst_rentang_akhir(inst) == jumlah - 1, gagal)
+    // ubah 100 posisi tandai kotor termasuk tanda ganda
+    j := 0
+    selama (j < 100) {
+        idx := j * 197
+        w0 := mem::tulis_u32(posisi, idx * 12, (j * 331) % 20001 - 10000)
+        w1 := mem::tulis_u32(posisi, idx * 12 + 4, (j * 733) % 20001 - 10000)
+        w2 := mem::tulis_u32(posisi, idx * 12 + 8, 0 - j * 100)
+        r := gh_inst_tandai_kotor(inst, idx)
+        r2 := gh_inst_tandai_kotor(inst, idx)
+        j = j + 1
+    }
+    gagal = cek("inst kotor 100 tanda ganda diabaikan", gh_inst_jumlah_kotor(inst) == 100, gagal)
+    gagal = cek("inst rentang kotor", gh_inst_rentang_awal(inst) == 0 dan gh_inst_rentang_akhir(inst) == 99 * 197, gagal)
+    gagal = cek("inst tandai liar ditolak", gh_inst_tandai_kotor(inst, jumlah) == 0 - 1 dan gh_inst_tandai_kotor(inst, 0 - 1) == 0 - 1, gagal)
+    terlihat_baru = gh_inst_perbarui(inst)
+    terlihat_lama = r3_saring_posisi(k13, posisi, kelas_lama, keluar_lama, sel)
+    gagal = cek("inst perbarui terlihat sama lama", terlihat_baru == terlihat_lama, gagal)
+    gagal = cek("inst perbarui kemas byte sama", gh_inst_kemas_terlihat(inst, keluar_baru) == terlihat_lama dan sama_mem(keluar_lama, keluar_baru, 64 + terlihat_lama * 16), gagal)
+    kelas_sama := 1
+    i = 0
+    selama (i < jumlah) {
+        kalau (gh_inst_kelas(inst, i) != mem::baca_u8(kelas_lama, i)) {
+            kelas_sama = 0
+        }
+        i = i + 1
+    }
+    gagal = cek("inst kelas semua sama lama", kelas_sama, gagal)
+    gagal = cek("inst kotor kosong sesudah perbarui", gh_inst_jumlah_kotor(inst) == 0 dan gh_inst_perbarui(inst) == terlihat_lama, gagal)
+    gagal = cek("inst slot indeks dan lod", gh_inst_slot(inst, 5, 1) == 5 dan gh_inst_slot(inst, 5, 2) == gh_inst_kelas(inst, 5), gagal)
+    gagal = cek("inst bebas", gh_inst_bebas(inst) == 0, gagal)
+    bk13 := r3_konfig_bebas(k13)
+    k_oklusi := r3_konfig_buat(1000, jumlah, 200, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    gagal = cek("inst oklusi ditolak", gh_inst_buat(k_oklusi, posisi) == 0, gagal)
+    // klaster frustum bendera 15
+    kl := gh_klaster_buat(posisi, jumlah, 25000)
+    gagal = cek("klaster buat", kl != 0 dan gh_klaster_jumlah_sel(kl) > 1, gagal)
+    terlihat_lama = r3_saring_posisi(k_oklusi, posisi, kelas_lama, keluar_lama, sel)
+    terlihat_baru = gh_klaster_saring(kl, k_oklusi, kelas_baru, keluar_baru, sel)
+    gagal = cek("klaster terlihat sama", terlihat_baru == terlihat_lama, gagal)
+    gagal = cek("klaster kelas byte sama", sama_mem(kelas_lama, kelas_baru, jumlah), gagal)
+    kepala_sama := 1
+    i = 0
+    selama (i < 10) {
+        kalau (r3_baca_kepala(keluar_lama, i) != r3_baca_kepala(keluar_baru, i)) {
+            kepala_sama = 0
+        }
+        i = i + 1
+    }
+    gagal = cek("klaster kepala sama", kepala_sama, gagal)
+    // himpunan indeks rekaman sama walau urutan sel berbeda
+    xor_lama := 0
+    xor_baru := 0
+    jumlah_idx_lama := 0
+    jumlah_idx_baru := 0
+    lod_cocok := 1
+    i = 0
+    selama (i < terlihat_lama) {
+        idx_lama := r3_baca_rekaman(keluar_lama, i, 1)
+        idx_baru := r3_baca_rekaman(keluar_baru, i, 1)
+        xor_lama = bit::xor(xor_lama, (idx_lama + 1) * 2654435761)
+        xor_baru = bit::xor(xor_baru, (idx_baru + 1) * 2654435761)
+        jumlah_idx_lama = jumlah_idx_lama + idx_lama
+        jumlah_idx_baru = jumlah_idx_baru + idx_baru
+        kalau (r3_baca_rekaman(keluar_baru, i, 2) != mem::baca_u8(kelas_baru, idx_baru)) {
+            lod_cocok = 0
+        }
+        i = i + 1
+    }
+    gagal = cek("klaster himpunan rekaman sama", xor_lama == xor_baru dan jumlah_idx_lama == jumlah_idx_baru dan lod_cocok == 1, gagal)
+    gagal = cek("klaster kunjungi sebagian", gh_klaster_instance_dikunjungi(kl) < jumlah dan gh_klaster_sel_dikunjungi(kl) < gh_klaster_jumlah_sel(kl), gagal)
+    k_tanpa_frustum := r3_konfig_buat(1000, jumlah, 200, 60000, 1600, 12, 30000, 70000, 160000, 2000, 120000, 0)
+    gagal = cek("klaster tanpa frustum ditolak", gh_klaster_saring(kl, k_tanpa_frustum, kelas_baru, keluar_baru, sel) == 0 - 1, gagal)
+    bk_tf := r3_konfig_bebas(k_tanpa_frustum)
+    k_kecil := r3_konfig_buat(1000, 100, 10, 60000, 1600, 15, 30000, 70000, 160000, 2000, 120000, 0)
+    gagal = cek("klaster jumlah tak cocok ditolak", gh_klaster_saring(kl, k_kecil, kelas_baru, keluar_baru, sel) == 0 - 1, gagal)
+    bk_kecil := r3_konfig_bebas(k_kecil)
+    bk_oklusi := r3_konfig_bebas(k_oklusi)
+    gagal = cek("klaster bebas", gh_klaster_bebas(kl) == 0, gagal)
+    gagal = cek("klaster ukuran sel liar ditolak", gh_klaster_buat(posisi, jumlah, 10) == 0, gagal)
+    // post LUT lawan efek per kanal beberapa masker
+    piksel := 4096
+    dasar := mem::alok(piksel * 12)
+    ibl := mem::alok(piksel * 12)
+    bloom := mem::alok(piksel * 12)
+    ssr := mem::alok(piksel * 12)
+    ao := mem::alok(piksel * 4)
+    keluar_px := mem::alok(piksel * 4)
+    kalau (dasar == 0 atau ibl == 0 atau bloom == 0 atau ssr == 0 atau ao == 0 atau keluar_px == 0) {
+        balik 1
+    }
+    i = 0
+    selama (i < piksel * 3) {
+        w0 := mem::tulis_u32(dasar, i * 4, (i * 2654435761) % 32001)
+        w1 := mem::tulis_u32(ibl, i * 4, (i * 40503) % 2001)
+        w2 := mem::tulis_u32(bloom, i * 4, (i * 65599) % 1501)
+        w3 := mem::tulis_u32(ssr, i * 4, (i * 12289) % 1001)
+        i = i + 1
+    }
+    i = 0
+    selama (i < piksel) {
+        w := mem::tulis_u32(ao, i * 4, (i * 37) % 1001)
+        i = i + 1
+    }
+    masker_uji := 59
+    putaran := 0
+    selama (putaran < 4) {
+        kalau (putaran == 1) {
+            masker_uji = 2
+        }
+        kalau (putaran == 2) {
+            masker_uji = 0
+        }
+        kalau (putaran == 3) {
+            masker_uji = 9
+        }
+        pos := gh_pos_buat(masker_uji, 1200)
+        jalan := gh_pos_jalankan(pos, dasar, ibl, ao, bloom, ssr, keluar_px, piksel)
+        cocok := 1
+        kalau (jalan != 0) {
+            cocok = 0
+        }
+        p := 0
+        selama (p < piksel) {
+            aov := mem::baca_u32(ao, p * 4)
+            rr := efek_piksel_kanal(masker_uji, mem::baca_u32(dasar, p * 4), mem::baca_u32(ibl, p * 4), aov, mem::baca_u32(bloom, p * 4), mem::baca_u32(ssr, p * 4), 1200)
+            gg := efek_piksel_kanal(masker_uji, mem::baca_u32(dasar, (piksel + p) * 4), mem::baca_u32(ibl, (piksel + p) * 4), aov, mem::baca_u32(bloom, (piksel + p) * 4), mem::baca_u32(ssr, (piksel + p) * 4), 1200)
+            bb := efek_piksel_kanal(masker_uji, mem::baca_u32(dasar, (piksel * 2 + p) * 4), mem::baca_u32(ibl, (piksel * 2 + p) * 4), aov, mem::baca_u32(bloom, (piksel * 2 + p) * 4), mem::baca_u32(ssr, (piksel * 2 + p) * 4), 1200)
+            harap := rr * 255 / 1000 + gg * 255 / 1000 * 256 + bb * 255 / 1000 * 65536 + 4278190080
+            kalau (mem::baca_u32(keluar_px, p * 4) != harap) {
+                cocok = 0
+            }
+            p = p + 1
+        }
+        gagal = cek("post lut sama per kanal", cocok, gagal)
+        bpos := gh_pos_bebas(pos)
+        putaran = putaran + 1
+    }
+    pos59 := gh_pos_buat(59, 1200)
+    gagal = cek("post tahap nyala penunjuk nol ditolak", gh_pos_jalankan(pos59, dasar, 0, ao, bloom, ssr, keluar_px, piksel) == 0 - 1, gagal)
+    gagal = cek("post piksel nol ditolak", gh_pos_jalankan(pos59, dasar, ibl, ao, bloom, ssr, keluar_px, 0) == 0 - 1, gagal)
+    gagal = cek("post lut tepi", gh_pos_lut(pos59, 0) == 0 dan gh_pos_lut(pos59, 32000) > 200 dan gh_pos_lut(pos59, 32001) == 0 - 1, gagal)
+    gagal = cek("post bebas", gh_pos_bebas(pos59) == 0, gagal)
+    gagal = cek("post masker liar ditolak", gh_pos_buat(64, 1200) == 0 dan gh_pos_buat(59, 10) == 0, gagal)
+    // radix transparansi menurun stabil permutasi utuh
+    n_urut := 5000
+    kunci := mem::alok(n_urut * 4)
+    indeks := mem::alok(n_urut * 4)
+    kalau (kunci == 0 atau indeks == 0) {
+        balik 1
+    }
+    i = 0
+    selama (i < n_urut) {
+        w0 := mem::tulis_u32(kunci, i * 4, (i * 2654435761) % 1000)
+        w1 := mem::tulis_u32(indeks, i * 4, i)
+        i = i + 1
+    }
+    urut := gh_urut_buat(n_urut)
+    gagal = cek("urut buat", urut != 0, gagal)
+    gagal = cek("urut jalan", gh_urut_transparan(urut, kunci, indeks, n_urut) == 0, gagal)
+    menurun := 1
+    stabil := 1
+    jumlah_indeks := 0
+    xor_indeks := 0
+    i = 0
+    selama (i < n_urut) {
+        jumlah_indeks = jumlah_indeks + mem::baca_u32(indeks, i * 4)
+        xor_indeks = bit::xor(xor_indeks, mem::baca_u32(indeks, i * 4) + 1)
+        kalau (i > 0) {
+            kalau (mem::baca_u32(kunci, i * 4) > mem::baca_u32(kunci, (i - 1) * 4)) {
+                menurun = 0
+            }
+            kalau (mem::baca_u32(kunci, i * 4) == mem::baca_u32(kunci, (i - 1) * 4) dan mem::baca_u32(indeks, i * 4) < mem::baca_u32(indeks, (i - 1) * 4)) {
+                stabil = 0
+            }
+        }
+        i = i + 1
+    }
+    xor_harap := 0
+    i = 0
+    selama (i < n_urut) {
+        xor_harap = bit::xor(xor_harap, i + 1)
+        i = i + 1
+    }
+    gagal = cek("urut menurun stabil", menurun == 1 dan stabil == 1, gagal)
+    gagal = cek("urut permutasi utuh", jumlah_indeks == n_urut * (n_urut - 1) / 2 dan xor_indeks == xor_harap, gagal)
+    gagal = cek("urut kunci ikut indeks", mem::baca_u32(kunci, 0) == 999, gagal)
+    gagal = cek("urut nol dan satu", gh_urut_transparan(urut, kunci, indeks, 0) == 0 dan gh_urut_transparan(urut, kunci, indeks, 1) == 0, gagal)
+    gagal = cek("urut lewat maks ditolak", gh_urut_transparan(urut, kunci, indeks, n_urut + 1) == 0 - 1, gagal)
+    gagal = cek("urut bebas", gh_urut_bebas(urut) == 0, gagal)
+    b1 := mem::bebas(posisi, jumlah * 12)
+    b2 := mem::bebas(kelas_lama, jumlah)
+    b3 := mem::bebas(kelas_baru, jumlah)
+    b4 := mem::bebas(keluar_lama, 64 + jumlah * 16)
+    b5 := mem::bebas(keluar_baru, 64 + jumlah * 16)
+    b6 := mem::bebas(sel, 2304 * 4)
+    b7 := mem::bebas(kerja, jumlah * 4)
+    b8 := mem::bebas(dasar, piksel * 12)
+    b9 := mem::bebas(ibl, piksel * 12)
+    b10 := mem::bebas(bloom, piksel * 12)
+    b11 := mem::bebas(ssr, piksel * 12)
+    b12 := mem::bebas(ao, piksel * 4)
+    b13 := mem::bebas(keluar_px, piksel * 4)
+    b14 := mem::bebas(kunci, n_urut * 4)
+    b15 := mem::bebas(indeks, n_urut * 4)
+    kalau (gagal > 0) {
+        arus::baris("FASE15_GAGAL")
+        balik 1
+    }
+    arus::baris("FASE15_LULUS")
+    balik 0
+}
