@@ -975,10 +975,13 @@ f m_emit_imm(gadai ubah k: KeadaanMacho, nilai: angka) hasil nol {
 }
 
 // Wujudkan literal teks: byte masuk data sesudah kode,
-// akumulator menunjuk ke sana. Alamat absolut ARM64
-// ditambal sesudah panjang kode final diketahui (movz
-// penunjuk + movk bit 32 karena vmaddr 0x100000000), x86_64
-// lea rip-relatif ditambal dengan disp32.
+// akumulator menunjuk ke sana. ARM64 memakai adrp+add
+// relatif terhadap PC yang ditambal sesudah panjang kode
+// final diketahui: biner MH_PIE digeser dyld (slide ASLR)
+// saat dimuat, jadi alamat absolut movz/movk ke vmaddr
+// 0x100000000 menunjuk halaman tak terpetakan dan write
+// teks gagal EFAULT diam-diam di Mac asli. x86_64 lea
+// rip-relatif ditambal dengan disp32.
 f m_emit_literal_teks(gadai ubah k: KeadaanMacho, gadai baca s: teks) hasil nol {
     panjang := teks::panjang(gadai baca s)
     kalau (panjang > 16000) {
@@ -997,9 +1000,9 @@ f m_emit_literal_teks(gadai ubah k: KeadaanMacho, gadai baca s: teks) hasil nol 
     k.nstr = k.nstr + 1
     kalau (k.arch == 0) {
         pos := m_pos(gadai baca k)
-        m_op(gadai ubah k, 3531603968)
+        m_op(gadai ubah k, 2415919104)
         m_fix_tambah(gadai ubah k, 1, pos, idx, 0)
-        m_op(gadai ubah k, 4072669216)
+        m_op(gadai ubah k, 2432696320)
         m_op(gadai ubah k, 3531603968 + panjang * 32 + 1)
         balik
     }
@@ -2849,8 +2852,22 @@ f m_tambal_semua(gadai ubah k: KeadaanMacho) hasil nol {
         kalau (jenis == 1) {
             off := m_angka_dari_teks(m_bidang(gadai baca k.str_off, indeks, 44))
             kalau (k.arch == 0) {
-                alamat := 640 + kode_len + off
-                m_tambal(gadai ubah k, pos, u32le(3531603968 + alamat * 32))
+                // adrp x0, halaman tujuan relatif halaman PC
+                // lalu add x0, x0, #offset dalam halaman 4K.
+                // Relatif PC sehingga kebal slide MH_PIE;
+                // alamat absolut ke vmaddr tetap salah begitu
+                // dyld menggeser citra.
+                pc_off := 640 + pos
+                tujuan_off := 640 + kode_len + off
+                delta_halaman := tujuan_off / 4096 - pc_off / 4096
+                bungkus_adrp := delta_halaman % 2097152
+                kalau (bungkus_adrp < 0) {
+                    bungkus_adrp = bungkus_adrp + 2097152
+                }
+                imm_lo := bungkus_adrp % 4
+                imm_hi := bungkus_adrp / 4
+                m_tambal(gadai ubah k, pos, u32le(2415919104 + imm_lo * 536870912 + imm_hi * 32))
+                m_tambal(gadai ubah k, pos + 4, u32le(2432696320 + (tujuan_off % 4096) * 1024))
             } kalau tidak {
                 disp := kode_len + off - pos - 4
                 m_tambal(gadai ubah k, pos, u32le(disp))
