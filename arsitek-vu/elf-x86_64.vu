@@ -58,7 +58,9 @@ bentuk KeadaanX64 {
     hitung_tmp: angka,
     unik_daftar: teks,
     badan_mulai: angka,
-    badan_akhir: angka
+    badan_akhir: angka,
+    call_off_awal: angka,
+    rel_off_awal: angka
 }
 
 // Hasil pindai atom sederhana untuk peephole codegen (jalur C 2.1.6):
@@ -2752,13 +2754,22 @@ f emit_magic_divmod(gadai ubah k: KeadaanX64, c: angka, iv: angka, mg: angka, ms
     }
 }
 
-// jb melewati trap indeks; pemanggil sudah mengeluarkan cmp indeks,panjang
+// Fase 12: trap bersama di luar jalur panas. Cara lama menyisipkan
+// blok trap sekitar 40 byte di setiap akses larik/koleksi dan
+// menambalnya dengan menyalin seluruh k.kode lewat teks::potong,
+// jadi waktu kompilasi proyek besar kuadratik dan arena teks
+// habis sampai compiler segfault. Sekarang cukup lompatan
+// bersyarat rel32 ke stub trap runtime yang sama; cek batas dan
+// pesan galat persis sama, Perify tidak dilonggarkan.
+f emit_lompat_trap(gadai ubah k: KeadaanX64, cc: angka, gadai baca nama: teks) hasil nol {
+    e2(gadai ubah k, 15, cc)
+    catat_call(gadai ubah k, teks::panjang(gadai baca k.kode), nama)
+    eu32(gadai ubah k, 0)
+}
+
+// jae ke trap indeks; pemanggil sudah mengeluarkan cmp indeks,panjang
 f emit_jb_trap_indeks(gadai ubah k: KeadaanX64) hasil nol {
-    e2(gadai ubah k, 114, 0)
-    jb_ok := teks::panjang(gadai baca k.kode) - 1
-    emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
-    ok_pos := teks::panjang(gadai baca k.kode)
-    k.kode = teks::potong(gadai baca k.kode, 0, jb_ok) + b(ok_pos - (jb_ok + 1)) + teks::potong(gadai baca k.kode, jb_ok + 1, ok_pos)
+    emit_lompat_trap(gadai ubah k, 131, "__trap_indeks")
 }
 
 // rax = larik::ambil(slot_a, slot_i) dengan cek batas yang sama
@@ -3694,11 +3705,7 @@ f emit_term(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, mulai: angka
                     }
                     kalau ((lhs_des == salah dan rhs_des == salah) dan (c == 47 atau c == 37)) {
                         e3(gadai ubah k, 72, 133, 201)
-                        e2(gadai ubah k, 117, 0)
-                        jdiv_ok := teks::panjang(gadai baca k.kode) - 1
-                        emit_trap_msg(gadai ubah k, "GALAT: bagi nol!" + b(10))
-                        div_ok_pos := teks::panjang(gadai baca k.kode)
-                        k.kode = teks::potong(gadai baca k.kode, 0, jdiv_ok) + b(div_ok_pos - (jdiv_ok + 1)) + teks::potong(gadai baca k.kode, jdiv_ok + 1, div_ok_pos)
+                        emit_lompat_trap(gadai ubah k, 132, "__trap_bagi_nol")
                         e2(gadai ubah k, 72, 153)
                         e3(gadai ubah k, 72, 247, 249)
                         kalau (c == 37) {
@@ -4501,11 +4508,11 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             ak_done := teks::panjang(gadai baca k.kode)
             e3(gadai ubah k, 72, 137, 200)
             ak_end := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, j_done_neg) + b(ak_end - (j_done_neg + 1)) + teks::potong(gadai baca k.kode, j_done_neg + 1, teks::panjang(gadai baca k.kode))
-            k.kode = teks::potong(gadai baca k.kode, 0, j_ak_done) + b(ak_done - (j_ak_done + 1)) + teks::potong(gadai baca k.kode, j_ak_done + 1, teks::panjang(gadai baca k.kode))
-            k.kode = teks::potong(gadai baca k.kode, 0, j_big) + b(big_pos - (j_big + 1)) + teks::potong(gadai baca k.kode, j_big + 1, teks::panjang(gadai baca k.kode))
-            k.kode = teks::potong(gadai baca k.kode, 0, j_l1) + b(256 + (lp_ak - (j_l1 + 1))) + teks::potong(gadai baca k.kode, j_l1 + 1, teks::panjang(gadai baca k.kode))
-            k.kode = teks::potong(gadai baca k.kode, 0, j_l2) + b(256 + (lp_ak - (j_l2 + 1))) + teks::potong(gadai baca k.kode, j_l2 + 1, teks::panjang(gadai baca k.kode))
+            patch_byte(gadai ubah k, j_done_neg, ak_end - (j_done_neg + 1))
+            patch_byte(gadai ubah k, j_ak_done, ak_done - (j_ak_done + 1))
+            patch_byte(gadai ubah k, j_big, big_pos - (j_big + 1))
+            patch_byte(gadai ubah k, j_l1, 256 + (lp_ak - (j_l1 + 1)))
+            patch_byte(gadai ubah k, j_l2, 256 + (lp_ak - (j_l2 + 1)))
             balik j
                 }
     }
@@ -4550,11 +4557,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e2(gadai ubah k, 72, 61)
             eu32(gadai ubah k, 100000000)
-            e2(gadai ubah k, 118, 0)
-            jlr_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: ukuran larik!" + b(10))
-            lr_ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jlr_ok) + b(lr_ok_pos - (jlr_ok + 1)) + teks::potong(gadai baca k.kode, jlr_ok + 1, lr_ok_pos)
+            emit_lompat_trap(gadai ubah k, 135, "__trap_ukuran_larik")
             e(gadai ubah k, 80)
             e3(gadai ubah k, 72, 137, 198)
             kalau (is_lb == salah) {
@@ -4621,11 +4624,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             e(gadai ubah k, 88)
             e3(gadai ubah k, 72, 139, 16)
             e3(gadai ubah k, 72, 57, 209)
-            e2(gadai ubah k, 114, 0)
-            jb_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
-            ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jb_ok) + b(ok_pos - (jb_ok + 1)) + teks::potong(gadai baca k.kode, jb_ok + 1, ok_pos)
+            emit_lompat_trap(gadai ubah k, 131, "__trap_indeks")
             kalau (is_lb) {
                 e4(gadai ubah k, 72, 15, 182, 68)
                 e2(gadai ubah k, 8, 8)
@@ -4666,11 +4665,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             e(gadai ubah k, 89)
             e(gadai ubah k, 88)
             e3(gadai ubah k, 72, 59, 8)
-            e2(gadai ubah k, 114, 0)
-            jb_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
-            ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jb_ok) + b(ok_pos - (jb_ok + 1)) + teks::potong(gadai baca k.kode, jb_ok + 1, ok_pos)
+            emit_lompat_trap(gadai ubah k, 131, "__trap_indeks")
             kalau (is_lb) {
                 e4(gadai ubah k, 136, 84, 8, 8)
             } kalau tidak {
@@ -4762,13 +4757,13 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             e2(gadai ubah k, 235, 0)
             jb_pos := teks::panjang(gadai ubah k.kode) - 1
             jb_off := lp_pos - (jb_pos + 1)
-            k.kode = teks::potong(gadai baca k.kode, 0, jb_pos) + b(256 + jb_off) + teks::potong(gadai baca k.kode, jb_pos + 1, teks::panjang(gadai baca k.kode))
+            patch_byte(gadai ubah k, jb_pos, 256 + jb_off)
             jle_off := teks::panjang(gadai baca k.kode) - (jle_pos + 1)
-            k.kode = teks::potong(gadai baca k.kode, 0, jle_pos) + b(jle_off) + teks::potong(gadai baca k.kode, jle_pos + 1, teks::panjang(gadai baca k.kode))
+            patch_byte(gadai ubah k, jle_pos, jle_off)
             e3(gadai ubah k, 77, 137, 200)
             st_pos := teks::panjang(gadai baca k.kode)
             jlt_off := st_pos - (jlt_pos + 1)
-            k.kode = teks::potong(gadai baca k.kode, 0, jlt_pos) + b(jlt_off) + teks::potong(gadai baca k.kode, jlt_pos + 1, teks::panjang(gadai baca k.kode))
+            patch_byte(gadai ubah k, jlt_pos, jlt_off)
             e4(gadai ubah k, 73, 137, 12, 208)
             e4(gadai ubah k, 72, 131, 194, 1)
             e3(gadai ubah k, 72, 137, 16)
@@ -4801,11 +4796,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             e(gadai ubah k, 88)
             e3(gadai ubah k, 72, 139, 16)
             e3(gadai ubah k, 72, 57, 209)
-            e2(gadai ubah k, 114, 0)
-            jb_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
-            ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jb_ok) + b(ok_pos - (jb_ok + 1)) + teks::potong(gadai baca k.kode, jb_ok + 1, ok_pos)
+            emit_lompat_trap(gadai ubah k, 131, "__trap_indeks")
             e4(gadai ubah k, 72, 139, 80, 16)
             e4(gadai ubah k, 72, 139, 4, 202)
             k.expr_teks = salah
@@ -4841,11 +4832,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             e(gadai ubah k, 89)
             e(gadai ubah k, 88)
             e3(gadai ubah k, 72, 59, 8)
-            e2(gadai ubah k, 114, 0)
-            jb_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
-            ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jb_ok) + b(ok_pos - (jb_ok + 1)) + teks::potong(gadai baca k.kode, jb_ok + 1, ok_pos)
+            emit_lompat_trap(gadai ubah k, 131, "__trap_indeks")
             e4(gadai ubah k, 72, 139, 120, 16)
             e4(gadai ubah k, 72, 137, 20, 207)
             e3(gadai ubah k, 72, 137, 208)
@@ -4857,11 +4844,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
             j = lewati_tutup(gadai ubah k, gadai baca s, n + 0, j + 0)
             e3(gadai ubah k, 72, 139, 16)
             e3(gadai ubah k, 72, 133, 210)
-            e2(gadai ubah k, 127, 0)
-            jg_ok := teks::panjang(gadai baca k.kode) - 1
-            emit_trap_msg(gadai ubah k, "GALAT: kosong!" + b(10))
-            ok_pos := teks::panjang(gadai baca k.kode)
-            k.kode = teks::potong(gadai baca k.kode, 0, jg_ok) + b(ok_pos - (jg_ok + 1)) + teks::potong(gadai baca k.kode, jg_ok + 1, ok_pos)
+            emit_lompat_trap(gadai ubah k, 142, "__trap_kosong")
             e4(gadai ubah k, 72, 131, 234, 1)
             e3(gadai ubah k, 72, 137, 16)
             e4(gadai ubah k, 72, 139, 72, 16)
@@ -5712,7 +5695,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         posisi_jne := teks::panjang(gadai baca k.kode)
         e(gadai ubah k, label_loop - (posisi_jne + 1))
         akhir_loop := teks::panjang(gadai baca k.kode)
-        k.kode = teks::potong(gadai baca k.kode, 0, lompat_nol) + b(akhir_loop - (lompat_nol + 1)) + teks::potong(gadai baca k.kode, lompat_nol + 1, akhir_loop)
+        patch_byte(gadai ubah k, lompat_nol, akhir_loop - (lompat_nol + 1))
         e2(gadai ubah k, 49, 192)
         k.expr_teks = salah
         balik j
@@ -5763,7 +5746,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         posisi_jne_m := teks::panjang(gadai baca k.kode)
         eu32(gadai ubah k, label_loop_m - (posisi_jne_m + 4))
         akhir_loop_m := teks::panjang(gadai baca k.kode)
-        k.kode = teks::potong(gadai baca k.kode, 0, lompat_nol_m) + u32le(akhir_loop_m - (lompat_nol_m + 4)) + teks::potong(gadai baca k.kode, lompat_nol_m + 4, akhir_loop_m)
+        patch_u32(gadai ubah k, lompat_nol_m, akhir_loop_m - (lompat_nol_m + 4))
         e2(gadai ubah k, 49, 192)
         k.expr_teks = salah
         balik j
@@ -5803,7 +5786,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         posisi_jne_j := teks::panjang(gadai baca k.kode)
         e(gadai ubah k, label_loop_j - (posisi_jne_j + 1))
         akhir_loop_j := teks::panjang(gadai baca k.kode)
-        k.kode = teks::potong(gadai baca k.kode, 0, lompat_nol_j) + b(akhir_loop_j - (lompat_nol_j + 1)) + teks::potong(gadai baca k.kode, lompat_nol_j + 1, akhir_loop_j)
+        patch_byte(gadai ubah k, lompat_nol_j, akhir_loop_j - (lompat_nol_j + 1))
         e_hex(gadai ubah k, "660fd4e5660f70cc4e660fd4e166480f7ee04801d0")
         k.expr_teks = salah
         balik j
@@ -5904,7 +5887,7 @@ f emit_mod_call(gadai ubah k: KeadaanX64, gadai baca s: teks, n: angka, gadai ba
         posisi_jne_mj := teks::panjang(gadai baca k.kode)
         eu32(gadai ubah k, label_loop_mj - (posisi_jne_mj + 4))
         akhir_loop_mj := teks::panjang(gadai baca k.kode)
-        k.kode = teks::potong(gadai baca k.kode, 0, lompat_nol_mj) + u32le(akhir_loop_mj - (lompat_nol_mj + 4)) + teks::potong(gadai baca k.kode, lompat_nol_mj + 4, akhir_loop_mj)
+        patch_u32(gadai ubah k, lompat_nol_mj, akhir_loop_mj - (lompat_nol_mj + 4))
         e_hex(gadai ubah k, "660fd4fa660f70cf4e660fd4f966480f7ef8")
         k.expr_teks = salah
         balik j
@@ -9930,23 +9913,23 @@ f emit_param_semua(gadai ubah k: KeadaanX64, gadai baca daftar: teks, jml: angka
 // Fase11: geser entri ekor daftar posisi (call/rel fungsi kini)
 // sesudah kompaksi prolog ramping. Entri sebelum fungsi kini tidak
 // disentuh. Entri di dalam prolog tidak sah dan ditolak fail-closed.
-f geser_ekor_posisi(gadai ubah k: KeadaanX64, gadai baca daftar: teks, mulai_idx: angka, total: angka, ambang: angka, delta: angka) hasil teks {
-    kalau (mulai_idx >= total) {
+f geser_ekor_posisi(gadai ubah k: KeadaanX64, gadai baca daftar: teks, mulai_off: angka, ambang: angka, delta: angka) hasil teks {
+    // Fase 12: tulis ulang entri ekor di tempat. Cara lama
+    // memindai dan menyalin seluruh awalan daftar pada setiap
+    // fungsi, kuadratik terhadap jumlah panggilan proyek.
+    // Nilai hanya berkurang, jadi kursor tulis tidak pernah
+    // melewati kursor baca dan awalan tidak disentuh sama
+    // sekali. Panjang header dan panjang terekspos tabel
+    // kapasitas disamakan agar append berikutnya tetap di
+    // tempat.
+    n := teks::panjang(gadai baca daftar)
+    kalau (mulai_off >= n) {
         balik daftar
     }
-    n := teks::panjang(gadai baca daftar)
-    off := 0
-    idx := 0
-    selama (idx < mulai_idx dan off < n) {
-        selama (off < n dan teks::byte_di(gadai baca daftar, off) != 44) {
-            off = off + 1
-        }
-        off = off + 1
-        idx = idx + 1
-    }
-    hasil := teks::potong(gadai baca daftar, 0, off)
-    p := off
-    selama (idx < total) {
+    data := mem::baca_u64(daftar, 0)
+    p := mulai_off
+    tulis := mulai_off
+    selama (p < n) {
         e := p
         selama (e < n dan teks::byte_di(gadai baca daftar, e) != 44) {
             e = e + 1
@@ -9959,11 +9942,24 @@ f geser_ekor_posisi(gadai ubah k: KeadaanX64, gadai baca daftar: teks, mulai_idx
                 k.galat = k.galat + 1
             }
         }
-        hasil = hasil + angka_ke_teks(v) + ","
+        t := angka_ke_teks(v)
+        lt := teks::panjang(gadai baca t)
+        i := 0
+        selama (i < lt) {
+            w := mem::tulis_u8(data, tulis + i, teks::byte_di(gadai baca t, i))
+            i = i + 1
+        }
+        tulis = tulis + lt
+        w := mem::tulis_u8(data, tulis, 44)
+        tulis = tulis + 1
         p = e + 1
-        idx = idx + 1
     }
-    balik hasil
+    w := mem::tulis_u64(daftar, 8, tulis)
+    idx := bit::and(bit::geser_kanan(data * (0 - 7046029254386353131), 57), 127)
+    kalau (mem::baca_u64(1610613504 + idx * 8, 0) == data) {
+        w = mem::tulis_u64(1610615552 + idx * 8, 0, tulis)
+    }
+    balik daftar
 }
 
 f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
@@ -10100,9 +10096,56 @@ f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
         }
         delta_kompak := 18 - simpan_byte
         kode_len_kini := teks::panjang(gadai baca k.kode)
-        k.kode = teks::potong(gadai baca k.kode, 0, k.fn_awal + 4) + teks::potong(gadai baca k.kode, k.fn_awal + 8, k.fn_awal + 15) + teks::potong(gadai baca k.kode, k.fn_awal + 22, k.fn_awal + 22 + simpan_byte) + teks::potong(gadai baca k.kode, k.fn_awal + 29, kode_len_kini)
-        k.call_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.call_pos, k.ncall_awal + 0, k.ncall + 0, k.fn_awal + 29, delta_kompak + 0)
-        k.rel_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.rel_pos, k.nrel_awal + 0, k.nrel + 0, k.fn_awal + 29, delta_kompak + 0)
+        // Fase 12: kompaksi di tempat, bukan menyalin seluruh
+        // k.kode. Cara lama kuadratik: tiap fungsi ramping
+        // menyalin semua kode yang sudah terkumpul dan arena teks
+        // bump tidak membebaskan salinan lama, sehingga program
+        // 4000 fungsi kecil butuh RSS 1,5 GiB dan program lebih
+        // besar segfault di dalam compiler. Byte yang dibuang
+        // hanya di prolog fungsi kini dan sesudahnya hanya badan
+        // fungsi kini, jadi geser ekor pendek itu ke kiri di
+        // buffer yang sama lalu pendekkan panjang header teks.
+        // Isi akhir byte-per-byte sama dengan cara lama.
+        pasangan_k := mem::baca_u64(k, 0)
+        data_k := mem::baca_u64(pasangan_k, 0)
+        tujuan_k := k.fn_awal + 4
+        i_k := 0
+        selama (i_k < 7) {
+            w_k := mem::tulis_u8(data_k, tujuan_k + i_k, mem::baca_u8(data_k, k.fn_awal + 8 + i_k))
+            i_k = i_k + 1
+        }
+        tujuan_k = tujuan_k + 7
+        i_k = 0
+        selama (i_k < simpan_byte) {
+            w_k := mem::tulis_u8(data_k, tujuan_k + i_k, mem::baca_u8(data_k, k.fn_awal + 22 + i_k))
+            i_k = i_k + 1
+        }
+        tujuan_k = tujuan_k + simpan_byte
+        sumber_k := k.fn_awal + 29
+        selama (sumber_k + 8 <= kode_len_kini) {
+            w_k := mem::tulis_u64(data_k, tujuan_k, mem::baca_u64(data_k, sumber_k))
+            sumber_k = sumber_k + 8
+            tujuan_k = tujuan_k + 8
+        }
+        selama (sumber_k < kode_len_kini) {
+            w_k := mem::tulis_u8(data_k, tujuan_k, mem::baca_u8(data_k, sumber_k))
+            sumber_k = sumber_k + 1
+            tujuan_k = tujuan_k + 1
+        }
+        w_k := mem::tulis_u64(pasangan_k, 8, kode_len_kini - delta_kompak)
+        // Samakan panjang terekspos tabel kapasitas gabung teks
+        // runtime agar append k.kode berikutnya tetap di tempat
+        // dan tidak menyalin ulang seluruh kode. Tabel 128 entri
+        // direct-mapped di 0x60000300 ptr, 0x60000700 kapasitas,
+        // 0x60000B00 panjang terekspos, indeks hash multiplikatif
+        // alamat data yang sama dengan emit_rt_teks_concat.
+        // Hanya entri yang ptr-nya cocok persis yang disentuh.
+        idx_k := bit::and(bit::geser_kanan(data_k * (0 - 7046029254386353131), 57), 127)
+        kalau (mem::baca_u64(1610613504 + idx_k * 8, 0) == data_k) {
+            w_k = mem::tulis_u64(1610615552 + idx_k * 8, 0, kode_len_kini - delta_kompak)
+        }
+        k.call_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.call_pos, k.call_off_awal + 0, k.fn_awal + 29, delta_kompak + 0)
+        k.rel_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.rel_pos, k.rel_off_awal + 0, k.fn_awal + 29, delta_kompak + 0)
     } kalau tidak {
         sub_val = sub_val + (4 - simpan) * 8
         epi_i2 := 0
@@ -10320,7 +10363,7 @@ fu() hasil angka {
     _var_tanda := larik::baru(8192)
     _tipe_slot := larik::baru(16384)
     _hitung_tmp := larik::baru(512)
-    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv, henti_kepala: 0, lanjut_target: 0, dalam_loop: 0, ext_aktif: salah, desimal_vars: "", expr_desimal: salah, epi_pos: "", nepi: 0, pakai_tumpukan: salah, fn_awal: 0, ext_hidup_aman: salah, callee_terpakai: 0 - 1, ncall_awal: 0, nrel_awal: 0, var_ht_off: _var_off, var_ht_val: _var_val, var_ht_tanda: _var_tanda, var_gen: 1, tipe_slot: _tipe_slot, hitung_tmp: _hitung_tmp, unik_daftar: "", badan_mulai: 0, badan_akhir: 0 }
+    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv, henti_kepala: 0, lanjut_target: 0, dalam_loop: 0, ext_aktif: salah, desimal_vars: "", expr_desimal: salah, epi_pos: "", nepi: 0, pakai_tumpukan: salah, fn_awal: 0, ext_hidup_aman: salah, callee_terpakai: 0 - 1, ncall_awal: 0, nrel_awal: 0, var_ht_off: _var_off, var_ht_val: _var_val, var_ht_tanda: _var_tanda, var_gen: 1, tipe_slot: _tipe_slot, hitung_tmp: _hitung_tmp, unik_daftar: "", badan_mulai: 0, badan_akhir: 0, call_off_awal: 0, rel_off_awal: 0 }
 
     e4(gadai ubah k, 243, 15, 30, 250)
     e_hex(gadai ubah k, "4c8b34244c8d7c2408")
@@ -10389,6 +10432,18 @@ fu() hasil angka {
     daftar_fn(gadai ubah k, "__mem_bebas", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_mem_bebas(gadai ubah k)
+    daftar_fn(gadai ubah k, "__trap_indeks", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_trap_msg(gadai ubah k, "GALAT: indeks!" + b(10))
+    daftar_fn(gadai ubah k, "__trap_bagi_nol", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_trap_msg(gadai ubah k, "GALAT: bagi nol!" + b(10))
+    daftar_fn(gadai ubah k, "__trap_ukuran_larik", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_trap_msg(gadai ubah k, "GALAT: ukuran larik!" + b(10))
+    daftar_fn(gadai ubah k, "__trap_kosong", teks::panjang(gadai baca k.kode))
+    e4(gadai ubah k, 243, 15, 30, 250)
+    emit_trap_msg(gadai ubah k, "GALAT: kosong!" + b(10))
     daftar_fn(gadai ubah k, "__berkas_tulis", teks::panjang(gadai baca k.kode))
     e4(gadai ubah k, 243, 15, 30, 250)
     emit_rt_berkas_tulis(gadai ubah k)
@@ -10589,6 +10644,8 @@ fu() hasil angka {
                         k.fn_awal = fu_pos
                         k.ncall_awal = k.ncall
                         k.nrel_awal = k.nrel
+                        k.call_off_awal = teks::panjang(gadai baca k.call_pos)
+                        k.rel_off_awal = teks::panjang(gadai baca k.rel_pos)
                         daftar_fn(gadai ubah k, "fu", fu_pos)
                         emit_prologue(gadai ubah k)
                         j := ea
@@ -10622,6 +10679,8 @@ fu() hasil angka {
                             k.fn_awal = fn_start_p
                             k.ncall_awal = k.ncall
                             k.nrel_awal = k.nrel
+                            k.call_off_awal = teks::panjang(gadai baca k.call_pos)
+                            k.rel_off_awal = teks::panjang(gadai baca k.rel_pos)
                             daftar_fn(gadai ubah k, gadai baca fnm, fn_start_p)
                             emit_prologue(gadai ubah k)
                             jb_ext := ef

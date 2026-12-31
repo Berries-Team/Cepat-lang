@@ -1,0 +1,419 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Penulis Mach-O macOS fase 12: fondasi backend macOS Vue-Lang.
+//
+// Berkas ini full .vu full Indo dan berdiri sendiri: dijalankan
+// dengan compiler Vue-Lang yang ada (Linux x86_64 sandbox atau
+// Termux ARM64), ia menulis biner Mach-O 64 bit untuk Apple
+// Silicon ARM64 dan Intel x86_64 ke sementara/macos-*. Ini
+// cross-emit fondasi, bukan self-host macOS: toolchain Vue-Lang
+// belum jalan di macOS, yang dibuktikan fase ini adalah wadah
+// Mach-O, syscall BSD Darwin, dan tanda tangan ad-hoc hasil
+// penulis Vue-Lang sendiri jalan di Mac asli lewat GitHub
+// Actions macos-latest. Runtime penuh (mmap, berkas, jaringan,
+// TLS, thread Darwin) pekerjaan fase berikutnya.
+//
+// Tanda tangan ad-hoc penuh meniru bentuk codesign -s -:
+// SuperBlob berisi CodeDirectory versi 0x20400 flags CS_ADHOC,
+// Requirements kosong, dan CMS kosong, semua big-endian, hash
+// SHA-256 per halaman 4096 byte sampai codeLimit. Di Apple
+// Silicon biner arm64 tanpa tanda tangan sah ditolak kernel
+// (SIGKILL), jadi tanda tangan ini wajib, bukan hiasan. Tidak
+// ada codesign eksternal dalam jalur bangun.
+masukan <arus>
+masukan <teks>
+masukan <berkas>
+masukan <kripto>
+
+f b(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f u16le(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 65536
+    }
+    balik b(x % 256) + b((x / 256) % 256)
+}
+
+f u32le(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    balik b(x % 256) + b((x / 256) % 256) + b((x / 65536) % 256) + b((x / 16777216) % 256)
+}
+
+f u64le(v: angka) hasil teks {
+    kalau (v < 0) {
+        pos := 0 - v
+        lo := 0 - (pos % 4294967296)
+        hi := 0 - (pos / 4294967296) - 1
+        kalau (pos % 4294967296 == 0) {
+            lo = 0
+            hi = hi + 1
+        }
+        balik u32le(lo) + u32le(hi)
+    }
+    balik u32le(v % 4294967296) + u32le(v / 4294967296)
+}
+
+f u32be(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    balik b((x / 16777216) % 256) + b((x / 65536) % 256) + b((x / 256) % 256) + b(x % 256)
+}
+
+f nol_banyak(n: angka) hasil teks {
+    hasil := ""
+    i := 0
+    selama (i < n) {
+        hasil = hasil + b(0)
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Nama segmen/seksi Mach-O tepat 16 byte, diisi nol.
+f nama16(gadai baca nama: teks) hasil teks {
+    n := teks::panjang(gadai baca nama)
+    kalau (n >= 16) {
+        balik teks::potong(gadai baca nama, 0, 16)
+    }
+    balik nama + nol_banyak(16 - n)
+}
+
+f nilai_hex(c: angka) hasil angka {
+    kalau (c >= 48 dan c <= 57) {
+        balik c - 48
+    }
+    kalau (c >= 97 dan c <= 102) {
+        balik c - 87
+    }
+    balik 0
+}
+
+// kripto::sha256 memberi hex; tanda tangan butuh byte biner.
+f hex_ke_bin(gadai baca h: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(gadai baca h)
+    i := 0
+    selama (i + 1 < n) {
+        hasil = hasil + b(nilai_hex(teks::byte_di(gadai baca h, i)) * 16 + nilai_hex(teks::byte_di(gadai baca h, i + 1)))
+        i = i + 2
+    }
+    balik hasil
+}
+
+// Satu LC_SEGMENT_64 tanpa seksi (72 byte).
+f segmen64(gadai baca nama: teks, vmaddr: angka, vmsize: angka, fileoff: angka, filesize: angka, maxprot: angka, initprot: angka) hasil teks {
+    hasil := u32le(25) + u32le(72) + nama16(gadai baca nama)
+    hasil = hasil + u64le(vmaddr) + u64le(vmsize) + u64le(fileoff) + u64le(filesize)
+    hasil = hasil + u32le(maxprot) + u32le(initprot) + u32le(0) + u32le(0)
+    balik hasil
+}
+
+// Satu section_64 (80 byte).
+f seksi64(gadai baca nama: teks, gadai baca segmen: teks, addr: angka, ukuran: angka, offset: angka, flags: angka) hasil teks {
+    hasil := nama16(gadai baca nama) + nama16(gadai baca segmen)
+    hasil = hasil + u64le(addr) + u64le(ukuran)
+    hasil = hasil + u32le(offset) + u32le(0) + u32le(0) + u32le(0)
+    hasil = hasil + u32le(flags) + u32le(0) + u32le(0) + u32le(0)
+    balik hasil
+}
+
+// Tanda tangan ad-hoc atas berkas[0:code_limit]. Ukuran hanya
+// bergantung code_limit dan ident, jadi layout dibekukan dulu
+// baru hash dihitung atas byte final.
+f tanda_adhoc(gadai baca berkas: teks, code_limit: angka, gadai baca ident: teks) hasil teks {
+    n_slot := code_limit / 4096
+    ident_n := teks::panjang(gadai baca ident) + 1
+    cd_len := 88 + ident_n + n_slot * 32
+    hash_off := 88 + ident_n
+    cd := u32be(0 - 86111230) + u32be(cd_len)
+    cd = cd + u32be(132096) + u32be(2)
+    cd = cd + u32be(hash_off) + u32be(88)
+    cd = cd + u32be(0) + u32be(n_slot)
+    cd = cd + u32be(code_limit)
+    cd = cd + b(32) + b(2) + b(0) + b(12)
+    cd = cd + u32be(0) + u32be(0) + u32be(0) + u32be(0)
+    cd = cd + u32be(0) + u32be(0)
+    cd = cd + u32be(1) + u32be(0)
+    cd = cd + u32be(0) + u32be(code_limit)
+    cd = cd + u32be(0) + u32be(1)
+    cd = cd + ident + b(0)
+    i := 0
+    selama (i < n_slot) {
+        halaman := teks::potong(gadai baca berkas, i * 4096, (i + 1) * 4096)
+        cd = cd + hex_ke_bin(kripto::sha256(gadai baca halaman))
+        i = i + 1
+    }
+    req := u32be(0 - 86111231) + u32be(12) + u32be(0)
+    cms := u32be(0 - 86111487) + u32be(8)
+    total := 36 + cd_len + 12 + 8
+    hasil := u32be(0 - 86111040) + u32be(total) + u32be(3)
+    hasil = hasil + u32be(0) + u32be(36)
+    hasil = hasil + u32be(2) + u32be(36 + cd_len)
+    hasil = hasil + u32be(65536) + u32be(36 + cd_len + 12)
+    hasil = hasil + cd + req + cms
+    balik hasil
+}
+
+// Bungkus kode+data menjadi Mach-O MH_EXECUTE LC_MAIN.
+// arsitektur 0 = ARM64 Apple Silicon, 1 = x86_64 Intel.
+// Tata letak: header+perintah 632 byte, kode mulai 640,
+// __TEXT satu halaman penuh, __LINKEDIT berisi tanda tangan
+// di akhir berkas persis seperti keluaran ld Apple.
+f bungkus_macho(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks, gadai baca ident: teks) hasil teks {
+    halaman := 16384
+    cputype := 16777228
+    cpusub := 0
+    kalau (arsitektur == 1) {
+        halaman = 4096
+        cputype = 16777223
+        cpusub = 3
+    }
+    kode_off := 640
+    kode_len := teks::panjang(gadai baca kode)
+    data_off := kode_off + kode_len
+    data_len := teks::panjang(gadai baca data)
+    // Fondasi satu halaman __TEXT: kode+data yang tidak muat
+    // ditolak fail-closed (teks kosong), jangan sampai menimpa
+    // __LINKEDIT/tanda tangan diam-diam.
+    kalau (data_off + data_len > halaman) {
+        balik ""
+    }
+    n_slot := halaman / 4096
+    tanda_len := 36 + 88 + teks::panjang(gadai baca ident) + 1 + n_slot * 32 + 12 + 8
+    kepala := u32le(4277009103) + u32le(cputype) + u32le(cpusub) + u32le(2)
+    kepala = kepala + u32le(10) + u32le(600) + u32le(2097285) + u32le(0)
+    perintah := segmen64("__PAGEZERO", 0, 4294967296, 0, 0, 0, 0)
+    teks_seg := u32le(25) + u32le(232) + nama16("__TEXT")
+    teks_seg = teks_seg + u64le(4294967296) + u64le(halaman) + u64le(0) + u64le(halaman)
+    teks_seg = teks_seg + u32le(5) + u32le(5) + u32le(2) + u32le(0)
+    teks_seg = teks_seg + seksi64("__text", "__TEXT", 4294967296 + kode_off, kode_len, kode_off, 2147484672)
+    teks_seg = teks_seg + seksi64("__cstring", "__TEXT", 4294967296 + data_off, data_len, data_off, 2)
+    perintah = perintah + teks_seg
+    perintah = perintah + segmen64("__LINKEDIT", 4294967296 + halaman, halaman, halaman, tanda_len, 1, 1)
+    perintah = perintah + u32le(14) + u32le(32) + u32le(12) + "/usr/lib/dyld" + b(0) + nol_banyak(6)
+    perintah = perintah + u32le(12) + u32le(56) + u32le(24) + u32le(2) + u32le(65536) + u32le(65536)
+    perintah = perintah + "/usr/lib/libSystem.B.dylib" + b(0) + nol_banyak(5)
+    perintah = perintah + u32le(50) + u32le(24) + u32le(1) + u32le(720896) + u32le(720896) + u32le(0)
+    uuid := hex_ke_bin(kripto::sha256(gadai baca kode))
+    perintah = perintah + u32le(27) + u32le(24) + teks::potong(gadai baca uuid, 0, 16)
+    perintah = perintah + u32le(2147483688) + u32le(24) + u64le(kode_off) + u64le(0)
+    perintah = perintah + u32le(2147483682) + u32le(48) + nol_banyak(40)
+    perintah = perintah + u32le(29) + u32le(16) + u32le(halaman) + u32le(tanda_len)
+    isi := kepala + perintah + nol_banyak(kode_off - 632) + kode + data
+    isi = isi + nol_banyak(halaman - teks::panjang(gadai baca isi))
+    balik isi + tanda_adhoc(gadai baca isi, halaman, gadai baca ident)
+}
+
+// Opcode ARM64 32 bit little-endian.
+f op_arm(op: angka) hasil teks {
+    balik u32le(op)
+}
+
+// Halo ARM64: write(1, pesan, 29) lalu exit(0) syscall BSD
+// Darwin, nomor di x16, svc 0x80. Pesan tepat sesudah kode.
+f kode_halo_arm64(data_off: angka) hasil teks {
+    hasil := op_arm(3531604000)
+    hasil = hasil + op_arm(2415919105)
+    hasil = hasil + op_arm(2432696353 + data_off * 1024)
+    hasil = hasil + op_arm(3531604898)
+    hasil = hasil + op_arm(3531604112)
+    hasil = hasil + op_arm(3556773889)
+    hasil = hasil + op_arm(3531603968)
+    hasil = hasil + op_arm(3531604016)
+    hasil = hasil + op_arm(3556773889)
+    balik hasil
+}
+
+// Fib rekursif ARM64: fib(20) dicetak desimal + baris baru.
+// Membuktikan panggilan, tumpukan, aritmetika, dan write.
+// Offset bl ARM64 dalam satuan kata 4 byte, bukan byte;
+// mengali offset kata dengan 4 melompat keluar kode.
+f kode_fib_arm64() hasil teks {
+    hasil := op_arm(3531604608)
+    hasil = hasil + op_arm(2483027968 + 22)
+    hasil = hasil + op_arm(3506471935)
+    hasil = hasil + op_arm(2432729057)
+    hasil = hasil + op_arm(1384120642)
+    hasil = hasil + op_arm(956301346)
+    hasil = hasil + op_arm(3531604003)
+    hasil = hasil + op_arm(3531604292)
+    putaran := teks::panjang(gadai baca hasil) / 4
+    hasil = hasil + op_arm(2596538373)
+    hasil = hasil + op_arm(2600763558)
+    hasil = hasil + op_arm(285262022)
+    hasil = hasil + op_arm(3506439201)
+    hasil = hasil + op_arm(956301350)
+    hasil = hasil + op_arm(2432697443)
+    hasil = hasil + op_arm(2852455392)
+    kini := teks::panjang(gadai baca hasil) / 4
+    // cbnz x0, putaran: offset negatif dibungkus modulo 2^19
+    // di dalam field imm19 agar bit opcode tidak ikut terpinjam
+    // (tanpa ini cbnz berubah jadi cbz dan loop berhenti dini).
+    hasil = hasil + op_arm(3036676096 + 16777216 + (putaran - kini) * 32)
+    hasil = hasil + op_arm(3531604000)
+    hasil = hasil + op_arm(2852324322)
+    hasil = hasil + op_arm(3531604112)
+    hasil = hasil + op_arm(3556773889)
+    hasil = hasil + op_arm(3531603968)
+    hasil = hasil + op_arm(3531604016)
+    hasil = hasil + op_arm(3556773889)
+    fib_awal := teks::panjang(gadai baca hasil) / 4
+    hasil = hasil + op_arm(2847833085)
+    hasil = hasil + op_arm(2835436531)
+    hasil = hasil + op_arm(2852127731)
+    hasil = hasil + op_arm(4043310111)
+    // b.hi: rekursi hanya bila n > 1; n = 0 dan n = 1 balik n.
+    hasil = hasil + op_arm(1409286152 + 2 * 32)
+    hasil = hasil + op_arm(335544320 + 7)
+    // sub x0, x19, 1 lalu fib(n - 1).
+    hasil = hasil + op_arm(3506439776)
+    kini2 := teks::panjang(gadai baca hasil) / 4
+    // Offset bl negatif dibungkus modulo 2^26 di dalam field
+    // imm26; mengurangi basis opcode langsung merusak opcode.
+    hasil = hasil + op_arm(2483027968 + 67108864 + (fib_awal - kini2))
+    hasil = hasil + op_arm(2852127732)
+    // sub x0, x19, 2 lalu fib(n - 2).
+    hasil = hasil + op_arm(3506440800)
+    kini3 := teks::panjang(gadai baca hasil) / 4
+    hasil = hasil + op_arm(2483027968 + 67108864 + (fib_awal - kini3))
+    hasil = hasil + op_arm(2332033664)
+    hasil = hasil + op_arm(2839630835)
+    hasil = hasil + op_arm(2831318013)
+    hasil = hasil + op_arm(3596551104)
+    balik hasil
+}
+
+f e1(hasil: teks, x: angka) hasil teks {
+    balik hasil + b(x)
+}
+
+// Halo x86_64: write lalu exit syscall BSD Darwin kelas
+// 0x2000000, argumen rdi/rsi/rdx, lea rip-relatif ke pesan.
+f kode_halo_x64(data_off: angka) hasil teks {
+    hasil := b(191) + u32le(1)
+    hasil = hasil + b(72) + b(141) + b(53)
+    disp := data_off - (640 + teks::panjang(gadai baca hasil) + 4)
+    hasil = hasil + u32le(disp)
+    hasil = hasil + b(186) + u32le(29)
+    hasil = hasil + b(184) + u32le(33554436)
+    hasil = hasil + b(15) + b(5)
+    hasil = hasil + b(49) + b(255)
+    hasil = hasil + b(184) + u32le(33554433)
+    hasil = hasil + b(15) + b(5)
+    balik hasil
+}
+
+// Fib rekursif x86_64: fib(20) dicetak desimal + baris baru.
+f kode_fib_x64() hasil teks {
+    hasil := b(191) + u32le(20)
+    hasil = hasil + b(232) + u32le(0)
+    panggil1 := teks::panjang(gadai baca hasil) - 4
+    hasil = hasil + b(72) + b(131) + b(236) + b(40)
+    hasil = hasil + b(72) + b(141) + b(116) + b(36) + b(39)
+    hasil = hasil + b(198) + b(6) + b(10)
+    hasil = hasil + b(185) + u32le(1)
+    hasil = hasil + b(65) + b(184) + u32le(10)
+    putaran := teks::panjang(gadai baca hasil)
+    hasil = hasil + b(49) + b(210)
+    hasil = hasil + b(65) + b(247) + b(240)
+    hasil = hasil + b(128) + b(194) + b(48)
+    hasil = hasil + b(72) + b(255) + b(206)
+    hasil = hasil + b(136) + b(22)
+    hasil = hasil + b(255) + b(193)
+    hasil = hasil + b(133) + b(192)
+    // Disp jne dihitung di pernyataan terpisah: membaca
+    // teks::panjang di tengah rantai konkatenasi yang sama
+    // memberi panjang berbeda di x86_64 dan ARM64.
+    disp_jne := putaran - (teks::panjang(gadai baca hasil) + 2)
+    hasil = hasil + b(117) + b(disp_jne)
+    hasil = hasil + b(137) + b(202)
+    hasil = hasil + b(191) + u32le(1)
+    hasil = hasil + b(184) + u32le(33554436)
+    hasil = hasil + b(15) + b(5)
+    hasil = hasil + b(49) + b(255)
+    hasil = hasil + b(184) + u32le(33554433)
+    hasil = hasil + b(15) + b(5)
+    fib_awal := teks::panjang(gadai baca hasil)
+    hasil = hasil + b(131) + b(255) + b(2)
+    hasil = hasil + b(114) + b(25)
+    hasil = hasil + b(83)
+    hasil = hasil + b(137) + b(251)
+    hasil = hasil + b(141) + b(123) + b(255)
+    hasil = hasil + b(232) + u32le(0)
+    panggil2 := teks::panjang(gadai baca hasil) - 4
+    hasil = hasil + b(80)
+    hasil = hasil + b(141) + b(123) + b(254)
+    hasil = hasil + b(232) + u32le(0)
+    panggil3 := teks::panjang(gadai baca hasil) - 4
+    hasil = hasil + b(89)
+    hasil = hasil + b(1) + b(200)
+    hasil = hasil + b(91)
+    hasil = hasil + b(195)
+    hasil = hasil + b(137) + b(248)
+    hasil = hasil + b(195)
+    data := hasil
+    hasil = ""
+    i := 0
+    n := teks::panjang(gadai baca data)
+    selama (i < n) {
+        kalau (i == panggil1) {
+            hasil = hasil + u32le(fib_awal - (panggil1 + 4))
+            i = i + 4
+        } kalau tidak {
+            kalau (i == panggil2) {
+                hasil = hasil + u32le(fib_awal - (panggil2 + 4))
+                i = i + 4
+            } kalau tidak {
+                kalau (i == panggil3) {
+                    hasil = hasil + u32le(fib_awal - (panggil3 + 4))
+                    i = i + 4
+                } kalau tidak {
+                    hasil = hasil + b(teks::byte_di(gadai baca data, i))
+                    i = i + 1
+                }
+            }
+        }
+    }
+    balik hasil
+}
+
+f tulis_macho(gadai baca jalur: teks, gadai baca isi: teks) hasil angka {
+    kalau (teks::panjang(gadai baca isi) == 0) {
+        arus::baris("galat: Mach-O kosong ditolak " + jalur)
+        balik 1
+    }
+    rc := berkas::tulis(gadai baca jalur, gadai baca isi)
+    kalau (rc != 0) {
+        arus::baris("galat: gagal menulis " + jalur)
+        balik 1
+    }
+    arus::baris(gadai baca jalur)
+    arus::baris(teks::panjang(gadai baca isi))
+    balik 0
+}
+
+fu() hasil angka {
+    pesan := "Halo dari Vue-Lang di macOS!" + b(10)
+    galat := 0
+    kode_ha := kode_halo_arm64(640 + 36)
+    galat = galat + tulis_macho("sementara/macos-halo-arm64", bungkus_macho(0, gadai baca kode_ha, gadai baca pesan, "halo-vue"))
+    kode_fa := kode_fib_arm64()
+    galat = galat + tulis_macho("sementara/macos-fib-arm64", bungkus_macho(0, gadai baca kode_fa, "", "fib-vue"))
+    kode_hx := kode_halo_x64(640 + 33)
+    galat = galat + tulis_macho("sementara/macos-halo-x86_64", bungkus_macho(1, gadai baca kode_hx, gadai baca pesan, "halo-vue"))
+    kode_fx := kode_fib_x64()
+    galat = galat + tulis_macho("sementara/macos-fib-x86_64", bungkus_macho(1, gadai baca kode_fx, "", "fib-vue"))
+    kalau (galat != 0) {
+        arus::baris("MACHO_GALAT")
+        balik 1
+    }
+    arus::baris("MACHO:ok")
+    balik 0
+}

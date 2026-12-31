@@ -1,0 +1,76 @@
+name: macOS fase 12
+
+# Fondasi backend macOS Vue-Lang: biner Mach-O hasil penulis
+# arsitek-vu/macho.vu (full .vu, tanda tangan ad-hoc buatan
+# sendiri) dijalankan di Mac asli. Angka di sini angka dasar
+# pertama, belum ada pembanding fase sebelumnya, jadi belum
+# ada klaim 5x macOS. Biner Intel x86_64 di runner Apple
+# Silicon hanya bukti jalan lewat Rosetta, bukan benchmark
+# native Intel.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "uji/macos/**"
+      - "arsitek-vu/macho.vu"
+      - ".github/workflows/macos-fase12.yml"
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Info runner
+        run: |
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+          sw_vers
+          file uji/macos/macos-halo-arm64 uji/macos/macos-fib-arm64 uji/macos/macos-halo-x86_64 uji/macos/macos-fib-x86_64
+      - name: Verifikasi tanda tangan ad-hoc
+        run: |
+          for f in uji/macos/macos-halo-arm64 uji/macos/macos-fib-arm64 uji/macos/macos-halo-x86_64 uji/macos/macos-fib-x86_64; do
+            echo "== $f"
+            codesign --verify --verbose=2 "$f" || true
+            codesign -dvvv "$f" 2>&1 | head -n 20 || true
+          done
+      - name: Jalankan native arsitektur runner
+        run: |
+          chmod +x uji/macos/*
+          arch="$(uname -m)"
+          echo "arsitektur runner: $arch"
+          if [ "$arch" = "arm64" ]; then
+            out="$(./uji/macos/macos-halo-arm64)"
+            echo "halo-arm64: $out"
+            test "$out" = "Halo dari Vue-Lang di macOS!"
+            out="$(./uji/macos/macos-fib-arm64)"
+            echo "fib-arm64: $out"
+            test "$out" = "6765"
+          else
+            out="$(./uji/macos/macos-halo-x86_64)"
+            echo "halo-x86_64: $out"
+            test "$out" = "Halo dari Vue-Lang di macOS!"
+            out="$(./uji/macos/macos-fib-x86_64)"
+            echo "fib-x86_64: $out"
+            test "$out" = "6765"
+          fi
+      - name: Angka dasar fib native (200x fib20)
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then bin=./uji/macos/macos-fib-arm64; else bin=./uji/macos/macos-fib-x86_64; fi
+          start=$(python3 -c 'import time; print(time.time_ns())')
+          i=0
+          while [ $i -lt 200 ]; do "$bin" > /dev/null; i=$((i+1)); done
+          end=$(python3 -c 'import time; print(time.time_ns())')
+          python3 -c "print(f'fib20 native 200x: {($end-$start)/1e6:.1f} ms total, {($end-$start)/200/1e6:.3f} ms/run')"
+      - name: Biner arsitektur lain (Rosetta, hanya bukti jalan)
+        continue-on-error: true
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then
+            arch -x86_64 ./uji/macos/macos-halo-x86_64
+            arch -x86_64 ./uji/macos/macos-fib-x86_64
+          else
+            echo "runner Intel: biner arm64 tidak bisa jalan di sini"
+          fi
