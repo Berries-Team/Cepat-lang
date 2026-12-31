@@ -1,0 +1,136 @@
+// Uji murni fase 9 parser frame stream dispatch paket server
+// dan snapshot JSON tanpa soket soket nyata diuji alat luar
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan "../../stdlib/situs/situs.vu"
+masukan "../../stdlib/situs/websocket.vu"
+masukan "../../stdlib/cherry/multiplayer.vu"
+
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 0) {
+        pesan := "GAGAL " + nama
+        arus::baris(gadai baca pesan)
+        balik 1
+    }
+    pesan2 := "OK " + nama
+    arus::baris(gadai baca pesan2)
+    balik 0
+}
+
+fu() hasil angka {
+    gagal := 0
+    // Frame klien mask payload biner berisi byte nol
+    payload := mp_paket_input(0, 1, 7, 0, 0 - 1000, 0, 0, 0 - 1, 0 - 1)
+    frame := ws_frame_mask_bangun(130, gadai baca payload, 17, 34, 51, 68)
+    pj_frame := teks::panjang(gadai baca frame)
+    gagal = gagal + cek("frame mask terbangun", pj_frame > 10)
+    total := situs_ws_bingkai_total(gadai baca frame, 1, 65536)
+    gagal = gagal + cek("total frame utuh", total == pj_frame)
+    potong3 := teks::potong(gadai baca frame, 0, 3)
+    gagal = gagal + cek("frame terpotong tunggu", situs_ws_bingkai_total(gadai baca potong3, 1, 65536) == 0)
+    potong6 := teks::potong(gadai baca frame, 0, 6)
+    gagal = gagal + cek("frame terpotong mask tunggu", situs_ws_bingkai_total(gadai baca potong6, 1, 65536) == 0)
+    gabung_frame := frame + frame
+    total_gabung := situs_ws_bingkai_total(gadai baca gabung_frame, 1, 65536)
+    gagal = gagal + cek("frame menempel total pertama", total_gabung == pj_frame)
+    sisa := situs_ws_sisa(gadai baca gabung_frame, total_gabung)
+    gagal = gagal + cek("sisa frame kedua utuh", situs_ws_bingkai_total(gadai baca sisa, 1, 65536) == pj_frame)
+    opcode := situs_ws_bingkai_opcode(gadai baca frame)
+    gagal = gagal + cek("opcode biner", opcode == 2)
+    payload_balik := situs_ws_bingkai_payload(gadai baca frame)
+    gagal = gagal + cek("payload mask dibuka sama", payload_balik == payload)
+    // Putaran buffer mem seperti slot server frame ditulis dua
+    // tahap terpotong lalu dibaca kembali sebagai teks
+    buf_mem := mem::alok(8192)
+    j0 := 0
+    selama (j0 < 3) {
+        w0 := mem::tulis_u8(buf_mem, j0, teks::byte_di(gadai baca frame, j0))
+        j0 = j0 + 1
+    }
+    j1 := 3
+    selama (j1 < pj_frame) {
+        w1 := mem::tulis_u8(buf_mem, j1, teks::byte_di(gadai baca frame, j1))
+        j1 = j1 + 1
+    }
+    frame_balik := mp_mem_ke_teks(buf_mem, 0, pj_frame)
+    gagal = gagal + cek("buffer mem frame sama", frame_balik == frame)
+    payload_mem := situs_ws_bingkai_payload(gadai baca frame_balik)
+    gagal = gagal + cek("payload dari buffer mem sama", payload_mem == payload)
+    bebas_buf := mem::bebas(buf_mem, 8192)
+    // Frame server tanpa mask ditolak sebagai frame klien
+    frame_server := situs_ws_bingkai_biner(gadai baca payload)
+    gagal = gagal + cek("tanpa mask ditolak klien", situs_ws_bingkai_total(gadai baca frame_server, 1, 65536) == 0 - 1)
+    pj_server := teks::panjang(gadai baca frame_server)
+    gagal = gagal + cek("frame server sah arah server", situs_ws_bingkai_total(gadai baca frame_server, 0, 65536) == pj_server)
+    // Payload raksasa ditolak sebelum byte lengkap tiba
+    gagal = gagal + cek("payload lewat batas ditolak", situs_ws_bingkai_total(gadai baca frame, 1, 4) == 0 - 1)
+    // Fragmentasi FIN nol ditolak
+    frag := teks::dari_byte(2) + teks::potong(gadai baca frame, 1, pj_frame)
+    gagal = gagal + cek("fragmentasi ditolak", situs_ws_bingkai_total(gadai baca frag, 1, 65536) == 0 - 1)
+    // Upgrade deteksi token
+    nl := http_crlf()
+    req := "GET /ws HTTP/1.1" + nl
+    req = req + "Host: 127.0.0.1:18094" + nl
+    req = req + "Upgrade: websocket" + nl
+    req = req + "Connection: Upgrade" + nl
+    req = req + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" + nl
+    req = req + "Sec-WebSocket-Version: 13" + nl + nl
+    gagal = gagal + cek("deteksi upgrade", situs_ws_adalah_upgrade(gadai baca req) == 1)
+    gagal = gagal + cek("handshake aman same origin bahan", ws_handshake_aman(gadai baca req, "http://127.0.0.1:18094", "") == 1)
+    kunci := http_ambil_header(gadai baca req, "sec-websocket-key")
+    terima := ws_accept_key(gadai baca kunci)
+    gagal = gagal + cek("accept contoh RFC6455", terima == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    // Dispatch paket server gabung mulai input curang spoof
+    s := mp_buat(20)
+    r := mp_ruangan_buat(s, "anggur-arena", 4)
+    kotak := mem::alok(64)
+    paket_a := mp_paket_gabung(r, "andi")
+    resp_a := mp_server_paket(s, 0 - 1, gadai baca paket_a, 0, kotak)
+    a := mem::baca_u64(kotak, 8)
+    gagal = gagal + cek("dispatch gabung a", mem::baca_u64(kotak, 0) == 0 dan a >= 0)
+    paket_b := mp_paket_gabung(r, "budi")
+    resp_b := mp_server_paket(s, 0 - 1, gadai baca paket_b, 0, kotak)
+    b := mem::baca_u64(kotak, 8)
+    gagal = gagal + cek("dispatch gabung b mulai", b >= 0 dan b != a dan mem::baca_u64(kotak, 32) == 1)
+    gagal = gagal + cek("ruangan main sesudah dua gabung", mp_ruangan_keadaan(s, r) == 1)
+    x_a0 := mp_pemain_x(s, a)
+    paket_in := mp_paket_input(r, a, 1, 0, 1000, 0, 0, 0 - 1, 0 - 1)
+    resp_in := mp_server_paket(s, a, gadai baca paket_in, 50, kotak)
+    gagal = gagal + cek("dispatch input sah", mem::baca_u64(kotak, 0) == 0)
+    tick1 := mp_tick_satu(s, 50)
+    gagal = gagal + cek("input dispatch menggerakkan", mp_pemain_x(s, a) == x_a0 + 300)
+    paket_spoof := mp_paket_input(r, b, 2, 0, 1000, 0, 0, 0 - 1, 0 - 1)
+    resp_spoof := mp_server_paket(s, a, gadai baca paket_spoof, 60, kotak)
+    gagal = gagal + cek("spoof identitas ditolak", mem::baca_u64(kotak, 0) == 0 - 8)
+    paket_tele := mp_paket_input(r, b, 1, 0, 0, 0, 0, 99000, 99000)
+    resp_tele := mp_server_paket(s, b, gadai baca paket_tele, 60, kotak)
+    gagal = gagal + cek("teleport ditolak dispatch", mem::baca_u64(kotak, 0) == 0 - 4)
+    paket_ping := mp_paket_ping(r, a, 4242)
+    resp_ping := mp_server_paket(s, a, gadai baca paket_ping, 70, kotak)
+    kepala := mem::alok(64)
+    gagal = gagal + cek("ping dispatch pong", mp_paket_kepala(gadai baca resp_ping, kepala) == 0 dan mem::baca_u64(kepala, 0) == 6)
+    paket_rusak := teks::dari_byte(88) + teks::potong(gadai baca paket_in, 1, teks::panjang(gadai baca paket_in))
+    resp_rusak := mp_server_paket(s, a, gadai baca paket_rusak, 80, kotak)
+    gagal = gagal + cek("paket rusak kode minus dua belas", mem::baca_u64(kotak, 0) == 0 - 12)
+    json := mp_snapshot_json(s, r)
+    pj_json := teks::panjang(gadai baca json)
+    gagal = gagal + cek("snapshot json berisi pemain", pj_json > 80)
+    snap := mp_snapshot_buat(s, a, 1)
+    pj_snap := teks::panjang(gadai baca snap)
+    gagal = gagal + cek("snapshot biner lebih kecil json", pj_snap < pj_json)
+    bebas_kepala := mem::bebas(kepala, 64)
+    bebas_kotak := mem::bebas(kotak, 64)
+    bebas_s := mp_bebas(s)
+    pesan_gagal := "gagal=" + mp_angka_teks(gagal)
+    arus::baris(gadai baca pesan_gagal)
+    kalau (gagal == 0) {
+        arus::baris("UJI_PAKET_MP_WS:ok")
+        balik 0
+    }
+    balik 1
+}

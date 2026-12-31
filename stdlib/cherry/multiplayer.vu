@@ -24,6 +24,9 @@
 // Pemanggil wajib masukan arus teks mem bit sebelum berkas ini
 // Transport soket ada di contoh server memakai jaringan dan situs
 // berkas ini murni logika supaya deterministik dan mudah diuji
+// Fase 9 dispatch paket klien mp_server_paket dan snapshot JSON
+// ada di bawah transport websocket di stdlib situs websocket.vu
+// contoh hidup contoh multiplayer_ws_cherry server dan utama
 //
 // Tata letak server 131072 byte
 // kepala 0 ajaib 8 generasi 16 tick 24 tick_hz 32 dt_ms
@@ -1836,4 +1839,286 @@ f mp_klien_koreksi_redam(k: angka) hasil angka {
     w0 := mem::tulis_u64(k, 104, mem::baca_u64(k, 104) * 3 / 4)
     w1 := mem::tulis_u64(k, 112, mem::baca_u64(k, 112) * 3 / 4)
     balik 0
+}
+
+// --- Fase 9 dispatch paket klien di server murni tanpa soket ---
+// Transport websocket atau TCP menyerahkan satu paket biner utuh
+// ke mp_server_paket dan mengirim balik teks respons bila ada
+// Identitas pemain terikat koneksi oleh transport kepala paket
+// tidak pernah dipercaya sebagai identitas input yang mengaku
+// pemain lain atau ruangan lain ditolak sebagai curang
+// kotak hasil pemanggil alok minimal 40 byte
+//   0 kode 8 pemain sesudah 16 jenis paket 24 ruangan
+//   32 mulai_baru 1 bila gabung ini memulai ruangan
+// Kode 0 diterima negatif mp_input untuk input
+// -8 identitas palsu -9 jenis arah salah -10 belum gabung
+// -11 sudah gabung -12 paket rusak -1 -2 gabung gagal
+// Respons sambutan pong tolak lobi atau kosong snapshot tetap
+// dibuat transport per tick dengan mp_snapshot_buat
+
+f mp_server_paket(s: angka, terikat: angka, gadai baca paket: teks, sekarang_ms: angka, kotak: angka) hasil teks {
+    kalau (mp_sah(s) == 0 atau kotak == 0) {
+        balik ""
+    }
+    w_kode := mem::tulis_u64(kotak, 0, 0 - 12)
+    w_pemain := mem::tulis_u64(kotak, 8, terikat)
+    w_jenis := mem::tulis_u64(kotak, 16, 0 - 1)
+    w_ruangan := mem::tulis_u64(kotak, 24, 0 - 1)
+    w_mulai := mem::tulis_u64(kotak, 32, 0)
+    kepala := mem::alok(64)
+    kalau (kepala == 0) {
+        balik ""
+    }
+    kalau (mp_paket_kepala(gadai baca paket, kepala) != 0) {
+        b_kepala := mem::bebas(kepala, 64)
+        balik ""
+    }
+    jenis := mem::baca_u64(kepala, 0)
+    ruangan := mem::baca_u64(kepala, 8)
+    pemain_kepala := mem::baca_u64(kepala, 16)
+    seq := mem::baca_u64(kepala, 24)
+    tick_kepala := mem::baca_u64(kepala, 32)
+    pj := mem::baca_u64(kepala, 40)
+    akhir_payload := 16 + pj
+    w_jenis2 := mem::tulis_u64(kotak, 16, jenis)
+    w_ruangan2 := mem::tulis_u64(kotak, 24, ruangan)
+    kalau (jenis == 1) {
+        kalau (terikat >= 0) {
+            w1 := mem::tulis_u64(kotak, 0, 0 - 11)
+            b1 := mem::bebas(kepala, 64)
+            balik mp_paket_tolak(ruangan, terikat, 0 - 11)
+        }
+        nama := teks::potong(gadai baca paket, 16, akhir_payload)
+        p := mp_gabung(s, ruangan, gadai baca nama, sekarang_ms)
+        kalau (p < 0) {
+            w2 := mem::tulis_u64(kotak, 0, p)
+            b2 := mem::bebas(kepala, 64)
+            balik mp_paket_tolak(ruangan, 255, p)
+        }
+        w3 := mem::tulis_u64(kotak, 8, p)
+        w4 := mem::tulis_u64(kotak, 0, 0)
+        keadaan := mp_ruangan_keadaan(s, ruangan)
+        jumlah := mp_ruangan_jumlah(s, ruangan)
+        kalau (keadaan == 0 dan jumlah >= 2) {
+            mulai := mp_ruangan_mulai(s, ruangan)
+            kalau (mulai == 0) {
+                w5 := mem::tulis_u64(kotak, 32, 1)
+            }
+        }
+        sambutan := mp_paket_sambutan(s, p)
+        b3 := mem::bebas(kepala, 64)
+        balik sambutan
+    }
+    kalau (jenis == 10) {
+        w6 := mem::tulis_u64(kotak, 0, 0)
+        lobi := mp_paket_lobi(s)
+        b4 := mem::bebas(kepala, 64)
+        balik lobi
+    }
+    kalau (jenis != 2 dan jenis != 5 dan jenis != 7 dan jenis != 8) {
+        w7 := mem::tulis_u64(kotak, 0, 0 - 9)
+        b5 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, pemain_kepala, 0 - 9)
+    }
+    kalau (terikat < 0 atau mp_pemain_sah(s, terikat) == 0) {
+        w8 := mem::tulis_u64(kotak, 0, 0 - 10)
+        w9 := mem::tulis_u64(kotak, 8, 0 - 1)
+        b6 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, pemain_kepala, 0 - 10)
+    }
+    ruangan_saya := mp_pemain_ruangan(s, terikat)
+    kalau (pemain_kepala != terikat atau ruangan != ruangan_saya) {
+        dasar_saya := mp_pemain_dasar(terikat)
+        pel := mp_pelanggaran_catat(s, dasar_saya)
+        curang_lama := mem::baca_u64(s, 80)
+        w10 := mem::tulis_u64(s, 80, curang_lama + 1)
+        ditolak_lama := mem::baca_u64(s, 72)
+        w11 := mem::tulis_u64(s, 72, ditolak_lama + 1)
+        w12 := mem::tulis_u64(kotak, 0, 0 - 8)
+        b7 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan_saya, terikat, 0 - 8)
+    }
+    kalau (jenis == 8) {
+        keluar := mp_keluar(s, terikat)
+        w13 := mem::tulis_u64(kotak, 0, keluar)
+        w14 := mem::tulis_u64(kotak, 8, 0 - 1)
+        b8 := mem::bebas(kepala, 64)
+        balik ""
+    }
+    kalau (jenis == 7) {
+        ack := mp_ack(s, terikat, tick_kepala, sekarang_ms)
+        w15 := mem::tulis_u64(kotak, 0, 0)
+        b9 := mem::bebas(kepala, 64)
+        balik ""
+    }
+    kalau (jenis == 5) {
+        waktu := sekarang_ms
+        kalau (pj > 0) {
+            kalau (mp_baca_varint(gadai baca paket, 16, kepala) != 0) {
+                w16 := mem::tulis_u64(kotak, 0, 0 - 12)
+                b10 := mem::bebas(kepala, 64)
+                balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+            }
+            waktu = mem::baca_u64(kepala, 0)
+            pos_akhir := mem::baca_u64(kepala, 8)
+            kalau (pos_akhir != akhir_payload) {
+                w17 := mem::tulis_u64(kotak, 0, 0 - 12)
+                b11 := mem::bebas(kepala, 64)
+                balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+            }
+        }
+        detak := mp_detak(s, terikat, sekarang_ms)
+        w18 := mem::tulis_u64(kotak, 0, 0)
+        pong := mp_paket_pong(ruangan, terikat, waktu)
+        b12 := mem::bebas(kepala, 64)
+        balik pong
+    }
+    // Jenis 2 input payload dx dy tombol klaim_x klaim_y
+    pos := 16
+    kalau (mp_baca_zigzag(gadai baca paket, pos, kepala) != 0) {
+        w19 := mem::tulis_u64(kotak, 0, 0 - 12)
+        b13 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    dx := mem::baca_u64(kepala, 0)
+    pos = mem::baca_u64(kepala, 8)
+    kalau (mp_baca_zigzag(gadai baca paket, pos, kepala) != 0) {
+        w20 := mem::tulis_u64(kotak, 0, 0 - 12)
+        b14 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    dy := mem::baca_u64(kepala, 0)
+    pos = mem::baca_u64(kepala, 8)
+    kalau (mp_baca_varint(gadai baca paket, pos, kepala) != 0) {
+        w21 := mem::tulis_u64(kotak, 0, 0 - 12)
+        b15 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    tombol := mem::baca_u64(kepala, 0)
+    pos = mem::baca_u64(kepala, 8)
+    kalau (mp_baca_zigzag(gadai baca paket, pos, kepala) != 0) {
+        w22 := mem::tulis_u64(kotak, 0, 0 - 12)
+        b16 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    klaim_x := mem::baca_u64(kepala, 0)
+    pos = mem::baca_u64(kepala, 8)
+    kalau (mp_baca_zigzag(gadai baca paket, pos, kepala) != 0) {
+        w23 := mem::tulis_u64(kotak, 0, 0 - 12)
+        b17 := mem::bebas(kepala, 64)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    klaim_y := mem::baca_u64(kepala, 0)
+    pos = mem::baca_u64(kepala, 8)
+    b18 := mem::bebas(kepala, 64)
+    kalau (pos != akhir_payload) {
+        w24 := mem::tulis_u64(kotak, 0, 0 - 12)
+        balik mp_paket_tolak(ruangan, terikat, 0 - 12)
+    }
+    kode_input := mp_input(s, terikat, seq, dx, dy, tombol, klaim_x, klaim_y, sekarang_ms)
+    w25 := mem::tulis_u64(kotak, 0, kode_input)
+    kalau (kode_input != 0) {
+        balik mp_paket_tolak(ruangan, terikat, kode_input)
+    }
+    balik ""
+}
+
+// --- Snapshot JSON pembanding dan jembatan HTTP ---
+// Bentuk teks yang sama informasinya dengan snapshot penuh untuk
+// klien yang hanya bisa ambil HTTP dan untuk benchmark jujur
+// melawan snapshot delta biner jalur websocket memakai biner
+
+f mp_angka_teks(v: angka) hasil teks {
+    kalau (v == 0) {
+        balik "0"
+    }
+    neg := 0
+    x := v
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    rev := ""
+    selama (x > 0) {
+        d := x % 10
+        ch := teks::dari_byte(48 + d)
+        rev = rev + ch
+        x = x / 10
+    }
+    out := ""
+    kalau (neg == 1) {
+        out = "-"
+    }
+    nrev := teks::panjang(gadai baca rev)
+    i := nrev - 1
+    selama (i >= 0) {
+        b := teks::byte_di(gadai baca rev, i)
+        ch2 := teks::dari_byte(b + 0)
+        out = out + ch2
+        i = i - 1
+    }
+    balik out
+}
+
+f mp_json_nama(gadai baca nama: teks) hasil teks {
+    q := teks::dari_byte(34)
+    bs := teks::dari_byte(92)
+    out := q
+    n := teks::panjang(gadai baca nama)
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca nama, i)
+        kalau (b == 34 atau b == 92) {
+            out = out + bs
+        }
+        ch := teks::dari_byte(b + 0)
+        out = out + ch
+        i = i + 1
+    }
+    out = out + q
+    balik out
+}
+
+f mp_snapshot_json(s: angka, r: angka) hasil teks {
+    kalau (mp_ruangan_sah(s, r) == 0) {
+        balik ""
+    }
+    q := teks::dari_byte(34)
+    tick := mem::baca_u64(s, 16)
+    out := "{"
+    out = out + q + "tick" + q + ":" + mp_angka_teks(tick)
+    out = out + "," + q + "ruangan" + q + ":" + mp_angka_teks(r)
+    keadaan := mp_ruangan_keadaan(s, r)
+    out = out + "," + q + "keadaan" + q + ":" + mp_angka_teks(keadaan)
+    out = out + "," + q + "pemain" + q + ":["
+    pertama := 1
+    pos := 0
+    selama (pos < mp_maks_pemain_ruangan()) {
+        p := mp_anggota_di_posisi(s, r, pos)
+        kalau (p >= 0) {
+            kalau (pertama == 0) {
+                out = out + ","
+            }
+            pertama = 0
+            nama := mp_pemain_nama(s, p)
+            nama_json := mp_json_nama(gadai baca nama)
+            out = out + "{" + q + "id" + q + ":" + mp_angka_teks(p)
+            out = out + "," + q + "nama" + q + ":" + nama_json
+            px := mp_pemain_x(s, p)
+            py := mp_pemain_y(s, p)
+            pvx := mp_pemain_vx(s, p)
+            pvy := mp_pemain_vy(s, p)
+            pskor := mp_pemain_skor(s, p)
+            out = out + "," + q + "x" + q + ":" + mp_angka_teks(px)
+            out = out + "," + q + "y" + q + ":" + mp_angka_teks(py)
+            out = out + "," + q + "vx" + q + ":" + mp_angka_teks(pvx)
+            out = out + "," + q + "vy" + q + ":" + mp_angka_teks(pvy)
+            out = out + "," + q + "skor" + q + ":" + mp_angka_teks(pskor)
+            tutup_objek := teks::dari_byte(125)
+            out = out + tutup_objek
+        }
+        pos = pos + 1
+    }
+    out = out + "]}"
+    balik out
 }

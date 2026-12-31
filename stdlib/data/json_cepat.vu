@@ -1,6 +1,15 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
 // JSON cepat native Vue-Lang jalur mentah memori
-// Pengurai tape arena simpul 32 byte tanpa salin sumber untuk API mem
+// Pengurai tape arena simpul 16 byte kemas tanpa salin sumber API mem
+// Kata nol awal 24 bit akhir kurang satu 24 bit jenis 3 bit
+// saudara rendah 13 bit Kata satu kunci awal akhir 24 bit
+// cache panjang anggota 5 bit bendera punya anak bit 53
+// saudara tinggi 10 bit Cache nol berarti jalur umum
+// cache terisi bila anggota daun rapat tanpa spasi dan
+// panjang total kunci sampai nilai tidak di atas 31
+// Batas n 16 MiB membuat geser sumber dan indeks simpul muat
+// Anak pertama wadah selalu simpul berikut urutan dalam
+// Jumlah anak dihitung jalan saudara bukan disimpan
 // Anak ditambah O satu Saudara ditulis saat daun dibuat
 // atau wadah ditutup induk hanya menambal anak terakhir
 // Teks dipindai SWAR delapan byte sekali untuk kutip garis miring
@@ -246,26 +255,28 @@ f jc_simpul(doc: angka, tape: angka, jenis: angka, awal: angka, akhir: angka) ha
     jml := mem::baca_u64(doc, 40)
     kap := mem::baca_u64(doc, 32)
     kalau (jml >= kap) { balik 0 - 1 }
-    a := tape + jml * 32
-    w0 := mem::tulis_u64(a, 0, awal + jenis * 4294967296)
-    w1 := mem::tulis_u64(a, 8, akhir)
-    w2 := mem::tulis_u64(a, 16, 0)
-    w3 := mem::tulis_u64(a, 24, 0)
+    a := tape + jml * 16
+    w0 := mem::tulis_u64(a, 0, awal + (akhir - 1) * 16777216 + jenis * 18014398509481984)
+    w1 := mem::tulis_u64(a, 8, 0)
     w4 := mem::tulis_u64(doc, 40, jml + 1)
     balik jml
 }
 // Tempel anak ke induk memakai terakhir lokal milik pemanggil
 // Hasil anak bila berhasil atau negatif satu
 f jc_tempel(tape: angka, induk: angka, terakhir: angka, anak: angka) hasil angka {
-    aa := tape + anak * 32
+    saudara := anak + 1
     kalau (terakhir < 0) {
-        ia := tape + induk * 32
-        lama := mem::baca_u64(ia, 16)
-        w := mem::tulis_u64(ia, 16, bit::and(lama, 4294967295) + (anak + 1) * 4294967296)
+        ia := tape + induk * 16
+        lama := mem::baca_u64(ia, 8)
+        w := mem::tulis_u64(ia, 8, bit::or(lama, 9007199254740992))
     } kalau tidak {
-        la := tape + terakhir * 32
-        lama2 := mem::baca_u64(la, 24)
-        w2 := mem::tulis_u64(la, 24, anak + 1 + bit::and(lama2, 0 - 4294967296))
+        la := tape + terakhir * 16
+        lama0 := mem::baca_u64(la, 0)
+        bersih0 := bit::and(lama0, 2251799813685247)
+        w0 := mem::tulis_u64(la, 0, bersih0 + bit::and(saudara, 8191) * 2251799813685248)
+        lama1 := mem::baca_u64(la, 8)
+        bersih1 := bit::and(lama1, 18014398509481983)
+        w1 := mem::tulis_u64(la, 8, bersih1 + bit::geser_kanan(saudara, 13) * 18014398509481984)
     }
     balik anak
 }
@@ -288,26 +299,22 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
         b = mem::baca_u8(src, p)
     }
     kalau (b == 123) {
-        a := tape + jml * 32
-        w0 := mem::tulis_u64(a, 0, p + 4294967296)
-        w1 := mem::tulis_u64(a, 8, p + k_awal * 4294967296)
+        a := tape + jml * 16
+        awal_wadah := p
         jml_anak := jml + 1
-        ptr_anak := a + 32
+        ptr_anak := a + 16
         ptr_terakhir := 0
         kap_lokal := mem::baca_u64(doc, 32)
         p = p + 1
         kalau (p < n dan mem::baca_u8(src, p) <= 32) { p = jc_lewati(src, n, p) }
-        hitung := 0
         kalau (p < n dan mem::baca_u8(src, p) == 125) {
-            w5 := mem::tulis_u64(a, 8, p + 1 + k_awal * 4294967296)
-            w6 := mem::tulis_u64(a, 16, k_akhir)
             saudara_kosong := jml + 2
             kalau (dalam == 0) { saudara_kosong = 0 }
-            w7 := mem::tulis_u64(a, 24, saudara_kosong)
+            w5 := mem::tulis_u64(a, 0, awal_wadah + p * 16777216 + 281474976710656 + bit::and(saudara_kosong, 8191) * 2251799813685248)
+            w6 := mem::tulis_u64(a, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_kosong, 13) * 18014398509481984)
             balik 2 + (p + 1) * 4294967296
         }
-        // Fase tujuh anak pertama pasti jml tambah satu
-        w8 := mem::tulis_u64(a, 16, k_akhir + (jml + 2) * 4294967296)
+        // Anak pertama pasti simpul berikut urutan dalam
         selama (1 == 1) {
             ka := 0
             kk := 0
@@ -373,32 +380,7 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             kalau (b == 34) {
                 akhir := p + 1
                 ketemu_teks := 0
-                // Fase tujuh teks anggota pendek satu sampai tiga
-                // byte cek langsung sebelum pindai SWAR
-                kalau (akhir + 3 < n) {
-                    tb0 := mem::baca_u8(src, akhir)
-                    tb1 := mem::baca_u8(src, akhir + 1)
-                    tb2 := mem::baca_u8(src, akhir + 2)
-                    tb3 := mem::baca_u8(src, akhir + 3)
-                    kalau (tb0 >= 32 dan tb0 != 34 dan tb0 != 92 dan tb0 < 128) {
-                        kalau (tb1 == 34) {
-                            akhir = akhir + 1
-                            ketemu_teks = 1
-                        } kalau tidak {
-                        kalau (tb1 >= 32 dan tb1 != 34 dan tb1 != 92 dan tb1 < 128) {
-                            kalau (tb2 == 34) {
-                                akhir = akhir + 2
-                                ketemu_teks = 1
-                            } kalau tidak {
-                            kalau (tb2 >= 32 dan tb2 != 34 dan tb2 != 92 dan tb2 < 128 dan tb3 == 34) {
-                                akhir = akhir + 3
-                                ketemu_teks = 1
-                            }
-                            }
-                        }
-                        }
-                    }
-                }
+                // Teks anggota langsung pindai SWAR
                 kalau (ketemu_teks == 0) {
                     pp := p + 1
                     satu_swar := 72340172838076673
@@ -452,10 +434,10 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                     akhir = bit::and(kemas3, 4294967295)
                     sesudah = bit::geser_kanan(kemas3, 32)
                 }
-                w22 := mem::tulis_u64(a3, 0, p + 1 + 3 * 4294967296)
-                w23 := mem::tulis_u64(a3, 8, akhir + ka * 4294967296)
-                w24 := mem::tulis_u64(a3, 16, kk)
-                wsa1 := mem::tulis_u64(a3, 24, anak + 2)
+                cache_total := akhir - ka + 2
+                kalau (p != kk + 2 atau cache_total > 31) { cache_total = 0 }
+                w22 := mem::tulis_u64(a3, 0, p + 1 + (akhir - 1) * 16777216 + 3 * 281474976710656 + bit::and(anak + 2, 8191) * 2251799813685248)
+                w23 := mem::tulis_u64(a3, 8, ka + kk * 16777216 + cache_total * 281474976710656 + bit::geser_kanan(anak + 2, 13) * 18014398509481984)
                 p = sesudah
             } kalau tidak kalau (b == 45 atau (b >= 48 dan b <= 57)) {
                 // angka sebaris
@@ -524,49 +506,48 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                         kalau (bit::xor(d, 48) <= 9) { p = p + 1 } kalau tidak { lanjut3 = 0 }
                     }
                 }
-                w42 := mem::tulis_u64(a3, 0, awal_angka + 4 * 4294967296)
-                w43 := mem::tulis_u64(a3, 8, p + ka * 4294967296)
-                w44 := mem::tulis_u64(a3, 16, kk)
-                wsa2 := mem::tulis_u64(a3, 24, anak + 2)
+                cache_total := p - ka + 1
+                kalau (awal_angka != kk + 2 atau cache_total > 31) { cache_total = 0 }
+                w42 := mem::tulis_u64(a3, 0, awal_angka + (p - 1) * 16777216 + 4 * 281474976710656 + bit::and(anak + 2, 8191) * 2251799813685248)
+                w43 := mem::tulis_u64(a3, 8, ka + kk * 16777216 + cache_total * 281474976710656 + bit::geser_kanan(anak + 2, 13) * 18014398509481984)
             } kalau tidak kalau (b == 116) {
                 kalau (p + 4 > n) { balik 0 - 1 }
                 kalau (mem::baca_u32(src, p) != 1702195828) { balik 0 - 1 }
-                w27 := mem::tulis_u64(a3, 0, p + 5 * 4294967296)
-                w28 := mem::tulis_u64(a3, 8, p + 4 + ka * 4294967296)
-                w29 := mem::tulis_u64(a3, 16, kk)
-                wsa3 := mem::tulis_u64(a3, 24, anak + 2)
+                cache_total := p - ka + 5
+                kalau (p != kk + 2 atau cache_total > 31) { cache_total = 0 }
+                w27 := mem::tulis_u64(a3, 0, p + (p + 3) * 16777216 + 5 * 281474976710656 + bit::and(anak + 2, 8191) * 2251799813685248)
+                w28 := mem::tulis_u64(a3, 8, ka + kk * 16777216 + cache_total * 281474976710656 + bit::geser_kanan(anak + 2, 13) * 18014398509481984)
                 p = p + 4
             } kalau tidak kalau (b == 102) {
                 kalau (p + 5 > n) { balik 0 - 1 }
                 v := bit::and(mem::baca_u64(src, p), 1099511627775)
                 kalau (v != 435728179558) { balik 0 - 1 }
-                w32 := mem::tulis_u64(a3, 0, p + 6 * 4294967296)
-                w33 := mem::tulis_u64(a3, 8, p + 5 + ka * 4294967296)
-                w34 := mem::tulis_u64(a3, 16, kk)
-                wsa4 := mem::tulis_u64(a3, 24, anak + 2)
+                cache_total := p - ka + 6
+                kalau (p != kk + 2 atau cache_total > 31) { cache_total = 0 }
+                w32 := mem::tulis_u64(a3, 0, p + (p + 4) * 16777216 + 6 * 281474976710656 + bit::and(anak + 2, 8191) * 2251799813685248)
+                w33 := mem::tulis_u64(a3, 8, ka + kk * 16777216 + cache_total * 281474976710656 + bit::geser_kanan(anak + 2, 13) * 18014398509481984)
                 p = p + 5
             } kalau tidak kalau (b == 110) {
                 kalau (p + 4 > n) { balik 0 - 1 }
                 kalau (mem::baca_u32(src, p) != 1819047278) { balik 0 - 1 }
-                w37 := mem::tulis_u64(a3, 0, p + 7 * 4294967296)
-                w38 := mem::tulis_u64(a3, 8, p + 4 + ka * 4294967296)
-                w39 := mem::tulis_u64(a3, 16, kk)
-                wsa5 := mem::tulis_u64(a3, 24, anak + 2)
+                cache_total := p - ka + 5
+                kalau (p != kk + 2 atau cache_total > 31) { cache_total = 0 }
+                w37 := mem::tulis_u64(a3, 0, p + (p + 3) * 16777216 + 7 * 281474976710656 + bit::and(anak + 2, 8191) * 2251799813685248)
+                w38 := mem::tulis_u64(a3, 8, ka + kk * 16777216 + cache_total * 281474976710656 + bit::geser_kanan(anak + 2, 13) * 18014398509481984)
                 p = p + 4
             } kalau tidak {
                 balik 0 - 1
             }
                 jml_anak = anak + 1
-                ptr_anak = ptr_anak + 32
+                ptr_anak = ptr_anak + 16
             } kalau tidak {
                 kemas := jc_nilai(doc, tape, src, n, p + 1, dalam + 1, jml_anak, ka, kk)
                 kalau (kemas < 0) { balik kemas }
                 jml_anak = jml_anak + bit::geser_kanan(bit::and(kemas, 4294967295), 1)
-                ptr_anak = tape + jml_anak * 32
+                ptr_anak = tape + jml_anak * 16
                 p = bit::geser_kanan(kemas, 32)
             }
             ptr_terakhir = ptr_kini
-            hitung = hitung + 1
             b_akhir := 0
             kalau (p < n) { b_akhir = mem::baca_u8(src, p) }
             kalau (b_akhir == 44) {
@@ -581,12 +562,14 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                 kalau (b_akhir == 44) {
                 } kalau tidak {
                 kalau (b_akhir == 125) {
-                    lama_akhir := mem::baca_u64(ptr_terakhir, 24)
-                    w12 := mem::tulis_u64(ptr_terakhir, 24, bit::and(lama_akhir, 0 - 4294967296))
-                    w10 := mem::tulis_u64(a, 8, p + 1 + k_awal * 4294967296)
+                    lama_akhir0 := mem::baca_u64(ptr_terakhir, 0)
+                    w12 := mem::tulis_u64(ptr_terakhir, 0, bit::and(lama_akhir0, 2251799813685247))
+                    lama_akhir1 := mem::baca_u64(ptr_terakhir, 8)
+                    w13 := mem::tulis_u64(ptr_terakhir, 8, bit::and(lama_akhir1, 18014398509481983))
                     saudara_wadah := jml_anak + 1
                     kalau (dalam == 0) { saudara_wadah = 0 }
-                    w11 := mem::tulis_u64(a, 24, hitung * 4294967296 + saudara_wadah)
+                    w10 := mem::tulis_u64(a, 0, awal_wadah + p * 16777216 + 281474976710656 + bit::and(saudara_wadah, 8191) * 2251799813685248)
+                    w11 := mem::tulis_u64(a, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_wadah, 13) * 18014398509481984 + 9007199254740992)
                     balik (jml_anak - jml) * 2 + (p + 1) * 4294967296
                 }
                 balik 0 - 1
@@ -595,25 +578,21 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
         }
     }
     kalau (b == 91) {
-        a2 := tape + jml * 32
-        w12 := mem::tulis_u64(a2, 0, p + 2 * 4294967296)
-        w13 := mem::tulis_u64(a2, 8, p + k_awal * 4294967296)
+        a2 := tape + jml * 16
+        awal_wadah2 := p
         jml_anak2 := jml + 1
-        ptr_anak2 := a2 + 32
+        ptr_anak2 := a2 + 16
         ptr_terakhir2 := 0
         kap_lokal2 := mem::baca_u64(doc, 32)
         p = p + 1
         kalau (p < n dan mem::baca_u8(src, p) <= 32) { p = jc_lewati(src, n, p) }
-        hitung2 := 0
         kalau (p < n dan mem::baca_u8(src, p) == 93) {
-            w17 := mem::tulis_u64(a2, 8, p + 1 + k_awal * 4294967296)
-            w22 := mem::tulis_u64(a2, 16, k_akhir)
             saudara_kosong2 := jml + 2
             kalau (dalam == 0) { saudara_kosong2 = 0 }
-            w23 := mem::tulis_u64(a2, 24, saudara_kosong2)
+            w17 := mem::tulis_u64(a2, 0, awal_wadah2 + p * 16777216 + 2 * 281474976710656 + bit::and(saudara_kosong2, 8191) * 2251799813685248)
+            w22 := mem::tulis_u64(a2, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_kosong2, 13) * 18014398509481984)
             balik 2 + (p + 1) * 4294967296
         }
-        w18 := mem::tulis_u64(a2, 16, k_akhir + (jml + 2) * 4294967296)
         selama (1 == 1) {
             anak2 := jml_anak2
             ptr_kini2 := ptr_anak2
@@ -621,10 +600,9 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             kemas2 := jc_nilai(doc, tape, src, n, p, dalam + 1, jml_anak2, 0, 0)
             kalau (kemas2 < 0) { balik kemas2 }
             jml_anak2 = jml_anak2 + bit::geser_kanan(bit::and(kemas2, 4294967295), 1)
-            ptr_anak2 = tape + jml_anak2 * 32
+            ptr_anak2 = tape + jml_anak2 * 16
             p = bit::geser_kanan(kemas2, 32)
             ptr_terakhir2 = ptr_kini2
-            hitung2 = hitung2 + 1
             b_akhir2 := 0
             kalau (p < n) { b_akhir2 = mem::baca_u8(src, p) }
             kalau (b_akhir2 <= 32 dan p < n) {
@@ -636,19 +614,21 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
                 p = p + 1
             } kalau tidak {
                 kalau (b_akhir2 == 93) {
-                    lama_akhir2 := mem::baca_u64(ptr_terakhir2, 24)
-                    w24 := mem::tulis_u64(ptr_terakhir2, 24, bit::and(lama_akhir2, 0 - 4294967296))
-                    w20 := mem::tulis_u64(a2, 8, p + 1 + k_awal * 4294967296)
+                    lama_akhir20 := mem::baca_u64(ptr_terakhir2, 0)
+                    w24 := mem::tulis_u64(ptr_terakhir2, 0, bit::and(lama_akhir20, 2251799813685247))
+                    lama_akhir21 := mem::baca_u64(ptr_terakhir2, 8)
+                    w25 := mem::tulis_u64(ptr_terakhir2, 8, bit::and(lama_akhir21, 18014398509481983))
                     saudara_wadah2 := jml_anak2 + 1
                     kalau (dalam == 0) { saudara_wadah2 = 0 }
-                    w21 := mem::tulis_u64(a2, 24, hitung2 * 4294967296 + saudara_wadah2)
+                    w20 := mem::tulis_u64(a2, 0, awal_wadah2 + p * 16777216 + 2 * 281474976710656 + bit::and(saudara_wadah2, 8191) * 2251799813685248)
+                    w21 := mem::tulis_u64(a2, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_wadah2, 13) * 18014398509481984 + 9007199254740992)
                     balik (jml_anak2 - jml) * 2 + (p + 1) * 4294967296
                 }
                 balik 0 - 1
             }
         }
     }
-    a3 := tape + jml * 32
+    a3 := tape + jml * 16
     kalau (b == 34) {
         akhir := p + 1
         ketemu_teks := 0
@@ -688,46 +668,38 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             akhir = bit::and(kemas3, 4294967295)
             sesudah = bit::geser_kanan(kemas3, 32)
         }
-        w22 := mem::tulis_u64(a3, 0, p + 1 + 3 * 4294967296)
-        w23 := mem::tulis_u64(a3, 8, akhir + k_awal * 4294967296)
-        w24 := mem::tulis_u64(a3, 16, k_akhir)
         saudara_daun := jml + 2
         kalau (dalam == 0) { saudara_daun = 0 }
-        w25 := mem::tulis_u64(a3, 24, saudara_daun)
+        w22 := mem::tulis_u64(a3, 0, p + 1 + (akhir - 1) * 16777216 + 3 * 281474976710656 + bit::and(saudara_daun, 8191) * 2251799813685248)
+        w23 := mem::tulis_u64(a3, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_daun, 13) * 18014398509481984)
         balik 3 + sesudah * 4294967296
     }
     kalau (b == 116) {
         kalau (p + 4 > n) { balik 0 - 1 }
         kalau (mem::baca_u32(src, p) != 1702195828) { balik 0 - 1 }
-        w27 := mem::tulis_u64(a3, 0, p + 5 * 4294967296)
-        w28 := mem::tulis_u64(a3, 8, p + 4 + k_awal * 4294967296)
-        w29 := mem::tulis_u64(a3, 16, k_akhir)
         saudara_daun := jml + 2
         kalau (dalam == 0) { saudara_daun = 0 }
-        w30 := mem::tulis_u64(a3, 24, saudara_daun)
+        w27 := mem::tulis_u64(a3, 0, p + (p + 3) * 16777216 + 5 * 281474976710656 + bit::and(saudara_daun, 8191) * 2251799813685248)
+        w28 := mem::tulis_u64(a3, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_daun, 13) * 18014398509481984)
         balik 3 + (p + 4) * 4294967296
     }
     kalau (b == 102) {
         kalau (p + 5 > n) { balik 0 - 1 }
         v := bit::and(mem::baca_u64(src, p), 1099511627775)
         kalau (v != 435728179558) { balik 0 - 1 }
-        w32 := mem::tulis_u64(a3, 0, p + 6 * 4294967296)
-        w33 := mem::tulis_u64(a3, 8, p + 5 + k_awal * 4294967296)
-        w34 := mem::tulis_u64(a3, 16, k_akhir)
         saudara_daun := jml + 2
         kalau (dalam == 0) { saudara_daun = 0 }
-        w35 := mem::tulis_u64(a3, 24, saudara_daun)
+        w32 := mem::tulis_u64(a3, 0, p + (p + 4) * 16777216 + 6 * 281474976710656 + bit::and(saudara_daun, 8191) * 2251799813685248)
+        w33 := mem::tulis_u64(a3, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_daun, 13) * 18014398509481984)
         balik 3 + (p + 5) * 4294967296
     }
     kalau (b == 110) {
         kalau (p + 4 > n) { balik 0 - 1 }
         kalau (mem::baca_u32(src, p) != 1819047278) { balik 0 - 1 }
-        w37 := mem::tulis_u64(a3, 0, p + 7 * 4294967296)
-        w38 := mem::tulis_u64(a3, 8, p + 4 + k_awal * 4294967296)
-        w39 := mem::tulis_u64(a3, 16, k_akhir)
         saudara_daun := jml + 2
         kalau (dalam == 0) { saudara_daun = 0 }
-        w40 := mem::tulis_u64(a3, 24, saudara_daun)
+        w37 := mem::tulis_u64(a3, 0, p + (p + 3) * 16777216 + 7 * 281474976710656 + bit::and(saudara_daun, 8191) * 2251799813685248)
+        w38 := mem::tulis_u64(a3, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_daun, 13) * 18014398509481984)
         balik 3 + (p + 4) * 4294967296
     }
     // angka sebaris
@@ -754,39 +726,36 @@ f jc_nilai(doc: angka, tape: angka, src: angka, n: angka, pos: angka, dalam: ang
             balik jc_angka_tutup(doc, tape, src, n, awal_angka, p, jml, k_awal, k_akhir, dalam)
         }
     }
-    w42 := mem::tulis_u64(a3, 0, awal_angka + 4 * 4294967296)
-    w43 := mem::tulis_u64(a3, 8, p + k_awal * 4294967296)
-    w44 := mem::tulis_u64(a3, 16, k_akhir)
     saudara_daun := jml + 2
     kalau (dalam == 0) { saudara_daun = 0 }
-    w45 := mem::tulis_u64(a3, 24, saudara_daun)
+    w42 := mem::tulis_u64(a3, 0, awal_angka + (p - 1) * 16777216 + 4 * 281474976710656 + bit::and(saudara_daun, 8191) * 2251799813685248)
+    w43 := mem::tulis_u64(a3, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_daun, 13) * 18014398509481984)
     balik 3 + p * 4294967296
 }
 // Sisa angka pecahan eksponen lalu buat simpul angka
 f jc_angka_tutup(doc: angka, tape: angka, src: angka, n: angka, awal: angka, pos: angka, jml: angka, k_awal: angka, k_akhir: angka, dalam: angka) hasil angka {
     p := jc_angka_sisa(src, n, pos)
     kalau (p < 0) { balik 0 - 1 }
-    a := tape + jml * 32
-    w0 := mem::tulis_u64(a, 0, awal + 4 * 4294967296)
-    w1 := mem::tulis_u64(a, 8, p + k_awal * 4294967296)
-    w2 := mem::tulis_u64(a, 16, k_akhir)
+    a := tape + jml * 16
     saudara_angka := jml + 2
     kalau (dalam == 0) { saudara_angka = 0 }
-    w3 := mem::tulis_u64(a, 24, saudara_angka)
+    w0 := mem::tulis_u64(a, 0, awal + (p - 1) * 16777216 + 4 * 281474976710656 + bit::and(saudara_angka, 8191) * 2251799813685248)
+    w1 := mem::tulis_u64(a, 8, k_awal + k_akhir * 16777216 + bit::geser_kanan(saudara_angka, 13) * 18014398509481984)
     balik 3 + p * 4294967296
 }
 
 // Urai dari memori mentah tanpa salin Sumber wajib hidup
 // Kepala dan tape satu alokasi arena Kapasitas awal n bagi
-// delapan simpul JSON lazim jauh lebih renggang dari batas
+// empat simpul JSON lazim jauh lebih renggang dari batas
 // terbukti n bagi dua Bila tape penuh di tengah urai arena
 // dibebaskan kapasitas kali empat lalu urai diulang dari awal
 // sehingga JSON padat tetap benar tanpa arena raksasa lazim
+// Kapasitas virtual tidak disentuh tidak memicu halaman baru
 f jc_urai_mem(src: angka, n: angka) hasil angka {
     kalau (src == 0 atau n <= 0 atau n > 16777216) { balik 0 }
-    kap := n / 8 + 2
+    kap := n / 4 + 2
     selama (1 == 1) {
-        total := 96 + kap * 32
+        total := 96 + kap * 16
         doc := mem::alok(total)
         kalau (doc == 0) { balik 0 }
         tape := doc + 96
@@ -826,13 +795,13 @@ f jc_urai_mem(src: angka, n: angka) hasil angka {
 f jc_urai_teks(gadai baca s: teks) hasil angka {
     n := teks::panjang(gadai baca s)
     kalau (n <= 0 atau n > 16777216) { balik 0 }
-    kap := n / 8 + 2
+    kap := n / 4 + 2
     selama (1 == 1) {
-        total := 96 + kap * 32 + n + 64
+        total := 96 + kap * 16 + n + 64
         doc := mem::alok(total)
         kalau (doc == 0) { balik 0 }
         tape := doc + 96
-        src := tape + kap * 32
+        src := tape + kap * 16
         i := 0
         selama (i + 8 <= n) {
             w2 := mem::tulis_u8(src, i, teks::byte_di(gadai baca s, i))
@@ -901,27 +870,46 @@ f jc_jumlah_simpul(doc: angka) hasil angka {
 }
 f jc_alamat(doc: angka, idx: angka) hasil angka {
     kalau (idx < 0 atau idx >= mem::baca_u64(doc, 40)) { balik 0 }
-    balik mem::baca_u64(doc, 24) + idx * 32
+    balik mem::baca_u64(doc, 24) + idx * 16
 }
 f jc_jenis(doc: angka, idx: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0) { balik 0 - 1 }
-    balik bit::geser_kanan(mem::baca_u64(a, 0), 32)
+    w0 := mem::baca_u64(a, 0)
+    balik bit::and(bit::geser_kanan(w0, 48), 7)
 }
+// Jumlah anak jalan rantai saudara Daun dan wadah kosong nol
 f jc_jumlah(doc: angka, idx: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0) { balik 0 - 1 }
-    balik bit::geser_kanan(mem::baca_u64(a, 24), 32)
+    w0 := mem::baca_u64(a, 0)
+    jenis := bit::and(bit::geser_kanan(w0, 48), 7)
+    kalau (jenis > 2) { balik 0 }
+    w1 := mem::baca_u64(a, 8)
+    kalau (bit::and(bit::geser_kanan(w1, 53), 1) == 0) { balik 0 }
+    hitung := 0
+    anak := idx + 1
+    selama (anak >= 0) {
+        hitung = hitung + 1
+        anak = jc_saudara(doc, anak)
+    }
+    balik hitung
 }
 f jc_anak_pertama(doc: angka, idx: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0) { balik 0 - 1 }
-    balik bit::geser_kanan(mem::baca_u64(a, 16), 32) - 1
+    w1 := mem::baca_u64(a, 8)
+    kalau (bit::and(bit::geser_kanan(w1, 53), 1) == 0) { balik 0 - 1 }
+    balik idx + 1
 }
 f jc_saudara(doc: angka, idx: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0) { balik 0 - 1 }
-    balik bit::and(mem::baca_u64(a, 24), 4294967295) - 1
+    w0 := mem::baca_u64(a, 0)
+    w1 := mem::baca_u64(a, 8)
+    rendah := bit::geser_kanan(w0, 51)
+    tinggi := bit::and(bit::geser_kanan(w1, 54), 1023)
+    balik rendah + bit::geser_kiri(tinggi, 13) - 1
 }
 f jc_anak(doc: angka, idx: angka, ke: angka) hasil angka {
     kini := jc_anak_pertama(doc, idx)
@@ -938,15 +926,19 @@ f jc_anak(doc: angka, idx: angka, ke: angka) hasil angka {
 f jc_irisan(doc: angka, idx: angka, kotak: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0 atau kotak == 0) { balik 0 - 1 }
-    w0 := mem::tulis_u64(kotak, 0, bit::and(mem::baca_u64(a, 0), 4294967295))
-    w1 := mem::tulis_u64(kotak, 8, bit::and(mem::baca_u64(a, 8), 4294967295))
+    kata0 := mem::baca_u64(a, 0)
+    w0 := mem::tulis_u64(kotak, 0, bit::and(kata0, 16777215))
+    akhir_irisan := bit::and(bit::geser_kanan(kata0, 24), 16777215) + 1
+    w1 := mem::tulis_u64(kotak, 8, akhir_irisan)
     balik 0
 }
 f jc_kunci_irisan(doc: angka, idx: angka, kotak: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0 atau kotak == 0) { balik 0 - 1 }
-    w0 := mem::tulis_u64(kotak, 0, bit::geser_kanan(mem::baca_u64(a, 8), 32))
-    w1 := mem::tulis_u64(kotak, 8, bit::and(mem::baca_u64(a, 16), 4294967295))
+    kata1 := mem::baca_u64(a, 8)
+    w0 := mem::tulis_u64(kotak, 0, bit::and(kata1, 16777215))
+    kk_irisan := bit::and(bit::geser_kanan(kata1, 24), 16777215)
+    w1 := mem::tulis_u64(kotak, 8, kk_irisan)
     balik 0
 }
 // Cari anak objek dengan kunci teks mentah tanpa escape
@@ -958,8 +950,9 @@ f jc_ambil(doc: angka, idx: angka, gadai baca kunci: teks) hasil angka {
     anak := jc_anak_pertama(doc, idx)
     selama (anak >= 0) {
         a := jc_alamat(doc, anak)
-        ka := bit::geser_kanan(mem::baca_u64(a, 8), 32)
-        kk := bit::and(mem::baca_u64(a, 16), 4294967295)
+        kata1 := mem::baca_u64(a, 8)
+        ka := bit::and(kata1, 16777215)
+        kk := bit::and(bit::geser_kanan(kata1, 24), 16777215)
         kalau (kk - ka == nk) {
             cocok := 1
             i := 0
@@ -980,10 +973,11 @@ f jc_ambil(doc: angka, idx: angka, gadai baca kunci: teks) hasil angka {
 f jc_angka_milli(doc: angka, idx: angka) hasil angka {
     a := jc_alamat(doc, idx)
     kalau (a == 0) { balik 0 }
-    kalau (bit::geser_kanan(mem::baca_u64(a, 0), 32) != 4) { balik 0 }
+    kata0 := mem::baca_u64(a, 0)
+    kalau (bit::and(bit::geser_kanan(kata0, 48), 7) != 4) { balik 0 }
     src := mem::baca_u64(doc, 8)
-    p := bit::and(mem::baca_u64(a, 0), 4294967295)
-    akhir := bit::and(mem::baca_u64(a, 8), 4294967295)
+    p := bit::and(kata0, 16777215)
+    akhir := bit::and(bit::geser_kanan(kata0, 24), 16777215) + 1
     neg := 1
     kalau (mem::baca_u8(src, p) == 45) {
         neg = 0 - 1
@@ -1000,7 +994,7 @@ f jc_angka_milli(doc: angka, idx: angka) hasil angka {
         }
     }
     nilai = nilai * 1000
-    p2 := bit::and(mem::baca_u64(a, 0), 4294967295)
+    p2 := bit::and(kata0, 16777215)
     skala := 100
     pecahan := 0
     dalam_pecahan := 0
@@ -1043,14 +1037,33 @@ f jc_angka_milli(doc: angka, idx: angka) hasil angka {
     }
     balik nilai * neg
 }
+// Akhir eksklusif subpohon simpul untuk batas gelung penulis
+f jc_akhir_subpohon(doc: angka, idx: angka) hasil angka {
+    jenis := jc_jenis(doc, idx)
+    kalau (jenis > 2) { balik idx + 1 }
+    anak := jc_anak_pertama(doc, idx)
+    kalau (anak < 0) { balik idx + 1 }
+    terakhir := anak
+    saudara := jc_saudara(doc, terakhir)
+    selama (saudara >= 0) {
+        terakhir = saudara
+        saudara = jc_saudara(doc, terakhir)
+    }
+    balik jc_akhir_subpohon(doc, terakhir)
+}
 // Penulis rekursif posisi keluaran lewat nilai balik
+// akhir_simpul batas eksklusif subpohon idx persis
+// Daun maju satu simpul wadah maju ke akhir subpohonnya
+// sehingga saudara hanya dibaca untuk anak wadah
 // Irisan pendek satu muatan u64 Irisan panjang potongan u64
-f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: angka) hasil angka {
-    a := tape + idx * 32
+// Koma dilipat ke byte teratas muatan ekor salinan anggota
+f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, akhir_simpul: angka, out: angka, pos: angka) hasil angka {
+    a := tape + idx * 16
     w0 := mem::baca_u64(a, 0)
-    jenis := bit::geser_kanan(w0, 32)
-    awal := bit::and(w0, 4294967295)
-    akhir := bit::and(mem::baca_u64(a, 8), 4294967295)
+    w1 := mem::baca_u64(a, 8)
+    jenis := bit::and(bit::geser_kanan(w0, 48), 7)
+    awal := bit::and(w0, 16777215)
+    akhir := bit::and(bit::geser_kanan(w0, 24), 16777215) + 1
     p := pos
     kalau (jenis == 1 atau jenis == 2) {
         buka := 123
@@ -1061,23 +1074,40 @@ f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: an
         }
         wb := mem::tulis_u8(out, p, buka)
         p = p + 1
-        anak := bit::geser_kanan(mem::baca_u64(a, 16), 32) - 1
-        // Fase tujuh gelung hitung anak daun maju satu simpul
-        // tape urutan dalam tanpa muat saudara koma sesudah
-        // anggota terakhir ditimpa tutup
-        hitung_tulis := bit::geser_kanan(mem::baca_u64(a, 24), 32)
-        sisa_tulis := hitung_tulis
-        selama (sisa_tulis > 0) {
-            aa := tape + anak * 32
+        anak := idx + 1
+        punya_anak := 0
+        kalau (anak < akhir_simpul) { punya_anak = 1 }
+        selama (anak < akhir_simpul) {
+            aa := tape + anak * 16
             aa0 := mem::baca_u64(aa, 0)
-            jenis_anak := bit::geser_kanan(aa0, 32)
+            aa1 := mem::baca_u64(aa, 8)
+            jenis_anak := bit::and(bit::geser_kanan(aa0, 48), 7)
             selesai_anggota := 0
+            koma_sudah := 0
+            anak_berikut := anak + 1
             kalau (jenis == 1 dan jenis_anak >= 3) {
-                aa8 := mem::baca_u64(aa, 8)
-                ka := bit::geser_kanan(aa8, 32)
-                kk := bit::and(mem::baca_u64(aa, 16), 4294967295)
-                awal_anak := bit::and(aa0, 4294967295)
-                akhir_anak := bit::and(aa8, 4294967295)
+                ka := bit::and(aa1, 16777215)
+                cache_total := bit::and(bit::geser_kanan(aa1, 48), 31)
+                kalau (cache_total > 0 dan ka + 7 <= n) {
+                    wq := mem::tulis_u64(out, p, mem::baca_u64(src, ka - 1))
+                    kalau (cache_total > 16) {
+                        wq1 := mem::tulis_u64(out, p + 8, mem::baca_u64(src, ka + 7))
+                    }
+                    kalau (cache_total >= 8) {
+                        akhir_cache := ka + cache_total - 1
+                        ekor := mem::baca_u64(src, akhir_cache - 7)
+                        ekor_koma := bit::and(ekor, 72057594037927935) + 3170534137668829184
+                        wq2 := mem::tulis_u64(out, p + cache_total - 7, ekor_koma)
+                        p = p + cache_total + 1
+                        koma_sudah = 1
+                    } kalau tidak {
+                        p = p + cache_total
+                    }
+                    selesai_anggota = 1
+                } kalau tidak {
+                kk := bit::and(bit::geser_kanan(aa1, 24), 16777215)
+                awal_anak := bit::and(aa0, 16777215)
+                akhir_anak := bit::and(bit::geser_kanan(aa0, 24), 16777215) + 1
                 kalau (jenis_anak == 3) {
                     awal_anak = awal_anak - 1
                     akhir_anak = akhir_anak + 1
@@ -1089,9 +1119,14 @@ f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: an
                         wq1 := mem::tulis_u64(out, p + 8, mem::baca_u64(src, ka + 7))
                     }
                     kalau (panjang_total >= 8) {
-                        wq2 := mem::tulis_u64(out, p + panjang_total - 8, mem::baca_u64(src, akhir_anak - 8))
+                        ekor := mem::baca_u64(src, akhir_anak - 7)
+                        ekor_koma := bit::and(ekor, 72057594037927935) + 3170534137668829184
+                        wq2 := mem::tulis_u64(out, p + panjang_total - 7, ekor_koma)
+                        p = p + panjang_total + 1
+                        koma_sudah = 1
+                    } kalau tidak {
+                        p = p + panjang_total
                     }
-                    p = p + panjang_total
                     selesai_anggota = 1
                 } kalau tidak {
                     panjang_kunci := kk - ka + 2
@@ -1123,18 +1158,19 @@ f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: an
                     }
                     selesai_anggota = 1
                 }
+                }
             }
             kalau (selesai_anggota == 0) {
                 kalau (jenis == 1) {
-                    ka2 := bit::geser_kanan(mem::baca_u64(aa, 8), 32)
-                    kk2 := bit::and(mem::baca_u64(aa, 16), 4294967295)
+                    ka2 := bit::and(aa1, 16777215)
+                    kk2 := bit::and(bit::geser_kanan(aa1, 24), 16777215)
                     p = jc_salin_irisan(src, n, ka2 - 1, kk2 + 1, out, p)
                     wt2 := mem::tulis_u8(out, p, 58)
                     p = p + 1
                 }
                 kalau (jenis_anak >= 3) {
-                    awal2 := bit::and(aa0, 4294967295)
-                    akhir2 := bit::and(mem::baca_u64(aa, 8), 4294967295)
+                    awal2 := bit::and(aa0, 16777215)
+                    akhir2 := bit::and(bit::geser_kanan(aa0, 24), 16777215) + 1
                     kalau (jenis_anak == 3) {
                         awal2 = awal2 - 1
                         akhir2 = akhir2 + 1
@@ -1146,26 +1182,32 @@ f jc_tulis_ke(tape: angka, src: angka, n: angka, idx: angka, out: angka, pos: an
                             wq88 := mem::tulis_u64(out, p + 8, mem::baca_u64(src, awal2 + 8))
                         }
                         kalau (panjang2 >= 8) {
-                            wq9 := mem::tulis_u64(out, p + panjang2 - 8, mem::baca_u64(src, akhir2 - 8))
+                            ekor2 := mem::baca_u64(src, akhir2 - 7)
+                            ekor2_koma := bit::and(ekor2, 72057594037927935) + 3170534137668829184
+                            wq9 := mem::tulis_u64(out, p + panjang2 - 7, ekor2_koma)
+                            p = p + panjang2 + 1
+                            koma_sudah = 1
+                        } kalau tidak {
+                            p = p + panjang2
                         }
-                        p = p + panjang2
                     } kalau tidak {
                         p = jc_salin_irisan(src, n, awal2, akhir2, out, p)
                     }
                 } kalau tidak {
-                    p = jc_tulis_ke(tape, src, n, anak, out, p)
+                    saudara_anak := bit::geser_kanan(aa0, 51) + bit::geser_kiri(bit::and(bit::geser_kanan(aa1, 54), 1023), 13)
+                    akhir_anak_simpul := akhir_simpul
+                    kalau (saudara_anak > 0) { akhir_anak_simpul = saudara_anak - 1 }
+                    anak_berikut = akhir_anak_simpul
+                    p = jc_tulis_ke(tape, src, n, anak, akhir_anak_simpul, out, p)
                 }
             }
-            wk0 := mem::tulis_u8(out, p, 44)
-            p = p + 1
-            kalau (jenis_anak >= 3) {
-                anak = anak + 1
-            } kalau tidak {
-                anak = bit::and(mem::baca_u64(aa, 24), 4294967295) - 1
+            kalau (koma_sudah == 0) {
+                wk0 := mem::tulis_u8(out, p, 44)
+                p = p + 1
             }
-            sisa_tulis = sisa_tulis - 1
+            anak = anak_berikut
         }
-        kalau (hitung_tulis > 0) { p = p - 1 }
+        kalau (punya_anak == 1) { p = p - 1 }
         wt3 := mem::tulis_u8(out, p, tutup)
         balik p + 1
     }
@@ -1218,7 +1260,9 @@ f jc_tulis_mem(doc: angka, idx: angka, kotak: angka) hasil angka {
     total := n + 64
     out := mem::alok(total)
     kalau (out == 0) { balik 0 }
-    panjang := jc_tulis_ke(mem::baca_u64(doc, 24), mem::baca_u64(doc, 8), n, idx, out, 0)
+    akhir_simpul := jc_jumlah_simpul(doc)
+    kalau (idx != 0) { akhir_simpul = jc_akhir_subpohon(doc, idx) }
+    panjang := jc_tulis_ke(mem::baca_u64(doc, 24), mem::baca_u64(doc, 8), n, idx, akhir_simpul, out, 0)
     w4 := mem::tulis_u64(kotak, 0, panjang)
     w5 := mem::tulis_u64(kotak, 8, total)
     balik out

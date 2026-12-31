@@ -28,3 +28,12 @@ multi-baris hanya diterima bila tiap baris `Nama: nilai` tercetak
 dengan pemisah CRLF persis (`situs_kepala_ekstra_sah`), selain itu
 dibersihkan satu baris seperti sebelumnya. Contoh:
 `contoh/game_web/`; uji: `uji/batch_net/tes_situs_statis_fase2.vu`.
+
+Cherry fase 9 multiplayer websocket: `stdlib/situs/websocket.vu`
+(dimuat hanya bila perlu, sesudah `situs.vu`) menyediakan upgrade
+RFC 6455 `situs_ws_upgrade` (handshake ketat SHA1+base64, Origin
+same-origin bawaan), parser frame stream `situs_ws_bingkai_total`
+(frame terpotong/menempel, mask klien wajib, fragmentasi ditolak,
+payload dibatasi pemanggil), dan kirim biner/teks/ping/pong/tutup.
+Dispatch paket game murni ada di `mp_server_paket`
+(stdlib/cherry/multiplayer.vu). Contoh: `contoh/multiplayer_ws_cherry/`.

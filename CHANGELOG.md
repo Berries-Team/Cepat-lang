@@ -3,6 +3,20 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Cherry fase 9: instancing GPU, WebSocket, JSON/PNG
+
+- Instancing GPU penuh 100 ribu kubus 1 draw (`drawIndexedIndirect`/
+  `drawElementsInstanced`), post-chain HD nyata TAA/bloom/AO/SSR/HDR
+  on-demand, partikel GPU compute/vertex 50rb, diagnostik GPU HP
+  berlangkah konkret. Detail: `docs/FASE9-GPU-WS-JSON.md`.
+- Multiplayer WebSocket browser: `stdlib/situs/websocket.vu` RFC6455
+  ketat + `mp_server_paket`, contoh `contoh/multiplayer_ws_cherry/`;
+  byte delta 12,46x lebih kecil dari JSON. Klien browser biner WS
+  menunggu impor host baru, jembatan HTTP sementara.
+- JSON tape 16 byte kemas (parse 1,27x fase 8), PNG inflate tanpa
+  salin IDAT (decode 1,04x); gerbang 5x belum lulus, tidak diklaim.
+- Belum teruji GPU HP/Termux ARM64 asli.
+
 ## [Belum rilis] — Cherry fase 8: GPU tidak terkunci CPU + ARM64 teks
 
 - Akar renderer CPU di HP ketemu: balapan async probe WebGPU mengunci

@@ -1104,15 +1104,18 @@ f gc_huffman_lambat(bitbuf: angka, meta: angka) hasil angka {
     balik 0 - 1
 }
 
-// Inflate DEFLATE mentah tanpa kepala zlib
-// src wajib bantalan baca 64 byte dst wajib bantalan tulis 64
+// Inflate DEFLATE mentah tanpa kepala zlib dari daftar
+// segmen deskriptor penunjuk panjang 16 byte per segmen
+// Segmen dibaca langsung tanpa salin gabungan IDAT
+// Tiap segmen wajib bantalan baca 64 byte dari penunjuknya
+// dst wajib bantalan tulis 64
 // kerja wajib 16384 byte tabel dan larik bantu
 // Bitbuf enam puluh empat bit isi ulang sekali bila di bawah
 // tiga puluh dua bit bukan gelung per simbol
 // Gelung literal ramping simbol cocok dan akhir blok di luar
 // Hasil panjang keluaran atau negatif satu
-f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil angka {
-    kalau (src == 0 atau dst == 0 atau kerja == 0 atau n <= 0) { balik 0 - 1 }
+f gc_inflate_seg(daftar: angka, jumlah_seg: angka, dst: angka, kap: angka, kerja: angka) hasil angka {
+    kalau (daftar == 0 atau dst == 0 atau kerja == 0 atau jumlah_seg <= 0) { balik 0 - 1 }
     tabel_lit := kerja
     tabel_jarak := kerja + 4096
     tabel_cl := kerja + 5120
@@ -1178,16 +1181,39 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
         w1 := mem::tulis_u64(extra_jarak, i * 8, extra)
         i = i + 1
     }
-    pos := 0
+    seg_idx := 0
+    seg_ptr := mem::baca_u64(daftar, 0)
+    seg_akhir := seg_ptr + mem::baca_u64(daftar, 8)
+    sisa_seg := 0
+    tambah_seg := 0
+    muat_seg := 0
     bitbuf := 0
     bitcnt := 0
     keluar := 0
     selesai := 0
     selama (selesai == 0) {
-        kalau (bitcnt < 32 dan pos < n) {
-            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-            pos = pos + 4
-            bitcnt = bitcnt + 32
+        kalau (bitcnt < 32) {
+            kalau (seg_ptr + 4 <= seg_akhir) {
+                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                seg_ptr = seg_ptr + 4
+                bitcnt = bitcnt + 32
+            } kalau tidak {
+                selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                    seg_idx = seg_idx + 1
+                    seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                    seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                }
+                kalau (seg_ptr < seg_akhir) {
+                    sisa_seg = seg_akhir - seg_ptr
+                    tambah_seg = 4
+                    kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                    muat_seg = mem::baca_u32(seg_ptr, 0)
+                    kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                    bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                    seg_ptr = seg_ptr + tambah_seg
+                    bitcnt = bitcnt + tambah_seg * 8
+                }
+            }
         }
         kalau (bitcnt < 3) { balik 0 - 1 }
         bfinal := bit::and(bitbuf, 1)
@@ -1198,10 +1224,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
             buang := bitcnt % 8
             bitbuf = bit::geser_kanan(bitbuf, buang)
             bitcnt = bitcnt - buang
-            kalau (bitcnt < 32 dan pos < n) {
-                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                pos = pos + 4
-                bitcnt = bitcnt + 32
+            kalau (bitcnt < 32) {
+                kalau (seg_ptr + 4 <= seg_akhir) {
+                    bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                    seg_ptr = seg_ptr + 4
+                    bitcnt = bitcnt + 32
+                } kalau tidak {
+                    selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                        seg_idx = seg_idx + 1
+                        seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                        seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                    }
+                    kalau (seg_ptr < seg_akhir) {
+                        sisa_seg = seg_akhir - seg_ptr
+                        tambah_seg = 4
+                        kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                        muat_seg = mem::baca_u32(seg_ptr, 0)
+                        kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                        bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                        seg_ptr = seg_ptr + tambah_seg
+                        bitcnt = bitcnt + tambah_seg * 8
+                    }
+                }
             }
             kalau (bitcnt < 32) { balik 0 - 1 }
             panjang_blok := bit::and(bitbuf, 65535)
@@ -1218,18 +1262,29 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                 bitcnt = bitcnt - 8
                 tersisa = tersisa - 1
             }
-            sumber_pos := pos - bitcnt / 8
-            i2 := 0
-            selama (i2 + 8 <= tersisa) {
-                w := mem::tulis_u64(dst, keluar + i2, mem::baca_u64(src, sumber_pos + i2))
-                i2 = i2 + 8
+            // Sisa blok tersimpan disalin lintas segmen
+            selama (tersisa > 0) {
+                selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                    seg_idx = seg_idx + 1
+                    seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                    seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                }
+                kalau (seg_ptr >= seg_akhir) { balik 0 - 1 }
+                sisa_seg = seg_akhir - seg_ptr
+                kalau (sisa_seg > tersisa) { sisa_seg = tersisa }
+                i2 := 0
+                selama (i2 + 8 <= sisa_seg) {
+                    w := mem::tulis_u64(dst, keluar + i2, mem::baca_u64(seg_ptr, i2))
+                    i2 = i2 + 8
+                }
+                selama (i2 < sisa_seg) {
+                    w := mem::tulis_u8(dst, keluar + i2, mem::baca_u8(seg_ptr, i2))
+                    i2 = i2 + 1
+                }
+                keluar = keluar + sisa_seg
+                seg_ptr = seg_ptr + sisa_seg
+                tersisa = tersisa - sisa_seg
             }
-            selama (i2 < tersisa) {
-                w := mem::tulis_u8(dst, keluar + i2, mem::baca_u8(src, sumber_pos + i2))
-                i2 = i2 + 1
-            }
-            keluar = keluar + tersisa
-            pos = sumber_pos + tersisa
             bitbuf = 0
             bitcnt = 0
         } kalau tidak {
@@ -1252,10 +1307,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                     r1 := gc_huffman_tabel(panjang_jarak, 32, tabel_jarak, meta_jarak, sementara, 8)
                     kalau (r0 < 0 atau r1 < 0) { balik 0 - 1 }
                 } kalau tidak {
-                    kalau (bitcnt < 32 dan pos < n) {
-                        bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                        pos = pos + 4
-                        bitcnt = bitcnt + 32
+                    kalau (bitcnt < 32) {
+                        kalau (seg_ptr + 4 <= seg_akhir) {
+                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                            seg_ptr = seg_ptr + 4
+                            bitcnt = bitcnt + 32
+                        } kalau tidak {
+                            selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                seg_idx = seg_idx + 1
+                                seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                            }
+                            kalau (seg_ptr < seg_akhir) {
+                                sisa_seg = seg_akhir - seg_ptr
+                                tambah_seg = 4
+                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                muat_seg = mem::baca_u32(seg_ptr, 0)
+                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                seg_ptr = seg_ptr + tambah_seg
+                                bitcnt = bitcnt + tambah_seg * 8
+                            }
+                        }
                     }
                     kalau (bitcnt < 14) { balik 0 - 1 }
                     hlit := bit::and(bitbuf, 31) + 257
@@ -1290,10 +1363,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                     }
                     i = 0
                     selama (i < hclen) {
-                        kalau (bitcnt < 32 dan pos < n) {
-                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                            pos = pos + 4
-                            bitcnt = bitcnt + 32
+                        kalau (bitcnt < 32) {
+                            kalau (seg_ptr + 4 <= seg_akhir) {
+                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                seg_ptr = seg_ptr + 4
+                                bitcnt = bitcnt + 32
+                            } kalau tidak {
+                                selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                    seg_idx = seg_idx + 1
+                                    seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                    seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                }
+                                kalau (seg_ptr < seg_akhir) {
+                                    sisa_seg = seg_akhir - seg_ptr
+                                    tambah_seg = 4
+                                    kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                    muat_seg = mem::baca_u32(seg_ptr, 0)
+                                    kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                    bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                    seg_ptr = seg_ptr + tambah_seg
+                                    bitcnt = bitcnt + tambah_seg * 8
+                                }
+                            }
                         }
                         kalau (bitcnt < 3) { balik 0 - 1 }
                         nilai := bit::and(bitbuf, 7)
@@ -1312,10 +1403,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                     }
                     i = 0
                     selama (i < total_panjang) {
-                        kalau (bitcnt < 32 dan pos < n) {
-                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                            pos = pos + 4
-                            bitcnt = bitcnt + 32
+                        kalau (bitcnt < 32) {
+                            kalau (seg_ptr + 4 <= seg_akhir) {
+                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                seg_ptr = seg_ptr + 4
+                                bitcnt = bitcnt + 32
+                            } kalau tidak {
+                                selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                    seg_idx = seg_idx + 1
+                                    seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                    seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                }
+                                kalau (seg_ptr < seg_akhir) {
+                                    sisa_seg = seg_akhir - seg_ptr
+                                    tambah_seg = 4
+                                    kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                    muat_seg = mem::baca_u32(seg_ptr, 0)
+                                    kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                    bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                    seg_ptr = seg_ptr + tambah_seg
+                                    bitcnt = bitcnt + tambah_seg * 8
+                                }
+                            }
                         }
                         entri := mem::baca_u32(tabel_cl, bit::and(bitbuf, 127) * 4)
                         kalau (bit::and(entri, 511) == 511) { entri = gc_huffman_lambat(bitbuf, meta_cl) }
@@ -1331,10 +1440,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                         } kalau tidak {
                             kalau (simbol == 16) {
                                 kalau (i == 0) { balik 0 - 1 }
-                                kalau (bitcnt < 32 dan pos < n) {
-                                    bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                                    pos = pos + 4
-                                    bitcnt = bitcnt + 32
+                                kalau (bitcnt < 32) {
+                                    kalau (seg_ptr + 4 <= seg_akhir) {
+                                        bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                        seg_ptr = seg_ptr + 4
+                                        bitcnt = bitcnt + 32
+                                    } kalau tidak {
+                                        selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                            seg_idx = seg_idx + 1
+                                            seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                            seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                        }
+                                        kalau (seg_ptr < seg_akhir) {
+                                            sisa_seg = seg_akhir - seg_ptr
+                                            tambah_seg = 4
+                                            kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                            muat_seg = mem::baca_u32(seg_ptr, 0)
+                                            kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                            bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                            seg_ptr = seg_ptr + tambah_seg
+                                            bitcnt = bitcnt + tambah_seg * 8
+                                        }
+                                    }
                                 }
                                 kalau (bitcnt < 2) { balik 0 - 1 }
                                 ulang := bit::and(bitbuf, 3) + 3
@@ -1350,10 +1477,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                                 }
                             } kalau tidak {
                                 kalau (simbol == 17) {
-                                    kalau (bitcnt < 32 dan pos < n) {
-                                        bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                                        pos = pos + 4
-                                        bitcnt = bitcnt + 32
+                                    kalau (bitcnt < 32) {
+                                        kalau (seg_ptr + 4 <= seg_akhir) {
+                                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                            seg_ptr = seg_ptr + 4
+                                            bitcnt = bitcnt + 32
+                                        } kalau tidak {
+                                            selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                                seg_idx = seg_idx + 1
+                                                seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                                seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                            }
+                                            kalau (seg_ptr < seg_akhir) {
+                                                sisa_seg = seg_akhir - seg_ptr
+                                                tambah_seg = 4
+                                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                                muat_seg = mem::baca_u32(seg_ptr, 0)
+                                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                                seg_ptr = seg_ptr + tambah_seg
+                                                bitcnt = bitcnt + tambah_seg * 8
+                                            }
+                                        }
                                     }
                                     kalau (bitcnt < 3) { balik 0 - 1 }
                                     ulang := bit::and(bitbuf, 7) + 3
@@ -1363,10 +1508,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                                     i = i + ulang
                                 } kalau tidak {
                                     kalau (simbol == 18) {
-                                        kalau (bitcnt < 32 dan pos < n) {
-                                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                                            pos = pos + 4
-                                            bitcnt = bitcnt + 32
+                                        kalau (bitcnt < 32) {
+                                            kalau (seg_ptr + 4 <= seg_akhir) {
+                                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                                seg_ptr = seg_ptr + 4
+                                                bitcnt = bitcnt + 32
+                                            } kalau tidak {
+                                                selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                                    seg_idx = seg_idx + 1
+                                                    seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                                    seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                                }
+                                                kalau (seg_ptr < seg_akhir) {
+                                                    sisa_seg = seg_akhir - seg_ptr
+                                                    tambah_seg = 4
+                                                    kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                                    muat_seg = mem::baca_u32(seg_ptr, 0)
+                                                    kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                                    bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                                    seg_ptr = seg_ptr + tambah_seg
+                                                    bitcnt = bitcnt + tambah_seg * 8
+                                                }
+                                            }
                                         }
                                         kalau (bitcnt < 7) { balik 0 - 1 }
                                         ulang := bit::and(bitbuf, 127) + 11
@@ -1396,14 +1559,33 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                 selama (blok_selesai == 0) {
                     keluar_ptr := dst + keluar
                     keluar_akhir := dst + kap - 1
-                    src_ptr := src + pos
-                    src_akhir := src + n
+                    src_ptr := seg_ptr
+                    src_akhir := seg_akhir
+                    // Isi ulang sebelum kelompok 3 3 2 kode
+                    // Bitcnt minimal 32 menjamin kode 9 bit
+                    // tidak membaca bit nol bantalan tabel
                     selama (keluar_ptr + 8 < keluar_akhir) {
                         kalau (bitcnt < 32) {
-                            kalau (src_ptr >= src_akhir) { henti }
-                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
-                            src_ptr = src_ptr + 4
-                            bitcnt = bitcnt + 32
+                            kalau (src_ptr + 4 <= src_akhir) {
+                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
+                                src_ptr = src_ptr + 4
+                                bitcnt = bitcnt + 32
+                            } kalau tidak {
+                                selama (src_ptr >= src_akhir dan seg_idx + 1 < jumlah_seg) {
+                                    seg_idx = seg_idx + 1
+                                    src_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                    src_akhir = src_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                }
+                                kalau (src_ptr >= src_akhir) { henti }
+                                sisa_seg = src_akhir - src_ptr
+                                tambah_seg = 4
+                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                muat_seg = mem::baca_u32(src_ptr, 0)
+                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                src_ptr = src_ptr + tambah_seg
+                                bitcnt = bitcnt + tambah_seg * 8
+                            }
                         }
                         entri := mem::baca_u32(tabel_lit, bit::and(bitbuf, 511) * 4)
                         pj := bit::geser_kanan(entri, 9)
@@ -1431,6 +1613,32 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                         kemas = kemas + bit::and(entri, 255) * 65536
                         bitbuf = bit::geser_kanan(bitbuf, pj)
                         bitcnt = bitcnt - pj
+                        kalau (bitcnt < 32) {
+                            kalau (src_ptr + 4 <= src_akhir) {
+                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
+                                src_ptr = src_ptr + 4
+                                bitcnt = bitcnt + 32
+                            } kalau tidak {
+                                selama (src_ptr >= src_akhir dan seg_idx + 1 < jumlah_seg) {
+                                    seg_idx = seg_idx + 1
+                                    src_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                    src_akhir = src_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                }
+                                kalau (src_ptr >= src_akhir) {
+                                    w_akhir3 := mem::tulis_u64(keluar_ptr, 0, kemas)
+                                    keluar_ptr = keluar_ptr + 3
+                                    henti
+                                }
+                                sisa_seg = src_akhir - src_ptr
+                                tambah_seg = 4
+                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                muat_seg = mem::baca_u32(src_ptr, 0)
+                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                src_ptr = src_ptr + tambah_seg
+                                bitcnt = bitcnt + tambah_seg * 8
+                            }
+                        }
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 511) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 9) {
@@ -1441,12 +1649,6 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                         kemas = kemas + bit::and(entri, 255) * 16777216
                         bitbuf = bit::geser_kanan(bitbuf, pj)
                         bitcnt = bitcnt - pj
-                        kalau (bitcnt < 32) {
-                            kalau (src_ptr >= src_akhir) { henti }
-                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
-                            src_ptr = src_ptr + 4
-                            bitcnt = bitcnt + 32
-                        }
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 511) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 9) {
@@ -1467,6 +1669,32 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                         kemas = kemas + bit::and(entri, 255) * 1099511627776
                         bitbuf = bit::geser_kanan(bitbuf, pj)
                         bitcnt = bitcnt - pj
+                        kalau (bitcnt < 32) {
+                            kalau (src_ptr + 4 <= src_akhir) {
+                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src_ptr, 0), bitcnt)
+                                src_ptr = src_ptr + 4
+                                bitcnt = bitcnt + 32
+                            } kalau tidak {
+                                selama (src_ptr >= src_akhir dan seg_idx + 1 < jumlah_seg) {
+                                    seg_idx = seg_idx + 1
+                                    src_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                    src_akhir = src_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                }
+                                kalau (src_ptr >= src_akhir) {
+                                    w_akhir6 := mem::tulis_u64(keluar_ptr, 0, kemas)
+                                    keluar_ptr = keluar_ptr + 6
+                                    henti
+                                }
+                                sisa_seg = src_akhir - src_ptr
+                                tambah_seg = 4
+                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                muat_seg = mem::baca_u32(src_ptr, 0)
+                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                src_ptr = src_ptr + tambah_seg
+                                bitcnt = bitcnt + tambah_seg * 8
+                            }
+                        }
                         entri = mem::baca_u32(tabel_lit, bit::and(bitbuf, 511) * 4)
                         pj = bit::geser_kanan(entri, 9)
                         kalau (pj > 9) {
@@ -1491,11 +1719,30 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                         keluar_ptr = keluar_ptr + 8
                     }
                     keluar = keluar_ptr - dst
-                    pos = src_ptr - src
-                    kalau (bitcnt < 32 dan pos < n) {
-                        bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                        pos = pos + 4
-                        bitcnt = bitcnt + 32
+                    seg_ptr = src_ptr
+                    seg_akhir = src_akhir
+                    kalau (bitcnt < 32) {
+                        kalau (seg_ptr + 4 <= seg_akhir) {
+                            bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                            seg_ptr = seg_ptr + 4
+                            bitcnt = bitcnt + 32
+                        } kalau tidak {
+                            selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                seg_idx = seg_idx + 1
+                                seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                            }
+                            kalau (seg_ptr < seg_akhir) {
+                                sisa_seg = seg_akhir - seg_ptr
+                                tambah_seg = 4
+                                kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                muat_seg = mem::baca_u32(seg_ptr, 0)
+                                kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                seg_ptr = seg_ptr + tambah_seg
+                                bitcnt = bitcnt + tambah_seg * 8
+                            }
+                        }
                     }
                     kalau (bitcnt == 0) { balik 0 - 1 }
                     entri := mem::baca_u32(tabel_lit, bit::and(bitbuf, 511) * 4)
@@ -1519,10 +1766,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                             idx_panjang := simbol - 257
                             panjang := mem::baca_u64(basis_panjang, idx_panjang * 8)
                             extra := mem::baca_u64(extra_panjang, idx_panjang * 8)
-                            kalau (bitcnt < 32 dan pos < n) {
-                                bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                                pos = pos + 4
-                                bitcnt = bitcnt + 32
+                            kalau (bitcnt < 32) {
+                                kalau (seg_ptr + 4 <= seg_akhir) {
+                                    bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                    seg_ptr = seg_ptr + 4
+                                    bitcnt = bitcnt + 32
+                                } kalau tidak {
+                                    selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                        seg_idx = seg_idx + 1
+                                        seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                        seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                    }
+                                    kalau (seg_ptr < seg_akhir) {
+                                        sisa_seg = seg_akhir - seg_ptr
+                                        tambah_seg = 4
+                                        kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                        muat_seg = mem::baca_u32(seg_ptr, 0)
+                                        kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                        bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                        seg_ptr = seg_ptr + tambah_seg
+                                        bitcnt = bitcnt + tambah_seg * 8
+                                    }
+                                }
                             }
                             kalau (extra > 0) {
                                 kalau (extra > bitcnt) { balik 0 - 1 }
@@ -1541,10 +1806,28 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
                             jarak := mem::baca_u64(basis_jarak, simbol_jarak * 8)
                             extra_jarak_nilai := mem::baca_u64(extra_jarak, simbol_jarak * 8)
                             kalau (extra_jarak_nilai > 0) {
-                                kalau (bitcnt < extra_jarak_nilai dan pos < n) {
-                                    bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(src, pos), bitcnt)
-                                    pos = pos + 4
-                                    bitcnt = bitcnt + 32
+                                kalau (bitcnt < 32) {
+                                    kalau (seg_ptr + 4 <= seg_akhir) {
+                                        bitbuf = bitbuf + bit::geser_kiri(mem::baca_u32(seg_ptr, 0), bitcnt)
+                                        seg_ptr = seg_ptr + 4
+                                        bitcnt = bitcnt + 32
+                                    } kalau tidak {
+                                        selama (seg_ptr >= seg_akhir dan seg_idx + 1 < jumlah_seg) {
+                                            seg_idx = seg_idx + 1
+                                            seg_ptr = mem::baca_u64(daftar, seg_idx * 16)
+                                            seg_akhir = seg_ptr + mem::baca_u64(daftar, seg_idx * 16 + 8)
+                                        }
+                                        kalau (seg_ptr < seg_akhir) {
+                                            sisa_seg = seg_akhir - seg_ptr
+                                            tambah_seg = 4
+                                            kalau (tambah_seg > sisa_seg) { tambah_seg = sisa_seg }
+                                            muat_seg = mem::baca_u32(seg_ptr, 0)
+                                            kalau (tambah_seg < 4) { muat_seg = bit::and(muat_seg, bit::geser_kiri(1, tambah_seg * 8) - 1) }
+                                            bitbuf = bitbuf + bit::geser_kiri(muat_seg, bitcnt)
+                                            seg_ptr = seg_ptr + tambah_seg
+                                            bitcnt = bitcnt + tambah_seg * 8
+                                        }
+                                    }
                                 }
                                 kalau (extra_jarak_nilai > bitcnt) { balik 0 - 1 }
                                 jarak = jarak + bit::and(bitbuf, bit::geser_kiri(1, extra_jarak_nilai) - 1)
@@ -1584,6 +1867,15 @@ f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil a
         kalau (bfinal == 1) { selesai = 1 }
     }
     balik keluar
+}
+// Inflate satu segmen berurutan daftar deskriptor
+// sementara di kerja sesudah urutan_cl tidak ditimpa tabel
+f gc_inflate(src: angka, n: angka, dst: angka, kap: angka, kerja: angka) hasil angka {
+    kalau (src == 0 atau dst == 0 atau kerja == 0 atau n <= 0) { balik 0 - 1 }
+    daftar := kerja + 11272
+    w0 := mem::tulis_u64(daftar, 0, src)
+    w1 := mem::tulis_u64(daftar, 8, n)
+    balik gc_inflate_seg(daftar, 1, dst, kap, kerja)
 }
 f gc_baca_u32be(src: angka, pos: angka) hasil angka {
     balik mem::baca_u8(src, pos) * 16777216 + mem::baca_u8(src, pos + 1) * 65536 + mem::baca_u8(src, pos + 2) * 256 + mem::baca_u8(src, pos + 3)
@@ -1937,58 +2229,80 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
     kalau (jenis_warna == 6) { bpp = 4 }
     kalau (bpp == 0 atau idat_total < 6) { balik 0 }
     kalau (jenis_warna == 3 dan palet_n < 3) { balik 0 }
-    // arena kerja idat mentah hasil dalam satu alokasi
+    // Arena kerja daftar segmen mentah hasil satu alokasi
+    // IDAT dibaca langsung dari sumber lewat deskriptor
+    // segmen tanpa salin gabungan berapa pun jumlah IDAT
     // RGBA buka filter di tempat pada mentah hasil di belakang
     // masukan tiap baris sehingga aman dan hemat satu penyangga
     mentah_n := tinggi * (1 + lebar * bpp)
     hasil_n := lebar * tinggi * 4
     kalau (jenis_warna == 6) { hasil_n = 0 }
-    idat_arena := idat_total
-    kalau (idat_jumlah == 1) { idat_arena = 0 }
-    total := 16384 + idat_arena + 64 + mentah_n + 64 + hasil_n + 64
+    total := 16384 + idat_jumlah * 16 + 64 + mentah_n + 64 + hasil_n + 64
     arena := mem::alok(total)
     kalau (arena == 0) { balik 0 }
     kerja := arena
-    idat := arena + 16384
-    mentah := idat + idat_arena + 64
+    daftar := arena + 16384
+    mentah := daftar + idat_jumlah * 16 + 64
     hasil := mentah + mentah_n + 64
     kalau (jenis_warna == 6) { hasil = mentah }
-    // IDAT tunggal dibaca langsung dari sumber berbantalan tanpa
-    // salin IDAT ganda disalin menyatu ke arena
-    kalau (idat_jumlah == 1) {
-        idat = src + idat_sumber
-    }
     pos = 8
-    idat_pos := 0
+    idx_seg := 0
+    cmf := 0
+    flg := 0
+    posisi_stream := 0
     selama (pos + 8 <= n) {
         panjang_potongan := gc_baca_u32be(src, pos)
         jenis_potongan := mem::baca_u32(src, pos + 4)
-        kalau (jenis_potongan == 1413563465 dan idat_jumlah > 1) {
+        kalau (jenis_potongan == 1413563465) {
             sumber := src + pos + 8
-            i := 0
-            selama (i + 32 <= panjang_potongan) {
-                w := mem::tulis_u64(idat, idat_pos + i, mem::baca_u64(sumber, i))
-                w2 := mem::tulis_u64(idat, idat_pos + i + 8, mem::baca_u64(sumber, i + 8))
-                w3 := mem::tulis_u64(idat, idat_pos + i + 16, mem::baca_u64(sumber, i + 16))
-                w4 := mem::tulis_u64(idat, idat_pos + i + 24, mem::baca_u64(sumber, i + 24))
-                i = i + 32
+            w_seg0 := mem::tulis_u64(daftar, idx_seg * 16, sumber)
+            w_seg1 := mem::tulis_u64(daftar, idx_seg * 16 + 8, panjang_potongan)
+            idx_seg = idx_seg + 1
+            kalau (posisi_stream == 0 dan panjang_potongan > 0) {
+                cmf = mem::baca_u8(sumber, 0)
             }
-            selama (i + 8 <= panjang_potongan) {
-                w := mem::tulis_u64(idat, idat_pos + i, mem::baca_u64(sumber, i))
-                i = i + 8
+            kalau (posisi_stream <= 1 dan posisi_stream + panjang_potongan > 1) {
+                flg = mem::baca_u8(sumber, 1 - posisi_stream)
             }
-            selama (i < panjang_potongan) {
-                w := mem::tulis_u8(idat, idat_pos + i, mem::baca_u8(sumber, i))
-                i = i + 1
-            }
-            idat_pos = idat_pos + panjang_potongan
+            posisi_stream = posisi_stream + panjang_potongan
         }
         pos = pos + 12 + panjang_potongan
         kalau (jenis_potongan == 1145980233) { pos = n + 1 }
     }
-    // kepala zlib dua byte periksa sederhana
-    cmf := mem::baca_u8(idat, 0)
-    flg := mem::baca_u8(idat, 1)
+    // Potong kepala zlib dua byte dan Adler empat byte
+    // dari daftar segmen termasuk bila melintasi IDAT
+    idx_awal := 0
+    jumlah_seg := idat_jumlah
+    potong := 2
+    selama (potong > 0 dan jumlah_seg > 0) {
+        panjang_awal := mem::baca_u64(daftar, idx_awal * 16 + 8)
+        kalau (panjang_awal <= potong) {
+            potong = potong - panjang_awal
+            idx_awal = idx_awal + 1
+            jumlah_seg = jumlah_seg - 1
+        } kalau tidak {
+            ptr_awal := mem::baca_u64(daftar, idx_awal * 16)
+            w_potong0 := mem::tulis_u64(daftar, idx_awal * 16, ptr_awal + potong)
+            w_potong1 := mem::tulis_u64(daftar, idx_awal * 16 + 8, panjang_awal - potong)
+            potong = 0
+        }
+    }
+    potong = 4
+    selama (potong > 0 dan jumlah_seg > 0) {
+        idx_akhir := idx_awal + jumlah_seg - 1
+        panjang_akhir := mem::baca_u64(daftar, idx_akhir * 16 + 8)
+        kalau (panjang_akhir <= potong) {
+            potong = potong - panjang_akhir
+            jumlah_seg = jumlah_seg - 1
+        } kalau tidak {
+            w_potong2 := mem::tulis_u64(daftar, idx_akhir * 16 + 8, panjang_akhir - potong)
+            potong = 0
+        }
+    }
+    kalau (jumlah_seg <= 0) {
+        b_awal := mem::bebas(arena, total)
+        balik 0
+    }
     kalau (bit::and(cmf, 15) != 8) {
         b := mem::bebas(arena, total)
         balik 0
@@ -2001,7 +2315,7 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
         b := mem::bebas(arena, total)
         balik 0
     }
-    panjang_mentah := gc_inflate(idat + 2, idat_total - 6, mentah, mentah_n, kerja)
+    panjang_mentah := gc_inflate_seg(daftar + idx_awal * 16, jumlah_seg, mentah, mentah_n, kerja)
     kalau (panjang_mentah != mentah_n) {
         b := mem::bebas(arena, total)
         balik 0

@@ -1,0 +1,298 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// situs websocket fase 9 upgrade RFC 6455 untuk backend native
+//
+// Lapisan ini hanya dimuat bila pemakai benar benar butuh websocket
+// sesuai perlu situs biasa tanpa websocket tidak membayar apa apa
+// Pemanggil wajib masukan arus teks mem bit jaringan kripto lalu
+// stdlib situs situs.vu sebelum berkas ini karena handshake ketat
+// memakai http.vu dan primitif SHA1 base64 frame dari
+// stdlib jaringan websocket.vu yang dimuat di bawah
+//
+// Permukaan yang dituju sintaks biasa Vue full Indo
+// situs::ws_upgrade situs::ws_kirim_biner situs::ws_kirim_teks
+// Batas jujur ruang nama situs belum terdaftar di compiler jadi
+// fungsi tersedia sebagai situs_ws lewat masukan berkas ini sama
+// seperti situs underscore lain di situs.vu
+//
+// Keamanan fail closed handshake divalidasi ws_handshake_aman
+// metode GET host tunggal upgrade dan connection token utuh
+// versi 13 kunci base64 16 byte origin same origin secara bawaan
+// frame klien wajib mask FIN wajib satu fragmentasi ditolak
+// RSV ditolak opcode hanya teks biner tutup ping pong panjang
+// wajib minimal encoding kontrol maks 125 byte payload dibatasi
+// pemanggil supaya buffer soket tidak tumbuh tanpa batas
+masukan "../jaringan/websocket.vu"
+
+// Benar bila request membawa token upgrade websocket dan
+// connection upgrade dipakai perute untuk memilih jalur websocket
+// atau HTTP biasa validasi penuh tetap di situs_ws_upgrade
+f situs_ws_adalah_upgrade(gadai baca req: teks) hasil angka {
+    up := http_ambil_header(gadai baca req, "upgrade")
+    conn := http_ambil_header(gadai baca req, "connection")
+    ada_up := ws_token_header_ada(gadai baca up, "websocket")
+    ada_conn := ws_token_header_ada(gadai baca conn, "upgrade")
+    kalau (ada_up == 1 dan ada_conn == 1) {
+        balik 1
+    }
+    balik 0
+}
+
+// Upgrade koneksi fd yang request kepalanya sudah dibaca pemanggil
+// req hanya kepala HTTP sampai CRLF CRLF sisa byte sesudah kepala
+// adalah buffer frame pertama milik pemanggil jangan dibuang
+// origin_izin kosong berarti same origin Origin bila ada wajib
+// persis http atau https ditambah Host request tanpa Origin
+// diterima untuk klien non peramban origin_izin terisi berarti
+// Origin bila ada wajib persis nilai itu
+// Balik 0 bila 101 terkirim -1 bila ditolak dan 400 terkirim
+// Subprotokol dan ekstensi tidak dinegosiasikan klien jangan
+// meminta subprotokol permessage-deflate tidak diterima jadi
+// peramban memakai frame tanpa kompresi
+f situs_ws_upgrade(fd: angka, gadai baca req: teks, gadai baca origin_izin: teks) hasil angka {
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    sah := 0
+    pj_izin := teks::panjang(gadai baca origin_izin)
+    kalau (pj_izin > 0) {
+        sah = ws_handshake_aman(gadai baca req, gadai baca origin_izin, "")
+    } kalau tidak {
+        host := http_ambil_header(gadai baca req, "host")
+        pj_host := teks::panjang(gadai baca host)
+        kalau (pj_host > 0 dan pj_host <= 255) {
+            asal_http := "http://" + host
+            sah = ws_handshake_aman(gadai baca req, gadai baca asal_http, "")
+            kalau (sah == 0) {
+                asal_https := "https://" + host
+                sah = ws_handshake_aman(gadai baca req, gadai baca asal_https, "")
+            }
+        }
+    }
+    kalau (sah == 0) {
+        nl := http_crlf()
+        tolak := "HTTP/1.1 400 Bad Request" + nl
+        tolak = tolak + "Content-Length: 0" + nl
+        tolak = tolak + "Connection: close" + nl + nl
+        kirim_tolak := jaringan::kirim(fd, gadai baca tolak)
+        balik 0 - 1
+    }
+    kunci := http_ambil_header(gadai baca req, "sec-websocket-key")
+    resp := ws_respons_handshake(gadai baca kunci)
+    pj_resp := teks::panjang(gadai baca resp)
+    kalau (pj_resp == 0) {
+        balik 0 - 1
+    }
+    hasil := jaringan::kirim(fd, gadai baca resp)
+    kalau (hasil <= 0) {
+        balik 0 - 1
+    }
+    balik 0
+}
+
+// Panjang total frame pertama di buffer stream soket
+// Balik di atas 0 frame utuh sebanyak itu byte dari awal buffer
+// 0 belum cukup byte tunggu baca lagi -1 rusak tutup koneksi
+// wajib_mask 1 frame dari klien wajib mask 0 frame dari server
+// wajib tanpa mask maks_payload batas payload yang diterima
+// Parser ini yang membuat frame terpotong antar baca soket dan
+// beberapa frame menempel dalam satu baca sama sama benar
+f situs_ws_bingkai_total(gadai baca buf: teks, wajib_mask: angka, maks_payload: angka) hasil angka {
+    n := teks::panjang(gadai baca buf)
+    kalau (maks_payload < 0 atau maks_payload > 1048576) {
+        balik 0 - 1
+    }
+    kalau (n == 0) {
+        balik 0
+    }
+    b0 := teks::byte_di(gadai baca buf, 0)
+    kalau (b0 < 128) {
+        balik 0 - 1
+    }
+    opcode := b0 % 16
+    rsv := b0 % 128
+    kalau (rsv - opcode != 0) {
+        balik 0 - 1
+    }
+    op_ok := 0
+    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+        op_ok = 1
+    }
+    kalau (opcode == 9 atau opcode == 10) {
+        op_ok = 1
+    }
+    kalau (op_ok == 0) {
+        balik 0 - 1
+    }
+    kalau (n < 2) {
+        balik 0
+    }
+    b1 := teks::byte_di(gadai baca buf, 1)
+    masked := 0
+    len := b1
+    kalau (b1 >= 128) {
+        masked = 1
+        len = b1 - 128
+    }
+    kalau (wajib_mask == 1 dan masked == 0) {
+        balik 0 - 1
+    }
+    kalau (wajib_mask == 0 dan masked == 1) {
+        balik 0 - 1
+    }
+    pos := 2
+    penanda := len
+    kalau (penanda == 126) {
+        kalau (n < 4) {
+            balik 0
+        }
+        hi := teks::byte_di(gadai baca buf, 2)
+        lo := teks::byte_di(gadai baca buf, 3)
+        len = hi * 256 + lo
+        kalau (len < 126) {
+            balik 0 - 1
+        }
+        pos = 4
+    }
+    kalau (penanda == 127) {
+        kalau (n < 10) {
+            balik 0
+        }
+        z2 := teks::byte_di(gadai baca buf, 2)
+        z3 := teks::byte_di(gadai baca buf, 3)
+        z4 := teks::byte_di(gadai baca buf, 4)
+        z5 := teks::byte_di(gadai baca buf, 5)
+        kalau (z2 != 0 atau z3 != 0 atau z4 != 0 atau z5 != 0) {
+            balik 0 - 1
+        }
+        l6 := teks::byte_di(gadai baca buf, 6)
+        l7 := teks::byte_di(gadai baca buf, 7)
+        l8 := teks::byte_di(gadai baca buf, 8)
+        l9 := teks::byte_di(gadai baca buf, 9)
+        len = l6 * 16777216 + l7 * 65536 + l8 * 256 + l9
+        kalau (len < 65536) {
+            balik 0 - 1
+        }
+        pos = 10
+    }
+    kalau (len > maks_payload) {
+        balik 0 - 1
+    }
+    kalau (opcode >= 8 dan len > 125) {
+        balik 0 - 1
+    }
+    kalau (opcode == 8 dan len == 1) {
+        balik 0 - 1
+    }
+    total := pos + len
+    kalau (masked == 1) {
+        total = total + 4
+    }
+    kalau (n < total) {
+        balik 0
+    }
+    balik total
+}
+
+// Opcode frame utuh yang sudah dipotong persis satu frame
+f situs_ws_bingkai_opcode(gadai baca frame: teks) hasil angka {
+    balik ws_baca_opcode(gadai baca frame)
+}
+
+// Payload frame utuh mask klien dibuka di sini frame rusak
+// menghasilkan teks kosong bedakan payload kosong sah dengan
+// situs_ws_bingkai_total dan panjang frame pemanggil
+f situs_ws_bingkai_payload(gadai baca frame: teks) hasil teks {
+    balik ws_baca_payload(gadai baca frame)
+}
+
+// Sisa buffer sesudah frame pertama total byte dibuang
+f situs_ws_sisa(gadai baca buf: teks, total: angka) hasil teks {
+    n := teks::panjang(gadai baca buf)
+    kalau (total < 0 atau total > n) {
+        balik ""
+    }
+    balik teks::potong(gadai baca buf, total, n)
+}
+
+// Pembangun frame server tanpa mask sesuai RFC 6455
+f situs_ws_bingkai_biner(gadai baca payload: teks) hasil teks {
+    balik ws_frame_bangun(130, gadai baca payload)
+}
+
+f situs_ws_bingkai_teks(gadai baca pesan: teks) hasil teks {
+    kalau (ws_utf8_valid(gadai baca pesan) == 0) {
+        balik ""
+    }
+    balik ws_frame_teks(gadai baca pesan)
+}
+
+f situs_ws_bingkai_ping(gadai baca payload: teks) hasil teks {
+    balik ws_frame_ping(gadai baca payload)
+}
+
+f situs_ws_bingkai_pong(gadai baca payload: teks) hasil teks {
+    balik ws_frame_pong(gadai baca payload)
+}
+
+// Frame tutup kode 0 tanpa payload selain itu kode dua byte
+// besar urutan jaringan kode terlarang RFC ditolak
+f situs_ws_bingkai_tutup(kode: angka) hasil teks {
+    kalau (kode == 0) {
+        balik ws_frame_tutup()
+    }
+    kalau (kode < 1000 atau kode > 4999) {
+        balik ""
+    }
+    kalau (kode == 1005 atau kode == 1006 atau kode == 1015) {
+        balik ""
+    }
+    payload := teks::dari_byte(kode / 256)
+    payload = payload + teks::dari_byte(kode % 256)
+    balik ws_frame_bangun(136, gadai baca payload)
+}
+
+// Kirim satu frame ke fd balik hasil jaringan kirim atau -1
+f situs_ws_kirim_biner(fd: angka, gadai baca payload: teks) hasil angka {
+    frame := situs_ws_bingkai_biner(gadai baca payload)
+    pj := teks::panjang(gadai baca frame)
+    kalau (fd < 0 atau pj == 0) {
+        balik 0 - 1
+    }
+    balik jaringan::kirim(fd, gadai baca frame)
+}
+
+f situs_ws_kirim_teks(fd: angka, gadai baca pesan: teks) hasil angka {
+    frame := situs_ws_bingkai_teks(gadai baca pesan)
+    pj := teks::panjang(gadai baca frame)
+    kalau (fd < 0 atau pj == 0) {
+        balik 0 - 1
+    }
+    balik jaringan::kirim(fd, gadai baca frame)
+}
+
+f situs_ws_kirim_ping(fd: angka, gadai baca payload: teks) hasil angka {
+    frame := situs_ws_bingkai_ping(gadai baca payload)
+    pj := teks::panjang(gadai baca frame)
+    kalau (fd < 0 atau pj == 0) {
+        balik 0 - 1
+    }
+    balik jaringan::kirim(fd, gadai baca frame)
+}
+
+f situs_ws_kirim_pong(fd: angka, gadai baca payload: teks) hasil angka {
+    frame := situs_ws_bingkai_pong(gadai baca payload)
+    pj := teks::panjang(gadai baca frame)
+    kalau (fd < 0 atau pj == 0) {
+        balik 0 - 1
+    }
+    balik jaringan::kirim(fd, gadai baca frame)
+}
+
+f situs_ws_kirim_tutup(fd: angka, kode: angka) hasil angka {
+    frame := situs_ws_bingkai_tutup(kode)
+    pj := teks::panjang(gadai baca frame)
+    kalau (fd < 0 atau pj == 0) {
+        balik 0 - 1
+    }
+    balik jaringan::kirim(fd, gadai baca frame)
+}

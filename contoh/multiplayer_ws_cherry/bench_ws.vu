@@ -1,0 +1,144 @@
+// Benchmark fase 9 tick snapshot delta websocket lawan JSON
+// Enam belas pemain semua bergerak tiap tick delta diencode per
+// pengamat seperti server nyata JSON diencode sekali lalu byte
+// kawatnya dikali enam belas klien angka jujur dua sisi
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan <sistem>
+masukan "../../stdlib/situs/situs.vu"
+masukan "../../stdlib/situs/websocket.vu"
+masukan "../../stdlib/cherry/multiplayer.vu"
+
+f bench_server() hasil angka {
+    s := mp_buat(20)
+    atur := mp_atur(s, 6000, 100000, 120000)
+    r := mp_ruangan_buat(s, "bench-arena", 16)
+    p := 0
+    selama (p < 16) {
+        nama := "pemain" + mp_angka_teks(p)
+        id := mp_gabung(s, r, gadai baca nama, 0)
+        p = p + 1
+    }
+    mulai := mp_ruangan_mulai(s, r)
+    balik s
+}
+
+f bench_input_semua(s: angka, seq: angka, arah: angka, sekarang_ms: angka) hasil angka {
+    p := 0
+    selama (p < 16) {
+        dx := arah * 1000
+        dy := 0
+        kalau (p % 2 == 1) {
+            dx = 0
+            dy = arah * 1000
+        }
+        kode := mp_input(s, p, seq, dx, dy, 0, 0 - 1, 0 - 1, sekarang_ms)
+        p = p + 1
+    }
+    balik 0
+}
+
+fu() hasil angka {
+    putaran := 300
+    // Pemanasan baseline delta terbentuk
+    s := bench_server()
+    seq := 0
+    t := 0
+    selama (t < 20) {
+        seq = seq + 1
+        arah0 := 1
+        kalau (t % 10 >= 5) {
+            arah0 = 0 - 1
+        }
+        masuk0 := bench_input_semua(s, seq, arah0, t * 50)
+        tick0 := mp_tick_satu(s, t * 50)
+        p0 := 0
+        selama (p0 < 16) {
+            snap0 := mp_snapshot_buat(s, p0, 0)
+            ack0 := mp_ack(s, p0, tick0, t * 50)
+            p0 = p0 + 1
+        }
+        t = t + 1
+    }
+    // Jalur delta biner frame websocket per pengamat
+    byte_delta := 0
+    mulai_delta := sistem::waktu_ms()
+    t = 0
+    selama (t < putaran) {
+        seq = seq + 1
+        arah := 1
+        kalau (t % 10 >= 5) {
+            arah = 0 - 1
+        }
+        sekarang := 1000 + t * 50
+        masuk := bench_input_semua(s, seq, arah, sekarang)
+        tick := mp_tick_satu(s, sekarang)
+        p := 0
+        selama (p < 16) {
+            snap := mp_snapshot_buat(s, p, 0)
+            frame := situs_ws_bingkai_biner(gadai baca snap)
+            byte_delta = byte_delta + teks::panjang(gadai baca frame)
+            ack := mp_ack(s, p, tick, sekarang)
+            p = p + 1
+        }
+        t = t + 1
+    }
+    ms_delta := sistem::waktu_ms() - mulai_delta
+    bebas_s := mp_bebas(s)
+    // Jalur JSON keadaan sama diencode sekali per tick
+    s2 := bench_server()
+    seq2 := 0
+    t2 := 0
+    selama (t2 < 20) {
+        seq2 = seq2 + 1
+        arah2 := 1
+        kalau (t2 % 10 >= 5) {
+            arah2 = 0 - 1
+        }
+        masuk2 := bench_input_semua(s2, seq2, arah2, t2 * 50)
+        tick2 := mp_tick_satu(s2, t2 * 50)
+        t2 = t2 + 1
+    }
+    byte_json := 0
+    mulai_json := sistem::waktu_ms()
+    t2 = 0
+    selama (t2 < putaran) {
+        seq2 = seq2 + 1
+        arah3 := 1
+        kalau (t2 % 10 >= 5) {
+            arah3 = 0 - 1
+        }
+        sekarang2 := 1000 + t2 * 50
+        masuk3 := bench_input_semua(s2, seq2, arah3, sekarang2)
+        tick3 := mp_tick_satu(s2, sekarang2)
+        json := mp_snapshot_json(s2, 0)
+        frame_json := situs_ws_bingkai_teks(gadai baca json)
+        byte_json = byte_json + teks::panjang(gadai baca frame_json) * 16
+        t2 = t2 + 1
+    }
+    ms_json := sistem::waktu_ms() - mulai_json
+    bebas_s2 := mp_bebas(s2)
+    us_delta := ms_delta * 1000 / putaran
+    us_json := ms_json * 1000 / putaran
+    byte_delta_tick := byte_delta / putaran
+    byte_json_tick := byte_json / putaran
+    pesan := "BENCH_MP_WS putaran=" + mp_angka_teks(putaran)
+    pesan = pesan + " pemain=16"
+    arus::baris(gadai baca pesan)
+    pesan2 := "delta_biner us_per_tick=" + mp_angka_teks(us_delta)
+    pesan2 = pesan2 + " byte_kawat_per_tick=" + mp_angka_teks(byte_delta_tick)
+    arus::baris(gadai baca pesan2)
+    pesan3 := "json_teks us_per_tick=" + mp_angka_teks(us_json)
+    pesan3 = pesan3 + " byte_kawat_per_tick=" + mp_angka_teks(byte_json_tick)
+    arus::baris(gadai baca pesan3)
+    kalau (byte_delta_tick > 0) {
+        rasio_x100 := byte_json_tick * 100 / byte_delta_tick
+        pesan4 := "rasio_byte_json_per_delta_x100=" + mp_angka_teks(rasio_x100)
+        arus::baris(gadai baca pesan4)
+    }
+    balik 0
+}
