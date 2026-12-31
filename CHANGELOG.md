@@ -3,6 +3,32 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Cherry fase 10: fluida, WS biner, frame graph, pool, game
+
+- Fluida lengkap: native SPH hash grid deterministik
+  (`stdlib/cherry/fluida.vu`), blok `fluida::dasar` WebGPU compute
+  medan tekanan/vertex WebGL2/CPU berlabel, toggle FLUIDA, ikut
+  rantai post. Detail: `docs/FASE10-FLUIDA-WS-GAME.md`.
+- Klien browser WebSocket biner (`situs::ws_*` sama asal, antre frame
+  berbingkai) + keyboard `@tombol` WASD/panah/spasi; paket multiplayer
+  dibangun di `.vu`, server otoritatif fase 9 tidak berubah protokol.
+- Frame graph terpadu instancing/partikel/fluida/post dengan anggaran
+  adaptif EMA dan diagnostik `gpu fase10:` di lapisan.
+- Pool arena JSON/PNG eksplisit (`jc_pool_*`, `gc_pool_*`) fail-closed;
+  median A/B fase 9 parse 1,13x, parse+tulis 1,22x, tulis 1,54x,
+  PNG decode 1,16x; gerbang 5x belum lulus, tidak diklaim.
+- Contoh `contoh/game_lengkap_cherry/` game lengkap + server native.
+- Perbaikan hang ARM64: `arsitek-vu/br-cache.vu` sapuan linear
+  (sebelumnya pindai ulang per baris + gabung per baris, kuadratik,
+  `br bangun` terlihat nyangkut); perilaku fail-closed sama.
+- Final teruji Termux ARM64 asli via MCP 3x berturut
+  `UJI_FASE10_LULUS` (fluida cek 1678083858, periksa web, `br bangun`
+  Perify ketat, server sehat + wasm magic); fluida 20rb median
+  23.174 µs/langkah ARM64, 20.588 µs x86_64. Biner kedua arsitektur
+  dibangun ulang, SHA-256 di `docs/FASE10-FLUIDA-WS-GAME.md`, dibawa
+  Zip terpisah (bukan commit teks). GPU/browser HP asli dan gerbang
+  5x gambar/JSON belum teruji/lulus, tidak diklaim.
+
 ## [Belum rilis] — Cherry fase 9: instancing GPU, WebSocket, JSON/PNG
 
 - Instancing GPU penuh 100 ribu kubus 1 draw (`drawIndexedIndirect`/

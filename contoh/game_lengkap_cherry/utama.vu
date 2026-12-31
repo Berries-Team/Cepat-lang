@@ -1,0 +1,532 @@
+// Game lengkap Cherry fase 10 sintaks biasa Vue full Indo
+// Fluida kubus instancing post partikel frame graph anggaran
+// adaptif keyboard WASD panah spasi sentuh HUD skor nyawa level
+// jeda mulai ulang dan klien websocket biner asli paket
+// multiplayer dibangun byte demi byte di Vue ini bukan di host
+// Server native memegang kebenaran ruangan tick anti curang
+masukan <situs>
+masukan <cherry>
+masukan <profiler>
+masukan <arus>
+
+f hud() hasil nol {
+    skor := situs::keadaan_ambil("skor")
+    nyawa := situs::keadaan_ambil("nyawa")
+    level := situs::keadaan_ambil("level")
+    x := situs::keadaan_ambil("x")
+    y := situs::keadaan_ambil("y")
+    teks::ubah_angka("label_skor", "Skor: ", skor)
+    teks::ubah_angka("label_nyawa", "Nyawa: ", nyawa)
+    teks::ubah_angka("label_level", "Level: ", level)
+    teks::ubah_angka("label_posisi", "Posisi x milli: ", x)
+    teks::ubah_angka("label_posisi_y", "Posisi y milli: ", y)
+    teks::ubah_angka("label_fluida", "Fluida terpasang: ", fluida::jumlah())
+}
+
+f xor8(a: angka, b: angka) hasil angka {
+    hasil := 0
+    bit := 1
+    selama (bit < 256) {
+        ba := a / bit % 2
+        bb := b / bit % 2
+        kalau (ba != bb) {
+            hasil = hasil + bit
+        }
+        bit = bit * 2
+    }
+    balik hasil
+}
+
+f antre_cek(b: angka) hasil nol {
+    situs::ws_antre(b)
+    h := situs::keadaan_ambil("cek_h")
+    i := situs::keadaan_ambil("cek_i")
+    h = xor8(h, b)
+    h = (h * 31 + i) % 251
+    situs::keadaan_atur("cek_h", h)
+    situs::keadaan_atur("cek_i", i + 1)
+}
+
+f antre_varint(n: angka) hasil nol {
+    sisa := n
+    selama (sisa >= 128) {
+        antre_cek(sisa % 128 + 128)
+        sisa = sisa / 128
+    }
+    antre_cek(sisa)
+}
+
+f panjang_varint(n: angka) hasil angka {
+    pj := 1
+    sisa := n
+    selama (sisa >= 128) {
+        pj = pj + 1
+        sisa = sisa / 128
+    }
+    balik pj
+}
+
+f zigzag(n: angka) hasil angka {
+    kalau (n >= 0) {
+        balik n * 2
+    }
+    balik (0 - n) * 2 - 1
+}
+
+f antre_zigzag(n: angka) hasil nol {
+    antre_varint(zigzag(n))
+}
+
+f antre_u32le(n: angka) hasil nol {
+    antre_cek(n % 256)
+    antre_cek(n / 256 % 256)
+    antre_cek(n / 65536 % 256)
+    antre_cek(n / 16777216 % 256)
+}
+
+f paket_kepala(jenis: angka, ruangan: angka, pemain: angka, seq: angka, tick: angka, pj: angka) hasil nol {
+    situs::keadaan_atur("cek_h", 0)
+    situs::keadaan_atur("cek_i", 0)
+    antre_cek(86)
+    antre_cek(77)
+    antre_cek(1)
+    antre_cek(jenis)
+    antre_cek(ruangan % 256)
+    antre_cek(pemain % 256)
+    antre_u32le(seq)
+    antre_u32le(tick)
+    antre_cek(pj % 256)
+    antre_cek(pj / 256 % 256)
+}
+
+f paket_selesai() hasil nol {
+    situs::ws_antre(situs::keadaan_ambil("cek_h"))
+    situs::ws_kirim()
+}
+
+f kirim_gabung() hasil nol {
+    paket_kepala(1, 0, 255, 0, 0, 10)
+    antre_cek(112)
+    antre_cek(101)
+    antre_cek(109)
+    antre_cek(97)
+    antre_cek(105)
+    antre_cek(110)
+    antre_cek(45)
+    antre_cek(118)
+    antre_cek(117)
+    antre_cek(101)
+    paket_selesai()
+}
+
+f kirim_input(dx: angka, dy: angka, tombol: angka) hasil nol {
+    kalau (situs::ws_keadaan() != 1) {
+        balik
+    }
+    seq := situs::keadaan_ambil("seq") + 1
+    situs::keadaan_atur("seq", seq)
+    pemain := situs::keadaan_ambil("pemain")
+    tick := situs::keadaan_ambil("tick")
+    pj := panjang_varint(zigzag(dx)) + panjang_varint(zigzag(dy)) + 1
+    pj = pj + panjang_varint(zigzag(0 - 1)) + panjang_varint(zigzag(0 - 1))
+    paket_kepala(2, 0, pemain, seq, tick, pj)
+    antre_zigzag(dx)
+    antre_zigzag(dy)
+    antre_varint(tombol)
+    antre_zigzag(0 - 1)
+    antre_zigzag(0 - 1)
+    paket_selesai()
+}
+
+f kirim_ack(tick: angka) hasil nol {
+    kalau (situs::ws_keadaan() != 1) {
+        balik
+    }
+    pemain := situs::keadaan_ambil("pemain")
+    paket_kepala(7, 0, pemain, 0, tick, panjang_varint(tick))
+    antre_varint(tick)
+    paket_selesai()
+}
+
+f baca_varint_terima(pos: angka) hasil angka {
+    nilai := 0
+    geser := 1
+    i := pos
+    selama (i < pos + 9) {
+        b := situs::ws_terima_byte(i)
+        kalau (b < 0) {
+            situs::keadaan_atur("varint_pos", i)
+            balik nilai
+        }
+        nilai = nilai + (b % 128) * geser
+        i = i + 1
+        kalau (b < 128) {
+            situs::keadaan_atur("varint_pos", i)
+            balik nilai
+        }
+        geser = geser * 128
+    }
+    situs::keadaan_atur("varint_pos", i)
+    balik nilai
+}
+
+f terima_proses() hasil nol {
+    putaran := 0
+    selama (situs::ws_terima_panjang() > 0 dan putaran < 8) {
+        pj_frame := situs::ws_terima_panjang()
+        kalau (pj_frame < 17) {
+            situs::ws_terima_buang()
+        } kalau tidak {
+            jenis := situs::ws_terima_byte(3)
+            pemain := situs::ws_terima_byte(5)
+            tick := situs::ws_terima_byte(10) + situs::ws_terima_byte(11) * 256
+            tick = tick + situs::ws_terima_byte(12) * 65536
+            situs::keadaan_atur("tick", tick)
+            kalau (jenis == 11) {
+                situs::keadaan_atur("pemain", pemain)
+                teks::ubah_angka("label_server", "Sambutan server pemain: ", pemain)
+                teks::ubah("label_pesan", "Tersambung ruangan anggur arena, gerak WASD atau tombol.")
+            }
+            kalau (jenis == 3 atau jenis == 4) {
+                patokan := baca_varint_terima(16)
+                pos := situs::keadaan_ambil("varint_pos")
+                entri := baca_varint_terima(pos)
+                teks::ubah_angka("label_server", "Snapshot tick: ", tick)
+                teks::ubah_angka("label_entri", "Entri snapshot: ", entri)
+                situs::keadaan_atur("patokan", patokan)
+            }
+            kalau (jenis == 6) {
+                teks::ubah_angka("label_server", "Pong server tick: ", tick)
+            }
+            kalau (jenis == 9) {
+                teks::ubah("label_server", "Server menolak paket, cek batas gerak.")
+            }
+            situs::ws_terima_buang()
+            kalau (jenis == 3 atau jenis == 4) {
+                kirim_ack(tick)
+            }
+        }
+        putaran = putaran + 1
+    }
+    hud()
+}
+
+f jepit() hasil nol {
+    x := situs::keadaan_ambil("x")
+    y := situs::keadaan_ambil("y")
+    kalau (x < 0) {
+        situs::keadaan_atur("x", 0)
+    }
+    kalau (x > 100000) {
+        situs::keadaan_atur("x", 100000)
+    }
+    kalau (y < 0) {
+        situs::keadaan_atur("y", 0)
+    }
+    kalau (y > 100000) {
+        situs::keadaan_atur("y", 100000)
+    }
+}
+
+f gerak(dx: angka, dy: angka) hasil nol {
+    kalau (situs::keadaan_ambil("jeda") == 1) {
+        teks::ubah("label_pesan", "Jeda, tekan P atau tombol Jeda untuk lanjut.")
+        balik
+    }
+    x := situs::keadaan_ambil("x") + dx * 300
+    y := situs::keadaan_ambil("y") + dy * 300
+    situs::keadaan_atur("x", x)
+    situs::keadaan_atur("y", y)
+    jepit()
+    terima_proses()
+    kirim_input(dx * 1000, dy * 1000, 0)
+    hud()
+}
+
+f gerak_kiri() hasil nol {
+    gerak(0 - 1, 0)
+}
+
+f gerak_kanan() hasil nol {
+    gerak(1, 0)
+}
+
+f gerak_atas() hasil nol {
+    gerak(0, 0 - 1)
+}
+
+f gerak_bawah() hasil nol {
+    gerak(0, 1)
+}
+
+f tembak() hasil nol {
+    kalau (situs::keadaan_ambil("jeda") == 1) {
+        teks::ubah("label_pesan", "Jeda, tekan P untuk lanjut.")
+        balik
+    }
+    skor := situs::keadaan_ambil("skor") + 1
+    situs::keadaan_atur("skor", skor)
+    level := skor / 10 + 1
+    situs::keadaan_atur("level", level)
+    fluida::guncang()
+    terima_proses()
+    kirim_input(0, 0, 1)
+    kalau (skor % 10 == 0) {
+        teks::ubah("label_pesan", "Level naik, fluida berguncang!")
+    } kalau tidak {
+        teks::ubah("label_pesan", "Kena! Spasi atau klik adegan lagi.")
+    }
+    hud()
+    arus::baris("tembak game lengkap")
+}
+
+f jeda_ubah() hasil nol {
+    jeda := situs::keadaan_ambil("jeda")
+    kalau (jeda == 1) {
+        situs::keadaan_atur("jeda", 0)
+        teks::ubah("label_pesan", "Lanjut main.")
+    } kalau tidak {
+        situs::keadaan_atur("jeda", 1)
+        teks::ubah("label_pesan", "Jeda.")
+    }
+}
+
+f mulai_ulang() hasil nol {
+    situs::keadaan_atur("skor", 0)
+    situs::keadaan_atur("nyawa", 3)
+    situs::keadaan_atur("level", 1)
+    situs::keadaan_atur("x", 10000)
+    situs::keadaan_atur("y", 10000)
+    situs::keadaan_atur("jeda", 0)
+    fluida::guncang()
+    teks::ubah("label_pesan", "Mulai lagi, WASD panah spasi atau tombol sentuh.")
+    hud()
+}
+
+f sambung_ulang() hasil nol {
+    situs::ws_sambung("ws", "label_ws")
+    kirim_gabung()
+    teks::ubah("label_pesan", "Menyambung websocket biner ke server.")
+}
+
+f segarkan_server() hasil nol {
+    terima_proses()
+    kalau (situs::ws_keadaan() == 1) {
+        pemain := situs::keadaan_ambil("pemain")
+        paket_kepala(5, 0, pemain, 0, 0, panjang_varint(12345))
+        antre_varint(12345)
+        paket_selesai()
+    }
+    hud()
+}
+
+f tombol_tekan(kode: angka) hasil nol {
+    kalau (kode == 1) {
+        gerak_atas()
+    }
+    kalau (kode == 2) {
+        gerak_bawah()
+    }
+    kalau (kode == 3) {
+        gerak_kiri()
+    }
+    kalau (kode == 4) {
+        gerak_kanan()
+    }
+    kalau (kode == 5 atau kode == 8) {
+        tembak()
+    }
+    kalau (kode == 6) {
+        segarkan_server()
+    }
+    kalau (kode == 7 atau kode == 9) {
+        jeda_ubah()
+    }
+    kalau (kode == 10) {
+        mulai_ulang()
+    }
+}
+
+f seret_adegan() hasil nol {
+    teks::ubah("label_pesan", "Adegan diseret, fluida ikut aduk penunjuk.")
+}
+
+f cubit_adegan() hasil nol {
+    teks::ubah("label_pesan", "Adegan dicubit.")
+}
+
+halaman::dasar {
+    judul = "Game Lengkap Cherry - Vue-Lang"
+    renderer = gpu::otomatis
+    kualitas = kualitas::otomatis
+    resolusi = resolusi::dinamis
+    tahap = 7
+}
+
+judul_besar::teks {
+    isi = "Game Lengkap Cherry"
+}
+
+teks::biasa {
+    isi = "Fluida ungu hidup bersama kubus instancing, partikel, dan rantai post HD dalam satu frame graph anggaran adaptif. Gerak WASD atau panah, spasi menembak dan mengguncang fluida, P jeda, R mulai ulang. Multiplayer websocket biner asli ke server native Vue yang memegang kebenaran ruangan."
+}
+
+teks::biasa {
+    id = "label_skor"
+    isi = "Skor: 0"
+}
+
+teks::biasa {
+    id = "label_nyawa"
+    isi = "Nyawa: 3"
+}
+
+teks::biasa {
+    id = "label_level"
+    isi = "Level: 1"
+}
+
+teks::biasa {
+    id = "label_pesan"
+    isi = "Menyambung server, gerak WASD atau tombol sentuh."
+}
+
+teks::biasa {
+    id = "label_posisi"
+    isi = "Posisi x milli: 10000"
+}
+
+teks::biasa {
+    id = "label_posisi_y"
+    isi = "Posisi y milli: 10000"
+}
+
+teks::biasa {
+    id = "label_fluida"
+    isi = "Fluida terpasang: 0"
+}
+
+adegan::dasar {
+    id = "adegan_game"
+    lebar = 720
+    tinggi = 405
+    @klik = tembak
+    @seret = seret_adegan
+    @cubit = cubit_adegan
+    @tombol = tombol_tekan
+    kamera::bebas {
+        jarak = 6
+    }
+    kubus::kaca {
+        ukuran = 2
+        warna = "#a78bfa"
+        jumlah = 100000
+        kolom = 100
+    }
+    tier::otomatis {
+        aktif = benar
+        target_fps = 60
+    }
+    efek::dasar {
+        bloom = benar
+        hdr = benar
+        ao = benar
+        taa = benar
+        ssr = benar
+    }
+    sinar::dasar {
+        aktif = benar
+        pantulan = 2
+        sampel = 4
+    }
+    fluida::dasar {
+        aktif = benar
+        jumlah = 20000
+        kekentalan = 160
+        warna = "#8b5cf6"
+    }
+}
+
+profiler::dasar {
+    aktif = benar
+    segar = 15
+    target_fps = 60
+}
+
+tombol::bulat {
+    isi = "Kiri"
+    @klik = gerak_kiri
+}
+
+tombol::bulat {
+    isi = "Kanan"
+    @klik = gerak_kanan
+}
+
+tombol::bulat {
+    isi = "Atas"
+    @klik = gerak_atas
+}
+
+tombol::bulat {
+    isi = "Bawah"
+    @klik = gerak_bawah
+}
+
+tombol::bulat {
+    isi = "Tembak"
+    @klik = tembak
+}
+
+tombol::bulat {
+    isi = "Jeda"
+    @klik = jeda_ubah
+}
+
+tombol::bulat {
+    isi = "Mulai ulang"
+    @klik = mulai_ulang
+}
+
+tombol::bulat {
+    isi = "Sambung ulang"
+    @klik = sambung_ulang
+}
+
+tombol::bulat {
+    isi = "Segarkan server"
+    @klik = segarkan_server
+}
+
+teks::biasa {
+    id = "label_ws"
+    isi = "WebSocket belum menyambung."
+}
+
+teks::biasa {
+    id = "label_server"
+    isi = "Snapshot server belum diterima."
+}
+
+teks::biasa {
+    id = "label_entri"
+    isi = "Entri snapshot: 0"
+}
+
+fu() hasil angka {
+    situs::keadaan_atur("skor", 0)
+    situs::keadaan_atur("nyawa", 3)
+    situs::keadaan_atur("level", 1)
+    situs::keadaan_atur("x", 10000)
+    situs::keadaan_atur("y", 10000)
+    situs::keadaan_atur("seq", 0)
+    situs::keadaan_atur("pemain", 255)
+    situs::keadaan_atur("tick", 0)
+    situs::keadaan_atur("jeda", 0)
+    situs::keadaan_atur("cek_h", 0)
+    situs::keadaan_atur("cek_i", 0)
+    cherry::mulai()
+    situs::ws_sambung("ws", "label_ws")
+    kirim_gabung()
+    balik 0
+}

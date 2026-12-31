@@ -19,7 +19,94 @@
 // Jenis satu objek dua larik tiga teks empat angka lima benar
 // enam salah tujuh null Kedalaman maksimum 128 Ukuran maksimum 16 MiB
 // Pemilik wajib jc_bebas API mem sumber wajib hidup selama dokumen
+// Fase 10 pool arena eksplisit jc_pool_buat dipakai ulang antar
+// urai tulis supaya halaman tape dan keluaran tidak page fault
+// segar tiap operasi satu pool satu dokumen hidup pada satu
+// waktu dokumen pool wajib jc_bebas_pool bukan jc_bebas
 // Membutuhkan masukan mem teks bit
+
+// Pool arena fase 10 pegangan 64 byte
+// 0 ajaib 8 arena 16 arena total 24 dipakai 32 jumlah pakai
+// 40 jumlah alok baru Arena hanya dialok saat pertama perlu
+// atau perlu lebih besar Smart On Demand tidak ada alok latar
+f jc_pool_ajaib() hasil angka {
+    balik 2026123102
+}
+f jc_pool_sah(pool: angka) hasil angka {
+    kalau (pool == 0) { balik 0 }
+    kalau (mem::baca_u64(pool, 0) != jc_pool_ajaib()) { balik 0 }
+    balik 1
+}
+f jc_pool_buat() hasil angka {
+    pool := mem::alok(64)
+    kalau (pool == 0) { balik 0 }
+    i := 0
+    selama (i < 8) {
+        w := mem::tulis_u64(pool, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(pool, 0, jc_pool_ajaib())
+    balik pool
+}
+f jc_pool_bebas(pool: angka) hasil angka {
+    kalau (jc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (mem::baca_u64(pool, 24) != 0) { balik 0 - 1 }
+    arena := mem::baca_u64(pool, 8)
+    total := mem::baca_u64(pool, 16)
+    w0 := mem::tulis_u64(pool, 0, 0)
+    kalau (arena != 0) {
+        b := mem::bebas(arena, total)
+    }
+    balik mem::bebas(pool, 64)
+}
+// Statistik pool indeks 0 arena total 1 dipakai 2 jumlah pakai
+// 3 jumlah alok baru negatif satu bila indeks liar
+f jc_pool_stat(pool: angka, indeks: angka) hasil angka {
+    kalau (jc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (indeks == 0) { balik mem::baca_u64(pool, 16) }
+    kalau (indeks == 1) { balik mem::baca_u64(pool, 24) }
+    kalau (indeks == 2) { balik mem::baca_u64(pool, 32) }
+    kalau (indeks == 3) { balik mem::baca_u64(pool, 40) }
+    balik 0 - 1
+}
+// Ambil arena pool nol berarti alok biasa Pool yang sedang
+// dipakai dokumen lain ditolak fail closed bukan ditimpa
+f jc_arena_ambil(pool: angka, total: angka) hasil angka {
+    kalau (total <= 0) { balik 0 }
+    kalau (pool == 0) { balik mem::alok(total) }
+    kalau (jc_pool_sah(pool) == 0) { balik 0 }
+    kalau (mem::baca_u64(pool, 24) != 0) { balik 0 }
+    arena := mem::baca_u64(pool, 8)
+    arena_total := mem::baca_u64(pool, 16)
+    kalau (arena != 0 dan arena_total >= total) {
+        w0 := mem::tulis_u64(pool, 24, 1)
+        w1 := mem::tulis_u64(pool, 32, mem::baca_u64(pool, 32) + 1)
+        balik arena
+    }
+    kalau (arena != 0) {
+        b := mem::bebas(arena, arena_total)
+        w2 := mem::tulis_u64(pool, 8, 0)
+        w3 := mem::tulis_u64(pool, 16, 0)
+    }
+    baru := mem::alok(total)
+    kalau (baru == 0) { balik 0 }
+    w4 := mem::tulis_u64(pool, 8, baru)
+    w5 := mem::tulis_u64(pool, 16, total)
+    w6 := mem::tulis_u64(pool, 24, 1)
+    w7 := mem::tulis_u64(pool, 32, mem::baca_u64(pool, 32) + 1)
+    w8 := mem::tulis_u64(pool, 40, mem::baca_u64(pool, 40) + 1)
+    balik baru
+}
+f jc_arena_lepas(pool: angka, ptr: angka, total: angka) hasil angka {
+    kalau (ptr == 0) { balik 0 - 1 }
+    kalau (pool == 0) { balik mem::bebas(ptr, total) }
+    kalau (jc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (ptr == mem::baca_u64(pool, 8)) {
+        w0 := mem::tulis_u64(pool, 24, 0)
+        balik 0
+    }
+    balik mem::bebas(ptr, total)
+}
 f jc_lewati(src: angka, n: angka, pos: angka) hasil angka {
     p := pos
     selama (p < n) {
@@ -744,109 +831,93 @@ f jc_angka_tutup(doc: angka, tape: angka, src: angka, n: angka, awal: angka, pos
     balik 3 + p * 4294967296
 }
 
-// Urai dari memori mentah tanpa salin Sumber wajib hidup
-// Kepala dan tape satu alokasi arena Kapasitas awal n bagi
-// empat simpul JSON lazim jauh lebih renggang dari batas
-// terbukti n bagi dua Bila tape penuh di tengah urai arena
-// dibebaskan kapasitas kali empat lalu urai diulang dari awal
-// sehingga JSON padat tetap benar tanpa arena raksasa lazim
-// Kapasitas virtual tidak disentuh tidak memicu halaman baru
-f jc_urai_mem(src: angka, n: angka) hasil angka {
-    kalau (src == 0 atau n <= 0 atau n > 16777216) { balik 0 }
+// Inti urai pool nol alok biasa pool terisi arena dipakai
+// ulang mode_teks satu menyalin sumber teks ke arena yang sama
+// Kepala dan tape satu arena Kapasitas awal n bagi empat
+// simpul Bila tape penuh arena dilepas kapasitas kali empat
+// lalu urai diulang JSON padat tetap benar tanpa arena raksasa
+f jc_urai_inti(src: angka, n: angka, pool: angka, gadai baca s: teks, mode_teks: angka) hasil angka {
+    kalau (n <= 0 atau n > 16777216) { balik 0 }
+    kalau (mode_teks == 0 dan src == 0) { balik 0 }
     kap := n / 4 + 2
     selama (1 == 1) {
         total := 96 + kap * 16
-        doc := mem::alok(total)
+        kalau (mode_teks == 1) { total = total + n + 64 }
+        doc := jc_arena_ambil(pool, total)
         kalau (doc == 0) { balik 0 }
         tape := doc + 96
+        src_pakai := src
+        kalau (mode_teks == 1) {
+            src_pakai = tape + kap * 16
+            i := 0
+            selama (i + 8 <= n) {
+                w2 := mem::tulis_u8(src_pakai, i, teks::byte_di(gadai baca s, i))
+                ws3 := mem::tulis_u8(src_pakai, i + 1, teks::byte_di(gadai baca s, i + 1))
+                ws4 := mem::tulis_u8(src_pakai, i + 2, teks::byte_di(gadai baca s, i + 2))
+                ws5 := mem::tulis_u8(src_pakai, i + 3, teks::byte_di(gadai baca s, i + 3))
+                ws6 := mem::tulis_u8(src_pakai, i + 4, teks::byte_di(gadai baca s, i + 4))
+                ws7 := mem::tulis_u8(src_pakai, i + 5, teks::byte_di(gadai baca s, i + 5))
+                ws8 := mem::tulis_u8(src_pakai, i + 6, teks::byte_di(gadai baca s, i + 6))
+                ws9 := mem::tulis_u8(src_pakai, i + 7, teks::byte_di(gadai baca s, i + 7))
+                i = i + 8
+            }
+            selama (i < n) {
+                w2 := mem::tulis_u8(src_pakai, i, teks::byte_di(gadai baca s, i))
+                i = i + 1
+            }
+        }
         w0 := mem::tulis_u64(doc, 0, 1246774595)
-        w1 := mem::tulis_u64(doc, 8, src)
+        w1 := mem::tulis_u64(doc, 8, src_pakai)
         w2 := mem::tulis_u64(doc, 16, n)
         w3 := mem::tulis_u64(doc, 24, tape)
         w4 := mem::tulis_u64(doc, 32, kap)
         w5 := mem::tulis_u64(doc, 40, 0)
         w6 := mem::tulis_u64(doc, 48, 0 - 1)
         w7 := mem::tulis_u64(doc, 56, total)
-        w8 := mem::tulis_u64(doc, 80, 0)
-        kemas_akar := jc_nilai(doc, tape, src, n, 0, 0, 0, 0, 0)
+        w8 := mem::tulis_u64(doc, 64, pool)
+        w9 := mem::tulis_u64(doc, 72, 0)
+        w10 := mem::tulis_u64(doc, 80, mode_teks)
+        w11 := mem::tulis_u64(doc, 88, 0)
+        kemas_akar := jc_nilai(doc, tape, src_pakai, n, 0, 0, 0, 0, 0)
         kalau (kemas_akar == 0 - 2) {
-            b := mem::bebas(doc, total)
+            b := jc_arena_lepas(pool, doc, total)
             kap = kap * 4
         } kalau tidak {
             kalau (kemas_akar < 0) {
-                b2 := mem::bebas(doc, total)
+                b2 := jc_arena_lepas(pool, doc, total)
                 balik 0
             }
-            akhir := jc_lewati(src, n, bit::geser_kanan(kemas_akar, 32))
+            akhir := jc_lewati(src_pakai, n, bit::geser_kanan(kemas_akar, 32))
             kalau (akhir != n) {
-                b3 := mem::bebas(doc, total)
+                b3 := jc_arena_lepas(pool, doc, total)
                 balik 0
             }
-            w9 := mem::tulis_u64(doc, 48, 0)
-            w10 := mem::tulis_u64(doc, 40, bit::geser_kanan(bit::and(kemas_akar, 4294967295), 1))
+            w12 := mem::tulis_u64(doc, 48, 0)
+            w13 := mem::tulis_u64(doc, 40, bit::geser_kanan(bit::and(kemas_akar, 4294967295), 1))
             balik doc
         }
     }
     balik 0
 }
-// Urai dari teks Sumber disalin sekali ke arena yang sama
-// dengan kepala dan tape sehingga bebas cukup sekali
-// Kapasitas awal dan tumbuh ulang sama seperti jc_urai_mem
+// Urai dari memori mentah tanpa salin Sumber wajib hidup
+f jc_urai_mem(src: angka, n: angka) hasil angka {
+    kosong := ""
+    balik jc_urai_inti(src, n, 0, gadai baca kosong, 0)
+}
+// Urai memori memakai pool arena dokumen wajib jc_bebas_pool
+f jc_urai_mem_pool(pool: angka, src: angka, n: angka) hasil angka {
+    kosong := ""
+    balik jc_urai_inti(src, n, pool, gadai baca kosong, 0)
+}
+// Urai dari teks Sumber disalin sekali ke arena dokumen
 f jc_urai_teks(gadai baca s: teks) hasil angka {
     n := teks::panjang(gadai baca s)
-    kalau (n <= 0 atau n > 16777216) { balik 0 }
-    kap := n / 4 + 2
-    selama (1 == 1) {
-        total := 96 + kap * 16 + n + 64
-        doc := mem::alok(total)
-        kalau (doc == 0) { balik 0 }
-        tape := doc + 96
-        src := tape + kap * 16
-        i := 0
-        selama (i + 8 <= n) {
-            w2 := mem::tulis_u8(src, i, teks::byte_di(gadai baca s, i))
-            ws3 := mem::tulis_u8(src, i + 1, teks::byte_di(gadai baca s, i + 1))
-            ws4 := mem::tulis_u8(src, i + 2, teks::byte_di(gadai baca s, i + 2))
-            ws5 := mem::tulis_u8(src, i + 3, teks::byte_di(gadai baca s, i + 3))
-            ws6 := mem::tulis_u8(src, i + 4, teks::byte_di(gadai baca s, i + 4))
-            ws7 := mem::tulis_u8(src, i + 5, teks::byte_di(gadai baca s, i + 5))
-            ws8 := mem::tulis_u8(src, i + 6, teks::byte_di(gadai baca s, i + 6))
-            ws9 := mem::tulis_u8(src, i + 7, teks::byte_di(gadai baca s, i + 7))
-            i = i + 8
-        }
-        selama (i < n) {
-            w2 := mem::tulis_u8(src, i, teks::byte_di(gadai baca s, i))
-            i = i + 1
-        }
-        w0 := mem::tulis_u64(doc, 0, 1246774595)
-        w1 := mem::tulis_u64(doc, 8, src)
-        w2 := mem::tulis_u64(doc, 16, n)
-        w3 := mem::tulis_u64(doc, 24, tape)
-        w4 := mem::tulis_u64(doc, 32, kap)
-        w5 := mem::tulis_u64(doc, 40, 0)
-        w6 := mem::tulis_u64(doc, 48, 0 - 1)
-        w7 := mem::tulis_u64(doc, 56, total)
-        w8 := mem::tulis_u64(doc, 80, 1)
-        kemas_akar := jc_nilai(doc, tape, src, n, 0, 0, 0, 0, 0)
-        kalau (kemas_akar == 0 - 2) {
-            b := mem::bebas(doc, total)
-            kap = kap * 4
-        } kalau tidak {
-            kalau (kemas_akar < 0) {
-                b2 := mem::bebas(doc, total)
-                balik 0
-            }
-            akhir := jc_lewati(src, n, bit::geser_kanan(kemas_akar, 32))
-            kalau (akhir != n) {
-                b3 := mem::bebas(doc, total)
-                balik 0
-            }
-            w9 := mem::tulis_u64(doc, 48, 0)
-            w10 := mem::tulis_u64(doc, 40, bit::geser_kanan(bit::and(kemas_akar, 4294967295), 1))
-            balik doc
-        }
-    }
-    balik 0
+    balik jc_urai_inti(0, n, 0, gadai baca s, 1)
+}
+// Urai teks memakai pool arena dokumen wajib jc_bebas_pool
+f jc_urai_teks_pool(pool: angka, gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    balik jc_urai_inti(0, n, pool, gadai baca s, 1)
 }
 f jc_doc_sah(doc: angka) hasil angka {
     kalau (doc == 0) { balik 0 }
@@ -855,10 +926,20 @@ f jc_doc_sah(doc: angka) hasil angka {
 }
 f jc_bebas(doc: angka) hasil angka {
     kalau (jc_doc_sah(doc) == 0) { balik 0 - 1 }
+    kalau (mem::baca_u64(doc, 64) != 0) { balik 0 - 1 }
     total := mem::baca_u64(doc, 56)
     w := mem::tulis_u64(doc, 0, 0)
     b := mem::bebas(doc, total)
     balik 0
+}
+// Bebaskan dokumen pool arena kembali ke pool untuk urai
+// berikutnya pool salah atau dokumen bukan pool ditolak
+f jc_bebas_pool(pool: angka, doc: angka) hasil angka {
+    kalau (jc_doc_sah(doc) == 0) { balik 0 - 1 }
+    kalau (pool == 0 atau mem::baca_u64(doc, 64) != pool) { balik 0 - 1 }
+    total := mem::baca_u64(doc, 56)
+    w := mem::tulis_u64(doc, 0, 0)
+    balik jc_arena_lepas(pool, doc, total)
 }
 f jc_akar(doc: angka) hasil angka {
     kalau (jc_doc_sah(doc) == 0) { balik 0 - 1 }
@@ -1266,4 +1347,25 @@ f jc_tulis_mem(doc: angka, idx: angka, kotak: angka) hasil angka {
     w4 := mem::tulis_u64(kotak, 0, panjang)
     w5 := mem::tulis_u64(kotak, 8, total)
     balik out
+}
+
+// Tulis JSON padat memakai pool keluaran terpisah dari pool
+// dokumen Keluaran wajib jc_tulis_bebas_pool pool yang sama
+f jc_tulis_mem_pool(pool: angka, doc: angka, idx: angka, kotak: angka) hasil angka {
+    kalau (jc_doc_sah(doc) == 0 atau kotak == 0 atau pool == 0) { balik 0 }
+    n := mem::baca_u64(doc, 16)
+    total := n + 64
+    out := jc_arena_ambil(pool, total)
+    kalau (out == 0) { balik 0 }
+    akhir_simpul := jc_jumlah_simpul(doc)
+    kalau (idx != 0) { akhir_simpul = jc_akhir_subpohon(doc, idx) }
+    sumber_doc := mem::baca_u64(doc, 24)
+    simpul_doc := mem::baca_u64(doc, 8)
+    panjang := jc_tulis_ke(sumber_doc, simpul_doc, n, idx, akhir_simpul, out, 0)
+    w4 := mem::tulis_u64(kotak, 0, panjang)
+    w5 := mem::tulis_u64(kotak, 8, total)
+    balik out
+}
+f jc_tulis_bebas_pool(pool: angka, out: angka, total: angka) hasil angka {
+    balik jc_arena_lepas(pool, out, total)
 }

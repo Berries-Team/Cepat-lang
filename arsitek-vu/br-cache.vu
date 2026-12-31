@@ -48,21 +48,32 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
     k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), normal)
     isi := berkas::baca(normal)
     dir := sis_dir_induk(normal)
-    jml := sis_jumlah_baris(isi)
+    // Satu sapuan linear karena sis_baris_ke memindai ulang dari awal
+    // untuk tiap baris sehingga berkas besar kuadratik dan
+    // br bangun terlihat nyangkut di ARM64. Urutan kunjungan
+    // dan penolakan fail-closed sama persis seperti sebelumnya.
+    n := teks::panjang(isi)
+    awal := 0
     i := 0
-    selama (i < jml) {
-        ln := sis_baris_ke(isi, i)
-        impor := cache_impor_dari_baris(ln)
-        kalau (impor != "") {
-            kalau (sis_mulai(impor, "/") == 1) {
-                k.galat = 1
-                balik 0 - 1
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(isi, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            ln := teks::potong(isi, awal, i)
+            impor := cache_impor_dari_baris(ln)
+            kalau (impor != "") {
+                kalau (sis_mulai(impor, "/") == 1) {
+                    k.galat = 1
+                    balik 0 - 1
+                }
+                anak := sis_gabung_jalur(dir, impor)
+                rc := cache_graf_kunjungi(gadai ubah k, anak, kedalaman + 1)
+                kalau (rc != 0) {
+                    balik rc
+                }
             }
-            anak := sis_gabung_jalur(dir, impor)
-            rc := cache_graf_kunjungi(gadai ubah k, anak, kedalaman + 1)
-            kalau (rc != 0) {
-                balik rc
-            }
+            awal = i + 1
         }
         i = i + 1
     }
@@ -104,30 +115,47 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
     }
     isi := berkas::baca(normal)
     dir := sis_dir_induk(normal)
+    // Satu sapuan linear dan salin segmen utuh antar baris
+    // masukan karena cara lama memindai ulang tiap baris lalu
+    // menggabung teks per baris, dua-duanya kuadratik pada
+    // gabungan besar. Isi gabungan sama, baris masukan tetap
+    // diganti isi modul anak di posisi yang sama, duplikat
+    // tetap dibuang, dan galat tetap fail-closed.
     hasil := ""
-    jml := sis_jumlah_baris(isi)
+    n := teks::panjang(isi)
+    awal_seg := 0
+    awal := 0
     i := 0
-    selama (i < jml) {
-        ln := sis_baris_ke(isi, i)
-        impor := cache_impor_dari_baris(ln)
-        kalau (impor != "") {
-            kalau (sis_mulai(impor, "/") == 1) {
-                k.galat = 1
-                balik ""
-            }
-            anak := sis_gabung_jalur(dir, impor)
-            kalau (sis_daftar_ada(sis_teks_dari(k.graf_daftar), anak) == 0) {
-                k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), anak)
-                bagian := cache_gabung_kunjungi(gadai ubah k, anak, kedalaman + 1)
-                kalau (k.galat != 0) {
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(isi, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            ln := teks::potong(isi, awal, i)
+            impor := cache_impor_dari_baris(ln)
+            kalau (impor != "") {
+                kalau (sis_mulai(impor, "/") == 1) {
+                    k.galat = 1
                     balik ""
                 }
-                hasil = hasil + bagian + "\n"
+                hasil = hasil + teks::potong(isi, awal_seg, awal)
+                anak := sis_gabung_jalur(dir, impor)
+                kalau (sis_daftar_ada(sis_teks_dari(k.graf_daftar), anak) == 0) {
+                    k.graf_daftar = sis_daftar_tambah(sis_teks_dari(k.graf_daftar), anak)
+                    bagian := cache_gabung_kunjungi(gadai ubah k, anak, kedalaman + 1)
+                    kalau (k.galat != 0) {
+                        balik ""
+                    }
+                    hasil = hasil + bagian + "\n"
+                }
+                awal_seg = i + 1
             }
-        } kalau tidak {
-            hasil = hasil + ln + "\n"
+            awal = i + 1
         }
         i = i + 1
+    }
+    kalau (awal_seg < n) {
+        hasil = hasil + teks::potong(isi, awal_seg, n)
     }
     balik hasil
 }

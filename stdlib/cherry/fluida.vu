@@ -1,0 +1,575 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Cherry fase 10 fluida partikel native Vue full Indo
+// Simulasi fluida SPH sederhana titik tetap milli satuan arena
+// x ke kanan y ke atas kecepatan milli per detik gaya milli
+// per detik kuadrat tekanan tolak antar partikel dalam jari
+// interaksi viskositas menyamakan kecepatan tetangga gravitasi
+// dan dinding arena memantul teredam deterministik benih sama
+// hasil sama di x86_64 dan ARM64 karena hanya aritmetika bulat
+//
+// Broadphase hash grid sel sebesar jari interaksi jadi tiap
+// partikel hanya memeriksa sembilan sel tetangga bukan semua
+// pasangan biaya langkah mendekati linear pada kerapatan wajar
+// Smart On Demand pegangan hanya dialok saat flu_buat dipanggil
+// grid hanya dibangun ulang di dalam flu_langkah tidak ada
+// kerja latar API tersedia tidak berarti simulasi berjalan
+//
+// Perify fail closed semua API memeriksa ajaib dan batas
+// kapasitas 1 sampai 200000 arena 10000 sampai 10000000 milli
+// jari 500 sampai 50000 dan grid maks 262144 sel kekentalan
+// 0 sampai 1000 permille dt 1 sampai 50 ms ajaib dihapus
+// sebelum bebas pegangan bebas tidak boleh disentuh lagi
+// sama seperti pegangan native Cherry lain mmap bisa lepas
+// Pemanggil wajib masukan mem dan bit sebelum berkas ini
+//
+// Tata letak kepala 512 byte
+// 0 ajaib 8 generasi 16 kapasitas 24 jumlah 32 lebar 40 tinggi
+// 48 gravitasi 56 kekentalan 64 jari 72 langkah total
+// 80 tetangga terakhir 88 energi terakhir 96 kolom grid
+// 104 baris grid 112 total byte 120 benih 128 cek terakhir
+// Kolom SoA i64 sesudah kepala delapan kolom per kapasitas
+// 0 x 1 y 2 vx 3 vy 4 fx 5 fy 6 berikut grid 7 cadangan
+// Kepala grid i64 sesudah kolom nilai indeks tambah satu
+// nol berarti sel kosong
+
+f flu_ajaib() hasil angka {
+    balik 2026123101
+}
+
+f flu_maks_kapasitas() hasil angka {
+    balik 200000
+}
+
+f flu_abs(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f flu_jepit(v: angka, bawah: angka, atas: angka) hasil angka {
+    kalau (v < bawah) {
+        balik bawah
+    }
+    kalau (v > atas) {
+        balik atas
+    }
+    balik v
+}
+
+// Akar kuadrat bulat Newton hasil lantai akar n
+f flu_akar(n: angka) hasil angka {
+    kalau (n <= 0) {
+        balik 0
+    }
+    x := n
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + n / x) / 2
+    }
+    balik x
+}
+
+// Acak deterministik LCG hasil 0 sampai batas kurang satu
+// keadaan disimpan pemanggil di kotak satu i64
+f flu_acak(kotak: angka, batas: angka) hasil angka {
+    kalau (kotak == 0 atau batas < 1) {
+        balik 0
+    }
+    s := mem::baca_u64(kotak, 0)
+    s = s * 1103515245 + 12345
+    kalau (s < 0) {
+        s = 0 - s
+    }
+    s = s % 2147483648
+    w := mem::tulis_u64(kotak, 0, s)
+    balik s % batas
+}
+
+f flu_sah(h: angka) hasil angka {
+    kalau (h == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(h, 0) != flu_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f flu_kapasitas(h: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(h, 16)
+}
+
+f flu_jumlah(h: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(h, 24)
+}
+
+f flu_kolom_dasar(h: angka, kolom: angka) hasil angka {
+    kap := mem::baca_u64(h, 16)
+    balik h + 512 + kolom * kap * 8
+}
+
+f flu_grid_dasar(h: angka) hasil angka {
+    kap := mem::baca_u64(h, 16)
+    balik h + 512 + 8 * kap * 8
+}
+
+f flu_baca(h: angka, kolom: angka, i: angka) hasil angka {
+    dasar := flu_kolom_dasar(h, kolom)
+    balik mem::baca_u64(dasar, i * 8)
+}
+
+f flu_tulis(h: angka, kolom: angka, i: angka, nilai: angka) hasil angka {
+    dasar := flu_kolom_dasar(h, kolom)
+    balik mem::tulis_u64(dasar, i * 8, nilai)
+}
+
+// Dimensi grid dari arena dan jari hasil 0 sah negatif ditolak
+// kotak 0 kolom 8 baris
+f flu_grid_ukur(lebar: angka, tinggi: angka, jari: angka, kotak: angka) hasil angka {
+    kalau (kotak == 0 atau jari < 500 atau jari > 50000) {
+        balik 0 - 1
+    }
+    kolom := lebar / jari + 1
+    baris := tinggi / jari + 1
+    kalau (kolom < 1 atau baris < 1 atau kolom * baris > 262144) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(kotak, 0, kolom)
+    w1 := mem::tulis_u64(kotak, 8, baris)
+    balik 0
+}
+
+// Buat pegangan fluida arena lebar tinggi milli benih acak isi
+// bawaan gravitasi minus 9810 kekentalan 120 jari 4000
+f flu_buat(kapasitas: angka, lebar: angka, tinggi: angka, benih: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > flu_maks_kapasitas()) {
+        balik 0
+    }
+    kalau (lebar < 10000 atau lebar > 10000000 atau tinggi < 10000 atau tinggi > 10000000) {
+        balik 0
+    }
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0
+    }
+    ukur := flu_grid_ukur(lebar, tinggi, 4000, kotak)
+    kalau (ukur != 0) {
+        bk := mem::bebas(kotak, 16)
+        balik 0
+    }
+    kolom := mem::baca_u64(kotak, 0)
+    baris := mem::baca_u64(kotak, 8)
+    bk2 := mem::bebas(kotak, 16)
+    total := 512 + 8 * kapasitas * 8 + kolom * baris * 8
+    h := mem::alok(total)
+    kalau (h == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < total / 8) {
+        w := mem::tulis_u64(h, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(h, 0, flu_ajaib())
+    w1 := mem::tulis_u64(h, 8, 1)
+    w2 := mem::tulis_u64(h, 16, kapasitas)
+    w3 := mem::tulis_u64(h, 24, 0)
+    w4 := mem::tulis_u64(h, 32, lebar)
+    w5 := mem::tulis_u64(h, 40, tinggi)
+    w6 := mem::tulis_u64(h, 48, 0 - 9810)
+    w7 := mem::tulis_u64(h, 56, 120)
+    w8 := mem::tulis_u64(h, 64, 4000)
+    w9 := mem::tulis_u64(h, 96, kolom)
+    w10 := mem::tulis_u64(h, 104, baris)
+    w11 := mem::tulis_u64(h, 112, total)
+    benih_simpan := benih
+    kalau (benih_simpan <= 0) {
+        benih_simpan = 20261231
+    }
+    w12 := mem::tulis_u64(h, 120, benih_simpan)
+    balik h
+}
+
+f flu_bebas(h: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    total := mem::baca_u64(h, 112)
+    w0 := mem::tulis_u64(h, 8, mem::baca_u64(h, 8) + 1)
+    w1 := mem::tulis_u64(h, 0, 0)
+    balik mem::bebas(h, total)
+}
+
+// Atur gravitasi kekentalan jari grid dibangun ulang ukurannya
+// jari berubah berarti alokasi grid lama tidak cukup maka
+// hanya diterima bila sel baru muat di grid yang sudah dialok
+// pemanggil membuat pegangan baru untuk jari jauh lebih kecil
+f flu_atur(h: angka, gravitasi: angka, kekentalan: angka, jari: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kalau (gravitasi < 0 - 1000000 atau gravitasi > 1000000) {
+        balik 0 - 1
+    }
+    kalau (kekentalan < 0 atau kekentalan > 1000) {
+        balik 0 - 1
+    }
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    lebar := mem::baca_u64(h, 32)
+    tinggi := mem::baca_u64(h, 40)
+    ukur := flu_grid_ukur(lebar, tinggi, jari, kotak)
+    kalau (ukur != 0) {
+        bk := mem::bebas(kotak, 16)
+        balik 0 - 1
+    }
+    kolom_baru := mem::baca_u64(kotak, 0)
+    baris_baru := mem::baca_u64(kotak, 8)
+    bk2 := mem::bebas(kotak, 16)
+    kolom_lama := mem::baca_u64(h, 96)
+    baris_lama := mem::baca_u64(h, 104)
+    sel_lama := kolom_lama * baris_lama
+    kalau (kolom_baru * baris_baru > sel_lama) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(h, 48, gravitasi)
+    w1 := mem::tulis_u64(h, 56, kekentalan)
+    w2 := mem::tulis_u64(h, 64, jari)
+    w3 := mem::tulis_u64(h, 96, kolom_baru)
+    w4 := mem::tulis_u64(h, 104, baris_baru)
+    balik 0
+}
+
+// Tambah satu partikel posisi kecepatan milli hasil indeks
+// negatif satu bila penuh atau posisi di luar arena
+f flu_tambah(h: angka, x: angka, y: angka, vx: angka, vy: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(h, 24)
+    kap := mem::baca_u64(h, 16)
+    kalau (jumlah >= kap) {
+        balik 0 - 1
+    }
+    lebar := mem::baca_u64(h, 32)
+    tinggi := mem::baca_u64(h, 40)
+    kalau (x < 0 atau x > lebar atau y < 0 atau y > tinggi) {
+        balik 0 - 1
+    }
+    kalau (flu_abs(vx) > 1000000 atau flu_abs(vy) > 1000000) {
+        balik 0 - 1
+    }
+    w0 := flu_tulis(h, 0, jumlah, x)
+    w1 := flu_tulis(h, 1, jumlah, y)
+    w2 := flu_tulis(h, 2, jumlah, vx)
+    w3 := flu_tulis(h, 3, jumlah, vy)
+    w4 := flu_tulis(h, 4, jumlah, 0)
+    w5 := flu_tulis(h, 5, jumlah, 0)
+    w6 := flu_tulis(h, 6, jumlah, 0)
+    w7 := mem::tulis_u64(h, 24, jumlah + 1)
+    balik jumlah
+}
+
+// Isi awal jumlah partikel kisi di separuh bawah arena dengan
+// goyangan deterministik benih pegangan hasil jumlah terisi
+f flu_isi_awal(h: angka, jumlah_minta: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kap := mem::baca_u64(h, 16)
+    kalau (jumlah_minta < 1 atau jumlah_minta > kap) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(h, 24, 0)
+    lebar := mem::baca_u64(h, 32)
+    tinggi := mem::baca_u64(h, 40)
+    jari := mem::baca_u64(h, 64)
+    jarak := jari * 3 / 4
+    kalau (jarak < 100) {
+        jarak = 100
+    }
+    kolom := flu_akar(jumlah_minta * lebar / tinggi)
+    kalau (kolom < 1) {
+        kolom = 1
+    }
+    kotak := mem::alok(8)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    benih := mem::baca_u64(h, 120)
+    w1 := mem::tulis_u64(kotak, 0, benih)
+    terisi := 0
+    i := 0
+    selama (i < jumlah_minta) {
+        gx := i % kolom
+        gy := i / kolom
+        x := jarak / 2 + gx * jarak + flu_acak(kotak, jarak / 2)
+        y := jarak / 2 + gy * jarak + flu_acak(kotak, jarak / 2)
+        x = flu_jepit(x, 0, lebar)
+        y = flu_jepit(y, 0, tinggi)
+        idx := flu_tambah(h, x, y, 0, 0)
+        kalau (idx >= 0) {
+            terisi = terisi + 1
+        }
+        i = i + 1
+    }
+    bk := mem::bebas(kotak, 8)
+    balik terisi
+}
+
+// Guncang semua partikel impuls acak deterministik kuat milli
+// per detik hasil jumlah partikel yang diguncang
+f flu_guncang(h: angka, kuat: angka, benih: angka) hasil angka {
+    kalau (flu_sah(h) == 0 atau kuat < 0 atau kuat > 1000000) {
+        balik 0 - 1
+    }
+    kotak := mem::alok(8)
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
+    benih_pakai := benih
+    kalau (benih_pakai <= 0) {
+        benih_awal := mem::baca_u64(h, 120)
+        langkah_awal := mem::baca_u64(h, 72)
+        benih_pakai = benih_awal + langkah_awal
+    }
+    w0 := mem::tulis_u64(kotak, 0, benih_pakai)
+    jumlah := mem::baca_u64(h, 24)
+    i := 0
+    selama (i < jumlah) {
+        dvx := flu_acak(kotak, kuat * 2 + 1) - kuat
+        dvy := flu_acak(kotak, kuat + 1)
+        vx := flu_baca(h, 2, i) + dvx
+        vy := flu_baca(h, 3, i) + dvy
+        w1 := flu_tulis(h, 2, i, flu_jepit(vx, 0 - 1000000, 1000000))
+        w2 := flu_tulis(h, 3, i, flu_jepit(vy, 0 - 1000000, 1000000))
+        i = i + 1
+    }
+    bk := mem::bebas(kotak, 8)
+    balik jumlah
+}
+
+// Satu langkah simulasi dt_ms hasil total pasangan tetangga
+// yang benar benar berinteraksi negatif satu bila ditolak
+// Tekanan tolak sebanding tumpang tindih jari viskositas
+// sebanding selisih kecepatan kekentalan permille integrasi
+// semi implisit dinding pantul teredam separuh kecepatan
+f flu_langkah(h: angka, dt_ms: angka) hasil angka {
+    kalau (flu_sah(h) == 0 atau dt_ms < 1 atau dt_ms > 50) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(h, 24)
+    lebar := mem::baca_u64(h, 32)
+    tinggi := mem::baca_u64(h, 40)
+    gravitasi := mem::baca_u64(h, 48)
+    kekentalan := mem::baca_u64(h, 56)
+    jari := mem::baca_u64(h, 64)
+    kolom := mem::baca_u64(h, 96)
+    baris := mem::baca_u64(h, 104)
+    grid := flu_grid_dasar(h)
+    x_dasar := flu_kolom_dasar(h, 0)
+    y_dasar := flu_kolom_dasar(h, 1)
+    vx_dasar := flu_kolom_dasar(h, 2)
+    vy_dasar := flu_kolom_dasar(h, 3)
+    fx_dasar := flu_kolom_dasar(h, 4)
+    fy_dasar := flu_kolom_dasar(h, 5)
+    berikut_dasar := flu_kolom_dasar(h, 6)
+    sel_total := kolom * baris
+    s := 0
+    selama (s < sel_total) {
+        w := mem::tulis_u64(grid, s * 8, 0)
+        s = s + 1
+    }
+    i := 0
+    selama (i < jumlah) {
+        x := mem::baca_u64(x_dasar, i * 8)
+        y := mem::baca_u64(y_dasar, i * 8)
+        cx := flu_jepit(x / jari, 0, kolom - 1)
+        cy := flu_jepit(y / jari, 0, baris - 1)
+        sel := cy * kolom + cx
+        kepala := mem::baca_u64(grid, sel * 8)
+        w0 := mem::tulis_u64(berikut_dasar, i * 8, kepala)
+        w1 := mem::tulis_u64(grid, sel * 8, i + 1)
+        w2 := mem::tulis_u64(fx_dasar, i * 8, 0)
+        w3 := mem::tulis_u64(fy_dasar, i * 8, gravitasi)
+        i = i + 1
+    }
+    jari2 := jari * jari
+    pasangan := 0
+    i = 0
+    selama (i < jumlah) {
+        xi := mem::baca_u64(x_dasar, i * 8)
+        yi := mem::baca_u64(y_dasar, i * 8)
+        vxi := mem::baca_u64(vx_dasar, i * 8)
+        vyi := mem::baca_u64(vy_dasar, i * 8)
+        fxi := mem::baca_u64(fx_dasar, i * 8)
+        fyi := mem::baca_u64(fy_dasar, i * 8)
+        cx := flu_jepit(xi / jari, 0, kolom - 1)
+        cy := flu_jepit(yi / jari, 0, baris - 1)
+        gy := cy - 1
+        selama (gy <= cy + 1) {
+            kalau (gy >= 0 dan gy < baris) {
+                gx := cx - 1
+                selama (gx <= cx + 1) {
+                    kalau (gx >= 0 dan gx < kolom) {
+                        sel := gy * kolom + gx
+                        j_tambah := mem::baca_u64(grid, sel * 8)
+                        selama (j_tambah > 0) {
+                            j := j_tambah - 1
+                            j_tambah = mem::baca_u64(berikut_dasar, j * 8)
+                            kalau (j > i) {
+                                dx := mem::baca_u64(x_dasar, j * 8) - xi
+                                dy := mem::baca_u64(y_dasar, j * 8) - yi
+                                d2 := dx * dx + dy * dy
+                                kalau (d2 < jari2) {
+                                    pasangan = pasangan + 1
+                                    kalau (d2 < 1) {
+                                        dx = jari / 4
+                                        d2 = dx * dx
+                                    }
+                                    // Tekanan tanpa akar kuadrat koefisien
+                                    // tumpang kuadrat 0 sampai 60000 milli
+                                    // per detik kuadrat arah dx dy dibagi
+                                    // jari hasil sama orde gaya satuan
+                                    koef := (jari2 - d2) * 60000 / jari2
+                                    gx_gaya := koef * dx / jari
+                                    gy_gaya := koef * dy / jari
+                                    dvx := mem::baca_u64(vx_dasar, j * 8) - vxi
+                                    dvy := mem::baca_u64(vy_dasar, j * 8) - vyi
+                                    visx := dvx * kekentalan / 100
+                                    visy := dvy * kekentalan / 100
+                                    fxi = fxi - gx_gaya + visx
+                                    fyi = fyi - gy_gaya + visy
+                                    fxj := mem::baca_u64(fx_dasar, j * 8) + gx_gaya - visx
+                                    fyj := mem::baca_u64(fy_dasar, j * 8) + gy_gaya - visy
+                                    w4 := mem::tulis_u64(fx_dasar, j * 8, fxj)
+                                    w5 := mem::tulis_u64(fy_dasar, j * 8, fyj)
+                                }
+                            }
+                        }
+                    }
+                    gx = gx + 1
+                }
+            }
+            gy = gy + 1
+        }
+        w6 := mem::tulis_u64(fx_dasar, i * 8, fxi)
+        w7 := mem::tulis_u64(fy_dasar, i * 8, fyi)
+        i = i + 1
+    }
+    energi := 0
+    cek := 0
+    i = 0
+    selama (i < jumlah) {
+        vx_lama := mem::baca_u64(vx_dasar, i * 8)
+        fx_kini := mem::baca_u64(fx_dasar, i * 8)
+        vx := vx_lama + fx_kini * dt_ms / 1000
+        vy_lama := mem::baca_u64(vy_dasar, i * 8)
+        fy_kini := mem::baca_u64(fy_dasar, i * 8)
+        vy := vy_lama + fy_kini * dt_ms / 1000
+        vx = flu_jepit(vx, 0 - 300000, 300000)
+        vy = flu_jepit(vy, 0 - 300000, 300000)
+        x := mem::baca_u64(x_dasar, i * 8) + vx * dt_ms / 1000
+        y := mem::baca_u64(y_dasar, i * 8) + vy * dt_ms / 1000
+        kalau (x < 0) {
+            x = 0
+            vx = 0 - vx / 2
+        }
+        kalau (x > lebar) {
+            x = lebar
+            vx = 0 - vx / 2
+        }
+        kalau (y < 0) {
+            y = 0
+            vy = 0 - vy / 2
+        }
+        kalau (y > tinggi) {
+            y = tinggi
+            vy = 0 - vy / 2
+        }
+        w0 := mem::tulis_u64(x_dasar, i * 8, x)
+        w1 := mem::tulis_u64(y_dasar, i * 8, y)
+        w2 := mem::tulis_u64(vx_dasar, i * 8, vx)
+        w3 := mem::tulis_u64(vy_dasar, i * 8, vy)
+        energi = energi + (vx * vx + vy * vy) / 1000000
+        cek = cek + x + y * 3
+        i = i + 1
+    }
+    w8 := mem::tulis_u64(h, 72, mem::baca_u64(h, 72) + 1)
+    w9 := mem::tulis_u64(h, 80, pasangan)
+    w10 := mem::tulis_u64(h, 88, energi)
+    w11 := mem::tulis_u64(h, 128, cek)
+    balik pasangan
+}
+
+// Posisi kecepatan satu partikel kotak 0 x 8 y 16 vx 24 vy
+f flu_posisi(h: angka, i: angka, kotak: angka) hasil angka {
+    kalau (flu_sah(h) == 0 atau kotak == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(h, 24)
+    kalau (i < 0 atau i >= jumlah) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(kotak, 0, flu_baca(h, 0, i))
+    w1 := mem::tulis_u64(kotak, 8, flu_baca(h, 1, i))
+    w2 := mem::tulis_u64(kotak, 16, flu_baca(h, 2, i))
+    w3 := mem::tulis_u64(kotak, 24, flu_baca(h, 3, i))
+    balik 0
+}
+
+// Statistik indeks 0 langkah total 1 tetangga terakhir
+// 2 energi terakhir 3 cek jumlah posisi terakhir 4 jari
+// 5 kekentalan 6 gravitasi hasil negatif satu bila indeks liar
+f flu_stat(h: angka, indeks: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kalau (indeks == 0) {
+        balik mem::baca_u64(h, 72)
+    }
+    kalau (indeks == 1) {
+        balik mem::baca_u64(h, 80)
+    }
+    kalau (indeks == 2) {
+        balik mem::baca_u64(h, 88)
+    }
+    kalau (indeks == 3) {
+        balik mem::baca_u64(h, 128)
+    }
+    kalau (indeks == 4) {
+        balik mem::baca_u64(h, 64)
+    }
+    kalau (indeks == 5) {
+        balik mem::baca_u64(h, 56)
+    }
+    kalau (indeks == 6) {
+        balik mem::baca_u64(h, 48)
+    }
+    balik 0 - 1
+}
+
+// Cek jumlah posisi kini dihitung ulang untuk uji determinisme
+f flu_cek_jumlah(h: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(h, 24)
+    cek := 0
+    i := 0
+    selama (i < jumlah) {
+        cek = cek + flu_baca(h, 0, i) + flu_baca(h, 1, i) * 3
+        i = i + 1
+    }
+    balik cek
+}

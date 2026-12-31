@@ -1,0 +1,91 @@
+// Benchmark fluida fase 10 grid hash lawan pasangan naif
+// Naif di berkas ini hanya pembanding ukur bukan API terbit
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <waktu>
+masukan "../../stdlib/cherry/fluida.vu"
+
+fu() hasil angka {
+    jumlah := 20000
+    h := flu_buat(20000, 400000, 240000, 42)
+    kalau (h == 0) { balik 1 }
+    terisi := flu_isi_awal(h, jumlah)
+    atur := flu_atur(h, 0 - 9810, 160, 4000)
+    // Pemanasan supaya halaman arena sudah tersentuh
+    pasangan := flu_langkah(h, 16)
+    terbaik := 0
+    putaran := 0
+    selama (putaran < 5) {
+        t0 := waktu::sekarang_ns()
+        i := 0
+        selama (i < 20) {
+            pasangan = flu_langkah(h, 16)
+            i = i + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 20000
+        kalau (terbaik == 0 atau dt < terbaik) { terbaik = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("fluida_grid_us_per_langkah_20rb")
+    arus::baris(terbaik)
+    arus::baris("pasangan_tetangga")
+    arus::baris(pasangan)
+    arus::baris("cek_jumlah")
+    arus::baris(flu_cek_jumlah(h))
+    // Pembanding naif semua pasangan jarak saja pada posisi
+    // yang sama 2000 partikel pertama lalu diskala kuadrat
+    // ke 20000 sebagai taksiran bawah biaya naif penuh
+    kotak := mem::alok(32)
+    xs := mem::alok(2000 * 8)
+    ys := mem::alok(2000 * 8)
+    i := 0
+    selama (i < 2000) {
+        pos := flu_posisi(h, i, kotak)
+        xv := mem::baca_u64(kotak, 0)
+        yv := mem::baca_u64(kotak, 8)
+        w0 := mem::tulis_u64(xs, i * 8, xv)
+        w1 := mem::tulis_u64(ys, i * 8, yv)
+        i = i + 1
+    }
+    jari2 := 4000 * 4000
+    terbaik_naif := 0
+    hitung_naif := 0
+    putaran = 0
+    selama (putaran < 3) {
+        t0 := waktu::sekarang_ns()
+        a := 0
+        hitung_naif = 0
+        selama (a < 2000) {
+            xa := mem::baca_u64(xs, a * 8)
+            ya := mem::baca_u64(ys, a * 8)
+            b := a + 1
+            selama (b < 2000) {
+                dx := mem::baca_u64(xs, b * 8) - xa
+                dy := mem::baca_u64(ys, b * 8) - ya
+                kalau (dx * dx + dy * dy < jari2) {
+                    hitung_naif = hitung_naif + 1
+                }
+                b = b + 1
+            }
+            a = a + 1
+        }
+        t1 := waktu::sekarang_ns()
+        dt := (t1 - t0) / 1000
+        kalau (terbaik_naif == 0 atau dt < terbaik_naif) { terbaik_naif = dt }
+        putaran = putaran + 1
+    }
+    arus::baris("naif_jarak_us_2rb")
+    arus::baris(terbaik_naif)
+    arus::baris("naif_pasangan_2rb")
+    arus::baris(hitung_naif)
+    arus::baris("naif_taksiran_us_20rb_skala_kuadrat")
+    arus::baris(terbaik_naif * 100)
+    bk := mem::bebas(kotak, 32)
+    bx := mem::bebas(xs, 2000 * 8)
+    by := mem::bebas(ys, 2000 * 8)
+    bh := flu_bebas(h)
+    balik 0
+}

@@ -1,0 +1,93 @@
+// Uji pool arena JSON PNG Cherry fase 10
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/data/json_cepat.vu"
+masukan "../stdlib/gambar/gambar_cepat.vu"
+
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+
+fu() hasil angka {
+    gagal := 0
+    pool := jc_pool_buat()
+    pool_out := jc_pool_buat()
+    gagal = cek("jc pool buat", pool != 0 dan pool_out != 0, gagal)
+    putaran := 0
+    selama (putaran < 5) {
+        doc := jc_urai_teks_pool(pool, "{\"a\":[1,2,3],\"b\":\"anggur\",\"c\":{\"d\":true}}")
+        gagal = cek("jc urai pool", doc != 0, gagal)
+        gagal = cek("jc simpul pool", jc_jumlah_simpul(doc) == 8, gagal)
+        gagal = cek("jc bebas biasa ditolak untuk pool", jc_bebas(doc) == 0 - 1, gagal)
+        kotak := mem::alok(16)
+        out := jc_tulis_mem_pool(pool_out, doc, jc_akar(doc), kotak)
+        panjang := mem::baca_u64(kotak, 0)
+        gagal = cek("jc tulis pool panjang", panjang == 41, gagal)
+        gagal = cek("jc tulis pool isi", mem::baca_u8(out, 0) == 123 dan mem::baca_u8(out, panjang - 1) == 125, gagal)
+        bo := jc_tulis_bebas_pool(pool_out, out, mem::baca_u64(kotak, 8))
+        bk := mem::bebas(kotak, 16)
+        bd := jc_bebas_pool(pool, doc)
+        gagal = cek("jc bebas pool", bd == 0 dan bo == 0, gagal)
+        putaran = putaran + 1
+    }
+    gagal = cek("jc pool alok sekali", jc_pool_stat(pool, 3) == 1, gagal)
+    gagal = cek("jc pool pakai lima", jc_pool_stat(pool, 2) == 5, gagal)
+    gagal = cek("jc pool bebas", jc_pool_bebas(pool) == 0, gagal)
+    gagal = cek("jc pool out bebas", jc_pool_bebas(pool_out) == 0, gagal)
+    // PNG kecil buat sendiri lewat gc_png_sandi_rgba lalu buka pool
+    lebar := 64
+    tinggi := 48
+    src_total := lebar * tinggi * 4 + 64
+    kalau (src_total > 1048576) { balik 1 }
+    src := mem::alok(src_total)
+    i := 0
+    selama (i < lebar * tinggi) {
+        w := mem::tulis_u32(src, i * 4, 100 + i % 100 + (i % 200) * 256 + 180 * 65536 + 255 * 16777216)
+        i = i + 1
+    }
+    kerja := mem::alok(262144)
+    kotak2 := mem::alok(32)
+    png := gc_png_sandi_rgba(src, lebar, tinggi, kerja, kotak2)
+    gagal = cek("gc png sandi", png != 0, gagal)
+    png_n := mem::baca_u64(kotak2, 0)
+    gpool := gc_pool_buat()
+    putaran = 0
+    selama (putaran < 5) {
+        kotak3 := mem::alok(32)
+        img := gc_png_buka_pool(gpool, png, png_n, kotak3)
+        gagal = cek("gc png buka pool", img != 0, gagal)
+        lebar_baca := mem::baca_u64(kotak3, 0)
+        tinggi_baca := mem::baca_u64(kotak3, 8)
+        gagal = cek("gc png ukuran pool", lebar_baca == lebar dan tinggi_baca == tinggi, gagal)
+        gagal = cek("gc png piksel pool", mem::baca_u8(img, 0) == 100 dan mem::baca_u8(img, 2) == 180, gagal)
+        gagal = cek("gc png bebas biasa ditolak pool", gc_png_bebas(kotak3) == 0 - 1, gagal)
+        bp := gc_png_bebas_pool(gpool, kotak3)
+        gagal = cek("gc png bebas pool", bp == 0, gagal)
+        bk3 := mem::bebas(kotak3, 32)
+        putaran = putaran + 1
+    }
+    gagal = cek("gc pool alok sekali", gc_pool_stat(gpool, 3) == 1, gagal)
+    gagal = cek("gc pool bebas", gc_pool_bebas(gpool) == 0, gagal)
+    // Jalur biasa tetap jalan sesudah refactor inti
+    kotak4 := mem::alok(32)
+    img2 := gc_png_buka(png, png_n, kotak4)
+    gagal = cek("gc png buka biasa", img2 != 0 dan mem::baca_u8(img2, 0) == 100, gagal)
+    gagal = cek("gc png bebas biasa", gc_png_bebas(kotak4) == 0, gagal)
+    bk4 := mem::bebas(kotak4, 32)
+    bk2 := mem::bebas(kotak2, 32)
+    bkerja := mem::bebas(kerja, 262144)
+    bsrc := mem::bebas(src, src_total)
+    kalau (gagal > 0) {
+        arus::baris("POOL10_GAGAL")
+        balik 1
+    }
+    arus::baris("POOL10_LULUS")
+    balik 0
+}

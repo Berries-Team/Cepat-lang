@@ -7,7 +7,89 @@
 // untuk radius berapa pun sampai seratus
 // PNG sandi RGBA blok tersimpan zlib CRC32 tabel iris delapan
 // Adler32 ditunda modulnya Berkas lebih besar piksel persis
+// Fase 10 pool arena PNG eksplisit gc_pool_buat dipakai ulang
+// antar buka supaya halaman mentah hasil tidak page fault
+// segar tiap decode satu pool satu gambar hidup gambar pool
+// wajib gc_png_bebas_pool bukan gc_png_bebas
 // Membutuhkan masukan mem bit teks
+
+// Pool arena PNG fase 10 pegangan 64 byte sama pola pool JSON
+// 0 ajaib 8 arena 16 arena total 24 dipakai 32 jumlah pakai
+// 40 jumlah alok baru hanya dialok saat pertama perlu
+f gc_pool_ajaib() hasil angka {
+    balik 2026123103
+}
+f gc_pool_sah(pool: angka) hasil angka {
+    kalau (pool == 0) { balik 0 }
+    kalau (mem::baca_u64(pool, 0) != gc_pool_ajaib()) { balik 0 }
+    balik 1
+}
+f gc_pool_buat() hasil angka {
+    pool := mem::alok(64)
+    kalau (pool == 0) { balik 0 }
+    i := 0
+    selama (i < 8) {
+        w := mem::tulis_u64(pool, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(pool, 0, gc_pool_ajaib())
+    balik pool
+}
+f gc_pool_bebas(pool: angka) hasil angka {
+    kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (mem::baca_u64(pool, 24) != 0) { balik 0 - 1 }
+    arena := mem::baca_u64(pool, 8)
+    total := mem::baca_u64(pool, 16)
+    w0 := mem::tulis_u64(pool, 0, 0)
+    kalau (arena != 0) {
+        b := mem::bebas(arena, total)
+    }
+    balik mem::bebas(pool, 64)
+}
+f gc_pool_stat(pool: angka, indeks: angka) hasil angka {
+    kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (indeks == 0) { balik mem::baca_u64(pool, 16) }
+    kalau (indeks == 1) { balik mem::baca_u64(pool, 24) }
+    kalau (indeks == 2) { balik mem::baca_u64(pool, 32) }
+    kalau (indeks == 3) { balik mem::baca_u64(pool, 40) }
+    balik 0 - 1
+}
+f gc_arena_ambil(pool: angka, total: angka) hasil angka {
+    kalau (total <= 0) { balik 0 }
+    kalau (pool == 0) { balik mem::alok(total) }
+    kalau (gc_pool_sah(pool) == 0) { balik 0 }
+    kalau (mem::baca_u64(pool, 24) != 0) { balik 0 }
+    arena := mem::baca_u64(pool, 8)
+    arena_total := mem::baca_u64(pool, 16)
+    kalau (arena != 0 dan arena_total >= total) {
+        w0 := mem::tulis_u64(pool, 24, 1)
+        w1 := mem::tulis_u64(pool, 32, mem::baca_u64(pool, 32) + 1)
+        balik arena
+    }
+    kalau (arena != 0) {
+        b := mem::bebas(arena, arena_total)
+        w2 := mem::tulis_u64(pool, 8, 0)
+        w3 := mem::tulis_u64(pool, 16, 0)
+    }
+    baru := mem::alok(total)
+    kalau (baru == 0) { balik 0 }
+    w4 := mem::tulis_u64(pool, 8, baru)
+    w5 := mem::tulis_u64(pool, 16, total)
+    w6 := mem::tulis_u64(pool, 24, 1)
+    w7 := mem::tulis_u64(pool, 32, mem::baca_u64(pool, 32) + 1)
+    w8 := mem::tulis_u64(pool, 40, mem::baca_u64(pool, 40) + 1)
+    balik baru
+}
+f gc_arena_lepas(pool: angka, ptr: angka, total: angka) hasil angka {
+    kalau (ptr == 0) { balik 0 - 1 }
+    kalau (pool == 0) { balik mem::bebas(ptr, total) }
+    kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (ptr == mem::baca_u64(pool, 8)) {
+        w0 := mem::tulis_u64(pool, 24, 0)
+        balik 0
+    }
+    balik mem::bebas(ptr, total)
+}
 f gc_sah_ukuran(lebar: angka, tinggi: angka) hasil angka {
     kalau (lebar < 1 atau tinggi < 1 atau lebar > 16384 atau tinggi > 16384) { balik 0 }
     kalau (lebar * tinggi > 67108864) { balik 0 }
@@ -2170,10 +2252,23 @@ f gc_png_bebas(kotak: angka) hasil angka {
     kalau (kotak == 0) { balik 0 - 1 }
     arena := mem::baca_u64(kotak, 24)
     total := mem::baca_u64(kotak, 16)
-    kalau (arena == 0 atau total <= 0) { balik 0 - 1 }
+    kalau (arena == 0 atau total <= 64) { balik 0 - 1 }
+    kalau (mem::baca_u64(arena, total - 8) == gc_pool_ajaib()) { balik 0 - 1 }
     w := mem::tulis_u64(kotak, 24, 0)
     b := mem::bebas(arena, total)
     balik 0
+}
+// Bebaskan gambar pool arena kembali ke pool pool salah atau
+// gambar bukan pool ditolak ekor arena menyimpan pool pemilik
+f gc_png_bebas_pool(pool: angka, kotak: angka) hasil angka {
+    kalau (kotak == 0 atau pool == 0) { balik 0 - 1 }
+    arena := mem::baca_u64(kotak, 24)
+    total := mem::baca_u64(kotak, 16)
+    kalau (arena == 0 atau total <= 64) { balik 0 - 1 }
+    kalau (mem::baca_u64(arena, total - 8) != gc_pool_ajaib()) { balik 0 - 1 }
+    kalau (mem::baca_u64(arena, total - 16) != pool) { balik 0 - 1 }
+    w := mem::tulis_u64(kotak, 24, 0)
+    balik gc_arena_lepas(pool, arena, total)
 }
 
 // Buka PNG delapan bit tanpa selang selip ke RGBA
@@ -2181,7 +2276,7 @@ f gc_png_bebas(kotak: angka) hasil angka {
 // Hasil penunjuk RGBA Kotak lebar tinggi total arena
 // Pemilik membebaskan dengan gc_png_bebas kotak yang sama
 // Sumber wajib bantalan baca 64 byte
-f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
+f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka {
     kalau (src == 0 atau kotak == 0 atau n < 8) { balik 0 }
     kalau (mem::baca_u8(src, 0) != 137 atau mem::baca_u8(src, 1) != 80 atau mem::baca_u8(src, 2) != 78 atau mem::baca_u8(src, 3) != 71) { balik 0 }
     lebar := 0
@@ -2238,7 +2333,7 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
     hasil_n := lebar * tinggi * 4
     kalau (jenis_warna == 6) { hasil_n = 0 }
     total := 16384 + idat_jumlah * 16 + 64 + mentah_n + 64 + hasil_n + 64
-    arena := mem::alok(total)
+    arena := gc_arena_ambil(pool, total)
     kalau (arena == 0) { balik 0 }
     kerja := arena
     daftar := arena + 16384
@@ -2300,33 +2395,37 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
         }
     }
     kalau (jumlah_seg <= 0) {
-        b_awal := mem::bebas(arena, total)
+        b_awal := gc_arena_lepas(pool, arena, total)
         balik 0
     }
     kalau (bit::and(cmf, 15) != 8) {
-        b := mem::bebas(arena, total)
+        b := gc_arena_lepas(pool, arena, total)
         balik 0
     }
     kalau ((cmf * 256 + flg) % 31 != 0) {
-        b := mem::bebas(arena, total)
+        b := gc_arena_lepas(pool, arena, total)
         balik 0
     }
     kalau (bit::and(flg, 32) != 0) {
-        b := mem::bebas(arena, total)
+        b := gc_arena_lepas(pool, arena, total)
         balik 0
     }
     panjang_mentah := gc_inflate_seg(daftar + idx_awal * 16, jumlah_seg, mentah, mentah_n, kerja)
     kalau (panjang_mentah != mentah_n) {
-        b := mem::bebas(arena, total)
+        b := gc_arena_lepas(pool, arena, total)
         balik 0
     }
     // buka filter dan lebarkan ke RGBA
     kalau (jenis_warna == 6) {
         ru := gc_unfilter_rgba(mentah, hasil, lebar, tinggi)
         kalau (ru < 0) {
-            b := mem::bebas(arena, total)
+            b := gc_arena_lepas(pool, arena, total)
             balik 0
         }
+        wt0 := mem::tulis_u64(arena, total - 16, pool)
+        tanda_pool := 0
+        kalau (pool != 0) { tanda_pool = gc_pool_ajaib() }
+        wt1 := mem::tulis_u64(arena, total - 8, tanda_pool)
         w0 := mem::tulis_u64(kotak, 0, lebar)
         w1 := mem::tulis_u64(kotak, 8, tinggi)
         w2 := mem::tulis_u64(kotak, 16, total)
@@ -2338,7 +2437,7 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
         baris_mentah := mentah + y * (1 + lebar * bpp)
         filter := mem::baca_u8(baris_mentah, 0)
         kalau (filter > 4) {
-            b := mem::bebas(arena, total)
+            b := gc_arena_lepas(pool, arena, total)
             balik 0
         }
         masuk := baris_mentah + 1
@@ -2446,9 +2545,23 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
         }
         y = y + 1
     }
+    wt0 := mem::tulis_u64(arena, total - 16, pool)
+    tanda_pool := 0
+    kalau (pool != 0) { tanda_pool = gc_pool_ajaib() }
+    wt1 := mem::tulis_u64(arena, total - 8, tanda_pool)
     w0 := mem::tulis_u64(kotak, 0, lebar)
     w1 := mem::tulis_u64(kotak, 8, tinggi)
     w2 := mem::tulis_u64(kotak, 16, total)
     w3 := mem::tulis_u64(kotak, 24, arena)
     balik hasil
+}
+
+// Buka PNG alok arena biasa bebas dengan gc_png_bebas
+f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
+    balik gc_png_buka_inti(0, src, n, kotak)
+}
+// Buka PNG memakai pool arena bebas dengan gc_png_bebas_pool
+f gc_png_buka_pool(pool: angka, src: angka, n: angka, kotak: angka) hasil angka {
+    kalau (pool == 0) { balik 0 }
+    balik gc_png_buka_inti(pool, src, n, kotak)
 }

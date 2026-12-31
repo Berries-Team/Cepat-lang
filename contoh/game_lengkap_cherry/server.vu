@@ -1,0 +1,620 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only)
+// Server game lengkap Cherry fase 10 websocket browser
+// Satu proses native situs menerima upgrade websocket RFC 6455
+// ruangan tick snapshot delta biner fase 7 berjalan di atas frame
+// biner anti curang server otoritatif tetap dari multiplayer
+// Klien utama fase 10 memakai websocket biner asli impor host
+// baru jembatan HTTP tetap ada untuk pemeriksaan sederhana
+// Berkas statis hasil web dilayani bila folder diberikan
+// Jalankan dari folder ini br jalankan server.vu port detik folder
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan <berkas>
+masukan <sistem>
+masukan "../../stdlib/situs/situs.vu"
+masukan "../../stdlib/situs/websocket.vu"
+masukan "../../stdlib/cherry/multiplayer.vu"
+
+// Tata letak transport kepala 1024 byte lalu enam belas slot
+// kepala 0 pemain browser 8 seq browser 16 ruangan
+// slot 8256 byte 0 fd 8 pemain 16 panjang buffer 24 ping terakhir
+// buffer frame stream mulai 64 kapasitas 8192 byte per klien
+// Buffer di mem bukan daftar teks supaya frame terpotong dan
+// frame menempel dari soket sama sama tertangani tanpa alokasi
+// daftar baru tiap baca
+
+f srv_maks_klien() hasil angka {
+    balik 16
+}
+
+f srv_slot_dasar(i: angka) hasil angka {
+    balik 1024 + i * 8256
+}
+
+f srv_angka_dari_teks(gadai baca s: teks, bawaan: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n == 0 atau n > 6) {
+        balik bawaan
+    }
+    v := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 48 atau b > 57) {
+            balik bawaan
+        }
+        v = v * 10 + b - 48
+        i = i + 1
+    }
+    balik v
+}
+
+f srv_catat(gadai baca pesan: teks) hasil angka {
+    arus::baris(pesan)
+    arus::kuras()
+    balik 0
+}
+
+f srv_slot_bebas(h: angka) hasil angka {
+    i := 0
+    selama (i < srv_maks_klien()) {
+        fd := mem::baca_u64(h, srv_slot_dasar(i))
+        kalau (fd < 0) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f srv_slot_reset(h: angka, i: angka) hasil angka {
+    dasar := srv_slot_dasar(i)
+    w0 := mem::tulis_u64(h, dasar, 0 - 1)
+    w1 := mem::tulis_u64(h, dasar + 8, 0 - 1)
+    w2 := mem::tulis_u64(h, dasar + 16, 0)
+    w3 := mem::tulis_u64(h, dasar + 24, 0)
+    balik 0
+}
+
+// Tutup slot kode tutup di atas nol dikirim dulu sebagai frame
+// tutup pemain dikeluarkan dari ruangan supaya baseline pengamat
+// lain dibatalkan dan snapshot berikutnya menyebut yang hilang
+f srv_slot_tutup(h: angka, s: angka, i: angka, kode: angka) hasil angka {
+    dasar := srv_slot_dasar(i)
+    fd := mem::baca_u64(h, dasar)
+    pemain := mem::baca_u64(h, dasar + 8)
+    kalau (fd >= 0 dan kode > 0) {
+        kirim := situs_ws_kirim_tutup(fd, kode)
+    }
+    kalau (pemain >= 0) {
+        keluar := mp_keluar(s, pemain)
+    }
+    kalau (fd >= 0) {
+        tutup := jaringan::tutup(fd)
+    }
+    reset := srv_slot_reset(h, i)
+    kalau (kode > 0) {
+        pesan := "MP_WS_TUTUP slot=" + mp_angka_teks(i)
+        pesan = pesan + " kode=" + mp_angka_teks(kode)
+        catat := srv_catat(gadai baca pesan)
+    }
+    balik 0
+}
+
+f srv_buf_teks(h: angka, i: angka) hasil teks {
+    dasar := srv_slot_dasar(i)
+    pj := mem::baca_u64(h, dasar + 16)
+    balik mp_mem_ke_teks(h + dasar + 64, 0, pj)
+}
+
+f srv_buf_tambah(h: angka, i: angka, gadai baca ekstra: teks) hasil angka {
+    dasar := srv_slot_dasar(i)
+    pj := mem::baca_u64(h, dasar + 16)
+    ne := teks::panjang(gadai baca ekstra)
+    kalau (pj + ne > 8192) {
+        balik 0 - 1
+    }
+    j := 0
+    selama (j < ne) {
+        b := teks::byte_di(gadai baca ekstra, j)
+        w := mem::tulis_u8(h, dasar + 64 + pj + j, b)
+        j = j + 1
+    }
+    w2 := mem::tulis_u64(h, dasar + 16, pj + ne)
+    balik 0
+}
+
+f srv_buf_buang(h: angka, i: angka, n: angka) hasil angka {
+    dasar := srv_slot_dasar(i)
+    pj := mem::baca_u64(h, dasar + 16)
+    kalau (n < 0 atau n > pj) {
+        balik 0 - 1
+    }
+    j := 0
+    selama (j + n < pj) {
+        b := mem::baca_u8(h, dasar + 64 + j + n)
+        w := mem::tulis_u8(h, dasar + 64 + j, b)
+        j = j + 1
+    }
+    w2 := mem::tulis_u64(h, dasar + 16, pj - n)
+    balik 0
+}
+
+// Siaran satu paket biner ke semua slot yang sudah gabung
+f srv_siaran(h: angka, gadai baca paket: teks) hasil angka {
+    terkirim := 0
+    i := 0
+    selama (i < srv_maks_klien()) {
+        dasar := srv_slot_dasar(i)
+        fd := mem::baca_u64(h, dasar)
+        pemain := mem::baca_u64(h, dasar + 8)
+        kalau (fd >= 0 dan pemain >= 0) {
+            hasil := situs_ws_kirim_biner(fd, gadai baca paket)
+            kalau (hasil > 0) {
+                terkirim = terkirim + 1
+            }
+        }
+        i = i + 1
+    }
+    balik terkirim
+}
+
+// Snapshot per pengamat baseline delta tiap klien berbeda
+f srv_siaran_snapshot(h: angka, s: angka, paksa_penuh: angka) hasil angka {
+    terkirim := 0
+    i := 0
+    selama (i < srv_maks_klien()) {
+        dasar := srv_slot_dasar(i)
+        fd := mem::baca_u64(h, dasar)
+        pemain := mem::baca_u64(h, dasar + 8)
+        kalau (fd >= 0 dan pemain >= 0 dan mp_pemain_sah(s, pemain) == 1) {
+            snap := mp_snapshot_buat(s, pemain, paksa_penuh)
+            pj := teks::panjang(gadai baca snap)
+            kalau (pj > 0) {
+                hasil := situs_ws_kirim_biner(fd, gadai baca snap)
+                kalau (hasil > 0) {
+                    terkirim = terkirim + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik terkirim
+}
+
+// Proses satu frame utuh balik 0 lanjut 1 slot harus ditutup
+// kode tutup ditulis kotak geser 0
+f srv_proses_frame(h: angka, s: angka, i: angka, gadai baca frame: teks, sekarang_ms: angka, kotak: angka) hasil angka {
+    dasar := srv_slot_dasar(i)
+    fd := mem::baca_u64(h, dasar)
+    pemain := mem::baca_u64(h, dasar + 8)
+    w_kode := mem::tulis_u64(kotak, 0, 1002)
+    kalau (ws_frame_valid_klien(gadai baca frame) == 0) {
+        balik 1
+    }
+    opcode := situs_ws_bingkai_opcode(gadai baca frame)
+    payload := situs_ws_bingkai_payload(gadai baca frame)
+    kalau (opcode == 9) {
+        pong := situs_ws_kirim_pong(fd, gadai baca payload)
+        kalau (pemain >= 0) {
+            detak := mp_detak(s, pemain, sekarang_ms)
+        }
+        balik 0
+    }
+    kalau (opcode == 10) {
+        kalau (pemain >= 0) {
+            detak2 := mp_detak(s, pemain, sekarang_ms)
+        }
+        balik 0
+    }
+    kalau (opcode == 8) {
+        w2 := mem::tulis_u64(kotak, 0, 1000)
+        balik 1
+    }
+    // Frame teks perintah manusia ping dan keadaan protokol game
+    // tetap frame biner paket multiplayer teks bukan UTF8 sah
+    // sudah ditolak ws_frame_valid_klien di atas
+    kalau (opcode == 1) {
+        kalau (payload == "ping") {
+            pong_teks := situs_ws_kirim_teks(fd, "pong")
+            kalau (pemain >= 0) {
+                detak3 := mp_detak(s, pemain, sekarang_ms)
+            }
+            balik 0
+        }
+        kalau (payload == "keadaan") {
+            ruangan_teks := mem::baca_u64(h, 16)
+            json_teks := mp_snapshot_json(s, ruangan_teks)
+            kirim_json := situs_ws_kirim_teks(fd, gadai baca json_teks)
+            balik 0
+        }
+        tolak_teks := situs_ws_kirim_teks(fd, "tolak perintah teks tidak dikenal")
+        balik 0
+    }
+    kotak_paket := mem::alok(64)
+    kalau (kotak_paket == 0) {
+        balik 1
+    }
+    resp := mp_server_paket(s, pemain, gadai baca payload, sekarang_ms, kotak_paket)
+    kode := mem::baca_u64(kotak_paket, 0)
+    pemain_baru := mem::baca_u64(kotak_paket, 8)
+    mulai_baru := mem::baca_u64(kotak_paket, 32)
+    b_kotak := mem::bebas(kotak_paket, 64)
+    w_pemain := mem::tulis_u64(h, dasar + 8, pemain_baru)
+    pj_resp := teks::panjang(gadai baca resp)
+    kalau (pj_resp > 0) {
+        kirim := situs_ws_kirim_biner(fd, gadai baca resp)
+    }
+    kalau (kode != 0) {
+        pesan := "MP_WS_TOLAK slot=" + mp_angka_teks(i)
+        pesan = pesan + " kode=" + mp_angka_teks(kode)
+        pesan = pesan + " opcode=" + mp_angka_teks(opcode)
+        pj_payload := teks::panjang(gadai baca payload)
+        pesan = pesan + " pj=" + mp_angka_teks(pj_payload)
+        catat := srv_catat(gadai baca pesan)
+    }
+    kalau (mulai_baru == 1) {
+        ruangan := mem::baca_u64(h, 16)
+        paket_mulai := mp_paket_mulai(s, ruangan)
+        siaran := srv_siaran(h, gadai baca paket_mulai)
+        snap := srv_siaran_snapshot(h, s, 1)
+        pesan2 := "MP_WS_MULAI ruangan=" + mp_angka_teks(ruangan)
+        catat2 := srv_catat(gadai baca pesan2)
+    }
+    kalau (kode == 0 - 12) {
+        balik 1
+    }
+    kalau (pemain_baru >= 0 dan mp_pemain_dikeluarkan(s, pemain_baru) == 1) {
+        w3 := mem::tulis_u64(kotak, 0, 1008)
+        balik 1
+    }
+    balik 0
+}
+
+// Baca kepala HTTP koneksi baru sisa byte sesudah kepala masuk
+// buffer slot karena klien boleh langsung mengirim frame pertama
+// Balik teks kepala atau kosong bila gagal lambat atau raksasa
+// Server satu utas jadi baca kepala dibatasi putaran dan tunggu
+// pendek supaya tick tidak ditahan lama oleh klien lambat
+f srv_baca_kepala(h: angka, i: angka, fd: angka) hasil teks {
+    buf := ""
+    putaran := 0
+    selama (putaran < 8) {
+        siap := jaringan::tunggu_siap(fd, 200)
+        kalau (siap <= 0) {
+            balik ""
+        }
+        ekstra := jaringan::baca(fd)
+        ne := teks::panjang(gadai baca ekstra)
+        kalau (ne == 0) {
+            balik ""
+        }
+        buf = buf + ekstra
+        nb := teks::panjang(gadai baca buf)
+        kalau (nb > 16384) {
+            balik ""
+        }
+        akhir := http_akhir_header(gadai baca buf)
+        kalau (akhir >= 0) {
+            req := teks::potong(gadai baca buf, 0, akhir)
+            sisa := teks::potong(gadai baca buf, akhir, nb)
+            tambah := srv_buf_tambah(h, i, gadai baca sisa)
+            kalau (tambah != 0) {
+                balik ""
+            }
+            balik req
+        }
+        putaran = putaran + 1
+    }
+    balik ""
+}
+
+f srv_kirim_http(fd: angka, kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala: teks) hasil angka {
+    resp := situs_respons_ka(kode, gadai baca tipe, gadai baca isi, gadai baca kepala, 0)
+    balik jaringan::kirim(fd, gadai baca resp)
+}
+
+// Pemain browser jembatan HTTP satu pemain bersama bernama
+// browser bot demo diam ditambah hanya bila ruangan baru satu
+// pemain supaya pertandingan bisa mulai bot diberi nama jelas
+// dan akan timeout sendiri bila tidak ada gerak berikutnya
+f srv_browser_gerak(h: angka, s: angka, gadai baca arah: teks, sekarang_ms: angka) hasil angka {
+    ruangan := mem::baca_u64(h, 16)
+    pemain := mem::baca_u64(h, 0)
+    kalau (pemain < 0 atau mp_pemain_sah(s, pemain) == 0) {
+        pemain = mp_gabung(s, ruangan, "browser", sekarang_ms)
+        w0 := mem::tulis_u64(h, 0, pemain)
+        w1 := mem::tulis_u64(h, 8, 0)
+        kalau (pemain < 0) {
+            balik pemain
+        }
+    }
+    jumlah := mp_ruangan_jumlah(s, ruangan)
+    keadaan := mp_ruangan_keadaan(s, ruangan)
+    kalau (keadaan == 0 dan jumlah < 2) {
+        bot := mp_gabung(s, ruangan, "bot-demo", sekarang_ms)
+        jumlah = mp_ruangan_jumlah(s, ruangan)
+    }
+    kalau (keadaan == 0 dan jumlah >= 2) {
+        mulai := mp_ruangan_mulai(s, ruangan)
+        paket_mulai := mp_paket_mulai(s, ruangan)
+        siaran := srv_siaran(h, gadai baca paket_mulai)
+        snap := srv_siaran_snapshot(h, s, 1)
+    }
+    dx := 0
+    dy := 0
+    tombol := 0
+    kalau (arah == "kanan") {
+        dx = 1000
+    }
+    kalau (arah == "kiri") {
+        dx = 0 - 1000
+    }
+    kalau (arah == "bawah") {
+        dy = 1000
+    }
+    kalau (arah == "atas") {
+        dy = 0 - 1000
+    }
+    kalau (arah == "tembak") {
+        tombol = 1
+    }
+    seq := mem::baca_u64(h, 8) + 1
+    w2 := mem::tulis_u64(h, 8, seq)
+    balik mp_input(s, pemain, seq, dx, dy, tombol, 0 - 1, 0 - 1, sekarang_ms)
+}
+
+// Terima satu koneksi baru dan rute websocket atau HTTP
+f srv_terima_baru(h: angka, s: angka, srv: angka, sekarang_ms: angka, gadai baca html: teks, gadai baca wasm: teks) hasil angka {
+    fd := jaringan::terima(srv)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    i := srv_slot_bebas(h)
+    kalau (i < 0) {
+        tutup := jaringan::tutup(fd)
+        balik 0 - 1
+    }
+    dasar := srv_slot_dasar(i)
+    reset := srv_slot_reset(h, i)
+    w_fd := mem::tulis_u64(h, dasar, fd)
+    req := srv_baca_kepala(h, i, fd)
+    pj_req := teks::panjang(gadai baca req)
+    kalau (pj_req == 0) {
+        tutup2 := srv_slot_tutup(h, s, i, 0)
+        balik 0 - 1
+    }
+    metode := situs_metode(gadai baca req)
+    jalur := situs_jalur(gadai baca req)
+    upgrade := situs_ws_adalah_upgrade(gadai baca req)
+    kalau (upgrade == 1) {
+        kalau (jalur != "/ws") {
+            kirim404 := srv_kirim_http(fd, 404, "application/json; charset=utf-8", "{\"eror\":\"rute websocket tidak ditemukan\"}", "")
+            tutup3 := srv_slot_tutup(h, s, i, 0)
+            balik 0 - 1
+        }
+        hasil_up := situs_ws_upgrade(fd, gadai baca req, "")
+        kalau (hasil_up != 0) {
+            tutup4 := srv_slot_tutup(h, s, i, 0)
+            balik 0 - 1
+        }
+        w_ping := mem::tulis_u64(h, dasar + 24, sekarang_ms)
+        pesan := "MP_WS_KLIEN slot=" + mp_angka_teks(i)
+        catat := srv_catat(gadai baca pesan)
+        balik i
+    }
+    // Jalur HTTP biasa slot dibebaskan sesudah respons
+    ruangan := mem::baca_u64(h, 16)
+    kalau (metode != "GET") {
+        kirim405 := srv_kirim_http(fd, 405, "application/json; charset=utf-8", "{\"eror\":\"metode tidak diizinkan\"}", "")
+    } kalau tidak { kalau (jalur == "/api/sehat") {
+            tick := mp_tick_kini(s)
+            jumlah := mp_ruangan_jumlah(s, ruangan)
+            isi := "{\"status\":\"hidup\",\"tick\":" + mp_angka_teks(tick)
+            isi = isi + ",\"pemain\":" + mp_angka_teks(jumlah) + " }"
+            kirim := srv_kirim_http(fd, 200, "application/json; charset=utf-8", gadai baca isi, "")
+        } kalau tidak { kalau (jalur == "/api/keadaan") {
+                isi2 := mp_snapshot_json(s, ruangan)
+                kirim2 := srv_kirim_http(fd, 200, "application/json; charset=utf-8", gadai baca isi2, "")
+            } kalau tidak { kalau (jalur == "/api/gerak") {
+                    query := situs_query(gadai baca req)
+                    arah := http_ambil_param(gadai baca query, "arah")
+                    kode_gerak := srv_browser_gerak(h, s, gadai baca arah, sekarang_ms)
+                    isi3 := mp_snapshot_json(s, ruangan)
+                    kirim3 := srv_kirim_http(fd, 200, "application/json; charset=utf-8", gadai baca isi3, "")
+                } kalau tidak { kalau (jalur == "/" atau jalur == "/index.html") {
+                        pj_html := teks::panjang(gadai baca html)
+                        kalau (pj_html > 0) {
+                            kirim4 := srv_kirim_http(fd, 200, "text/html; charset=utf-8", gadai baca html, "Cache-Control: no-cache")
+                        } kalau tidak {
+                            kirim5 := srv_kirim_http(fd, 404, "application/json; charset=utf-8", "{\"eror\":\"hasil web belum dibangkitkan\"}", "")
+                        }
+                    } kalau tidak { kalau (jalur == "/utama.wasm") {
+                            pj_wasm := teks::panjang(gadai baca wasm)
+                            kalau (pj_wasm > 0) {
+                                kirim6 := srv_kirim_http(fd, 200, "application/wasm", gadai baca wasm, "Cache-Control: public, max-age=86400, immutable")
+                            } kalau tidak {
+                                kirim7 := srv_kirim_http(fd, 404, "application/json; charset=utf-8", "{\"eror\":\"wasm belum dibangkitkan\"}", "")
+                            }
+                        } kalau tidak {
+                            kirim8 := srv_kirim_http(fd, 404, "application/json; charset=utf-8", "{\"eror\":\"rute tidak ditemukan\"}", "")
+                        } } } } } }
+    tutup5 := srv_slot_tutup(h, s, i, 0)
+    balik 0 - 1
+}
+
+fu() hasil angka {
+    port := 18094
+    maks_detik := 120
+    folder := ""
+    kalau (sistem::arg_jumlah() > 1) {
+        port = srv_angka_dari_teks(sistem::arg_ambil(1), port)
+    }
+    kalau (sistem::arg_jumlah() > 2) {
+        maks_detik = srv_angka_dari_teks(sistem::arg_ambil(2), maks_detik)
+    }
+    kalau (sistem::arg_jumlah() > 3) {
+        folder = sistem::arg_ambil(3)
+    }
+    html := ""
+    wasm := ""
+    pj_folder := teks::panjang(gadai baca folder)
+    kalau (pj_folder > 0) {
+        jalur_html := folder + "/index.html"
+        jalur_wasm := folder + "/utama.wasm"
+        isi_html := berkas::baca(gadai baca jalur_html)
+        html = isi_html
+        isi_wasm := berkas::baca(gadai baca jalur_wasm)
+        wasm = isi_wasm
+    }
+    s := mp_buat(20)
+    kalau (s == 0) {
+        pesan0 := "GALAT mp_buat gagal"
+        catat0 := srv_catat(gadai baca pesan0)
+        balik 1
+    }
+    ruangan := mp_ruangan_buat(s, "anggur-arena", 16)
+    h := mem::alok(133120)
+    kalau (h == 0 atau ruangan < 0) {
+        pesan1 := "GALAT transport atau ruangan gagal"
+        catat1 := srv_catat(gadai baca pesan1)
+        balik 1
+    }
+    i0 := 0
+    selama (i0 < 133120) {
+        w0 := mem::tulis_u8(h, i0, 0)
+        i0 = i0 + 1
+    }
+    w_browser := mem::tulis_u64(h, 0, 0 - 1)
+    w_ruangan := mem::tulis_u64(h, 16, ruangan)
+    // Bot anggur diam satu pemain supaya klien browser pertama
+    // membuat ruangan dua pemain dan pertandingan langsung mulai
+    bot := mp_gabung(s, ruangan, "bot-anggur", sistem::waktu_ms())
+    kalau (bot < 0) {
+        pesan_bot := "GALAT bot anggur gagal gabung"
+        catat_bot := srv_catat(gadai baca pesan_bot)
+        balik 1
+    }
+    i1 := 0
+    selama (i1 < srv_maks_klien()) {
+        reset := srv_slot_reset(h, i1)
+        i1 = i1 + 1
+    }
+    srv := jaringan::server_buka(port)
+    kalau (srv < 0) {
+        pesan2 := "GALAT gagal dengar port " + mp_angka_teks(port)
+        catat2 := srv_catat(gadai baca pesan2)
+        balik 1
+    }
+    pesan_hidup := "MP_WS_HIDUP:" + mp_angka_teks(port)
+    catat_hidup := srv_catat(gadai baca pesan_hidup)
+    kotak := mem::alok(64)
+    mulai_ms := sistem::waktu_ms()
+    batas_ms := maks_detik * 1000
+    selama (sistem::waktu_ms() - mulai_ms < batas_ms) {
+        sekarang := sistem::waktu_ms()
+        siap_srv := jaringan::tunggu_siap(srv, 2)
+        kalau (siap_srv > 0) {
+            baru := srv_terima_baru(h, s, srv, sekarang, gadai baca html, gadai baca wasm)
+        }
+        i := 0
+        selama (i < srv_maks_klien()) {
+            dasar := srv_slot_dasar(i)
+            fd := mem::baca_u64(h, dasar)
+            kalau (fd >= 0) {
+                siap := jaringan::tunggu_siap(fd, 0)
+                kalau (siap > 0) {
+                    ekstra := jaringan::baca(fd)
+                    ne := teks::panjang(gadai baca ekstra)
+                    kalau (ne == 0) {
+                        tutup := srv_slot_tutup(h, s, i, 0)
+                    } kalau tidak {
+                        tambah := srv_buf_tambah(h, i, gadai baca ekstra)
+                        kalau (tambah != 0) {
+                            tutup2 := srv_slot_tutup(h, s, i, 1009)
+                        }
+                    }
+                }
+            }
+            fd2 := mem::baca_u64(h, dasar)
+            kalau (fd2 >= 0) {
+                lanjut := 1
+                selama (lanjut == 1) {
+                    buf := srv_buf_teks(h, i)
+                    nb := teks::panjang(gadai baca buf)
+                    kalau (nb == 0) {
+                        lanjut = 0
+                    } kalau tidak {
+                        total := situs_ws_bingkai_total(gadai baca buf, 1, 65536)
+                        kalau (total == 0) {
+                            lanjut = 0
+                        } kalau tidak { kalau (total < 0) {
+                                tutup3 := srv_slot_tutup(h, s, i, 1002)
+                                lanjut = 0
+                            } kalau tidak {
+                                frame := teks::potong(gadai baca buf, 0, total)
+                                buang := srv_buf_buang(h, i, total)
+                                hasil_frame := srv_proses_frame(h, s, i, gadai baca frame, sekarang, kotak)
+                                kalau (hasil_frame == 1) {
+                                    kode_tutup := mem::baca_u64(kotak, 0)
+                                    tutup4 := srv_slot_tutup(h, s, i, kode_tutup)
+                                    lanjut = 0
+                                }
+                            } }
+                    }
+                }
+            }
+            i = i + 1
+        }
+        langkah := mp_maju(s, sekarang, 5)
+        kalau (langkah > 0) {
+            siaran := srv_siaran_snapshot(h, s, 0)
+            // Pemain timeout di tick dibersihkan transportnya
+            j := 0
+            selama (j < srv_maks_klien()) {
+                dasar_j := srv_slot_dasar(j)
+                fd_j := mem::baca_u64(h, dasar_j)
+                pemain_j := mem::baca_u64(h, dasar_j + 8)
+                kalau (fd_j >= 0 dan pemain_j >= 0 dan mp_pemain_sah(s, pemain_j) == 0) {
+                    tutup5 := srv_slot_tutup(h, s, j, 1001)
+                }
+                j = j + 1
+            }
+        }
+        // Ping websocket berkala pong klien jadi detak jantung
+        k := 0
+        selama (k < srv_maks_klien()) {
+            dasar_k := srv_slot_dasar(k)
+            fd_k := mem::baca_u64(h, dasar_k)
+            pemain_k := mem::baca_u64(h, dasar_k + 8)
+            ping_lalu := mem::baca_u64(h, dasar_k + 24)
+            kalau (fd_k >= 0 dan pemain_k >= 0 dan sekarang - ping_lalu >= 2000) {
+                ping := situs_ws_kirim_ping(fd_k, "vue")
+                w_ping := mem::tulis_u64(h, dasar_k + 24, sekarang)
+            }
+            k = k + 1
+        }
+    }
+    tick := mp_tick_kini(s)
+    diterima := mp_stat(s, 0)
+    ditolak := mp_stat(s, 1)
+    curang := mp_stat(s, 2)
+    byte_delta := mp_stat(s, 3)
+    byte_penuh := mp_stat(s, 4)
+    pesan_akhir := "MP_WS_SELESAI tick=" + mp_angka_teks(tick)
+    pesan_akhir = pesan_akhir + " diterima=" + mp_angka_teks(diterima)
+    pesan_akhir = pesan_akhir + " ditolak=" + mp_angka_teks(ditolak)
+    pesan_akhir = pesan_akhir + " curang=" + mp_angka_teks(curang)
+    pesan_akhir = pesan_akhir + " byte_delta=" + mp_angka_teks(byte_delta)
+    pesan_akhir = pesan_akhir + " byte_penuh=" + mp_angka_teks(byte_penuh)
+    catat_akhir := srv_catat(gadai baca pesan_akhir)
+    tutup_srv := jaringan::tutup(srv)
+    bebas_kotak := mem::bebas(kotak, 64)
+    bebas_h := mem::bebas(h, 133120)
+    bebas_s := mp_bebas(s)
+    balik 0
+}
