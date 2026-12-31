@@ -3,6 +3,49 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [3.3.0] — Cherry Engine fase 0–7: mesin game web
+
+Rilis Cherry Engine, mesin game 2D/3D Vue-Lang untuk **game di web**
+(WASM + WebGPU utama/WebGL2/CPU browser + backend native Vue di atas
+modul `jaringan`), sintaks biasa Vue full Indo (`masukan <cherry>`,
+`adegan::dasar`, `kamera::bebas`, `@klik =`, `cherry::mulai()`),
+canvas semua mirip Three.js versi Vue, bebas custom, Smart On-Demand
+Execution (API tersedia ≠ aktif ≠ jalan tiap frame) dan Perify di
+semua jalur. Tiap fase melewati gerbang benchmark: fase tidak ditutup
+sebelum lebih cepat dari fase sebelumnya (host x86_64).
+
+- **Fase 0** — fondasi Cherry + modul `situs` (web full Vue, sintaks
+  biasa bukan markup lancip); JSON tape arena nol-salin dan gambar
+  cepat native (resize SWAR, blur jendela geser, PNG encode/decode).
+- **Fase 1–2** — batch instancing besar dan optimasi ulang; compiler
+  dibangun ulang dari sumber kedua arsitektur (self-host gen2 = gen3
+  identik, ARM64 lewat emulasi host). Batch 100 ribu instance
+  0,2022 ms, sekitar 61× Three InstancedMesh CPU update saja
+  (benchmark/cherry-fase2).
+- **Fase 3–4** — optimasi lanjutan batch/gambar/JSON dan impor model
+  GLB/OBJ/STL diperluas (`stdlib/cherry/impor_model.vu`).
+- **Fase 5** — tier otomatis kemampuan perangkat, efek on-demand,
+  ray tracing adaptif BVH (`cherry::sinar`); batch 100 ribu
+  0,09087 ms, sekitar 137× Three CPU.
+- **Fase 6** — paritas backend WebGPU/WebGL2/CPU, paket bahasa
+  Inggris satu compiler, uji browser langsung Chrome headless
+  tahap 0–8 nol console error (backend tampil CPU fallback);
+  batch 100 ribu 0,03130 ms, sekitar 396× Three CPU.
+- **Fase 7** — multiplayer otoritatif: snapshot delta dan anti-cheat;
+  16 pemain 9,6× lebih cepat dan 9,8× lebih kecil dari JSON fase 6;
+  batch 100 ribu 0,03026 ms, sekitar 410× Three CPU
+  (docs/FASE7-MULTIPLAYER.md).
+- Lisensi diselaraskan: `COPYRIGHT.md` kini Apache-2.0 mengikuti
+  `LICENSE` (klaim GPL-3.0 lama dihapus); catatan merek/logo
+  Viana Studio dipertahankan (Apache-2.0 Pasal 6).
+- Biner `br` kedua arsitektur dibangun ulang dari
+  `arsitek-vu/br-cli.vu` dengan compiler Vue sendiri dan mencetak
+  3.3.0; gerbang versi `install.sh` diperbarui ke 3.3.0.
+- Batas jujur: gambar/JSON belum semua 5× (resize 512 sudah
+  5,38–6,03× PIL, decode masih kalah); WebGPU/WebGL2 hidup di
+  browser asli, HP, dan Termux ARM64 asli belum teruji untuk
+  Cherry/3.3.0; FBX dan model PBR/fetch browser belum lengkap.
+
 ## [3.2.3]
 
 - Renderer Android native nyata menggantikan shell template cokelat:

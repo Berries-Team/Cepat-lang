@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img alt="Versi" src="https://img.shields.io/badge/versi-3.2.3%20%2B%20Cherry%20Fase%202-7c3aed">
+  <img alt="Versi" src="https://img.shields.io/badge/versi-3.3.0%20%2B%20Cherry%20Fase%200-7-7c3aed">
   <img alt="Bahasa" src="https://img.shields.io/badge/bahasa-Full%20Indo-ec4899">
   <img alt="Lisensi" src="https://img.shields.io/badge/lisensi-Apache--2.0-22c55e">
   <img alt="Perify" src="https://img.shields.io/badge/Perify-100%2F100-facc15">
@@ -171,9 +171,9 @@ Di Termux, cara utamanya paket `.deb` lokal `vuelang`, dipasang dari home
 Termux:
 
 ```sh
-cp ~/storage/downloads/vuelang_3.2.3_aarch64.deb ~/
+cp ~/storage/downloads/vuelang_3.3.0_aarch64.deb ~/
 cd ~
-dpkg -i vuelang_3.2.3_aarch64.deb
+dpkg -i vuelang_3.3.0_aarch64.deb
 br versi
 ```
 

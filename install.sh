@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Pemasang Vue-Lang 3.2.3 untuk Termux.
+# Pemasang Vue-Lang 3.3.0 untuk Termux.
 # Satu-satunya berkas shell di paket, atas izin Gagahs khusus
 # installer. Inti bahasa dan alat tetap .vu full Indo.
 set -eu
@@ -61,10 +61,10 @@ chmod 755 "$PREFIX/bin/br"
 # versi sama dengan sumber paket, bukan biner lama tertinggal di repo.
 VERSI_OUT=$("$PREFIX/bin/br" versi 2>/dev/null || true)
 case "$VERSI_OUT" in
-  *"3.2.3"*"$LABEL"*) ;;
+  *"3.3.0"*"$LABEL"*) ;;
   *)
     echo "x gagal launcher tidak cocok: $VERSI_OUT" >&2
-    echo "  diharapkan Vue-Lang 3.2.3 arsitektur $LABEL dari bin/br-$LABEL" >&2
+    echo "  diharapkan Vue-Lang 3.3.0 arsitektur $LABEL dari bin/br-$LABEL" >&2
     echo "  jangan jalankan bin/br langsung; pasang lewat sh install.sh" >&2
     exit 1
     ;;
