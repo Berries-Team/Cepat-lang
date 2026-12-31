@@ -1,4 +1,166 @@
 // Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Pembuat teks JSON fase 14 jalur penyangga memori satu alokasi
+// Dulu tiap byte ditempel konkatenasi teks satu satu sehingga
+// byte_di dan dari_byte dipanggil per byte dan teks tumbuh
+// disalin berulang Sekarang run byte bersih dipindai SWAR
+// delapan byte sekali dan disimpan satu muatan u64 hanya byte
+// khusus yang ditulis satu satu Keluaran persis sama dengan
+// jalur lama termasuk urutan escape dan angka terkecil
+// Batas fail closed sumber di atas 256 MiB ditolak teks kosong
+// Membutuhkan masukan mem teks bit sebelum berkas ini
+
+// Salin teks mentah ke penyangga mulai pos hasil pos baru
+// Kemas delapan byte jadi satu muatan u64 satu simpan
+f jb_salin_teks(dst: angka, pos: angka, gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i + 8 <= n) {
+        kata := teks::byte_di(gadai baca s, i)
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 1), 8))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 2), 16))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 3), 24))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 4), 32))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 5), 40))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 6), 48))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 7), 56))
+        w := mem::tulis_u64(dst, pos + i, kata)
+        i = i + 8
+    }
+    selama (i < n) {
+        w := mem::tulis_u8(dst, pos + i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik pos + n
+}
+
+// Tulis satu byte khusus sebagai escape hasil pos baru
+// Byte bersih ditulis apa adanya satu byte
+f jb_escape_byte(dst: angka, pos: angka, b: angka) hasil angka {
+    kalau (b == 34) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 34)
+        balik pos + 2
+    }
+    kalau (b == 92) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 92)
+        balik pos + 2
+    }
+    kalau (b == 10) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 110)
+        balik pos + 2
+    }
+    kalau (b == 13) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 114)
+        balik pos + 2
+    }
+    kalau (b == 9) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 116)
+        balik pos + 2
+    }
+    kalau (b == 8) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 98)
+        balik pos + 2
+    }
+    kalau (b == 12) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 102)
+        balik pos + 2
+    }
+    kalau (b < 32) {
+        w0 := mem::tulis_u8(dst, pos, 92)
+        w1 := mem::tulis_u8(dst, pos + 1, 117)
+        w2 := mem::tulis_u8(dst, pos + 2, 48)
+        w3 := mem::tulis_u8(dst, pos + 3, 48)
+        hi := b / 16
+        lo := b % 16
+        hc := 48 + hi
+        kalau (hi > 9) { hc = 87 + hi }
+        lc := 48 + lo
+        kalau (lo > 9) { lc = 87 + lo }
+        w4 := mem::tulis_u8(dst, pos + 4, hc)
+        w5 := mem::tulis_u8(dst, pos + 5, lc)
+        balik pos + 6
+    }
+    w := mem::tulis_u8(dst, pos, b)
+    balik pos + 1
+}
+
+// Escape teks ke penyangga mulai pos hasil pos baru
+// Penyangga wajib muat enam kali panjang sumber ditambah sisa
+// Run bersih delapan byte dideteksi SWAR tanpa cabang per byte
+// Byte tinggi UTF8 lolos apa adanya sama seperti jalur lama
+f jb_kata_teks(gadai baca s: teks, i: angka) hasil angka {
+    kata := teks::byte_di(gadai baca s, i)
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 1), 8))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 2), 16))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 3), 24))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 4), 32))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 5), 40))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 6), 48))
+    kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 7), 56))
+    balik kata
+}
+
+// Penanda SWAR byte khusus kutip garis miring dan kontrol
+// Nol berarti delapan byte bersih semua
+f jb_khusus(kata: angka) hasil angka {
+    xq := bit::xor(kata, 2459565876494606882)
+    xbs := bit::xor(kata, 6655295901103053916)
+    khusus := bit::or(bit::and(bit::and(xq - 72340172838076673, bit::not(xq)), 9259542123273814144), bit::and(bit::and(xbs - 72340172838076673, bit::not(xbs)), 9259542123273814144))
+    balik bit::or(khusus, bit::and(bit::and(kata - 2314885530818453536, bit::not(kata)), 9259542123273814144))
+}
+
+f jb_escape_ke(dst: angka, pos: angka, gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    p := pos
+    selama (i + 16 <= n) {
+        kata0 := jb_kata_teks(gadai baca s, i)
+        kata1 := jb_kata_teks(gadai baca s, i + 8)
+        kalau (bit::or(jb_khusus(kata0), jb_khusus(kata1)) == 0) {
+            w0 := mem::tulis_u64(dst, p, kata0)
+            w1 := mem::tulis_u64(dst, p + 8, kata1)
+            p = p + 16
+        } kalau tidak {
+            k := 0
+            selama (k < 8) {
+                p = jb_escape_byte(dst, p, bit::and(bit::geser_kanan(kata0, k * 8), 255))
+                k = k + 1
+            }
+            k = 0
+            selama (k < 8) {
+                p = jb_escape_byte(dst, p, bit::and(bit::geser_kanan(kata1, k * 8), 255))
+                k = k + 1
+            }
+        }
+        i = i + 16
+    }
+    selama (i + 8 <= n) {
+        kata := jb_kata_teks(gadai baca s, i)
+        kalau (jb_khusus(kata) == 0) {
+            w := mem::tulis_u64(dst, p, kata)
+            p = p + 8
+        } kalau tidak {
+            k := 0
+            selama (k < 8) {
+                p = jb_escape_byte(dst, p, bit::and(bit::geser_kanan(kata, k * 8), 255))
+                k = k + 1
+            }
+        }
+        i = i + 8
+    }
+    selama (i < n) {
+        p = jb_escape_byte(dst, p, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik p
+}
+
 f json_angka_teks(v: angka) hasil teks {
     kalau (v == 0) {
         balik "0"
@@ -12,140 +174,120 @@ f json_angka_teks(v: angka) hasil teks {
         neg = 1
         x = 0 - x
     }
-    rev := ""
+    buf := mem::alok(32)
+    kalau (buf == 0) { balik "" }
+    pos := 32
     selama (x > 0) {
-        d := x % 10
-        ch := teks::dari_byte(48 + d)
-        rev = rev + ch
+        pos = pos - 1
+        w := mem::tulis_u8(buf, pos, 48 + x % 10)
         x = x / 10
     }
-    out := ""
     kalau (neg == 1) {
-        out = "-"
+        pos = pos - 1
+        w := mem::tulis_u8(buf, pos, 45)
     }
-    nrev := teks::panjang(gadai baca rev)
-    i := nrev - 1
-    selama (i >= 0) {
-        b := teks::byte_di(gadai baca rev, i)
-        ch2 := teks::dari_byte(b + 0)
-        out = out + ch2
-        i = i - 1
-    }
+    out := teks::dari_mem(buf + pos, 32 - pos)
+    b := mem::bebas(buf, 32)
     balik out
 }
 
 f json_escape(gadai baca s: teks) hasil teks {
-    q := teks::dari_byte(34 + 0)
-    bs := teks::dari_byte(92 + 0)
-    out := ""
     n := teks::panjang(gadai baca s)
-    i := 0
-    selama (i < n) {
-        b := teks::byte_di(gadai baca s, i)
-        kalau (b == 34) {
-            out = out + bs
-            out = out + q
-        } kalau tidak {
-            kalau (b == 92) {
-                out = out + bs
-                out = out + bs
-            } kalau tidak {
-                kalau (b == 10) {
-                    out = out + bs
-                    out = out + "n"
-                } kalau tidak {
-                    kalau (b == 13) {
-                        out = out + bs
-                        out = out + "r"
-                    } kalau tidak {
-                        kalau (b == 9) {
-                            out = out + bs
-                            out = out + "t"
-                        } kalau tidak {
-                            kalau (b == 8) {
-                                out = out + bs
-                                out = out + "b"
-                            } kalau tidak {
-                                kalau (b == 12) {
-                                    out = out + bs
-                                    out = out + "f"
-                                } kalau tidak {
-                                    kalau (b < 32) {
-                                        hex := "0123456789abcdef"
-                                        hi := b / 16
-                                        lo := b % 16
-                                        hb := teks::byte_di(gadai baca hex, hi)
-                                        lb := teks::byte_di(gadai baca hex, lo)
-                                        hc := teks::dari_byte(hb + 0)
-                                        lc := teks::dari_byte(lb + 0)
-                                        out = out + bs
-                                        out = out + "u00"
-                                        out = out + hc
-                                        out = out + lc
-                                    } kalau tidak {
-                                        ch := teks::dari_byte(b + 0)
-                                        out = out + ch
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        i = i + 1
-    }
+    kalau (n == 0) { balik "" }
+    kalau (n > 268435456) { balik "" }
+    kap := n * 6 + 16
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    akhir := jb_escape_ke(buf, 0, gadai baca s)
+    out := teks::dari_mem(buf, akhir)
+    b := mem::bebas(buf, kap)
     balik out
 }
 
 f json_quote(gadai baca s: teks) hasil teks {
-    q := teks::dari_byte(34 + 0)
-    esc := json_escape(gadai baca s)
-    out := ""
-    out = out + q
-    out = out + esc
-    out = out + q
+    n := teks::panjang(gadai baca s)
+    kalau (n > 268435456) { balik "" }
+    kap := n * 6 + 18
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    w0 := mem::tulis_u8(buf, 0, 34)
+    akhir := jb_escape_ke(buf, 1, gadai baca s)
+    w1 := mem::tulis_u8(buf, akhir, 34)
+    out := teks::dari_mem(buf, akhir + 1)
+    b := mem::bebas(buf, kap)
     balik out
 }
 
 f json_kv_teks(gadai baca k: teks, gadai baca v: teks) hasil teks {
-    qk := json_quote(gadai baca k)
-    qv := json_quote(gadai baca v)
-    out := ""
-    out = out + qk
-    out = out + ":"
-    out = out + qv
+    nk := teks::panjang(gadai baca k)
+    nv := teks::panjang(gadai baca v)
+    kalau (nk > 268435456 atau nv > 268435456) { balik "" }
+    kap := nk * 6 + nv * 6 + 20
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    w0 := mem::tulis_u8(buf, 0, 34)
+    pos := jb_escape_ke(buf, 1, gadai baca k)
+    w1 := mem::tulis_u8(buf, pos, 34)
+    w2 := mem::tulis_u8(buf, pos + 1, 58)
+    w3 := mem::tulis_u8(buf, pos + 2, 34)
+    pos = jb_escape_ke(buf, pos + 3, gadai baca v)
+    w4 := mem::tulis_u8(buf, pos, 34)
+    out := teks::dari_mem(buf, pos + 1)
+    b := mem::bebas(buf, kap)
     balik out
 }
 
 f json_kv_angka(gadai baca k: teks, v: angka) hasil teks {
-    qk := json_quote(gadai baca k)
+    nk := teks::panjang(gadai baca k)
+    kalau (nk > 268435456) { balik "" }
     vs := json_angka_teks(v)
-    out := ""
-    out = out + qk
-    out = out + ":"
-    out = out + vs
+    nv := teks::panjang(gadai baca vs)
+    kap := nk * 6 + nv + 20
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    w0 := mem::tulis_u8(buf, 0, 34)
+    pos := jb_escape_ke(buf, 1, gadai baca k)
+    w1 := mem::tulis_u8(buf, pos, 34)
+    w2 := mem::tulis_u8(buf, pos + 1, 58)
+    pos = jb_salin_teks(buf, pos + 2, gadai baca vs)
+    out := teks::dari_mem(buf, pos)
+    b := mem::bebas(buf, kap)
     balik out
 }
 
 f json_objek_2(gadai baca kv1: teks, gadai baca kv2: teks) hasil teks {
-    out := ""
-    out = out + "{"
-    out = out + kv1
-    out = out + ","
-    out = out + kv2
-    out = out + "}"
+    n1 := teks::panjang(gadai baca kv1)
+    n2 := teks::panjang(gadai baca kv2)
+    kalau (n1 > 268435456 atau n2 > 268435456) { balik "" }
+    kap := n1 + n2 + 4
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    w0 := mem::tulis_u8(buf, 0, 123)
+    pos := jb_salin_teks(buf, 1, gadai baca kv1)
+    w1 := mem::tulis_u8(buf, pos, 44)
+    pos = jb_salin_teks(buf, pos + 1, gadai baca kv2)
+    w2 := mem::tulis_u8(buf, pos, 125)
+    out := teks::dari_mem(buf, pos + 1)
+    b := mem::bebas(buf, kap)
     balik out
 }
 
 f json_objek_3(gadai baca kv1: teks, gadai baca kv2: teks, gadai baca kv3: teks) hasil teks {
-    out := ""
-    out = out + "{"
-    out = out + kv1
-    out = out + ","
-    out = out + kv2
-    out = out + ","
-    out = out + kv3
-    out = out + "}"
+    n1 := teks::panjang(gadai baca kv1)
+    n2 := teks::panjang(gadai baca kv2)
+    n3 := teks::panjang(gadai baca kv3)
+    kalau (n1 > 268435456 atau n2 > 268435456 atau n3 > 268435456) { balik "" }
+    kap := n1 + n2 + n3 + 6
+    buf := mem::alok(kap)
+    kalau (buf == 0) { balik "" }
+    w0 := mem::tulis_u8(buf, 0, 123)
+    pos := jb_salin_teks(buf, 1, gadai baca kv1)
+    w1 := mem::tulis_u8(buf, pos, 44)
+    pos = jb_salin_teks(buf, pos + 1, gadai baca kv2)
+    w2 := mem::tulis_u8(buf, pos, 44)
+    pos = jb_salin_teks(buf, pos + 1, gadai baca kv3)
+    w3 := mem::tulis_u8(buf, pos, 125)
+    out := teks::dari_mem(buf, pos + 1)
+    b := mem::bebas(buf, kap)
     balik out
 }

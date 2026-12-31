@@ -1,0 +1,101 @@
+name: macOS fase 14
+
+# Paritas stdlib macOS fase 14: biner uji/macos/stdlib-fase14-*
+# adalah hasil `br bangun` proyek backend "macho" arsitektur
+# "ganda" dari sumber uji/macos/stdlib-fase14.vu (logika
+# setara-stdlib teks/JSON/gambar sebagai fungsi pengguna murni,
+# karena subset arsitek-vu/macho-alat.vu hanya menerima
+# masukan <arus>; modul stdlib asli dan berkas belum didukung,
+# lihat uji/macos/README-fase14.md). Biner br-halo/br-fib
+# fase 13 ikut diuji sebagai regresi. Biner Intel x86_64 di
+# runner Apple Silicon hanya bukti jalan lewat Rosetta, bukan
+# benchmark native Intel. br sendiri belum jalan di Mac (ELF
+# Linux), jadi yang dibuktikan di sini adalah Mach-O hasil
+# bangun bertanda tangan ad-hoc sah dan jalan native dengan
+# keluaran persis stdlib-fase14.expected.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "uji/macos/**"
+      - "arsitek-vu/macho.vu"
+      - "arsitek-vu/macho-alat.vu"
+      - "arsitek-vu/br-pipeline.vu"
+      - "arsitek-vu/br-cache.vu"
+      - ".github/workflows/macos-fase14.yml"
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      # Tanpa actions/checkout: repo ini git SHA-256 dan git
+      # runner SHA-1 gagal fetch ("mismatched algorithms:
+      # client sha1; server sha256", run 53014815688). Biner uji
+      # diunduh dari raw main repo publik yang sama.
+      - name: Unduh biner uji dari main
+        run: |
+          mkdir -p uji/macos
+          for f in stdlib-fase14-arm64 stdlib-fase14-x86_64 br-halo-arm64 br-fib-arm64 br-halo-x86_64 br-fib-x86_64 stdlib-fase14.vu stdlib-fase14.expected; do
+            curl -fsSL -o "uji/macos/$f" "https://raw.githubusercontent.com/Berries-Team/Vue-Lang/main/uji/macos/$f"
+          done
+          ls -l uji/macos
+          shasum -a 256 uji/macos/*
+      - name: Info runner
+        run: |
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+          sw_vers
+          file uji/macos/stdlib-fase14-arm64 uji/macos/stdlib-fase14-x86_64 uji/macos/br-halo-arm64 uji/macos/br-fib-arm64 uji/macos/br-halo-x86_64 uji/macos/br-fib-x86_64
+      - name: Verifikasi tanda tangan ad-hoc
+        run: |
+          gagal=0
+          for f in uji/macos/stdlib-fase14-arm64 uji/macos/stdlib-fase14-x86_64 uji/macos/br-halo-arm64 uji/macos/br-fib-arm64 uji/macos/br-halo-x86_64 uji/macos/br-fib-x86_64; do
+            echo "== $f"
+            codesign --verify --verbose=2 "$f" || gagal=1
+            codesign -dvvv "$f" 2>&1 | head -n 20 || true
+          done
+          echo "codesign gagal=$gagal"
+          test "$gagal" = "0"
+      - name: Jalankan native arsitektur runner
+        run: |
+          set -x
+          chmod +x uji/macos/stdlib-fase14-arm64 uji/macos/stdlib-fase14-x86_64 uji/macos/br-halo-arm64 uji/macos/br-fib-arm64 uji/macos/br-halo-x86_64 uji/macos/br-fib-x86_64
+          arch="$(uname -m)"
+          echo "arsitektur runner: $arch"
+          if [ "$arch" = "arm64" ]; then sfx=arm64; else sfx=x86_64; fi
+          out="$(./uji/macos/stdlib-fase14-$sfx)"
+          echo "stdlib-fase14-$sfx:"
+          echo "$out"
+          test "$out" = "$(cat uji/macos/stdlib-fase14.expected)"
+          out="$(./uji/macos/br-halo-$sfx)"
+          echo "br-halo-$sfx: $out"
+          test "$out" = "halo dari Vue-Lang 3.1 (contoh)
+          jumlah 1..5 = 15"
+          out="$(./uji/macos/br-fib-$sfx)"
+          echo "br-fib-$sfx: $out"
+          test "$out" = "6765"
+      - name: Angka dasar stdlib native fase 14 (100x, tanpa klaim rasio)
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then sfx=arm64; else sfx=x86_64; fi
+          start=$(python3 -c 'import time; print(time.time_ns())')
+          i=0
+          while [ $i -lt 100 ]; do "./uji/macos/stdlib-fase14-$sfx" > /dev/null; i=$((i+1)); done
+          end=$(python3 -c 'import time; print(time.time_ns())')
+          python3 -c "print(f'stdlib-fase14-$sfx native 100x: {($end-$start)/1e6:.1f} ms total, {($end-$start)/100/1e6:.3f} ms/run')"
+      - name: Biner arsitektur lain (Rosetta, hanya bukti jalan)
+        continue-on-error: true
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then
+            out="$(arch -x86_64 ./uji/macos/stdlib-fase14-x86_64)"
+            echo "stdlib-fase14-x86_64 Rosetta:"
+            echo "$out"
+            test "$out" = "$(cat uji/macos/stdlib-fase14.expected)"
+            arch -x86_64 ./uji/macos/br-halo-x86_64
+            arch -x86_64 ./uji/macos/br-fib-x86_64
+          else
+            echo "runner Intel: biner arm64 tidak bisa jalan di sini"
+          fi

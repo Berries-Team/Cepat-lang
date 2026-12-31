@@ -1,0 +1,215 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
+// Berkas batch fase 14 penulis penyangga satu simpan
+// Pola lama menulis ulang berkas tiap baris sehingga buka
+// tulis tutup berulang dan isi tumbuh disalin tiap kali
+// Penulis ini menampung semua potongan di arena yang tumbuh
+// ganda lalu menyimpan sekali lewat berkas tulis Hasil akhir
+// berkas persis sama keadaan antara memang berbeda karena
+// batch Batas fail closed total di atas maks ditolak dan
+// simpan menolak jalur traversal segmen titik titik byte nol
+// garis miring terbalik dan jalur di atas 4096 byte Pemeriksaan
+// jalur leksikal saja tautan simbolik tetap urusan Perify dan
+// sistem berkas Membutuhkan masukan berkas teks mem bit
+
+// Satu bila jalur aman leksikal nol bila ditolak
+f bc_jalur_aman(gadai baca jalur: teks) hasil angka {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n == 0 atau n > 4096) { balik 0 }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca jalur, i)
+        kalau (b == 0 atau b == 92) { balik 0 }
+        kalau (b == 46 dan i + 1 < n dan teks::byte_di(gadai baca jalur, i + 1) == 46) {
+            sebelum_ok := 0
+            kalau (i == 0) { sebelum_ok = 1 }
+            kalau (i > 0 dan teks::byte_di(gadai baca jalur, i - 1) == 47) { sebelum_ok = 1 }
+            sesudah_ok := 0
+            kalau (i + 2 == n) { sesudah_ok = 1 }
+            kalau (i + 2 < n dan teks::byte_di(gadai baca jalur, i + 2) == 47) { sesudah_ok = 1 }
+            kalau (sebelum_ok == 1 dan sesudah_ok == 1) { balik 0 }
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+// Pegangan penulis 48 byte 0 ajaib 8 data 16 panjang
+// 24 kapasitas 32 maks 40 bendera galat lengket
+f bc_penulis_ajaib() hasil angka {
+    balik 2027010142
+}
+f bc_penulis_sah(p: angka) hasil angka {
+    kalau (p == 0) { balik 0 }
+    kalau (mem::baca_u64(p, 0) != bc_penulis_ajaib()) { balik 0 }
+    balik 1
+}
+// Maks wajib satu sampai 64 MiB di luar itu ditolak nol
+f bc_penulis_buat(kap_awal: angka, maks: angka) hasil angka {
+    kalau (maks <= 0 atau maks > 67108864) { balik 0 }
+    kap := kap_awal
+    kalau (kap < 64) { kap = 64 }
+    kalau (kap > maks) { kap = maks }
+    p := mem::alok(48)
+    kalau (p == 0) { balik 0 }
+    data := mem::alok(kap)
+    kalau (data == 0) {
+        bp := mem::bebas(p, 48)
+        balik 0
+    }
+    w0 := mem::tulis_u64(p, 0, bc_penulis_ajaib())
+    w1 := mem::tulis_u64(p, 8, data)
+    w2 := mem::tulis_u64(p, 16, 0)
+    w3 := mem::tulis_u64(p, 24, kap)
+    w4 := mem::tulis_u64(p, 32, maks)
+    w5 := mem::tulis_u64(p, 40, 0)
+    balik p
+}
+// Pastikan muat perlu byte tumbuh ganda sampai maks
+// Lewat maks bendera galat lengket dan negatif satu
+f bc_pastikan(p: angka, perlu: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    maks := mem::baca_u64(p, 32)
+    kalau (perlu < 0 atau perlu > maks) {
+        w := mem::tulis_u64(p, 40, 1)
+        balik 0 - 1
+    }
+    kap := mem::baca_u64(p, 24)
+    kalau (perlu <= kap) { balik 0 }
+    kap_baru := kap * 2
+    kalau (kap_baru < perlu) { kap_baru = perlu }
+    kalau (kap_baru > maks) { kap_baru = maks }
+    data_baru := mem::alok(kap_baru)
+    kalau (data_baru == 0) {
+        w := mem::tulis_u64(p, 40, 1)
+        balik 0 - 1
+    }
+    data := mem::baca_u64(p, 8)
+    pj := mem::baca_u64(p, 16)
+    i := 0
+    selama (i + 8 <= pj) {
+        w := mem::tulis_u64(data_baru, i, mem::baca_u64(data, i))
+        i = i + 8
+    }
+    selama (i < pj) {
+        w := mem::tulis_u8(data_baru, i, mem::baca_u8(data, i))
+        i = i + 1
+    }
+    bd := mem::bebas(data, kap)
+    w1 := mem::tulis_u64(p, 8, data_baru)
+    w2 := mem::tulis_u64(p, 24, kap_baru)
+    balik 0
+}
+f bc_tambah_teks(p: angka, gadai baca s: teks) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    n := teks::panjang(gadai baca s)
+    pj := mem::baca_u64(p, 16)
+    kalau (bc_pastikan(p, pj + n) != 0) { balik 0 - 1 }
+    data := mem::baca_u64(p, 8)
+    i := 0
+    selama (i + 8 <= n) {
+        kata := teks::byte_di(gadai baca s, i)
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 1), 8))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 2), 16))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 3), 24))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 4), 32))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 5), 40))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 6), 48))
+        kata = bit::or(kata, bit::geser_kiri(teks::byte_di(gadai baca s, i + 7), 56))
+        w := mem::tulis_u64(data, pj + i, kata)
+        i = i + 8
+    }
+    selama (i < n) {
+        w := mem::tulis_u8(data, pj + i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    w2 := mem::tulis_u64(p, 16, pj + n)
+    balik 0
+}
+f bc_tambah_byte(p: angka, b: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    pj := mem::baca_u64(p, 16)
+    kalau (bc_pastikan(p, pj + 1) != 0) { balik 0 - 1 }
+    data := mem::baca_u64(p, 8)
+    w := mem::tulis_u8(data, pj, bit::and(b, 255))
+    w2 := mem::tulis_u64(p, 16, pj + 1)
+    balik 0
+}
+f bc_tambah_baris(p: angka, gadai baca s: teks) hasil angka {
+    kalau (bc_tambah_teks(p, gadai baca s) != 0) { balik 0 - 1 }
+    balik bc_tambah_byte(p, 10)
+}
+f bc_tambah_angka(p: angka, v: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    kalau (v == 0 - 9223372036854775807 - 1) {
+        balik bc_tambah_teks(p, "-9223372036854775808")
+    }
+    x := v
+    neg := 0
+    kalau (x < 0) {
+        neg = 1
+        x = 0 - x
+    }
+    digit := 1
+    pembagi := 1
+    selama (x / pembagi >= 10) {
+        pembagi = pembagi * 10
+        digit = digit + 1
+    }
+    pj := mem::baca_u64(p, 16)
+    kalau (bc_pastikan(p, pj + digit + neg) != 0) { balik 0 - 1 }
+    data := mem::baca_u64(p, 8)
+    pos := pj
+    kalau (neg == 1) {
+        w0 := mem::tulis_u8(data, pos, 45)
+        pos = pos + 1
+    }
+    selama (pembagi > 0) {
+        d := x / pembagi
+        w := mem::tulis_u8(data, pos, 48 + d)
+        x = x - d * pembagi
+        pembagi = pembagi / 10
+        pos = pos + 1
+    }
+    w2 := mem::tulis_u64(p, 16, pos)
+    balik 0
+}
+f bc_penulis_panjang(p: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    balik mem::baca_u64(p, 16)
+}
+f bc_penulis_kosongkan(p: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    w0 := mem::tulis_u64(p, 16, 0)
+    w1 := mem::tulis_u64(p, 40, 0)
+    balik 0
+}
+// Simpan sekali ke berkas Negatif satu bila galat lengket
+// atau jalur ditolak tanpa menulis apa pun fail closed
+f bc_simpan(p: angka, gadai baca jalur: teks) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    kalau (mem::baca_u64(p, 40) != 0) { balik 0 - 1 }
+    kalau (bc_jalur_aman(gadai baca jalur) == 0) { balik 0 - 1 }
+    pj := mem::baca_u64(p, 16)
+    data := mem::baca_u64(p, 8)
+    isi := teks::dari_mem(data, pj)
+    kalau (teks::panjang(gadai baca isi) != pj) { balik 0 - 1 }
+    balik berkas::tulis(gadai baca jalur, gadai baca isi)
+}
+f bc_penulis_bebas(p: angka) hasil angka {
+    kalau (bc_penulis_sah(p) == 0) { balik 0 - 1 }
+    data := mem::baca_u64(p, 8)
+    kap := mem::baca_u64(p, 24)
+    w0 := mem::tulis_u64(p, 0, 0)
+    bd := mem::bebas(data, kap)
+    balik mem::bebas(p, 48)
+}
+// Baca berkas dengan batas ukuran Teks kosong bila jalur
+// ditolak maks liar berkas tidak ada atau isi lewat maks
+// Catatan berkas baca tetap mengalok isi sebelum cek maks
+f bc_baca_batas(gadai baca jalur: teks, maks: angka) hasil teks {
+    kalau (maks < 0 atau maks > 67108864) { balik "" }
+    kalau (bc_jalur_aman(gadai baca jalur) == 0) { balik "" }
+    isi := berkas::baca(gadai baca jalur)
+    kalau (teks::panjang(gadai baca isi) > maks) { balik "" }
+    balik isi
+}

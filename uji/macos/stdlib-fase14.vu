@@ -1,0 +1,150 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Paritas stdlib macOS fase 14: contoh program yang benar-benar
+// bisa dibangun jadi Mach-O ARM64 + x86_64 oleh subset
+// arsitek-vu/macho-alat.vu saat ini.
+//
+// Batas jujur: subset macho HANYA menerima masukan <arus> dan
+// arus::baris/arus::cetak. Modul stdlib asli (<json>, <teks>,
+// <berkas>, <gambar>, ...) ditolak fail-closed, konkatenasi teks
+// non-literal ditolak (Mach-O satu halaman __TEXT tanpa memori
+// tulis), daftar [...] ditolak, dan satu-satunya syscall yang
+// diterbitkan codegen adalah write stdout + exit. Jadi berkas
+// ini BUKAN impor stdlib: logika setara stdlib (teks, JSON,
+// gambar) ditulis ulang sebagai fungsi pengguna murni di dalam
+// subset, dan berkas dinyatakan belum didukung apa adanya.
+// Pola keluaran sengaja hanya arus::cetak(literal teks) +
+// arus::baris(...) penutup baris: di host ELF x86_64 saat ini
+// arus::cetak(angka) menambah newline dan arus::baris() kosong
+// mencetak sisa nilai, sedangkan subset macho tidak; pola ini
+// membuat keluaran persis sama di host dan di Mach-O.
+// Teks diwakili kemasan angka basis-128 ("Budi" =
+// ((66*128+117)*128+100)*128+105) karena subset tidak punya
+// teks::panjang/byte_di maupun memori tulis untuk teks runtime.
+
+masukan <arus>
+
+// basis^n, dipakai ekstraksi byte teks dan digit JSON.
+f pangkat(basis: angka, n: angka) hasil angka {
+    hasil := 1
+    i := 0
+    selama (i < n) {
+        hasil = hasil * basis
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Jumlah simbol kemasan basis-128 (setara teks::panjang).
+f panjang_terkemas(p: angka) hasil angka {
+    n := 0
+    sisa := p
+    selama (sisa > 0) {
+        n = n + 1
+        sisa = sisa / 128
+    }
+    balik n
+}
+
+// Simbol ke-i kemasan (setara teks::byte_di untuk basis 128,
+// digit desimal untuk basis 10).
+f simbol_ke(p: angka, n: angka, i: angka, basis: angka) hasil angka {
+    balik (p / pangkat(basis, n - 1 - i)) % basis
+}
+
+// Checksum djb2 atas byte teks terkemas.
+f checksum_terkemas(p: angka, n: angka) hasil angka {
+    h := 5381
+    i := 0
+    selama (i < n) {
+        h = h * 33 + simbol_ke(p, n, i, 128)
+        i = i + 1
+    }
+    balik h
+}
+
+// Huruf kecil ASCII jadi huruf besar (setara teks huruf besar).
+f huruf_besar(b: angka) hasil angka {
+    kalau (b >= 97 dan b <= 122) {
+        balik b - 32
+    }
+    balik b
+}
+
+// Urai angka JSON dari digit desimal terkemas, digit demi digit.
+f urai_desimal(p: angka, n: angka) hasil angka {
+    hasil := 0
+    i := 0
+    selama (i < n) {
+        hasil = hasil * 10 + simbol_ke(p, n, i, 10)
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Byte yang wajib di-escape dalam string JSON: " \ dan kontrol.
+f perlu_escape(b: angka) hasil angka {
+    kalau (b == 34 atau b == 92 atau b < 32) {
+        balik 1
+    }
+    balik 0
+}
+
+fu() hasil angka {
+    arus::baris("stdlib-macos-fase14")
+
+    // --- teks: panjang, checksum, huruf besar atas "Budi" ---
+    kata := 140341865
+    n := panjang_terkemas(kata)
+    arus::cetak("teks-panjang: ")
+    arus::baris(n)
+    arus::cetak("teks-checksum: ")
+    arus::baris(checksum_terkemas(kata, n))
+    i := 0
+    selama (i < n) {
+        arus::cetak("teks-kode-besar: ")
+        arus::baris(huruf_besar(simbol_ke(kata, n, i, 128)))
+        i = i + 1
+    }
+
+    // --- JSON: urai angka lalu buat objek JSON dari nilai itu ---
+    umur := urai_desimal(21, 2)
+    skor := 0 - urai_desimal(15, 2)
+    arus::cetak("json: {\"nama\":\"Budi\",\"umur\":")
+    arus::baris(umur)
+    arus::cetak(",\"skor\":")
+    arus::baris(skor)
+    arus::cetak(",\"total\":")
+    arus::baris(umur + skor)
+    arus::baris("}")
+    arus::cetak("json-escape: ")
+    arus::baris(perlu_escape(34) + perlu_escape(65) + perlu_escape(10))
+
+    // --- gambar: PPM P3 2x2 gradien, kanal piksel dihitung ---
+    arus::baris("gambar-ppm:")
+    arus::cetak("P3\n2 2\n255\n")
+    jumlah := 0
+    y := 0
+    selama (y < 2) {
+        x := 0
+        selama (x < 2) {
+            r := x * 255
+            g := y * 255
+            b := (x + y) * 127
+            jumlah = jumlah + r + g + b
+            arus::cetak("piksel-r: ")
+            arus::baris(r)
+            arus::cetak("piksel-g: ")
+            arus::baris(g)
+            arus::cetak("piksel-b: ")
+            arus::baris(b)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    arus::cetak("gambar-jumlah-piksel: ")
+    arus::baris(jumlah)
+
+    // --- berkas: belum ada syscall berkas/memori tulis ---
+    arus::baris("berkas: belum-didukung")
+    balik 0
+}

@@ -40,9 +40,13 @@ f gc_pool_bebas(pool: angka) hasil angka {
     kalau (mem::baca_u64(pool, 24) != 0) { balik 0 - 1 }
     arena := mem::baca_u64(pool, 8)
     total := mem::baca_u64(pool, 16)
+    tabel := mem::baca_u64(pool, 48)
     w0 := mem::tulis_u64(pool, 0, 0)
     kalau (arena != 0) {
         b := mem::bebas(arena, total)
+    }
+    kalau (tabel != 0) {
+        bt := mem::bebas(tabel, 16384)
     }
     balik mem::bebas(pool, 64)
 }
@@ -846,15 +850,18 @@ f gc_tulis_u32be(dst: angka, pos: angka, v: angka) hasil angka {
 // dan akumulator berbobot grup tanpa luapan jalur
 // Hasil penunjuk keluaran Panjang kotak nol Alokasi kotak delapan
 // kerja wajib 16384 byte tabel CRC iris enam belas
-f gc_png_sandi_rgba(src: angka, lebar: angka, tinggi: angka, kerja: angka, kotak: angka) hasil angka {
+f gc_png_sandi_inti(src: angka, lebar: angka, tinggi: angka, kerja: angka, kotak: angka, tabel_siap: angka, out_awal: angka) hasil angka {
     kalau (src == 0 atau kerja == 0 atau kotak == 0) { balik 0 }
     kalau (gc_sah_ukuran(lebar, tinggi) == 0) { balik 0 }
     mentah := tinggi * (1 + lebar * 4)
     blok := (mentah + 65534) / 65535
     idat_isi := 2 + blok * 5 + mentah + 4
     total := 8 + 25 + 12 + idat_isi + 12
-    out := mem::alok(total + 64)
-    kalau (out == 0) { balik 0 }
+    out := out_awal
+    kalau (out == 0) {
+        out = mem::alok(total + 64)
+        kalau (out == 0) { balik 0 }
+    }
     w0 := mem::tulis_u8(out, 0, 137)
     w1 := mem::tulis_u8(out, 1, 80)
     w2 := mem::tulis_u8(out, 2, 78)
@@ -872,7 +879,10 @@ f gc_png_sandi_rgba(src: angka, lebar: angka, tinggi: angka, kerja: angka, kotak
     w11 := mem::tulis_u8(out, 26, 0)
     w12 := mem::tulis_u8(out, 27, 0)
     w13 := mem::tulis_u8(out, 28, 0)
-    tabel := gc_crc_tabel_buat(kerja)
+    tabel := 0
+    kalau (tabel_siap == 0) {
+        tabel = gc_crc_tabel_buat(kerja)
+    }
     crc_ihdr := gc_crc32_mem(kerja, out + 12, 17)
     r3 := gc_tulis_u32be(out, 29, crc_ihdr)
     r4 := gc_tulis_u32be(out, 33, idat_isi)
@@ -2655,4 +2665,50 @@ f gc_png_buka(src: angka, n: angka, kotak: angka) hasil angka {
 f gc_png_buka_pool(pool: angka, src: angka, n: angka, kotak: angka) hasil angka {
     kalau (pool == 0) { balik 0 }
     balik gc_png_buka_inti(pool, src, n, kotak)
+}
+
+// Sandi PNG biasa persis jalur lama tabel CRC dibangun tiap
+// panggilan dan keluaran dialok baru Pemilik bebas mem bebas
+f gc_png_sandi_rgba(src: angka, lebar: angka, tinggi: angka, kerja: angka, kotak: angka) hasil angka {
+    balik gc_png_sandi_inti(src, lebar, tinggi, kerja, kotak, 0, 0)
+}
+// Sandi PNG pool fase 14 tabel CRC iris enam belas dibangun
+// sekali lalu disimpan di pool dan keluaran memakai arena
+// pool yang sama dengan buka pool Untuk gambar kecil berulang
+// bangun ulang tabel 4096 entri dulu mendominasi biaya sandi
+// Keluaran wajib gc_png_sandi_bebas_pool bukan mem bebas
+// Satu pool satu keluaran atau gambar hidup pada satu waktu
+// Kotak 0 panjang 8 ukuran arena 16 penanda pool
+f gc_png_sandi_rgba_pool(pool: angka, src: angka, lebar: angka, tinggi: angka, kotak: angka) hasil angka {
+    kalau (gc_pool_sah(pool) == 0) { balik 0 }
+    kalau (src == 0 atau kotak == 0) { balik 0 }
+    kalau (gc_sah_ukuran(lebar, tinggi) == 0) { balik 0 }
+    tabel := mem::baca_u64(pool, 48)
+    kalau (tabel == 0) {
+        tabel = mem::alok(16384)
+        kalau (tabel == 0) { balik 0 }
+        buat := gc_crc_tabel_buat(tabel)
+        w0 := mem::tulis_u64(pool, 48, tabel)
+        w1 := mem::tulis_u64(pool, 56, 1)
+    }
+    mentah := tinggi * (1 + lebar * 4)
+    blok := (mentah + 65534) / 65535
+    total := 8 + 25 + 12 + 2 + blok * 5 + mentah + 4 + 12
+    out := gc_arena_ambil(pool, total + 64)
+    kalau (out == 0) { balik 0 }
+    hasil := gc_png_sandi_inti(src, lebar, tinggi, tabel, kotak, 1, out)
+    kalau (hasil == 0) {
+        lepas := gc_arena_lepas(pool, out, total + 64)
+        balik 0
+    }
+    w2 := mem::tulis_u64(kotak, 16, pool)
+    balik hasil
+}
+f gc_png_sandi_bebas_pool(pool: angka, out: angka, kotak: angka) hasil angka {
+    kalau (gc_pool_sah(pool) == 0) { balik 0 - 1 }
+    kalau (out == 0 atau kotak == 0) { balik 0 - 1 }
+    kalau (mem::baca_u64(kotak, 16) != pool) { balik 0 - 1 }
+    total := mem::baca_u64(kotak, 8)
+    w0 := mem::tulis_u64(kotak, 16, 0)
+    balik gc_arena_lepas(pool, out, total)
 }

@@ -1,0 +1,159 @@
+// Uji kebenaran fase 14 JSON PNG teks berkas
+// Indeks hash escape pool PNG ulang pola penulis batch
+// Kasus tepi JSON rusak PNG rusak kosong unicode berkas hilang
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan "../stdlib/data/json_cepat.vu"
+masukan "../stdlib/data/json_buat.vu"
+masukan "../stdlib/gambar/gambar_cepat.vu"
+masukan "../stdlib/sistem/penyangga_dinamis.vu"
+masukan "../stdlib/sistem/berkas_cepat.vu"
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+fu() hasil angka {
+    gagal := 0
+    // json buat kasus tepi
+    gagal = cek("escape kosong", json_escape("") == "", gagal)
+    gagal = cek("quote kosong", json_quote("") == "\"\"", gagal)
+    gagal = cek("escape khusus", json_escape("a\"b\\c\nd\te") == "a\\\"b\\\\c\\nd\\te", gagal)
+    gagal = cek("kv teks", json_kv_teks("nama", "Budi") == "\"nama\":\"Budi\"", gagal)
+    gagal = cek("kv angka negatif", json_kv_angka("skor", 0 - 15) == "\"skor\":-15", gagal)
+    gagal = cek("angka nol", json_angka_teks(0) == "0", gagal)
+    gagal = cek("angka terkecil", json_angka_teks(0 - 9223372036854775807 - 1) == "-9223372036854775808", gagal)
+    gagal = cek("angka terbesar", json_angka_teks(9223372036854775807) == "9223372036854775807", gagal)
+    gagal = cek("objek dua", json_objek_2(json_kv_teks("a", "x"), json_kv_angka("b", 2)) == "{\"a\":\"x\",\"b\":2}", gagal)
+    gagal = cek("objek tiga", json_objek_3("\"a\":1", "\"b\":2", "\"c\":3") == "{\"a\":1,\"b\":2,\"c\":3}", gagal)
+    uni := "anggur 🍇 é"
+    gagal = cek("escape unicode utuh", json_escape(gadai baca uni) == uni, gagal)
+    // kontrol di bawah 32 jadi u00xx
+    ctrl := teks::dari_byte(1) + teks::dari_byte(31) + "x"
+    gagal = cek("escape kontrol", json_escape(gadai baca ctrl) == "\\u0001\\u001fx", gagal)
+    // indeks hash lawan jc_ambil termasuk duplikat dan hilang
+    doc := jc_urai_teks("{\"a\":1,\"b\":2,\"a\":3,\"kunci_panjang_sekali\":4,\"\":5}")
+    gagal = cek("urai objek", doc != 0, gagal)
+    akar := jc_akar(doc)
+    indeks := jc_indeks_buat(doc, akar)
+    gagal = cek("indeks buat", indeks != 0, gagal)
+    gagal = cek("indeks jumlah", jc_indeks_jumlah(indeks) == 5, gagal)
+    gagal = cek("indeks a pertama", jc_angka_milli(doc, jc_indeks_ambil(indeks, "a")) == 1000, gagal)
+    gagal = cek("indeks b", jc_angka_milli(doc, jc_indeks_ambil(indeks, "b")) == 2000, gagal)
+    gagal = cek("indeks panjang", jc_angka_milli(doc, jc_indeks_ambil(indeks, "kunci_panjang_sekali")) == 4000, gagal)
+    gagal = cek("indeks kunci kosong", jc_angka_milli(doc, jc_indeks_ambil(indeks, "")) == 5000, gagal)
+    gagal = cek("indeks hilang", jc_indeks_ambil(indeks, "tidak_ada") == 0 - 1, gagal)
+    gagal = cek("indeks sama jc_ambil", jc_indeks_ambil(indeks, "b") == jc_ambil(doc, akar, "b"), gagal)
+    gagal = cek("indeks bebas", jc_indeks_bebas(indeks) == 0, gagal)
+    gagal = cek("indeks bebas ganda ditolak", jc_indeks_bebas(indeks) == 0 - 1, gagal)
+    bd := jc_bebas(doc)
+    // indeks bukan objek dan JSON rusak
+    doc2 := jc_urai_teks("[1,2,3]")
+    gagal = cek("indeks larik ditolak", jc_indeks_buat(doc2, jc_akar(doc2)) == 0, gagal)
+    bd2 := jc_bebas(doc2)
+    gagal = cek("json rusak ditolak", jc_urai_teks("{\"a\":}") == 0, gagal)
+    gagal = cek("json kosong ditolak", jc_urai_teks("") == 0, gagal)
+    gagal = cek("json potong ditolak", jc_urai_teks("{\"a\":1") == 0, gagal)
+    // PNG pool lawan biasa dan PNG rusak
+    lebar := 37
+    tinggi := 23
+    src := mem::alok(lebar * tinggi * 4 + 64)
+    kalau (src == 0) { balik 1 }
+    i := 0
+    selama (i < lebar * tinggi) {
+        w := mem::tulis_u32(src, i * 4, i * 2654435761 + 255 * 16777216)
+        i = i + 1
+    }
+    kerja := mem::alok(262144)
+    kalau (kerja == 0) { balik 1 }
+    kotak := mem::alok(32)
+    kalau (kotak == 0) { balik 1 }
+    png_biasa := gc_png_sandi_rgba(src, lebar, tinggi, kerja, kotak)
+    n_biasa := mem::baca_u64(kotak, 0)
+    pool := gc_pool_buat()
+    png_pool := gc_png_sandi_rgba_pool(pool, src, lebar, tinggi, kotak)
+    n_pool := mem::baca_u64(kotak, 0)
+    gagal = cek("png pool panjang sama", n_pool == n_biasa dan png_pool != 0, gagal)
+    sama := 1
+    i = 0
+    selama (i < n_biasa) {
+        kalau (mem::baca_u8(png_biasa, i) != mem::baca_u8(png_pool, i)) { sama = 0 }
+        i = i + 1
+    }
+    gagal = cek("png pool byte sama", sama == 1, gagal)
+    gagal = cek("png sandi bebas pool", gc_png_sandi_bebas_pool(pool, png_pool, kotak) == 0, gagal)
+    // buka hasil pool lalu rusak satu byte tanda tangan
+    kotak2 := mem::alok(32)
+    kalau (kotak2 == 0) { balik 1 }
+    img := gc_png_buka(png_biasa, n_biasa, kotak2)
+    lebar_baca := mem::baca_u64(kotak2, 0)
+    tinggi_baca := mem::baca_u64(kotak2, 8)
+    gagal = cek("png buka ukuran", img != 0 dan lebar_baca == lebar dan tinggi_baca == tinggi, gagal)
+    bb := gc_png_bebas(kotak2)
+    rusak := mem::alok(n_biasa + 64)
+    kalau (rusak == 0) { balik 1 }
+    i = 0
+    selama (i < n_biasa) {
+        w := mem::tulis_u8(rusak, i, mem::baca_u8(png_biasa, i))
+        i = i + 1
+    }
+    wr := mem::tulis_u8(rusak, 0, 0)
+    kotak3 := mem::alok(32)
+    kalau (kotak3 == 0) { balik 1 }
+    img_rusak := gc_png_buka(rusak, n_biasa, kotak3)
+    gagal = cek("png rusak ditolak", img_rusak == 0, gagal)
+    gagal = cek("png ukuran raksasa ditolak", gc_png_sandi_rgba_pool(pool, src, 16385, 1, kotak) == 0, gagal)
+    bpool := gc_pool_bebas(pool)
+    bp := mem::bebas(png_biasa, n_biasa + 64)
+    br := mem::bebas(rusak, n_biasa + 64)
+    bk := mem::bebas(kotak, 32)
+    bk2 := mem::bebas(kotak2, 32)
+    bk3 := mem::bebas(kotak3, 32)
+    bkerja := mem::bebas(kerja, 262144)
+    bsrc := mem::bebas(src, lebar * tinggi * 4 + 64)
+    // ulang pola
+    pu := pd3_buat(64)
+    gagal = cek("ulang buat", pu != 0, gagal)
+    gagal = cek("ulang jalan", pd3_tambah_ulang(pu, "ab", 5) == 0, gagal)
+    gagal = cek("ulang isi", pd3_jadi_teks(pu) == "ababababab", gagal)
+    gagal = cek("ulang nol", pd3_tambah_ulang(pu, "xy", 0) == 0 dan pd3_panjang(pu) == 10, gagal)
+    gagal = cek("ulang negatif ditolak", pd3_tambah_ulang(pu, "xy", 0 - 1) == 0 - 1, gagal)
+    gagal = cek("ulang raksasa ditolak", pd3_tambah_ulang(pu, "abcdefgh", 100000000) == 0 - 1, gagal)
+    gagal = cek("ulang kosong", pd3_tambah_ulang(pu, "", 100) == 0 dan pd3_panjang(pu) == 10, gagal)
+    bu := pd3_bebas(pu)
+    // penulis berkas batch dan jalur
+    gagal = cek("jalur traversal ditolak", bc_jalur_aman("../rahasia.txt") == 0, gagal)
+    gagal = cek("jalur traversal tengah ditolak", bc_jalur_aman("a/../b.txt") == 0, gagal)
+    gagal = cek("jalur titik biasa aman", bc_jalur_aman("a..b/c.txt") == 1, gagal)
+    gagal = cek("jalur kosong ditolak", bc_jalur_aman("") == 0, gagal)
+    penulis := bc_penulis_buat(64, 1024)
+    gagal = cek("penulis buat", penulis != 0, gagal)
+    r1 := bc_tambah_baris(penulis, "halo")
+    r2 := bc_tambah_angka(penulis, 0 - 42)
+    r3 := bc_tambah_byte(penulis, 10)
+    gagal = cek("penulis simpan", bc_simpan(penulis, "f14-uji-batch.txt") == 0, gagal)
+    gagal = cek("penulis isi berkas", berkas::baca("f14-uji-batch.txt") == "halo\n-42\n", gagal)
+    jalur_jahat := ".." + "/f14-jahat.txt"
+    gagal = cek("penulis simpan traversal ditolak", bc_simpan(penulis, gadai baca jalur_jahat) == 0 - 1, gagal)
+    gagal = cek("baca batas cukup", bc_baca_batas("f14-uji-batch.txt", 100) == "halo\n-42\n", gagal)
+    gagal = cek("baca batas lewat kosong", bc_baca_batas("f14-uji-batch.txt", 3) == "", gagal)
+    gagal = cek("baca berkas hilang kosong", bc_baca_batas("f14-tidak-ada-xyz.txt", 100) == "", gagal)
+    bpen := bc_penulis_bebas(penulis)
+    kecil := bc_penulis_buat(64, 8)
+    gagal = cek("penulis lewat maks ditolak", bc_tambah_teks(kecil, "123456789") == 0 - 1, gagal)
+    gagal = cek("penulis galat simpan ditolak", bc_simpan(kecil, "f14-uji-kecil.txt") == 0 - 1, gagal)
+    bkecil := bc_penulis_bebas(kecil)
+    gagal = cek("penulis maks raksasa ditolak", bc_penulis_buat(64, 100000000) == 0, gagal)
+    kalau (gagal > 0) {
+        arus::baris("FASE14_GAGAL")
+        balik 1
+    }
+    arus::baris("FASE14_LULUS")
+    balik 0
+}

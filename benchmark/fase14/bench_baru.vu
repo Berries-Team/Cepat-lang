@@ -1,0 +1,146 @@
+// Benchmark fase 14 jalur baru batch dan pool
+// Indeks hash objek 5000 kunci ambil terbalik termasuk bangun
+// Sandi PNG pool 128 dan ulang pola penyangga dan berkas batch
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <waktu>
+masukan "../../stdlib/data/json_cepat.vu"
+masukan "../../stdlib/gambar/gambar_cepat.vu"
+masukan "../../stdlib/sistem/penyangga_dinamis.vu"
+masukan "../../stdlib/sistem/berkas_cepat.vu"
+f cek_mem(ptr: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i + 8 <= n) {
+        h = bit::xor(h, mem::baca_u64(ptr, i))
+        h = h * 1099511628211
+        i = i + 8
+    }
+    selama (i < n) {
+        h = bit::xor(h, mem::baca_u8(ptr, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik h
+}
+fu() hasil angka {
+    p := pd3_buat(65536)
+    kalau (p == 0) { balik 1 }
+    r := pd3_tambah_teks(p, "{")
+    i := 0
+    selama (i < 5000) {
+        kalau (i > 0) { r = pd3_tambah_teks(p, ",") }
+        r = pd3_tambah_teks(p, "\"k")
+        r = pd3_tambah_angka(p, 10000 + i)
+        r = pd3_tambah_teks(p, "\":")
+        r = pd3_tambah_angka(p, i)
+        i = i + 1
+    }
+    r = pd3_tambah_teks(p, "}")
+    doc_teks := pd3_jadi_teks(p)
+    b := pd3_bebas(p)
+    pk := pd3_buat(65536)
+    kalau (pk == 0) { balik 1 }
+    i = 0
+    selama (i < 5000) {
+        r = pd3_tambah_teks(pk, "k")
+        r = pd3_tambah_angka(pk, 10000 + i)
+        i = i + 1
+    }
+    blob := pd3_jadi_teks(pk)
+    bk := pd3_bebas(pk)
+    doc := jc_urai_teks(gadai baca doc_teks)
+    kalau (doc == 0) { balik 1 }
+    akar := jc_akar(doc)
+    t0 := waktu::sekarang_ns()
+    indeks := jc_indeks_buat(doc, akar)
+    t1 := waktu::sekarang_ns()
+    kalau (indeks == 0) { balik 1 }
+    arus::baris("jc_indeks_bangun_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("indeks_jumlah")
+    arus::baris(jc_indeks_jumlah(indeks))
+    t0 = waktu::sekarang_ns()
+    jumlah := 0
+    i = 4999
+    selama (i >= 0) {
+        kunci := teks::potong(gadai baca blob, i * 6, i * 6 + 6)
+        anak := jc_indeks_ambil(indeks, gadai baca kunci)
+        jumlah = jumlah + jc_angka_milli(doc, anak) / 1000
+        i = i - 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("jc_indeks_ambil5000_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("indeks_jumlah_nilai")
+    arus::baris(jumlah)
+    bi := jc_indeks_bebas(indeks)
+    bd := jc_bebas(doc)
+    // sandi PNG pool 128
+    lebar := 128
+    tinggi := 128
+    src := mem::alok(lebar * tinggi * 4 + 64)
+    kalau (src == 0) { balik 1 }
+    i = 0
+    selama (i < lebar * tinggi) {
+        w := mem::tulis_u32(src, i * 4, 100 + i % 100 + (i % 200) * 256 + 180 * 65536 + 255 * 16777216)
+        i = i + 1
+    }
+    pool := gc_pool_buat()
+    kalau (pool == 0) { balik 1 }
+    kotak := mem::alok(32)
+    kalau (kotak == 0) { balik 1 }
+    t0 = waktu::sekarang_ns()
+    i = 0
+    selama (i < 200) {
+        png := gc_png_sandi_rgba_pool(pool, src, lebar, tinggi, kotak)
+        bp := gc_png_sandi_bebas_pool(pool, png, kotak)
+        i = i + 1
+    }
+    t1 = waktu::sekarang_ns()
+    arus::baris("png128_pool200_us")
+    arus::baris((t1 - t0) / 1000)
+    png2 := gc_png_sandi_rgba_pool(pool, src, lebar, tinggi, kotak)
+    arus::baris("png128_pool_bytes")
+    arus::baris(mem::baca_u64(kotak, 0))
+    arus::baris("png128_pool_cek")
+    arus::baris(cek_mem(png2, mem::baca_u64(kotak, 0)))
+    bp2 := gc_png_sandi_bebas_pool(pool, png2, kotak)
+    bpool := gc_pool_bebas(pool)
+    bk2 := mem::bebas(kotak, 32)
+    bsrc := mem::bebas(src, 128 * 128 * 4 + 64)
+    // ulang pola 8 byte 30000 kali
+    t0 = waktu::sekarang_ns()
+    pu := pd3_buat(1024)
+    kalau (pu == 0) { balik 1 }
+    ru := pd3_tambah_ulang(pu, "abcdefgh", 30000)
+    gu := pd3_jadi_teks(pu)
+    t1 = waktu::sekarang_ns()
+    arus::baris("pd3_ulang30k_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("ulang_bytes")
+    arus::baris(teks::panjang(gadai baca gu))
+    bu := pd3_bebas(pu)
+    // berkas batch 2000 baris simpan sekali
+    t0 = waktu::sekarang_ns()
+    penulis := bc_penulis_buat(4096, 1048576)
+    kalau (penulis == 0) { balik 1 }
+    i = 0
+    selama (i < 2000) {
+        rb := bc_tambah_teks(penulis, "baris data vue-lang 0123456789 abcdefghij\n")
+        i = i + 1
+    }
+    simpan := bc_simpan(penulis, "f14-bench-batch.txt")
+    t1 = waktu::sekarang_ns()
+    arus::baris("berkas_batch2000_us")
+    arus::baris((t1 - t0) / 1000)
+    arus::baris("batch_simpan")
+    arus::baris(simpan)
+    arus::baris("batch_bytes")
+    arus::baris(bc_penulis_panjang(penulis))
+    bpen := bc_penulis_bebas(penulis)
+    balik 0
+}

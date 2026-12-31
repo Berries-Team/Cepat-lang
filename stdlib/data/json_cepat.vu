@@ -1429,3 +1429,189 @@ f jc_tulis_mem_pool(pool: angka, doc: angka, idx: angka, kotak: angka) hasil ang
 f jc_tulis_bebas_pool(pool: angka, out: angka, total: angka) hasil angka {
     balik jc_arena_lepas(pool, out, total)
 }
+
+// Indeks hash kunci objek fase 14 untuk ambil banyak kunci
+// jc_ambil jalan rantai saudara tiap panggilan sehingga ambil
+// semua kunci objek besar kuadratik Indeks dibangun sekali
+// linear lalu tiap ambil rata rata tetap lewat tabel alamat
+// terbuka beban paling tinggi setengah Kunci duplikat yang
+// pertama menang persis jc_ambil Kunci berescape di sumber
+// tidak cocok sama seperti jc_ambil Dokumen wajib hidup dan
+// indeks wajib jc_indeks_bebas sebelum dokumen dibebaskan
+// Pegangan 64 byte 0 ajaib 8 doc 16 idx 24 tabel 32 kap
+// 40 jumlah anak 48 sumber Entri tabel 16 byte anak tambah
+// satu dan hash penuh Nol pada entri berarti slot kosong
+f jc_indeks_ajaib() hasil angka {
+    balik 2027010141
+}
+f jc_indeks_sah(indeks: angka) hasil angka {
+    kalau (indeks == 0) { balik 0 }
+    kalau (mem::baca_u64(indeks, 0) != jc_indeks_ajaib()) { balik 0 }
+    balik 1
+}
+// Hash FNV satu a 64 bit atas byte memori mentah
+f jc_hash_mem(src: angka, awal: angka, akhir: angka) hasil angka {
+    h := 0 - 3750763034362895579
+    i := awal
+    selama (i < akhir) {
+        h = bit::xor(h, mem::baca_u8(src, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    h = bit::xor(h, bit::geser_kanan(h, 33))
+    h = h * (0 - 49064778989728563)
+    h = bit::xor(h, bit::geser_kanan(h, 29))
+    balik h
+}
+// Hash yang sama atas teks kunci pemanggil
+f jc_hash_teks(gadai baca kunci: teks) hasil angka {
+    h := 0 - 3750763034362895579
+    n := teks::panjang(gadai baca kunci)
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, teks::byte_di(gadai baca kunci, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    h = bit::xor(h, bit::geser_kanan(h, 33))
+    h = h * (0 - 49064778989728563)
+    h = bit::xor(h, bit::geser_kanan(h, 29))
+    balik h
+}
+// Banding kunci simpul anak dengan teks pemanggil persis byte
+f jc_kunci_cocok(src: angka, ka: angka, kk: angka, gadai baca kunci: teks) hasil angka {
+    nk := teks::panjang(gadai baca kunci)
+    kalau (kk - ka != nk) { balik 0 }
+    i := 0
+    selama (i < nk) {
+        kalau (mem::baca_u8(src, ka + i) != teks::byte_di(gadai baca kunci, i)) { balik 0 }
+        i = i + 1
+    }
+    balik 1
+}
+// Banding dua kunci mentah sumber untuk duplikat saat bangun
+f jc_kunci_sama(src: angka, a1: angka, b1: angka, a2: angka, b2: angka) hasil angka {
+    kalau (b1 - a1 != b2 - a2) { balik 0 }
+    i := 0
+    selama (i < b1 - a1) {
+        kalau (mem::baca_u8(src, a1 + i) != mem::baca_u8(src, a2 + i)) { balik 0 }
+        i = i + 1
+    }
+    balik 1
+}
+// Bangun indeks untuk simpul objek idx Nol bila bukan objek
+// atau anak di atas sejuta atau alokasi gagal fail closed
+f jc_indeks_buat(doc: angka, idx: angka) hasil angka {
+    kalau (jc_doc_sah(doc) == 0) { balik 0 }
+    kalau (jc_jenis(doc, idx) != 1) { balik 0 }
+    src := mem::baca_u64(doc, 8)
+    jumlah := 0
+    anak := jc_anak_pertama(doc, idx)
+    selama (anak >= 0) {
+        jumlah = jumlah + 1
+        kalau (jumlah > 1048576) { balik 0 }
+        anak = jc_saudara(doc, anak)
+    }
+    kap := 16
+    selama (kap < jumlah * 2) { kap = kap * 2 }
+    tabel := mem::alok(kap * 16)
+    kalau (tabel == 0) { balik 0 }
+    i := 0
+    selama (i < kap * 2) {
+        w := mem::tulis_u64(tabel, i * 8, 0)
+        i = i + 1
+    }
+    indeks := mem::alok(64)
+    kalau (indeks == 0) {
+        bt := mem::bebas(tabel, kap * 16)
+        balik 0
+    }
+    topeng := kap - 1
+    anak = jc_anak_pertama(doc, idx)
+    selama (anak >= 0) {
+        a := jc_alamat(doc, anak)
+        kata1 := mem::baca_u64(a, 8)
+        ka := bit::and(kata1, 16777215)
+        kk := bit::and(bit::geser_kanan(kata1, 24), 16777215)
+        h := jc_hash_mem(src, ka, kk)
+        slot := bit::and(h, topeng)
+        langkah := 0
+        selama (langkah < kap) {
+            isi := mem::baca_u64(tabel, slot * 16)
+            kalau (isi == 0) {
+                w0 := mem::tulis_u64(tabel, slot * 16, anak + 1)
+                w1 := mem::tulis_u64(tabel, slot * 16 + 8, h)
+                langkah = kap
+            } kalau tidak {
+                kalau (mem::baca_u64(tabel, slot * 16 + 8) == h) {
+                    lama := isi - 1
+                    al := jc_alamat(doc, lama)
+                    kata1l := mem::baca_u64(al, 8)
+                    kal := bit::and(kata1l, 16777215)
+                    kkl := bit::and(bit::geser_kanan(kata1l, 24), 16777215)
+                    kalau (jc_kunci_sama(src, ka, kk, kal, kkl) == 1) {
+                        langkah = kap
+                    } kalau tidak {
+                        slot = bit::and(slot + 1, topeng)
+                        langkah = langkah + 1
+                    }
+                } kalau tidak {
+                    slot = bit::and(slot + 1, topeng)
+                    langkah = langkah + 1
+                }
+            }
+        }
+        anak = jc_saudara(doc, anak)
+    }
+    w0 := mem::tulis_u64(indeks, 0, jc_indeks_ajaib())
+    w1 := mem::tulis_u64(indeks, 8, doc)
+    w2 := mem::tulis_u64(indeks, 16, idx)
+    w3 := mem::tulis_u64(indeks, 24, tabel)
+    w4 := mem::tulis_u64(indeks, 32, kap)
+    w5 := mem::tulis_u64(indeks, 40, jumlah)
+    w6 := mem::tulis_u64(indeks, 48, src)
+    w7 := mem::tulis_u64(indeks, 56, 0)
+    balik indeks
+}
+// Ambil anak lewat indeks Negatif satu bila kunci tidak ada
+// atau indeks dan dokumen tidak sah lagi fail closed
+f jc_indeks_ambil(indeks: angka, gadai baca kunci: teks) hasil angka {
+    kalau (jc_indeks_sah(indeks) == 0) { balik 0 - 1 }
+    doc := mem::baca_u64(indeks, 8)
+    kalau (jc_doc_sah(doc) == 0) { balik 0 - 1 }
+    tabel := mem::baca_u64(indeks, 24)
+    kap := mem::baca_u64(indeks, 32)
+    src := mem::baca_u64(indeks, 48)
+    h := jc_hash_teks(gadai baca kunci)
+    topeng := kap - 1
+    slot := bit::and(h, topeng)
+    langkah := 0
+    selama (langkah < kap) {
+        isi := mem::baca_u64(tabel, slot * 16)
+        kalau (isi == 0) { balik 0 - 1 }
+        kalau (mem::baca_u64(tabel, slot * 16 + 8) == h) {
+            anak := isi - 1
+            a := jc_alamat(doc, anak)
+            kalau (a == 0) { balik 0 - 1 }
+            kata1 := mem::baca_u64(a, 8)
+            ka := bit::and(kata1, 16777215)
+            kk := bit::and(bit::geser_kanan(kata1, 24), 16777215)
+            kalau (jc_kunci_cocok(src, ka, kk, gadai baca kunci) == 1) { balik anak }
+        }
+        slot = bit::and(slot + 1, topeng)
+        langkah = langkah + 1
+    }
+    balik 0 - 1
+}
+f jc_indeks_jumlah(indeks: angka) hasil angka {
+    kalau (jc_indeks_sah(indeks) == 0) { balik 0 - 1 }
+    balik mem::baca_u64(indeks, 40)
+}
+f jc_indeks_bebas(indeks: angka) hasil angka {
+    kalau (jc_indeks_sah(indeks) == 0) { balik 0 - 1 }
+    tabel := mem::baca_u64(indeks, 24)
+    kap := mem::baca_u64(indeks, 32)
+    w0 := mem::tulis_u64(indeks, 0, 0)
+    bt := mem::bebas(tabel, kap * 16)
+    balik mem::bebas(indeks, 64)
+}
