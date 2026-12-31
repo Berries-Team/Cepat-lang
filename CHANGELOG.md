@@ -3,6 +3,22 @@
 Format longgar mengikuti Keep a Changelog. Entri hanya untuk yang terbukti/
 terintegrasi; target ditulis sebagai target.
 
+## [Belum rilis] — Cherry fase 8: GPU tidak terkunci CPU + ARM64 teks
+
+- Akar renderer CPU di HP ketemu: balapan async probe WebGPU mengunci
+  kanvas ke `2d`. Host kini menahan gambar selama probe, probe GPU
+  berjenjang di kanvas sekali pakai, kanvas terkunci diganti segar,
+  diagnostik GPU tampil di layar, HD tier naik (piksel 4,84× profil
+  sama). Detail: `docs/FASE8-GPU-ARM64.md`.
+- Compiler ARM64 teks lengkap (`arsitek-vu/elf-arm64.vu`): konkatenasi
+  di argumen `teks::`, field teks, kurung teks, logika sebagai argumen,
+  `c += b` teks; regresi `uji/compiler/tes_teks_ekspresi_fase8.vu`.
+  Biner `vue-elf64-arm64`/`vue-elf64-x86_64` dibangun ulang self-host
+  fixed-point, SHA-256 dicatat di `bin/*.source.sha256` (biner masuk
+  Zip uji, bukan commit teks).
+- Benchmark A/B vs fase 7: batch/JSON/gambar paritas; menang di GPU
+  dan HD. Belum teruji GPU HP/Termux ARM64 asli.
+
 ## [3.3.0] — Cherry Engine fase 0–7: mesin game web
 
 Rilis Cherry Engine, mesin game 2D/3D Vue-Lang untuk **game di web**
