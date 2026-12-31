@@ -95,11 +95,18 @@ per memo-hit demi keamanan; gerbang tetap lulus sesudahnya.
   (magic `cf fa ed fe` keduanya), cache-hit macho 0,039 dtk,
   tanpa `berries.vue` rc=1, backend `machoo` rc=1, fixture
   bocor macho ditolak Perify, `br jalankan utama.vu` rc=0.
-- macOS `macos-latest`: workflow `macos-fase13.yml` jalan
-  sesudah push (unduh raw main tanpa checkout, codesign
-  verify, native ARM64 halo+fib, x86_64 Rosetta hanya bukti
-  jalan bukan benchmark Intel). Hasil run dicatat di
-  changelog sesudah push.
+- macOS `macos-latest` HIJAU run 53028790005 (macOS 26.7.3
+  arm64): codesign 8 biner valid on disk, native ARM64
+  macos-halo, macos-fib 6765, br-halo dua baris persis,
+  br-fib 6765; fib native 200x fase 12 306,6 ms
+  (1,533 ms/run) lawan fase 13 323,1 ms (1,616 ms/run)
+  sesi sama — paritas dalam derau spawn proses, bukan
+  klaim lebih cepat. x86_64 jalan Rosetta (bukti jalan,
+  bukan benchmark Intel). Run awal 53026832313/53027069712
+  merah karena alamat string absolut di biner MH_PIE
+  (slide ASLR membuat write teks EFAULT, hanya "15" yang
+  tercetak); diperbaiki jadi adrp+add PC-relatif dan
+  dibuktikan emulator slide bukan-nol sebelum hijau.
 
 ## Sisa celah jujur
 

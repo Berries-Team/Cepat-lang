@@ -25,7 +25,10 @@ terintegrasi; target ditulis sebagai target.
   `gadai ubah` (timpa tanpa bebas tetap ditolak), sehingga
   tabel hash Berries lolos Perify di x86_64 + Termux ARM64.
 - Hijau sandbox x86_64 + Termux ARM64 asli via MCP
-  (macho ganda bangun di HP 0,433 dtk, cache-hit 0,039 dtk).
+  (macho ganda bangun di HP 0,433 dtk, cache-hit 0,039 dtk)
+  + Mac asli GitHub Actions macos-latest run 53028790005
+  (codesign valid, br-halo/br-fib native ARM64 benar,
+  Intel lewat Rosetta).
 - Laporan: `benchmark/Fase13-Benchmark-Laporan.md`.
 
 ## [Belum rilis] — Fase 12: bahasa inti + fondasi Mach-O macOS
