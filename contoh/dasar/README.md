@@ -10,7 +10,8 @@ di README utama, lalu ikuti urutan belajar ini:
 1. `helo.vu` — program terkecil, keluarannya `helo`.
 2. `fungsi.vu` — membuat dan memanggil fungsi sendiri, keluarannya
    `Selamat datang di Vue!` lalu `halo, dunia!`.
-3. `percabangan.vu` — memilih jalan dengan `kalau` dan `kalau tidak`,
+3. `percabangan.vu` — memilih jalan dengan bentuk resmi `kalau` /
+   `tidak kalau` / `lain` (bentuk lama `kalau tidak` tetap sah),
    keluarannya `jalur benar`.
 
 Jalankan dengan `br jalankan contoh/dasar/helo.vu` dari akar repo, lalu

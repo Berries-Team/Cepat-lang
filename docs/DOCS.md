@@ -4,9 +4,15 @@ Halaman ini **hanya** membahas fungsi, alat, sintaks, dan pemakaian.
 Pembangunan/internal pengembangan Vue-Lang tidak dibahas di sini.
 Katalog penangan di bawah adalah fungsi yang benar-benar dipakai di
 `contoh/`, `uji/`, dan `stdlib/` Vue-Lang 3.1; yang ditandai ✓
-dijalankan langsung oleh Bagian D di x86_64.
+dijalankan langsung oleh Bagian D di x86_64. Rilis terbaru Vue-Lang adalah 3.3.0. Contoh dalam dokumen ini terakhir terbukti jalan pada 3.1 dan sedang dipastikan ulang untuk 3.3.0.
 
 ## Alat: Berries (`br`)
+
+Berries adalah perkakas resmi Vue-Lang yang dipanggil dengan perintah
+`br`. Perify adalah lapisan pemeriksaan keamanan yang menolak yang
+melanggar aturan sebelum dijalankan, dan selalu aktif di alur Berries.
+Di bawah ini lima perintah dasarnya; perintah `br` lain ada di bagian
+alat resmi sesudahnya.
 
 | Perintah | Fungsi |
 | --- | --- |
@@ -30,14 +36,18 @@ langsung di dalam `#identitas`.
 
 - Komentar `//`, titik masuk `fu() hasil angka { ... balik 0 }`
 - Fungsi `f nama(param: tipe) hasil tipe { ... }`, `hasil nol` tanpa nilai
-- `masukan <modul>` / `masukan "berkas.vu"`, variabel `x := nilai`, `x = nilai`
+- `masukan <modul>` / `masukan "berkas.vu"`; `x := nilai` membuat
+  variabel baru (deklarasi), `x = nilai` mengisi ulang variabel yang
+  sudah ada (penugasan ulang)
 - `kalau (k) { } tidak kalau (k) { } lain { }` (bentuk lama
   `kalau tidak { }` tetap sah), `selama (k) { }`, `benar`/`salah`,
   `dan`/`atau`, `bukan operand` negasi logika
 - `henti`/`lanjut` berdiri sendiri di dalam `selama` menghentikan
   loop terdekat / lanjut ke pemeriksaan kondisinya; di luar loop
   ditolak `VUE013`
-- Gadai: `gadai baca` / `gadai ubah` pada parameter dan argumen teks
+- Gadai meminjamkan data untuk dibaca/diubah tanpa menyerahkan
+  kepemilikannya: `gadai baca` / `gadai ubah` pada parameter dan
+  argumen teks; aturan lengkapnya materi lanjutan
 - Operator `+ - * / %`, perbandingan `== != < <= > >=`, konkatenasi teks `+`
 - Escape literal teks `\n \t \r \\ \" \0` terurai menjadi byte asli
   di kedua arsitektur; escape lain ditolak compiler dan Perify

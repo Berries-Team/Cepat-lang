@@ -27,6 +27,9 @@
 
 ## Halo, kenalan dulu yuk! 👋
 
+Rilis terbaru Vue-Lang adalah 3.3.0. Contoh dalam dokumen ini terakhir
+terbukti jalan pada 3.1 dan sedang dipastikan ulang untuk 3.3.0.
+
 Vue-Lang itu bahasa pemrograman buatan Indonesia yang lahir dari pertanyaan
 sederhana tapi nekat: **kenapa ngoding harus selalu pakai bahasa orang lain?**
 
@@ -58,10 +61,12 @@ yang jadi anak tiri.
 - 🧠 **Pintar hemat kerja.** Smart On-Demand Execution: API tersedia bukan
   berarti aktif, aktif bukan berarti jalan tiap frame. Yang tidak dipakai
   tidak membebani.
-- 🛡️ **Perify di mana-mana.** Pemeriksa keamanan yang ikut di build, test,
+- 🛡️ **Perify di mana-mana.** Perify adalah lapisan pemeriksaan keamanan
+  yang menolak yang melanggar aturan sebelum dijalankan; ia ikut di build, test,
   package, blueprint, cache, signing, sampai dispatch. Tidak bisa dilewati
   lewat jalur resmi, dan gagalnya tertutup, bukan diam-diam lolos.
-- 🍓 **Berries bebas pol.** Manajer proyek seperti Cargo dan CMakeLists,
+- 🍓 **Berries bebas pol.** Berries adalah perkakas resmi Vue-Lang yang
+  dipanggil dengan perintah `br`; ia manajer proyek seperti Cargo dan CMakeLists,
   tapi lebih canggih dan tidak membatasi kamu: tujuan proyek ditulis jelas
   di `berries.vue`, lalu Berries bebas mengeksekusinya. Mau bikin APK,
   server, game, AI, apa pun — gas.
@@ -206,10 +211,12 @@ di contoh pertama, dengan bahasa awam:
   fungsi `baris` milik modul `arus` untuk mencetak satu baris.
 - `balik` — mengembalikan nilai dan mengakhiri fungsi, contohnya
   `balik 0` atau `balik "dari fungsi"`.
-- `:=` — membuat variabel dan mengisi nilai awalnya, contohnya
-  `aktif := benar` atau `salam := "Selamat datang di Vue!"`.
-- `benar` / `salah` — nilai logika untuk percabangan, dipakai bersama
-  `kalau` dan `kalau tidak`.
+- `:=` — membuat variabel baru dan mengisi nilai awalnya (deklarasi),
+  contohnya `aktif := benar`. Beda dengan `=` yang mengisi ulang
+  variabel yang sudah ada, contohnya `hitung = hitung + 1`.
+- `benar` / `salah` — nilai logika untuk percabangan. Bentuk resmi
+  rantai percabangan adalah `kalau (k) { } tidak kalau (k) { } lain { }`;
+  bentuk lama `kalau tidak { }` tetap sah.
 - `gadai baca` — meminjamkan data untuk dibaca fungsi lain tanpa
   menyerahkan kepemilikannya. Di contohnya, variabel yang sama boleh
   digadaikan baca dua kali sekaligus. Bentuknya ditulis di parameter
@@ -227,15 +234,16 @@ Urutan belajar yang disarankan dari `contoh/dasar/`:
 1. **`helo.vu`** — program terkecil. Keluarannya: `helo`
 2. **`fungsi.vu`** — membuat dan memanggil fungsi sendiri.
    Keluarannya: `Selamat datang di Vue!` lalu `halo, dunia!`
-3. **`percabangan.vu`** — memilih jalan dengan `kalau` dan
-   `kalau tidak`. Karena `aktif := benar`, keluarannya:
+3. **`percabangan.vu`** — memilih jalan dengan bentuk resmi
+   `kalau` / `tidak kalau` / `lain`. Karena `aktif := benar`, keluarannya:
    `jalur benar`
 
 Jalankan sendiri dengan `br jalankan contoh/dasar/helo.vu`, lalu ganti
 nama berkasnya sesuai urutan di atas.
 
-## Lima perintah resmi Berries
+## Lima perintah dasar Berries
 
+Ini lima perintah dasarnya; perintah `br` lain ada di `docs/DOCS.md`.
 CLI Berries bentuknya dipertahankan apa adanya, karena memang sudah keren:
 
 | Perintah | Fungsinya |

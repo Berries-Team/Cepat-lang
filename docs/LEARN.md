@@ -3,14 +3,15 @@
 Urutan belajar: pengenalan → variabel → fungsi → percabangan → perulangan →
 teks & larik → proyek Berries. Semua potongan kode di halaman ini diambil dari
 contoh yang **dijalankan dan terbukti** pada Vue-Lang 3.1 (x86_64);
-berkas aslinya dirujuk di tiap bab.
+berkas aslinya dirujuk di tiap bab. Rilis terbaru Vue-Lang adalah 3.3.0. Contoh dalam dokumen ini terakhir terbukti jalan pada 3.1 dan sedang dipastikan ulang untuk 3.3.0.
 
 ## 1. Pengenalan
 
 Vue-Lang adalah bahasa sistem berbahasa Indonesia yang dikompilasi langsung
 menjadi biner native Linux `x86_64` dan Android/Termux `ARM64`, dengan
-Berries (`br`) sebagai alat bangun resmi dan Perify yang selalu aktif di
-seluruh alurnya. Program terkecil (`contoh/dasar/helo.vu`, output `helo`):
+Berries sebagai perkakas resmi yang dipanggil dengan perintah `br`, dan
+Perify — lapisan pemeriksaan keamanan yang menolak yang melanggar aturan
+sebelum dijalankan — yang selalu aktif di seluruh alurnya. Program terkecil (`contoh/dasar/helo.vu`, output `helo`):
 
 ```vue
 masukan <arus>
@@ -54,7 +55,9 @@ fu() hasil angka {
 ```
 
 Fungsi juga bisa mengembalikan teks (`contoh/dasar/nilai-fungsi.vu`).
-Parameter teks diteruskan dengan gadai baca/ubah
+Parameter teks diteruskan dengan gadai: gadai meminjamkan data untuk
+dibaca (`gadai baca`) atau diubah (`gadai ubah`) tanpa menyerahkan
+kepemilikannya; aturan lengkapnya materi lanjutan. Contohnya gadai baca/ubah
 (`contoh/dasar/mandiri.vu`, `contoh/dasar/gadai-ubah.vu`):
 
 ```vue
@@ -72,10 +75,14 @@ Dari `contoh/dasar/percabangan.vu` (output `jalur benar`):
 aktif := benar
 kalau (aktif) {
     arus::baris("jalur benar")
-} kalau tidak {
+} lain {
     arus::baris("jalur salah")
 }
 ```
+
+Bentuk resmi rantai percabangan adalah
+`kalau (k) { } tidak kalau (k) { } lain { }`. Bentuk lama
+`kalau tidak { }` tetap sah, tetapi contoh baru memakai bentuk resmi.
 
 ## 5. Perulangan
 
@@ -162,8 +169,8 @@ f buat(x: angka) hasil Hasil {
 ## 7. Proyek Berries
 
 Proyek dinyatakan di `berries.vue` di akar toolchain dan dibangun dengan
-lima perintah resmi Berries: `br bangun`, `br jalankan`, `br daftar`,
-`br warna [tema]`, `br versi`. Contoh proyek lengkap yang terbukti
+lima perintah dasar Berries: `br bangun`, `br jalankan`, `br daftar`,
+`br warna [tema]`, `br versi` (perintah `br` lain ada di `DOCS.md`). Contoh proyek lengkap yang terbukti
 `br bangun` + `br jalankan` ada di [`../contoh/halo-3.1/`](../contoh/halo-3.1/README.md).
 Perify ikut otomatis di mana pun; tidak ada blok untuk mematikannya.
 
