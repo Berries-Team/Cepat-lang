@@ -47,7 +47,9 @@ bentuk KeadaanX64 {
     pakai_tumpukan: logika,
     fn_awal: angka,
     ext_hidup_aman: logika,
-    callee_terpakai: angka
+    callee_terpakai: angka,
+    ncall_awal: angka,
+    nrel_awal: angka
 }
 
 // Hasil pindai atom sederhana untuk peephole codegen (jalur C 2.1.6):
@@ -9010,6 +9012,45 @@ f emit_param_semua(gadai ubah k: KeadaanX64, gadai baca daftar: teks, jml: angka
     }
 }
 
+// Fase11: geser entri ekor daftar posisi (call/rel fungsi kini)
+// sesudah kompaksi prolog ramping. Entri sebelum fungsi kini tidak
+// disentuh. Entri di dalam prolog tidak sah dan ditolak fail-closed.
+f geser_ekor_posisi(gadai ubah k: KeadaanX64, gadai baca daftar: teks, mulai_idx: angka, total: angka, ambang: angka, delta: angka) hasil teks {
+    kalau (mulai_idx >= total) {
+        balik daftar
+    }
+    n := teks::panjang(gadai baca daftar)
+    off := 0
+    idx := 0
+    selama (idx < mulai_idx dan off < n) {
+        selama (off < n dan teks::byte_di(gadai baca daftar, off) != 44) {
+            off = off + 1
+        }
+        off = off + 1
+        idx = idx + 1
+    }
+    hasil := teks::potong(gadai baca daftar, 0, off)
+    p := off
+    selama (idx < total) {
+        e := p
+        selama (e < n dan teks::byte_di(gadai baca daftar, e) != 44) {
+            e = e + 1
+        }
+        v := teks_ke_angka(gadai baca daftar, p, e)
+        kalau (v >= ambang) {
+            v = v - delta
+        } kalau tidak {
+            kalau (v > k.fn_awal) {
+                k.galat = k.galat + 1
+            }
+        }
+        hasil = hasil + angka_ke_teks(v) + ","
+        p = e + 1
+        idx = idx + 1
+    }
+    balik hasil
+}
+
 f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
     spill := k.nvars - 3
     kalau (k.ext_aktif) {
@@ -9131,6 +9172,22 @@ f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
             epi_p = epi_e + 1
             epi_i = epi_i + 1
         }
+        // Fase11 kompaksi prolog ramping: byte mati NOP rbp (4),
+        // sub rsp (7), dan push callee tak terpakai benar-benar
+        // dihapus, bukan NOP, sehingga tiap panggilan hemat
+        // 3-4 uop NOP. Canary tetap didorong dan diperiksa.
+        // Lompatan internal relatif tidak berubah karena sumber
+        // dan target sama-sama sesudah prolog; posisi call dan
+        // relok fungsi kini digeser sebesar byte yang dihapus.
+        simpan_byte := simpan * 2
+        kalau (simpan == 4) {
+            simpan_byte = 7
+        }
+        delta_kompak := 18 - simpan_byte
+        kode_len_kini := teks::panjang(gadai baca k.kode)
+        k.kode = teks::potong(gadai baca k.kode, 0, k.fn_awal + 4) + teks::potong(gadai baca k.kode, k.fn_awal + 8, k.fn_awal + 15) + teks::potong(gadai baca k.kode, k.fn_awal + 22, k.fn_awal + 22 + simpan_byte) + teks::potong(gadai baca k.kode, k.fn_awal + 29, kode_len_kini)
+        k.call_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.call_pos, k.ncall_awal + 0, k.ncall + 0, k.fn_awal + 29, delta_kompak + 0)
+        k.rel_pos = geser_ekor_posisi(gadai ubah k, gadai baca k.rel_pos, k.nrel_awal + 0, k.nrel + 0, k.fn_awal + 29, delta_kompak + 0)
     } kalau tidak {
         sub_val = sub_val + (4 - simpan) * 8
         epi_i2 := 0
@@ -9161,13 +9218,15 @@ f patch_frame_sz(gadai ubah k: KeadaanX64, sub_pos: angka) hasil nol {
             epi_i2 = epi_i2 + 1
         }
     }
-    kalau (k.nframe > 0) {
-        k.frame_pos = k.frame_pos + ","
-        k.frame_val = k.frame_val + ","
+    kalau (ramping == salah) {
+        kalau (k.nframe > 0) {
+            k.frame_pos = k.frame_pos + ","
+            k.frame_val = k.frame_val + ","
+        }
+        k.frame_pos = k.frame_pos + angka_ke_teks(sub_pos)
+        k.frame_val = k.frame_val + angka_ke_teks(sub_val)
+        k.nframe = k.nframe + 1
     }
-    k.frame_pos = k.frame_pos + angka_ke_teks(sub_pos)
-    k.frame_val = k.frame_val + angka_ke_teks(sub_val)
-    k.nframe = k.nframe + 1
 }
 
 f emit_epilogue(gadai ubah k: KeadaanX64) hasil nol {
@@ -9344,7 +9403,7 @@ fu() hasil angka {
         larik::ubah(_ht_rv, _hi, 0)
         _hi = _hi + 1
     }
-    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv, henti_kepala: 0, lanjut_target: 0, dalam_loop: 0, ext_aktif: salah, desimal_vars: "", expr_desimal: salah, epi_pos: "", nepi: 0, pakai_tumpukan: salah, fn_awal: 0, ext_hidup_aman: salah, callee_terpakai: 0 - 1 }
+    k := KeadaanX64 { kode: "", data: "", vars: "", teks_vars: "", nvars: 0, fns: "", fn_pos: "", nfns: 0, rel_pos: "", rel_off: "", nrel: 0, call_pos: "", call_fn: "", ncall: 0, butuh_heap: salah, galat: 0, in_fn: salah, fn_nama: "", nparams: 0, expr_teks: salah, struct_defs: "", struct_vars: "", fn_rets: "", frame_pos: "", frame_val: "", nframe: 0, fn_ht_off: _ht_fo, fn_ht_val: _ht_fv, ret_ht_off: _ht_ro, ret_ht_val: _ht_rv, henti_kepala: 0, lanjut_target: 0, dalam_loop: 0, ext_aktif: salah, desimal_vars: "", expr_desimal: salah, epi_pos: "", nepi: 0, pakai_tumpukan: salah, fn_awal: 0, ext_hidup_aman: salah, callee_terpakai: 0 - 1, ncall_awal: 0, nrel_awal: 0 }
 
     e4(gadai ubah k, 243, 15, 30, 250)
     e_hex(gadai ubah k, "4c8b34244c8d7c2408")
@@ -9602,6 +9661,8 @@ fu() hasil angka {
                         k.ext_hidup_aman = salah
                         fu_pos := teks::panjang(gadai baca k.kode)
                         k.fn_awal = fu_pos
+                        k.ncall_awal = k.ncall
+                        k.nrel_awal = k.nrel
                         daftar_fn(gadai ubah k, "fu", fu_pos)
                         emit_prologue(gadai ubah k)
                         j := ea
@@ -9635,6 +9696,8 @@ fu() hasil angka {
                             k.callee_terpakai = 0 - 1
                             fn_start_p := teks::panjang(gadai baca k.kode)
                             k.fn_awal = fn_start_p
+                            k.ncall_awal = k.ncall
+                            k.nrel_awal = k.nrel
                             daftar_fn(gadai ubah k, gadai baca fnm, fn_start_p)
                             emit_prologue(gadai ubah k)
                             jb_ext := ef

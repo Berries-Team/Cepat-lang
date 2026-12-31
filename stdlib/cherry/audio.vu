@@ -1,0 +1,720 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Cherry fase 11 audio native sintesis deterministik full Indo
+// Osilator sinus kotak segitiga gergaji dan derau benih envelope
+// ADSR mixer banyak suara pan stereo gain master dan WAV PCM16
+// tulis baca semua aritmetika bulat titik tetap permille jadi
+// hasil sama persis di x86_64 dan ARM64 tanpa float native
+//
+// Ini mesin sintesis dan berkas WAV bukan pemutar perangkat
+// Tidak ada host audio browser atau native yang dikarang di sini
+// Pemutaran suara tetap urusan host Cherry pemanggil modul ini
+// Smart On Demand alokasi hanya saat aud_buat render hanya saat
+// aud_nada dipanggil encode WAV hanya saat diminta tidak ada
+// kerja latar dan API tersedia tidak berarti suara berbunyi
+//
+// Perify fail closed semua API memeriksa ajaib dan batas laju
+// 8000 sampai 48000 kanal 1 atau 2 maks 960000 frame frekuensi
+// tidak lewat setengah laju amplitudo dan tahan 0 sampai 1000
+// permille pan minus 1000 sampai 1000 gain 0 sampai 2000 nada
+// yang melewati maks frame ditolak utuh tidak dirender sebagian
+// Ajaib dihapus sebelum bebas pegangan bebas tidak boleh disentuh
+// Pemanggil wajib masukan teks mem dan berkas sebelum berkas ini
+//
+// Tata letak kepala 256 byte
+// 0 ajaib 8 generasi 16 laju 24 kanal 32 maks frame
+// 40 frame terpakai 48 jumlah suara 56 gain permille
+// 64 serang ms 72 luruh ms 80 tahan permille 88 lepas ms
+// 96 total byte 104 puncak mutlak sebelum gain skala i16
+// Sampel i64 interleaved sesudah kepala frame kali kanal nilai
+// akumulasi mixer boleh melewati i16 jepit keras hanya di keluaran
+// aud_sampel dan WAV puncak permille di atas 1000 berarti terpotong
+//
+// Bentuk osilator 0 sinus 1 kotak 2 segitiga 3 gergaji 4 derau
+// Kotak dan gergaji tanpa anti alias harmonik di atas Nyquist
+// melipat kembali sinus pendekatan Taylor sudut kuadran galat
+// permille kecil pan linear bukan equal power derau hash LCG
+// benih sama dan indeks sama selalu menghasilkan derau sama
+// Batas runtime teramati x86_64 fase 11 teks biner besar yang
+// dibuat berulang dalam satu proses menumpuk di arena teks dan
+// segfault sesudah kira kira 64 encode WAV 176 KB ini batas
+// runtime teks umum bukan logika audio encode seperlunya saja
+
+f aud_ajaib() hasil angka {
+    balik 2026123111
+}
+
+f aud_maks_frame() hasil angka {
+    balik 960000
+}
+
+f aud_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f aud_jepit(v: angka, bawah: angka, atas: angka) hasil angka {
+    kalau (v < bawah) {
+        balik bawah
+    }
+    kalau (v > atas) {
+        balik atas
+    }
+    balik v
+}
+
+f aud_jepit_i16(v: angka) hasil angka {
+    balik aud_jepit(v, 0 - 32768, 32767)
+}
+
+// Sinus permille fase permille satu putaran 0 sampai 999
+// Kuadran direduksi lalu Taylor milli radian pangkat bertahap
+// diskala milli tiap langkah agar tidak meluap i64
+f aud_sinus_permille(fase_permille: angka) hasil angka {
+    fase := fase_permille % 1000
+    kalau (fase < 0) {
+        fase = fase + 1000
+    }
+    kuadran := fase / 250
+    sisa := fase % 250
+    tanda := 1
+    kalau (kuadran == 1 atau kuadran == 3) {
+        sisa = 250 - sisa
+    }
+    kalau (kuadran >= 2) {
+        tanda = 0 - 1
+    }
+    sudut := sisa * 6283 / 1000
+    x2 := sudut * sudut / 1000
+    x3 := x2 * sudut / 1000
+    x4 := x3 * sudut / 1000
+    x5 := x4 * sudut / 1000
+    x6 := x5 * sudut / 1000
+    x7 := x6 * sudut / 1000
+    nilai := sudut - x3 / 6 + x5 / 120 - x7 / 5040
+    nilai = aud_jepit(nilai, 0, 1000)
+    balik tanda * nilai
+}
+
+// Derau putih permille hash LCG benih dan indeks sampel nada
+// Bukan keadaan berjalan jadi urutan pemanggilan tidak mengubah
+// hasil dan dua nada derau benih sama berbunyi identik
+f aud_derau_permille(benih: angka, indeks: angka) hasil angka {
+    s := benih % 2147483648
+    kalau (s < 0) {
+        s = s + 2147483648
+    }
+    tambah := indeks % 2147483648
+    kalau (tambah < 0) {
+        tambah = tambah + 2147483648
+    }
+    s = s + tambah
+    kalau (s >= 2147483648) {
+        s = s - 2147483648
+    }
+    putaran := 0
+    selama (putaran < 3) {
+        s = (s * 1103515245 + 12345) % 2147483648
+        putaran = putaran + 1
+    }
+    balik s % 2001 - 1000
+}
+
+// Satu sampel osilator permille minus 1000 sampai 1000
+// Bentuk liar hasil nol aud_nada menolak bentuk liar lebih dulu
+f aud_osilator_permille(bentuk: angka, fase_permille: angka, benih: angka, indeks: angka) hasil angka {
+    fase := fase_permille % 1000
+    kalau (fase < 0) {
+        fase = fase + 1000
+    }
+    kalau (bentuk == 0) {
+        balik aud_sinus_permille(fase)
+    }
+    kalau (bentuk == 1) {
+        kalau (fase < 500) {
+            balik 1000
+        }
+        balik 0 - 1000
+    }
+    kalau (bentuk == 2) {
+        kalau (fase < 250) {
+            balik fase * 4
+        }
+        kalau (fase < 750) {
+            balik 1000 - (fase - 250) * 4
+        }
+        balik 0 - 1000 + (fase - 750) * 4
+    }
+    kalau (bentuk == 3) {
+        balik fase * 2 - 1000
+    }
+    kalau (bentuk == 4) {
+        balik aud_derau_permille(benih, indeks)
+    }
+    balik 0
+}
+
+// Envelope ADSR permille posisi dan semua segmen satuan sama
+// frame atau ms pemanggil yang menentukan segmen yang jumlahnya
+// melewati durasi diskala turun sebanding agar lepas tetap ada
+f aud_envelope_permille(pos: angka, durasi: angka, serang: angka, luruh: angka, tahan: angka, lepas: angka) hasil angka {
+    kalau (durasi < 1 atau pos < 0 atau pos >= durasi) {
+        balik 0
+    }
+    kalau (serang < 0 atau luruh < 0 atau lepas < 0 atau tahan < 0 atau tahan > 1000) {
+        balik 0
+    }
+    serang_pakai := serang
+    luruh_pakai := luruh
+    lepas_pakai := lepas
+    total_segmen := serang + luruh + lepas
+    kalau (total_segmen > durasi) {
+        serang_pakai = serang * durasi / total_segmen
+        luruh_pakai = luruh * durasi / total_segmen
+        lepas_pakai = lepas * durasi / total_segmen
+    }
+    kalau (pos < serang_pakai) {
+        balik pos * 1000 / serang_pakai
+    }
+    kalau (pos < serang_pakai + luruh_pakai) {
+        balik 1000 - (1000 - tahan) * (pos - serang_pakai) / luruh_pakai
+    }
+    kalau (lepas_pakai > 0 dan pos >= durasi - lepas_pakai) {
+        balik tahan * (durasi - pos) / lepas_pakai
+    }
+    balik tahan
+}
+
+// Frekuensi milliHz nada MIDI 0 sampai 127 A4 nota 69 440000
+// Rasio semitone 1059463 per sejuta diterapkan bertahap bulat
+f aud_frek_midi_millihz(nota: angka) hasil angka {
+    kalau (nota < 0 atau nota > 127) {
+        balik 0 - 1
+    }
+    frek := 440000
+    kalau (nota > 69) {
+        i := 69
+        selama (i < nota) {
+            frek = frek * 1059463 / 1000000
+            i = i + 1
+        }
+    }
+    kalau (nota < 69) {
+        i2 := nota
+        selama (i2 < 69) {
+            frek = frek * 1000000 / 1059463
+            i2 = i2 + 1
+        }
+    }
+    balik frek
+}
+
+f aud_sah(h: angka) hasil angka {
+    kalau (h == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(h, 0) != aud_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+// Buat pegangan audio laju kanal maks frame envelope bawaan
+// serang 5 ms luruh 50 ms tahan 700 lepas 50 ms gain 1000
+f aud_buat(laju: angka, kanal: angka, maks_frame: angka) hasil angka {
+    kalau (laju < 8000 atau laju > 48000) {
+        balik 0
+    }
+    kalau (kanal != 1 dan kanal != 2) {
+        balik 0
+    }
+    kalau (maks_frame < 1 atau maks_frame > aud_maks_frame()) {
+        balik 0
+    }
+    total := 256 + maks_frame * kanal * 8
+    h := mem::alok(total)
+    kalau (h == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < total / 8) {
+        w := mem::tulis_u64(h, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(h, 0, aud_ajaib())
+    w1 := mem::tulis_u64(h, 8, 1)
+    w2 := mem::tulis_u64(h, 16, laju)
+    w3 := mem::tulis_u64(h, 24, kanal)
+    w4 := mem::tulis_u64(h, 32, maks_frame)
+    w5 := mem::tulis_u64(h, 56, 1000)
+    w6 := mem::tulis_u64(h, 64, 5)
+    w7 := mem::tulis_u64(h, 72, 50)
+    w8 := mem::tulis_u64(h, 80, 700)
+    w9 := mem::tulis_u64(h, 88, 50)
+    w10 := mem::tulis_u64(h, 96, total)
+    balik h
+}
+
+f aud_bebas(h: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0 - 1
+    }
+    total := mem::baca_u64(h, 96)
+    w0 := mem::tulis_u64(h, 8, mem::baca_u64(h, 8) + 1)
+    w1 := mem::tulis_u64(h, 0, 0)
+    balik mem::bebas(h, total)
+}
+
+// Atur envelope ADSR ms untuk nada berikutnya segmen 0 sah
+f aud_envelope_atur(h: angka, serang_ms: angka, luruh_ms: angka, tahan_permille: angka, lepas_ms: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kalau (serang_ms < 0 atau serang_ms > 10000 atau luruh_ms < 0 atau luruh_ms > 10000 atau lepas_ms < 0 atau lepas_ms > 10000) {
+        balik 0 - 1
+    }
+    kalau (tahan_permille < 0 atau tahan_permille > 1000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u64(h, 64, serang_ms)
+    w1 := mem::tulis_u64(h, 72, luruh_ms)
+    w2 := mem::tulis_u64(h, 80, tahan_permille)
+    w3 := mem::tulis_u64(h, 88, lepas_ms)
+    balik 0
+}
+
+f aud_gain_atur(h: angka, gain_permille: angka) hasil angka {
+    kalau (aud_sah(h) == 0 atau gain_permille < 0 atau gain_permille > 2000) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(h, 56, gain_permille)
+    balik 0
+}
+
+// Kosongkan mixer hanya sampai frame terpakai pengaturan tetap
+f aud_bersih(h: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kanal := mem::baca_u64(h, 24)
+    terpakai := mem::baca_u64(h, 40)
+    dasar := h + 256
+    i := 0
+    selama (i < terpakai * kanal) {
+        w := mem::tulis_u64(dasar, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(h, 40, 0)
+    w1 := mem::tulis_u64(h, 48, 0)
+    w2 := mem::tulis_u64(h, 104, 0)
+    balik 0
+}
+
+// Inti render satu suara ke mixer frekuensi milliHz
+// Fase permille sama indeks kali frek milliHz dibagi laju
+f aud_nada_inti(h: angka, bentuk: angka, frek_millihz: angka, mulai_ms: angka, durasi_ms: angka, amplitudo_permille: angka, pan_permille: angka, benih: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0 - 1
+    }
+    laju := mem::baca_u64(h, 16)
+    kanal := mem::baca_u64(h, 24)
+    maks_frame := mem::baca_u64(h, 32)
+    kalau (bentuk < 0 atau bentuk > 4) {
+        balik 0 - 1
+    }
+    kalau (frek_millihz < 1000 atau frek_millihz * 2 > laju * 1000) {
+        balik 0 - 1
+    }
+    kalau (mulai_ms < 0 atau mulai_ms > 120000 atau durasi_ms < 1 atau durasi_ms > 120000) {
+        balik 0 - 1
+    }
+    kalau (amplitudo_permille < 0 atau amplitudo_permille > 1000) {
+        balik 0 - 1
+    }
+    kalau (pan_permille < 0 - 1000 atau pan_permille > 1000) {
+        balik 0 - 1
+    }
+    kalau (mem::baca_u64(h, 48) >= 65536) {
+        balik 0 - 1
+    }
+    mulai_frame := mulai_ms * laju / 1000
+    durasi_frame := durasi_ms * laju / 1000
+    kalau (durasi_frame < 1) {
+        durasi_frame = 1
+    }
+    kalau (mulai_frame + durasi_frame > maks_frame) {
+        balik 0 - 1
+    }
+    serang_frame := mem::baca_u64(h, 64) * laju / 1000
+    luruh_frame := mem::baca_u64(h, 72) * laju / 1000
+    tahan := mem::baca_u64(h, 80)
+    lepas_frame := mem::baca_u64(h, 88) * laju / 1000
+    gain_kiri := 1000
+    gain_kanan := 1000
+    kalau (kanal == 2 dan pan_permille > 0) {
+        gain_kiri = 1000 - pan_permille
+    }
+    kalau (kanal == 2 dan pan_permille < 0) {
+        gain_kanan = 1000 + pan_permille
+    }
+    dasar := h + 256
+    puncak := mem::baca_u64(h, 104)
+    i := 0
+    selama (i < durasi_frame) {
+        fase := (i * frek_millihz / laju) % 1000
+        osilator := aud_osilator_permille(bentuk, fase, benih, i)
+        envelope := aud_envelope_permille(i, durasi_frame, serang_frame, luruh_frame, tahan, lepas_frame)
+        nilai_permille := osilator * amplitudo_permille / 1000 * envelope / 1000
+        nilai_i16 := nilai_permille * 32767 / 1000
+        posisi := (mulai_frame + i) * kanal
+        lama_kiri := mem::baca_u64(dasar, posisi * 8)
+        baru_kiri := lama_kiri + nilai_i16 * gain_kiri / 1000
+        w0 := mem::tulis_u64(dasar, posisi * 8, baru_kiri)
+        kalau (aud_mutlak(baru_kiri) > puncak) {
+            puncak = aud_mutlak(baru_kiri)
+        }
+        kalau (kanal == 2) {
+            lama_kanan := mem::baca_u64(dasar, (posisi + 1) * 8)
+            baru_kanan := lama_kanan + nilai_i16 * gain_kanan / 1000
+            w1 := mem::tulis_u64(dasar, (posisi + 1) * 8, baru_kanan)
+            kalau (aud_mutlak(baru_kanan) > puncak) {
+                puncak = aud_mutlak(baru_kanan)
+            }
+        }
+        i = i + 1
+    }
+    terpakai := mem::baca_u64(h, 40)
+    kalau (mulai_frame + durasi_frame > terpakai) {
+        w2 := mem::tulis_u64(h, 40, mulai_frame + durasi_frame)
+    }
+    w3 := mem::tulis_u64(h, 48, mem::baca_u64(h, 48) + 1)
+    w4 := mem::tulis_u64(h, 104, puncak)
+    balik 0
+}
+
+// Tambah nada frekuensi Hz utuh mulai dan durasi ms
+f aud_nada(h: angka, bentuk: angka, frek_hz: angka, mulai_ms: angka, durasi_ms: angka, amplitudo_permille: angka, pan_permille: angka, benih: angka) hasil angka {
+    kalau (frek_hz < 1 atau frek_hz > 24000) {
+        balik 0 - 1
+    }
+    balik aud_nada_inti(h, bentuk, frek_hz * 1000, mulai_ms, durasi_ms, amplitudo_permille, pan_permille, benih)
+}
+
+// Tambah nada dari nota MIDI frekuensi milliHz hasil tabel rasio
+f aud_nada_midi(h: angka, bentuk: angka, nota: angka, mulai_ms: angka, durasi_ms: angka, amplitudo_permille: angka, pan_permille: angka, benih: angka) hasil angka {
+    frek := aud_frek_midi_millihz(nota)
+    kalau (frek < 0) {
+        balik 0 - 1
+    }
+    balik aud_nada_inti(h, bentuk, frek, mulai_ms, durasi_ms, amplitudo_permille, pan_permille, benih)
+}
+
+// Nilai akhir satu sampel sesudah gain dan jepit i16
+// Indeks liar dan frame hening sesudah terpakai hasil nol
+f aud_sampel(h: angka, frame: angka, kanal_ke: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0
+    }
+    kanal := mem::baca_u64(h, 24)
+    maks_frame := mem::baca_u64(h, 32)
+    kalau (frame < 0 atau frame >= maks_frame atau kanal_ke < 0 atau kanal_ke >= kanal) {
+        balik 0
+    }
+    dasar := h + 256
+    mentah := mem::baca_u64(dasar, (frame * kanal + kanal_ke) * 8)
+    gain := mem::baca_u64(h, 56)
+    balik aud_jepit_i16(mentah * gain / 1000)
+}
+
+// Statistik indeks 0 laju 1 kanal 2 maks frame 3 terpakai
+// 4 jumlah suara 5 puncak permille sebelum gain 6 gain
+// 7 durasi terpakai ms hasil negatif satu indeks liar
+f aud_stat(h: angka, indeks: angka) hasil angka {
+    kalau (aud_sah(h) == 0) {
+        balik 0 - 1
+    }
+    kalau (indeks == 0) {
+        balik mem::baca_u64(h, 16)
+    }
+    kalau (indeks == 1) {
+        balik mem::baca_u64(h, 24)
+    }
+    kalau (indeks == 2) {
+        balik mem::baca_u64(h, 32)
+    }
+    kalau (indeks == 3) {
+        balik mem::baca_u64(h, 40)
+    }
+    kalau (indeks == 4) {
+        balik mem::baca_u64(h, 48)
+    }
+    kalau (indeks == 5) {
+        balik mem::baca_u64(h, 104) * 1000 / 32767
+    }
+    kalau (indeks == 6) {
+        balik mem::baca_u64(h, 56)
+    }
+    kalau (indeks == 7) {
+        balik mem::baca_u64(h, 40) * 1000 / mem::baca_u64(h, 16)
+    }
+    balik 0 - 1
+}
+
+// Jumlah frame sah untuk cek dan WAV nol berarti terpakai
+f aud_frame_pakai(h: angka, frame_minta: angka) hasil angka {
+    kalau (aud_sah(h) == 0 atau frame_minta < 0) {
+        balik 0 - 1
+    }
+    kalau (frame_minta == 0) {
+        balik mem::baca_u64(h, 40)
+    }
+    kalau (frame_minta > mem::baca_u64(h, 32)) {
+        balik 0 - 1
+    }
+    balik frame_minta
+}
+
+// Cek jumlah deterministik sampel akhir modulo prima
+// Urutan interleaved frame lalu kanal sama seperti WAV
+f aud_cek_jumlah(h: angka, frame_minta: angka) hasil angka {
+    frame := aud_frame_pakai(h, frame_minta)
+    kalau (frame < 0) {
+        balik 0 - 1
+    }
+    kanal := mem::baca_u64(h, 24)
+    cek := 0
+    i := 0
+    selama (i < frame) {
+        k := 0
+        selama (k < kanal) {
+            nilai := aud_sampel(h, i, k)
+            cek = (cek * 131 + nilai + 32769) % 1000000007
+            k = k + 1
+        }
+        i = i + 1
+    }
+    balik cek
+}
+
+// Hitung sampel yang terpotong jepit i16 sesudah gain
+f aud_terpotong_jumlah(h: angka, frame_minta: angka) hasil angka {
+    frame := aud_frame_pakai(h, frame_minta)
+    kalau (frame < 0) {
+        balik 0 - 1
+    }
+    kanal := mem::baca_u64(h, 24)
+    gain := mem::baca_u64(h, 56)
+    dasar := h + 256
+    hitung := 0
+    i := 0
+    selama (i < frame * kanal) {
+        mentah := mem::baca_u64(dasar, i * 8) * gain / 1000
+        kalau (mentah > 32767 atau mentah < 0 - 32768) {
+            hitung = hitung + 1
+        }
+        i = i + 1
+    }
+    balik hitung
+}
+
+// Byte teks satu byte nilai dimodulo 256
+f aud_byte_teks(v: angka) hasil teks {
+    nilai := v % 256
+    kalau (nilai < 0) {
+        nilai = nilai + 256
+    }
+    balik teks::dari_byte(nilai)
+}
+
+f aud_u16le_teks(v: angka) hasil teks {
+    nilai := v % 65536
+    kalau (nilai < 0) {
+        nilai = nilai + 65536
+    }
+    balik aud_byte_teks(nilai) + aud_byte_teks(nilai / 256)
+}
+
+f aud_u32le_teks(v: angka) hasil teks {
+    nilai := v % 4294967296
+    kalau (nilai < 0) {
+        nilai = nilai + 4294967296
+    }
+    balik aud_byte_teks(nilai) + aud_byte_teks(nilai / 256) + aud_byte_teks(nilai / 65536) + aud_byte_teks(nilai / 16777216)
+}
+
+f aud_baca_u16le(gadai baca data: teks, pos: angka) hasil angka {
+    balik teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+}
+
+f aud_baca_u32le(gadai baca data: teks, pos: angka) hasil angka {
+    balik teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256 + teks::byte_di(gadai baca data, pos + 2) * 65536 + teks::byte_di(gadai baca data, pos + 3) * 16777216
+}
+
+// Cocok empat byte ASCII pada pos hasil satu bila sama
+f aud_empat_sama(gadai baca data: teks, pos: angka, gadai baca pola: teks) hasil angka {
+    kalau (pos < 0 atau pos + 4 > teks::panjang(gadai baca data)) {
+        balik 0
+    }
+    i := 0
+    selama (i < 4) {
+        kalau (teks::byte_di(gadai baca data, pos + i) != teks::byte_di(gadai baca pola, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+// Encode WAV PCM16 RIFF frame nol berarti terpakai hasil
+// teks kosong bila pegangan atau frame ditolak fail closed
+f aud_wav_teks(h: angka, frame_minta: angka) hasil teks {
+    frame := aud_frame_pakai(h, frame_minta)
+    kalau (frame < 0) {
+        balik ""
+    }
+    laju := mem::baca_u64(h, 16)
+    kanal := mem::baca_u64(h, 24)
+    byte_data := frame * kanal * 2
+    hasil := "RIFF" + aud_u32le_teks(36 + byte_data) + "WAVE"
+    hasil = hasil + "fmt " + aud_u32le_teks(16) + aud_u16le_teks(1)
+    hasil = hasil + aud_u16le_teks(kanal) + aud_u32le_teks(laju)
+    hasil = hasil + aud_u32le_teks(laju * kanal * 2) + aud_u16le_teks(kanal * 2)
+    hasil = hasil + aud_u16le_teks(16) + "data" + aud_u32le_teks(byte_data)
+    i := 0
+    selama (i < frame) {
+        k := 0
+        selama (k < kanal) {
+            hasil = hasil + aud_u16le_teks(aud_sampel(h, i, k))
+            k = k + 1
+        }
+        i = i + 1
+    }
+    balik hasil
+}
+
+// Tulis WAV ke jalur hasil nol sah negatif ditolak sebelum
+// menyentuh berkas bila encode gagal kebijakan jalur Perify host
+f aud_wav_tulis(h: angka, gadai baca jalur: teks, frame_minta: angka) hasil angka {
+    panjang_jalur := teks::panjang(gadai baca jalur)
+    kalau (panjang_jalur < 1 atau panjang_jalur > 1024) {
+        balik 0 - 1
+    }
+    isi := aud_wav_teks(h, frame_minta)
+    kalau (teks::panjang(gadai baca isi) < 44) {
+        balik 0 - 1
+    }
+    balik berkas::tulis(gadai baca jalur, gadai baca isi)
+}
+
+// Posisi payload data WAV sah ketat hasil negatif satu rusak
+// fmt boleh lebih dari 16 byte genap data tepat sesudah fmt
+// ukuran RIFF dan data wajib cocok persis panjang berkas
+f aud_wav_data_pos(gadai baca data: teks) hasil angka {
+    n := teks::panjang(gadai baca data)
+    kalau (n < 44) {
+        balik 0 - 1
+    }
+    kalau (aud_empat_sama(gadai baca data, 0, "RIFF") == 0) {
+        balik 0 - 1
+    }
+    kalau (aud_empat_sama(gadai baca data, 8, "WAVE") == 0) {
+        balik 0 - 1
+    }
+    kalau (aud_empat_sama(gadai baca data, 12, "fmt ") == 0) {
+        balik 0 - 1
+    }
+    kalau (aud_baca_u32le(gadai baca data, 4) != n - 8) {
+        balik 0 - 1
+    }
+    fmt_panjang := aud_baca_u32le(gadai baca data, 16)
+    kalau (fmt_panjang < 16 atau fmt_panjang % 2 != 0) {
+        balik 0 - 1
+    }
+    data_kepala := 20 + fmt_panjang
+    kalau (data_kepala + 8 > n) {
+        balik 0 - 1
+    }
+    kalau (aud_baca_u16le(gadai baca data, 20) != 1) {
+        balik 0 - 1
+    }
+    kanal := aud_baca_u16le(gadai baca data, 22)
+    laju := aud_baca_u32le(gadai baca data, 24)
+    kalau (kanal != 1 dan kanal != 2) {
+        balik 0 - 1
+    }
+    kalau (laju < 8000 atau laju > 48000) {
+        balik 0 - 1
+    }
+    kalau (aud_baca_u32le(gadai baca data, 28) != laju * kanal * 2) {
+        balik 0 - 1
+    }
+    kalau (aud_baca_u16le(gadai baca data, 32) != kanal * 2) {
+        balik 0 - 1
+    }
+    kalau (aud_baca_u16le(gadai baca data, 34) != 16) {
+        balik 0 - 1
+    }
+    kalau (aud_empat_sama(gadai baca data, data_kepala, "data") == 0) {
+        balik 0 - 1
+    }
+    byte_data := aud_baca_u32le(gadai baca data, data_kepala + 4)
+    kalau (data_kepala + 8 + byte_data != n) {
+        balik 0 - 1
+    }
+    kalau (byte_data % (kanal * 2) != 0) {
+        balik 0 - 1
+    }
+    balik data_kepala + 8
+}
+
+f aud_wav_sah(gadai baca data: teks) hasil angka {
+    kalau (aud_wav_data_pos(gadai baca data) < 0) {
+        balik 0
+    }
+    balik 1
+}
+
+// Bidang WAV indeks 0 laju 1 kanal 2 frame 3 bit 4 byte data
+f aud_wav_bidang(gadai baca data: teks, indeks: angka) hasil angka {
+    pos := aud_wav_data_pos(gadai baca data)
+    kalau (pos < 0) {
+        balik 0 - 1
+    }
+    kanal := aud_baca_u16le(gadai baca data, 22)
+    byte_data := teks::panjang(gadai baca data) - pos
+    kalau (indeks == 0) {
+        balik aud_baca_u32le(gadai baca data, 24)
+    }
+    kalau (indeks == 1) {
+        balik kanal
+    }
+    kalau (indeks == 2) {
+        balik byte_data / (kanal * 2)
+    }
+    kalau (indeks == 3) {
+        balik 16
+    }
+    kalau (indeks == 4) {
+        balik byte_data
+    }
+    balik 0 - 1
+}
+
+// Dekode satu sampel WAV i16 indeks liar hasil nol
+f aud_wav_sampel(gadai baca data: teks, frame: angka, kanal_ke: angka) hasil angka {
+    pos := aud_wav_data_pos(gadai baca data)
+    kalau (pos < 0) {
+        balik 0
+    }
+    kanal := aud_baca_u16le(gadai baca data, 22)
+    jumlah_frame := (teks::panjang(gadai baca data) - pos) / (kanal * 2)
+    kalau (frame < 0 atau frame >= jumlah_frame atau kanal_ke < 0 atau kanal_ke >= kanal) {
+        balik 0
+    }
+    nilai := aud_baca_u16le(gadai baca data, pos + (frame * kanal + kanal_ke) * 2)
+    kalau (nilai >= 32768) {
+        nilai = nilai - 65536
+    }
+    balik nilai
+}

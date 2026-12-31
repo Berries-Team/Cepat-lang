@@ -1,0 +1,121 @@
+// Uji audio Cherry fase 11 sintesis deterministik WAV PCM16
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <berkas>
+masukan "../stdlib/cherry/audio.vu"
+
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+
+// Rangkaian contoh yang sama untuk bukti determinisme dua pegangan
+f bangun_contoh(h: angka) hasil angka {
+    total := 0
+    total = total + aud_envelope_atur(h, 5, 50, 700, 50)
+    total = total + aud_nada(h, 0, 440, 0, 500, 800, 0, 0)
+    total = total + aud_nada(h, 1, 220, 250, 250, 300, 0 - 1000, 0)
+    total = total + aud_nada_midi(h, 2, 69, 500, 250, 500, 1000, 0)
+    total = total + aud_nada(h, 4, 1000, 750, 250, 200, 0, 42)
+    balik total
+}
+
+fu() hasil angka {
+    gagal := 0
+    gagal = cek("sinus fase nol", aud_sinus_permille(0) == 0, gagal)
+    gagal = cek("sinus puncak", aud_sinus_permille(250) == 1000, gagal)
+    gagal = cek("sinus setengah", aud_sinus_permille(500) == 0, gagal)
+    gagal = cek("sinus lembah", aud_sinus_permille(750) == 0 - 1000, gagal)
+    gagal = cek("sinus seperdelapan", aud_sinus_permille(125) >= 700 dan aud_sinus_permille(125) <= 715, gagal)
+    gagal = cek("sinus negatif fase", aud_sinus_permille(0 - 250) == 0 - 1000, gagal)
+    gagal = cek("kotak", aud_osilator_permille(1, 0, 0, 0) == 1000 dan aud_osilator_permille(1, 500, 0, 0) == 0 - 1000, gagal)
+    gagal = cek("segitiga", aud_osilator_permille(2, 250, 0, 0) == 1000 dan aud_osilator_permille(2, 750, 0, 0) == 0 - 1000, gagal)
+    gagal = cek("gergaji", aud_osilator_permille(3, 0, 0, 0) == 0 - 1000 dan aud_osilator_permille(3, 500, 0, 0) == 0, gagal)
+    gagal = cek("derau deterministik", aud_derau_permille(42, 7) == aud_derau_permille(42, 7), gagal)
+    gagal = cek("derau rentang", aud_derau_permille(42, 7) >= 0 - 1000 dan aud_derau_permille(42, 7) <= 1000, gagal)
+    gagal = cek("derau indeks beda", aud_derau_permille(42, 0) != aud_derau_permille(42, 1), gagal)
+    gagal = cek("envelope serang", aud_envelope_permille(50, 1000, 100, 100, 700, 100) == 500, gagal)
+    gagal = cek("envelope puncak", aud_envelope_permille(100, 1000, 100, 100, 700, 100) == 1000, gagal)
+    gagal = cek("envelope luruh", aud_envelope_permille(150, 1000, 100, 100, 700, 100) == 850, gagal)
+    gagal = cek("envelope tahan", aud_envelope_permille(500, 1000, 100, 100, 700, 100) == 700, gagal)
+    gagal = cek("envelope lepas", aud_envelope_permille(950, 1000, 100, 100, 700, 100) == 350, gagal)
+    gagal = cek("envelope segmen diskala", aud_envelope_permille(99, 100, 100, 100, 500, 100) > 0 dan aud_envelope_permille(99, 100, 100, 100, 500, 100) < 100, gagal)
+    gagal = cek("midi a4", aud_frek_midi_millihz(69) == 440000, gagal)
+    gagal = cek("midi c4", aud_frek_midi_millihz(60) >= 261000 dan aud_frek_midi_millihz(60) <= 262000, gagal)
+    gagal = cek("midi a5", aud_frek_midi_millihz(81) >= 879000 dan aud_frek_midi_millihz(81) <= 881000, gagal)
+    gagal = cek("midi liar ditolak", aud_frek_midi_millihz(128) == 0 - 1, gagal)
+    gagal = cek("buat laju liar ditolak", aud_buat(1000, 2, 44100) == 0, gagal)
+    gagal = cek("buat kanal liar ditolak", aud_buat(44100, 3, 44100) == 0, gagal)
+    gagal = cek("buat maks liar ditolak", aud_buat(44100, 2, 960001) == 0, gagal)
+
+    h := aud_buat(44100, 2, 44100)
+    gagal = cek("aud buat", h != 0, gagal)
+    gagal = cek("aud bangun contoh", bangun_contoh(h) == 0, gagal)
+    gagal = cek("aud terpakai", aud_stat(h, 3) == 44100, gagal)
+    gagal = cek("aud suara", aud_stat(h, 4) == 4, gagal)
+    gagal = cek("aud durasi ms", aud_stat(h, 7) == 1000, gagal)
+    cek1 := aud_cek_jumlah(h, 0)
+    gagal = cek("aud cek bukan nol", cek1 != 0, gagal)
+    h2 := aud_buat(44100, 2, 44100)
+    bangun2 := bangun_contoh(h2)
+    gagal = cek("aud deterministik cek sama", aud_cek_jumlah(h2, 0) == cek1, gagal)
+    gagal = cek("aud deterministik sampel sama", aud_sampel(h2, 12345, 1) == aud_sampel(h, 12345, 1), gagal)
+    gagal = cek("nada bentuk liar ditolak", aud_nada(h, 9, 440, 0, 10, 500, 0, 0) == 0 - 1, gagal)
+    gagal = cek("nada nyquist ditolak", aud_nada(h, 0, 23000, 0, 10, 500, 0, 0) == 0 - 1, gagal)
+    gagal = cek("nada lewat maks ditolak utuh", aud_nada(h, 0, 440, 990, 20, 500, 0, 0) == 0 - 1 dan aud_stat(h, 4) == 4, gagal)
+    gagal = cek("nada amplitudo liar ditolak", aud_nada(h, 0, 440, 0, 10, 1001, 0, 0) == 0 - 1, gagal)
+    gagal = cek("envelope liar ditolak", aud_envelope_atur(h, 5, 50, 1001, 50) == 0 - 1, gagal)
+    gagal = cek("gain liar ditolak", aud_gain_atur(h, 2001) == 0 - 1, gagal)
+
+    wav := aud_wav_teks(h, 0)
+    gagal = cek("wav sah", aud_wav_sah(gadai baca wav) == 1, gagal)
+    gagal = cek("wav panjang", teks::panjang(gadai baca wav) == 44 + 44100 * 4, gagal)
+    gagal = cek("wav bidang", aud_wav_bidang(gadai baca wav, 0) == 44100 dan aud_wav_bidang(gadai baca wav, 1) == 2 dan aud_wav_bidang(gadai baca wav, 2) == 44100 dan aud_wav_bidang(gadai baca wav, 3) == 16, gagal)
+    gagal = cek("wav sampel cocok kiri", aud_wav_sampel(gadai baca wav, 1000, 0) == aud_sampel(h, 1000, 0), gagal)
+    gagal = cek("wav sampel cocok kanan", aud_wav_sampel(gadai baca wav, 40000, 1) == aud_sampel(h, 40000, 1), gagal)
+    potong_wav := teks::potong(gadai baca wav, 0, 100)
+    gagal = cek("wav terpotong ditolak", aud_wav_sah(gadai baca potong_wav) == 0, gagal)
+    gagal = cek("wav bukan wav ditolak", aud_wav_sah("bukan berkas wav sama sekali panjangnya cukup") == 0, gagal)
+    tulis := aud_wav_tulis(h, "tes_cherry_audio_fase11.wav", 0)
+    gagal = cek("wav tulis berkas", tulis == 0, gagal)
+    isi_berkas := berkas::baca("tes_cherry_audio_fase11.wav")
+    gagal = cek("wav berkas baca balik", teks::panjang(gadai baca isi_berkas) == teks::panjang(gadai baca wav) dan aud_wav_sah(gadai baca isi_berkas) == 1, gagal)
+    hapus := berkas::hapus("tes_cherry_audio_fase11.wav")
+    gagal = cek("wav berkas dihapus", hapus == 0, gagal)
+
+    h3 := aud_buat(8000, 2, 8000)
+    atur3 := aud_envelope_atur(h3, 0, 0, 1000, 0)
+    nada3 := aud_nada(h3, 1, 1000, 0, 100, 1000, 1000, 0)
+    gagal = cek("pan kanan penuh", aud_sampel(h3, 0, 0) == 0 dan aud_sampel(h3, 0, 1) == 32767, gagal)
+    gagal = cek("pan kanan negatif", aud_sampel(h3, 4, 1) == 0 - 32767, gagal)
+    nada3b := aud_nada(h3, 1, 1000, 0, 100, 1000, 1000, 0)
+    gagal = cek("mixer puncak lewat", aud_stat(h3, 5) > 1000, gagal)
+    gagal = cek("mixer jepit i16", aud_sampel(h3, 0, 1) == 32767, gagal)
+    gagal = cek("mixer terpotong terhitung", aud_terpotong_jumlah(h3, 0) > 0, gagal)
+    gain3 := aud_gain_atur(h3, 500)
+    gagal = cek("gain separuh pulih", aud_sampel(h3, 0, 1) == 32767 dan aud_terpotong_jumlah(h3, 0) == 0, gagal)
+    bersih3 := aud_bersih(h3)
+    gagal = cek("bersih kosong", bersih3 == 0 dan aud_stat(h3, 3) == 0 dan aud_stat(h3, 4) == 0 dan aud_cek_jumlah(h3, 0) == 0, gagal)
+    bebas3 := aud_bebas(h3)
+    gagal = cek("bebas pan", bebas3 == 0, gagal)
+    bebas2 := aud_bebas(h2)
+    gagal = cek("bebas kedua", bebas2 == 0, gagal)
+    arus::baris("cek_jumlah")
+    arus::baris(cek1)
+    arus::baris("puncak_permille")
+    arus::baris(aud_stat(h, 5))
+    bebas1 := aud_bebas(h)
+    gagal = cek("bebas", bebas1 == 0, gagal)
+    gagal = cek("bebas nol ditolak", aud_bebas(0) == 0 - 1, gagal)
+    kalau (gagal > 0) {
+        arus::baris("AUD11_GAGAL")
+        balik 1
+    }
+    arus::baris("AUD11_LULUS")
+    balik 0
+}

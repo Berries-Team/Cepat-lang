@@ -189,8 +189,9 @@ f glb_sah(gadai baca data: teks) hasil angka {
 }
 
 // Awal objek ke idx di larik JSON sesudah kunci larik
+// Larik sejenis berisi angka seperti nodes di scenes dilewati
 f glb_objek_ke(gadai baca data: teks, gadai baca kunci_larik: teks, idx: angka) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci_larik, 0)
+    p := model_cari_larik_objek(gadai baca data, gadai baca kunci_larik, 0)
     kalau (p < 0) {
         balik 0 - 1
     }
@@ -827,7 +828,7 @@ f stl_bbox_milli(gadai baca data: teks, sumbu: angka, maks: angka) hasil angka {
 
 // Jumlah objek tingkat atas larik JSON sesudah kunci larik
 f glb_larik_jumlah(gadai baca data: teks, gadai baca kunci_larik: teks) hasil angka {
-    p := model_cari(gadai baca data, gadai baca kunci_larik, 0)
+    p := model_cari_larik_objek(gadai baca data, gadai baca kunci_larik, 0)
     kalau (p < 0) {
         balik 0
     }
@@ -1455,26 +1456,15 @@ f glb_animasi_interpolasi(gadai baca data: teks, animasi_ke: angka) hasil angka 
     balik 0 - 1
 }
 
-// Warna dasar material komponen 0..3 permille
+// Warna dasar material komponen 0..3 permille bawaan 1000
+// Pencarian terikat objek material ini faktor material
+// berikutnya tidak boleh bocor menjadi milik material ini
 f glb_material_warna_milli(gadai baca data: teks, material_ke: angka, komponen: angka) hasil angka {
     objek := glb_objek_ke(gadai baca data, "\"materials\":[", material_ke)
     kalau (objek < 0 atau komponen < 0 atau komponen > 3) {
         balik 0
     }
-    p := model_cari(gadai baca data, "\"baseColorFactor\":[", objek)
-    kalau (p < 0) {
-        balik 1000
-    }
-    q := p + 19
-    s := 0
-    selama (s < komponen) {
-        selama (q < teks::panjang(gadai baca data) dan teks::byte_di(gadai baca data, q) != 44) {
-            q = q + 1
-        }
-        q = q + 1
-        s = s + 1
-    }
-    balik model_desimal_milli2(gadai baca data, q)
+    balik glb_larik_desimal_ke(gadai baca data, objek, "\"baseColorFactor\":[", komponen, 1000)
 }
 
 // Sah ketat semua akses dalam batas indeks di bawah posisi
@@ -1557,4 +1547,1408 @@ f model_segitiga_jumlah(gadai baca data: teks) hasil angka {
         balik stl_segitiga_jumlah(gadai baca data)
     }
     balik 0
+}
+
+// Cherry fase 11 instance GLB dan bahan PBR native
+// Node transform translation rotation scale dan matrix
+// EXT_mesh_gpu_instancing translation rotation scale per instance
+// Primitif per mesh material indeks atribut dan mode sendiri
+// Bahan PBR baseColor metallic roughness emissive alpha mode
+// alpha cutoff double sided dan indeks tekstur PBR
+// Batch terkemas teks biner kepala 48 byte rekaman 64 byte
+// per instance transform akhir komposisi node kali instance
+// kuaternion ternormalisasi bahan PBR u8 mesh material node
+// siap diunggah host renderer sebagai satu penyangga instance
+// Fetch browser tidak dikarang modul ini menerima teks GLB yang
+// sudah ada di tangan pemanggil host situs yang mengambil berkas
+// Batas parser JSON pencarian kunci terikat objek kurung kurawal
+// di dalam string nama bisa mengacaukan batas objek sama seperti
+// parser fase sebelumnya nama bebas tidak dipakai untuk hitungan
+// Kemas semua memindai JSON per node cocok adegan kecil menengah
+// instance besar satu node efisien deskriptor akses sekali saja
+// Batch teks biner besar berulang dalam satu proses tunduk batas
+// arena teks runtime yang sama seperti WAV audio kemas seperlunya
+
+// Cari kunci larik yang isinya objek atau kosong larik angka
+// sejenis seperti nodes milik scenes dilewati hasil posisi kunci
+f model_cari_larik_objek(gadai baca data: teks, gadai baca kunci_larik: teks, mulai: angka) hasil angka {
+    pos := mulai
+    n := teks::panjang(gadai baca data)
+    selama (pos < n) {
+        p := model_cari(gadai baca data, gadai baca kunci_larik, pos)
+        kalau (p < 0) {
+            balik 0 - 1
+        }
+        i := p + teks::panjang(gadai baca kunci_larik)
+        selama (i < n dan (teks::byte_di(gadai baca data, i) == 32 atau teks::byte_di(gadai baca data, i) == 9 atau teks::byte_di(gadai baca data, i) == 10 atau teks::byte_di(gadai baca data, i) == 13)) {
+            i = i + 1
+        }
+        kalau (i < n dan (teks::byte_di(gadai baca data, i) == 123 atau teks::byte_di(gadai baca data, i) == 93)) {
+            balik p
+        }
+        pos = p + 1
+    }
+    balik 0 - 1
+}
+
+// Posisi kurung tutup objek yang mulai di objek negatif rusak
+f glb_objek_akhir(gadai baca data: teks, objek: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    kalau (objek < 0 atau objek >= n atau teks::byte_di(gadai baca data, objek) != 123) {
+        balik 0 - 1
+    }
+    dalam := 0
+    i := objek
+    selama (i < n) {
+        d := teks::byte_di(gadai baca data, i)
+        kalau (d == 123) {
+            dalam = dalam + 1
+        }
+        kalau (d == 125) {
+            dalam = dalam - 1
+            kalau (dalam == 0) {
+                balik i
+            }
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+// Cari kunci hanya di dalam objek ini hasil posisi atau negatif
+f glb_cari_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks) hasil angka {
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    kalau (akhir < 0) {
+        balik 0 - 1
+    }
+    p := model_cari(gadai baca data, gadai baca kunci, objek)
+    kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
+        balik 0 - 1
+    }
+    balik p
+}
+
+// Desimal milli kunci di objek bawaan bila kunci tidak ada
+f glb_desimal_di_objek(gadai baca data: teks, objek: angka, gadai baca kunci: teks, bawaan: angka) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci)
+    kalau (p < 0) {
+        balik bawaan
+    }
+    balik model_desimal_milli2(gadai baca data, p + teks::panjang(gadai baca kunci))
+}
+
+// Desimal milli ke dalam larik kunci di objek bawaan bila
+// larik tidak ada atau komponen melewati isi larik
+f glb_larik_desimal_ke(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks, ke: angka, bawaan: angka) hasil angka {
+    kalau (ke < 0) {
+        balik bawaan
+    }
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0) {
+        balik bawaan
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    q := p + teks::panjang(gadai baca kunci_larik)
+    s := 0
+    selama (s < ke) {
+        selama (q < akhir dan teks::byte_di(gadai baca data, q) != 44 dan teks::byte_di(gadai baca data, q) != 93) {
+            q = q + 1
+        }
+        kalau (q >= akhir atau teks::byte_di(gadai baca data, q) != 44) {
+            balik bawaan
+        }
+        q = q + 1
+        s = s + 1
+    }
+    selama (q < akhir dan teks::byte_di(gadai baca data, q) == 32) {
+        q = q + 1
+    }
+    kalau (q >= akhir atau teks::byte_di(gadai baca data, q) == 93) {
+        balik bawaan
+    }
+    balik model_desimal_milli2(gadai baca data, q)
+}
+
+// Jumlah angka larik desimal kunci di objek nol bila tidak ada
+f glb_larik_desimal_jumlah(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0) {
+        balik 0
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    q := p + teks::panjang(gadai baca kunci_larik)
+    selama (q < akhir dan teks::byte_di(gadai baca data, q) == 32) {
+        q = q + 1
+    }
+    kalau (q >= akhir atau teks::byte_di(gadai baca data, q) == 93) {
+        balik 0
+    }
+    koma := 0
+    selama (q < akhir dan teks::byte_di(gadai baca data, q) != 93) {
+        kalau (teks::byte_di(gadai baca data, q) == 44) {
+            koma = koma + 1
+        }
+        q = q + 1
+    }
+    balik koma + 1
+}
+
+// Jumlah bilangan bulat larik kunci terikat objek
+f glb_larik_bulat_jumlah_di(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0) {
+        balik 0
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    i := p + teks::panjang(gadai baca kunci_larik)
+    hitung := 0
+    dalam_angka := 0
+    selama (i < akhir dan teks::byte_di(gadai baca data, i) != 93) {
+        c := teks::byte_di(gadai baca data, i)
+        kalau (c >= 48 dan c <= 57) {
+            kalau (dalam_angka == 0) {
+                hitung = hitung + 1
+                dalam_angka = 1
+            }
+        } kalau tidak {
+            kalau (c == 44) {
+                dalam_angka = 0
+            }
+        }
+        i = i + 1
+    }
+    balik hitung
+}
+
+f glb_larik_bulat_ke_di(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks, ke: angka) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0 atau ke < 0) {
+        balik 0 - 1
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    i := p + teks::panjang(gadai baca kunci_larik)
+    hitung := 0 - 1
+    selama (i < akhir dan teks::byte_di(gadai baca data, i) != 93) {
+        c := teks::byte_di(gadai baca data, i)
+        kalau ((c >= 48 dan c <= 57) atau c == 45) {
+            hitung = hitung + 1
+            kalau (hitung == ke) {
+                balik model_angka_setelah(gadai baca data, i)
+            }
+            selama (i < akhir dan ((teks::byte_di(gadai baca data, i) >= 48 dan teks::byte_di(gadai baca data, i) <= 57) atau teks::byte_di(gadai baca data, i) == 45)) {
+                i = i + 1
+            }
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+// Jumlah objek larik bersarang di dalam objek induk
+f glb_objek_larik_jumlah_di(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0) {
+        balik 0
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    i := p + teks::panjang(gadai baca kunci_larik)
+    hitung := 0
+    selama (i < akhir) {
+        c := teks::byte_di(gadai baca data, i)
+        kalau (c == 93) {
+            balik hitung
+        }
+        kalau (c == 123) {
+            hitung = hitung + 1
+            i = glb_objek_akhir(gadai baca data, i) + 1
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    balik hitung
+}
+
+f glb_objek_larik_ke_di(gadai baca data: teks, objek: angka, gadai baca kunci_larik: teks, ke: angka) hasil angka {
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci_larik)
+    kalau (p < 0 atau ke < 0) {
+        balik 0 - 1
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    i := p + teks::panjang(gadai baca kunci_larik)
+    hitung := 0 - 1
+    selama (i < akhir) {
+        c := teks::byte_di(gadai baca data, i)
+        kalau (c == 93) {
+            balik 0 - 1
+        }
+        kalau (c == 123) {
+            hitung = hitung + 1
+            kalau (hitung == ke) {
+                balik i
+            }
+            i = glb_objek_akhir(gadai baca data, i) + 1
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+// Akar kuadrat bulat hasil lantai akar n
+f model_akar_bulat(n: angka) hasil angka {
+    kalau (n <= 0) {
+        balik 0
+    }
+    x := n
+    y := (x + 1) / 2
+    selama (y < x) {
+        x = y
+        y = (x + n / x) / 2
+    }
+    balik x
+}
+
+f glb_material_objek(gadai baca data: teks, material_ke: angka) hasil angka {
+    balik glb_objek_ke(gadai baca data, "\"materials\":[", material_ke)
+}
+
+// Faktor metalik permille bawaan glTF 1000 negatif material liar
+f glb_material_metalik_milli(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_desimal_di_objek(gadai baca data, objek, "\"metallicFactor\":", 1000)
+}
+
+f glb_material_kasar_milli(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_desimal_di_objek(gadai baca data, objek, "\"roughnessFactor\":", 1000)
+}
+
+// Emisif komponen 0 sampai 2 permille bawaan nol
+f glb_material_emisif_milli(gadai baca data: teks, material_ke: angka, komponen: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0 atau komponen < 0 atau komponen > 2) {
+        balik 0 - 1
+    }
+    balik glb_larik_desimal_ke(gadai baca data, objek, "\"emissiveFactor\":[", komponen, 0)
+}
+
+// Mode alpha 0 opaque 1 mask 2 blend negatif tidak dikenal
+f glb_material_alpha_mode(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"alphaMode\":\"") < 0) {
+        balik 0
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"alphaMode\":\"OPAQUE\"") >= 0) {
+        balik 0
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"alphaMode\":\"MASK\"") >= 0) {
+        balik 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"alphaMode\":\"BLEND\"") >= 0) {
+        balik 2
+    }
+    balik 0 - 1
+}
+
+f glb_material_alpha_potong_milli(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_desimal_di_objek(gadai baca data, objek, "\"alphaCutoff\":", 500)
+}
+
+f glb_material_dua_sisi(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"doubleSided\":true") >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+// Kunci tekstur jenis 0 warna dasar 1 metalik kasar 2 normal
+// 3 oklusi 4 emisif teks kosong jenis liar
+f glb_material_tekstur_kunci(jenis: angka) hasil teks {
+    kalau (jenis == 0) {
+        balik "\"baseColorTexture\":{"
+    }
+    kalau (jenis == 1) {
+        balik "\"metallicRoughnessTexture\":{"
+    }
+    kalau (jenis == 2) {
+        balik "\"normalTexture\":{"
+    }
+    kalau (jenis == 3) {
+        balik "\"occlusionTexture\":{"
+    }
+    kalau (jenis == 4) {
+        balik "\"emissiveTexture\":{"
+    }
+    balik ""
+}
+
+// Indeks tekstur PBR negatif satu tidak ada negatif dua liar
+f glb_material_tekstur(gadai baca data: teks, material_ke: angka, jenis: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kunci := glb_material_tekstur_kunci(jenis)
+    kalau (objek < 0 atau teks::panjang(gadai baca kunci) == 0) {
+        balik 0 - 2
+    }
+    p := glb_cari_di_objek(gadai baca data, objek, gadai baca kunci)
+    kalau (p < 0) {
+        balik 0 - 1
+    }
+    bersarang := p + teks::panjang(gadai baca kunci) - 1
+    balik glb_kunci_di_objek(gadai baca data, bersarang, "\"index\":")
+}
+
+// Bahan PBR sah faktor dalam rentang tekstur dalam batas
+f glb_material_pbr_sah(gadai baca data: teks, material_ke: angka) hasil angka {
+    objek := glb_material_objek(gadai baca data, material_ke)
+    kalau (objek < 0) {
+        balik 0
+    }
+    metalik := glb_material_metalik_milli(gadai baca data, material_ke)
+    kasar := glb_material_kasar_milli(gadai baca data, material_ke)
+    potong := glb_material_alpha_potong_milli(gadai baca data, material_ke)
+    kalau (metalik < 0 atau metalik > 1000 atau kasar < 0 atau kasar > 1000) {
+        balik 0
+    }
+    kalau (potong < 0 atau potong > 1000) {
+        balik 0
+    }
+    kalau (glb_material_alpha_mode(gadai baca data, material_ke) < 0) {
+        balik 0
+    }
+    komponen := 0
+    selama (komponen < 4) {
+        warna := glb_material_warna_milli(gadai baca data, material_ke, komponen)
+        kalau (warna < 0 atau warna > 1000) {
+            balik 0
+        }
+        komponen = komponen + 1
+    }
+    komponen = 0
+    selama (komponen < 3) {
+        emisif := glb_material_emisif_milli(gadai baca data, material_ke, komponen)
+        kalau (emisif < 0 atau emisif > 4000) {
+            balik 0
+        }
+        komponen = komponen + 1
+    }
+    jenis := 0
+    selama (jenis < 5) {
+        kunci := glb_material_tekstur_kunci(jenis)
+        kalau (glb_cari_di_objek(gadai baca data, objek, gadai baca kunci) >= 0) {
+            tekstur := glb_material_tekstur(gadai baca data, material_ke, jenis)
+            kalau (tekstur < 0 atau tekstur >= glb_tekstur_jumlah(gadai baca data)) {
+                balik 0
+            }
+        }
+        jenis = jenis + 1
+    }
+    balik 1
+}
+
+f glb_node_objek(gadai baca data: teks, node_ke: angka) hasil angka {
+    balik glb_objek_ke(gadai baca data, "\"nodes\":[", node_ke)
+}
+
+f glb_node_anak_jumlah(gadai baca data: teks, node_ke: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_larik_bulat_jumlah_di(gadai baca data, objek, "\"children\":[")
+}
+
+f glb_node_anak_ke(gadai baca data: teks, node_ke: angka, ke: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_larik_bulat_ke_di(gadai baca data, objek, "\"children\":[", ke)
+}
+
+// Kunci transform jenis 0 geser 1 putar kuaternion 2 skala
+f glb_node_transform_kunci(jenis: angka) hasil teks {
+    kalau (jenis == 0) {
+        balik "\"translation\":["
+    }
+    kalau (jenis == 1) {
+        balik "\"rotation\":["
+    }
+    kalau (jenis == 2) {
+        balik "\"scale\":["
+    }
+    balik ""
+}
+
+f glb_node_transform_ada(gadai baca data: teks, node_ke: angka, jenis: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kunci := glb_node_transform_kunci(jenis)
+    kalau (objek < 0 atau teks::panjang(gadai baca kunci) == 0) {
+        balik 0 - 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, gadai baca kunci) >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+f glb_node_matriks_ada(gadai baca data: teks, node_ke: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"matrix\":[") >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+// Elemen matriks node urutan kolom ke 0 sampai 15 milli
+// bawaan identitas bila matriks atau elemen tidak ada
+f glb_node_matriks_milli(gadai baca data: teks, node_ke: angka, ke: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kalau (objek < 0 atau ke < 0 atau ke > 15) {
+        balik 0
+    }
+    bawaan := 0
+    kalau (ke % 5 == 0) {
+        bawaan = 1000
+    }
+    balik glb_larik_desimal_ke(gadai baca data, objek, "\"matrix\":[", ke, bawaan)
+}
+
+// Transform node milli jenis dan komponen seperti kunci di atas
+// Node matriks tanpa TRS geser dari elemen 12 13 14 skala dari
+// panjang kolom putaran identitas batas rotasi matriks belum
+// diekstrak jadi batch node matriks berputar tidak setia penuh
+f glb_node_transform_milli(gadai baca data: teks, node_ke: angka, jenis: angka, komponen: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kunci := glb_node_transform_kunci(jenis)
+    kalau (objek < 0 atau teks::panjang(gadai baca kunci) == 0) {
+        balik 0
+    }
+    batas_komponen := 2
+    kalau (jenis == 1) {
+        batas_komponen = 3
+    }
+    kalau (komponen < 0 atau komponen > batas_komponen) {
+        balik 0
+    }
+    bawaan := 0
+    kalau (jenis == 2) {
+        bawaan = 1000
+    }
+    kalau (jenis == 1 dan komponen == 3) {
+        bawaan = 1000
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, gadai baca kunci) >= 0) {
+        balik glb_larik_desimal_ke(gadai baca data, objek, gadai baca kunci, komponen, bawaan)
+    }
+    kalau (glb_node_matriks_ada(gadai baca data, node_ke) == 1) {
+        kalau (jenis == 0) {
+            balik glb_node_matriks_milli(gadai baca data, node_ke, 12 + komponen)
+        }
+        kalau (jenis == 2) {
+            a := glb_node_matriks_milli(gadai baca data, node_ke, komponen)
+            b := glb_node_matriks_milli(gadai baca data, node_ke, komponen + 4)
+            c := glb_node_matriks_milli(gadai baca data, node_ke, komponen + 8)
+            balik model_akar_bulat(a * a + b * b + c * c)
+        }
+    }
+    balik bawaan
+}
+
+f glb_mesh_objek(gadai baca data: teks, mesh_ke: angka) hasil angka {
+    balik glb_objek_ke(gadai baca data, "\"meshes\":[", mesh_ke)
+}
+
+f glb_mesh_primitif_jumlah(gadai baca data: teks, mesh_ke: angka) hasil angka {
+    objek := glb_mesh_objek(gadai baca data, mesh_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_objek_larik_jumlah_di(gadai baca data, objek, "\"primitives\":[")
+}
+
+f glb_primitif_objek(gadai baca data: teks, mesh_ke: angka, primitif_ke: angka) hasil angka {
+    objek := glb_mesh_objek(gadai baca data, mesh_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_objek_larik_ke_di(gadai baca data, objek, "\"primitives\":[", primitif_ke)
+}
+
+// Material primitif negatif satu bahan bawaan atau primitif liar
+f glb_primitif_material(gadai baca data: teks, mesh_ke: angka, primitif_ke: angka) hasil angka {
+    objek := glb_primitif_objek(gadai baca data, mesh_ke, primitif_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_kunci_di_objek(gadai baca data, objek, "\"material\":")
+}
+
+f glb_primitif_indeks_akses(gadai baca data: teks, mesh_ke: angka, primitif_ke: angka) hasil angka {
+    objek := glb_primitif_objek(gadai baca data, mesh_ke, primitif_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_kunci_di_objek(gadai baca data, objek, "\"indices\":")
+}
+
+// Akses atribut primitif ini kunci contoh POSITION dengan
+// tanda kutip dan titik dua pemanggil yang menulis kuncinya
+f glb_primitif_atribut_akses(gadai baca data: teks, mesh_ke: angka, primitif_ke: angka, gadai baca kunci_atribut: teks) hasil angka {
+    objek := glb_primitif_objek(gadai baca data, mesh_ke, primitif_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    balik glb_kunci_di_objek(gadai baca data, objek, gadai baca kunci_atribut)
+}
+
+// Mode primitif bawaan 4 segitiga negatif primitif liar
+f glb_primitif_mode(gadai baca data: teks, mesh_ke: angka, primitif_ke: angka) hasil angka {
+    objek := glb_primitif_objek(gadai baca data, mesh_ke, primitif_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    mode := glb_kunci_di_objek(gadai baca data, objek, "\"mode\":")
+    kalau (mode < 0) {
+        balik 4
+    }
+    balik mode
+}
+
+f glb_node_instans_ada(gadai baca data: teks, node_ke: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kalau (objek < 0) {
+        balik 0 - 1
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"EXT_mesh_gpu_instancing\"") >= 0) {
+        balik 1
+    }
+    balik 0
+}
+
+// Kunci atribut instance jenis 0 geser 1 putar 2 skala
+f glb_instans_kunci(jenis: angka) hasil teks {
+    kalau (jenis == 0) {
+        balik "\"TRANSLATION\":"
+    }
+    kalau (jenis == 1) {
+        balik "\"ROTATION\":"
+    }
+    kalau (jenis == 2) {
+        balik "\"SCALE\":"
+    }
+    balik ""
+}
+
+// Akses atribut instance di dalam ekstensi node ini saja
+f glb_node_instans_akses(gadai baca data: teks, node_ke: angka, jenis: angka) hasil angka {
+    objek := glb_node_objek(gadai baca data, node_ke)
+    kunci := glb_instans_kunci(jenis)
+    kalau (objek < 0 atau teks::panjang(gadai baca kunci) == 0) {
+        balik 0 - 1
+    }
+    p_ekstensi := glb_cari_di_objek(gadai baca data, objek, "\"EXT_mesh_gpu_instancing\"")
+    kalau (p_ekstensi < 0) {
+        balik 0 - 1
+    }
+    akhir := glb_objek_akhir(gadai baca data, objek)
+    p := model_cari(gadai baca data, gadai baca kunci, p_ekstensi)
+    kalau (p < 0 atau p + teks::panjang(gadai baca kunci) > akhir) {
+        balik 0 - 1
+    }
+    balik model_angka_setelah(gadai baca data, p + teks::panjang(gadai baca kunci))
+}
+
+// Satu akses instance sah float komponen dan hitung cocok
+f glb_instans_akses_sah(gadai baca data: teks, akses: angka, komponen_harap: angka, hitung_harap: angka) hasil angka {
+    kalau (glb_akses_sah(gadai baca data, akses) == 0) {
+        balik 0
+    }
+    kalau (glb_akses_komponen_jumlah(gadai baca data, akses) != komponen_harap) {
+        balik 0
+    }
+    kalau (glb_akses_jenis_komponen(gadai baca data, akses) != 5126) {
+        balik 0
+    }
+    hitung := glb_akses_hitung(gadai baca data, akses)
+    kalau (hitung < 1 atau hitung > 65536) {
+        balik 0
+    }
+    kalau (hitung_harap > 0 dan hitung != hitung_harap) {
+        balik 0
+    }
+    balik 1
+}
+
+// Jumlah instance efektif node biasa satu ekstensi N
+// negatif satu ekstensi rusak hitung tidak cocok fail closed
+f glb_node_instans_jumlah(gadai baca data: teks, node_ke: angka) hasil angka {
+    ada := glb_node_instans_ada(gadai baca data, node_ke)
+    kalau (ada < 0) {
+        balik 0 - 1
+    }
+    kalau (ada == 0) {
+        balik 1
+    }
+    akses_geser := glb_node_instans_akses(gadai baca data, node_ke, 0)
+    kalau (akses_geser < 0 atau glb_instans_akses_sah(gadai baca data, akses_geser, 3, 0) == 0) {
+        balik 0 - 1
+    }
+    jumlah := glb_akses_hitung(gadai baca data, akses_geser)
+    akses_putar := glb_node_instans_akses(gadai baca data, node_ke, 1)
+    kalau (akses_putar >= 0 dan glb_instans_akses_sah(gadai baca data, akses_putar, 4, jumlah) == 0) {
+        balik 0 - 1
+    }
+    akses_skala := glb_node_instans_akses(gadai baca data, node_ke, 2)
+    kalau (akses_skala >= 0 dan glb_instans_akses_sah(gadai baca data, akses_skala, 3, jumlah) == 0) {
+        balik 0 - 1
+    }
+    balik jumlah
+}
+
+// Bawaan instance identitas jenis dan komponen
+f glb_instans_bawaan(jenis: angka, komponen: angka) hasil angka {
+    kalau (jenis == 2) {
+        balik 1000
+    }
+    kalau (jenis == 1 dan komponen == 3) {
+        balik 1000
+    }
+    balik 0
+}
+
+// Nilai mentah instance milli belum komposisi transform node
+// Node biasa ke nol hasil identitas komposisi memberi node saja
+f glb_node_instans_milli(gadai baca data: teks, node_ke: angka, ke: angka, jenis: angka, komponen: angka) hasil angka {
+    batas_komponen := 2
+    kalau (jenis == 1) {
+        batas_komponen = 3
+    }
+    kalau (jenis < 0 atau jenis > 2 atau komponen < 0 atau komponen > batas_komponen) {
+        balik 0
+    }
+    jumlah := glb_node_instans_jumlah(gadai baca data, node_ke)
+    kalau (jumlah < 0 atau ke < 0 atau ke >= jumlah) {
+        balik 0
+    }
+    akses := glb_node_instans_akses(gadai baca data, node_ke, jenis)
+    kalau (akses < 0) {
+        balik glb_instans_bawaan(jenis, komponen)
+    }
+    balik glb_akses_baca_milli(gadai baca data, akses, ke, komponen)
+}
+
+// Byte teks nilai dimodulo 256
+f model_byte_teks(v: angka) hasil teks {
+    nilai := v % 256
+    kalau (nilai < 0) {
+        nilai = nilai + 256
+    }
+    balik teks::dari_byte(nilai)
+}
+
+f model_u32le_teks(v: angka) hasil teks {
+    nilai := v % 4294967296
+    kalau (nilai < 0) {
+        nilai = nilai + 4294967296
+    }
+    balik model_byte_teks(nilai) + model_byte_teks(nilai / 256) + model_byte_teks(nilai / 65536) + model_byte_teks(nilai / 16777216)
+}
+
+f model_i32le_teks(v: angka) hasil teks {
+    balik model_u32le_teks(v)
+}
+
+f model_baca_u32le_teks(gadai baca data: teks, pos: angka) hasil angka {
+    kalau (pos < 0 atau pos + 4 > teks::panjang(gadai baca data)) {
+        balik 0
+    }
+    balik teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256 + teks::byte_di(gadai baca data, pos + 2) * 65536 + teks::byte_di(gadai baca data, pos + 3) * 16777216
+}
+
+f model_baca_i32le_teks(gadai baca data: teks, pos: angka) hasil angka {
+    nilai := model_baca_u32le_teks(gadai baca data, pos)
+    kalau (nilai >= 2147483648) {
+        nilai = nilai - 4294967296
+    }
+    balik nilai
+}
+
+// Deskriptor akses terkemas 32 byte i32 posisi dasar absolut
+// stride hitung komponen jenis komponen ternormal cadangan dua
+// Resolusi JSON dan validasi sekali baca instance sesudahnya
+// langsung ke BIN tanpa memindai JSON per instance
+f glb_akses_deskriptor_teks(gadai baca data: teks, akses: angka) hasil teks {
+    kalau (glb_akses_sah(gadai baca data, akses) == 0) {
+        balik ""
+    }
+    objek := glb_akses_objek(gadai baca data, akses)
+    hitung := glb_kunci_di_objek(gadai baca data, objek, "\"count\":")
+    jenis_komponen := glb_kunci_di_objek(gadai baca data, objek, "\"componentType\":")
+    komponen := glb_akses_komponen_jumlah(gadai baca data, akses)
+    tampilan := glb_kunci_di_objek(gadai baca data, objek, "\"bufferView\":")
+    objek_tampilan := glb_objek_ke(gadai baca data, "\"bufferViews\":[", tampilan)
+    geser_tampilan := glb_kunci_di_objek(gadai baca data, objek_tampilan, "\"byteOffset\":")
+    kalau (geser_tampilan < 0) {
+        geser_tampilan = 0
+    }
+    geser_akses := glb_kunci_di_objek(gadai baca data, objek, "\"byteOffset\":")
+    kalau (geser_akses < 0) {
+        geser_akses = 0
+    }
+    stride := glb_kunci_di_objek(gadai baca data, objek_tampilan, "\"byteStride\":")
+    kalau (stride < 0) {
+        stride = komponen * glb_komponen_byte(jenis_komponen)
+    }
+    ternormal := 0
+    kalau (glb_cari_di_objek(gadai baca data, objek, "\"normalized\":true") >= 0) {
+        ternormal = 1
+    }
+    dasar := glb_bin_dasar(gadai baca data) + geser_tampilan + geser_akses
+    hasil := model_i32le_teks(dasar) + model_i32le_teks(stride)
+    hasil = hasil + model_i32le_teks(hitung) + model_i32le_teks(komponen)
+    hasil = hasil + model_i32le_teks(jenis_komponen) + model_i32le_teks(ternormal)
+    hasil = hasil + model_i32le_teks(0) + model_i32le_teks(0)
+    balik hasil
+}
+
+f glb_deskriptor_bidang(gadai baca deskriptor: teks, bidang: angka) hasil angka {
+    kalau (teks::panjang(gadai baca deskriptor) != 32 atau bidang < 0 atau bidang > 7) {
+        balik 0
+    }
+    balik model_baca_i32le_teks(gadai baca deskriptor, bidang * 4)
+}
+
+// Baca komponen lewat deskriptor hasil milli atau ternormal
+f glb_deskriptor_baca_milli(gadai baca data: teks, gadai baca deskriptor: teks, elemen: angka, komponen: angka) hasil angka {
+    kalau (teks::panjang(gadai baca deskriptor) != 32) {
+        balik 0
+    }
+    dasar := glb_deskriptor_bidang(gadai baca deskriptor, 0)
+    stride := glb_deskriptor_bidang(gadai baca deskriptor, 1)
+    hitung := glb_deskriptor_bidang(gadai baca deskriptor, 2)
+    jumlah_komponen := glb_deskriptor_bidang(gadai baca deskriptor, 3)
+    jenis_komponen := glb_deskriptor_bidang(gadai baca deskriptor, 4)
+    ternormal := glb_deskriptor_bidang(gadai baca deskriptor, 5)
+    kalau (elemen < 0 atau elemen >= hitung atau komponen < 0 atau komponen >= jumlah_komponen) {
+        balik 0
+    }
+    pos := dasar + elemen * stride + komponen * glb_komponen_byte(jenis_komponen)
+    kalau (pos < 0 atau pos + glb_komponen_byte(jenis_komponen) > teks::panjang(gadai baca data)) {
+        balik 0
+    }
+    kalau (jenis_komponen == 5126) {
+        balik model_f32_milli(model_u32le(gadai baca data, pos))
+    }
+    kalau (jenis_komponen == 5121) {
+        v := teks::byte_di(gadai baca data, pos)
+        kalau (ternormal == 1) {
+            balik v * 1000 / 255
+        }
+        balik v
+    }
+    kalau (jenis_komponen == 5120) {
+        v2 := teks::byte_di(gadai baca data, pos)
+        kalau (v2 >= 128) {
+            v2 = v2 - 256
+        }
+        kalau (ternormal == 1) {
+            hasil := v2 * 1000 / 127
+            kalau (hasil < 0 - 1000) {
+                hasil = 0 - 1000
+            }
+            balik hasil
+        }
+        balik v2
+    }
+    kalau (jenis_komponen == 5123) {
+        v3 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (ternormal == 1) {
+            balik v3 * 1000 / 65535
+        }
+        balik v3
+    }
+    kalau (jenis_komponen == 5122) {
+        v4 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (v4 >= 32768) {
+            v4 = v4 - 65536
+        }
+        kalau (ternormal == 1) {
+            hasil2 := v4 * 1000 / 32767
+            kalau (hasil2 < 0 - 1000) {
+                hasil2 = 0 - 1000
+            }
+            balik hasil2
+        }
+        balik v4
+    }
+    kalau (jenis_komponen == 5125) {
+        balik model_u32le(gadai baca data, pos)
+    }
+    balik 0
+}
+
+// Kali kuaternion milli a sesudah b komponen 0 x 1 y 2 z 3 w
+f model_kuaternion_kali_milli(ax: angka, ay: angka, az: angka, aw: angka, bx: angka, by: angka, bz: angka, bw: angka, komponen: angka) hasil angka {
+    kalau (komponen == 0) {
+        balik (aw * bx + ax * bw + ay * bz - az * by) / 1000
+    }
+    kalau (komponen == 1) {
+        balik (aw * by - ax * bz + ay * bw + az * bx) / 1000
+    }
+    kalau (komponen == 2) {
+        balik (aw * bz + ax * by - ay * bx + az * bw) / 1000
+    }
+    kalau (komponen == 3) {
+        balik (aw * bw - ax * bx - ay * by - az * bz) / 1000
+    }
+    balik 0
+}
+
+// Putar vektor milli oleh kuaternion milli sumbu hasil 0 1 2
+f model_kuaternion_putar_milli(qx: angka, qy: angka, qz: angka, qw: angka, vx: angka, vy: angka, vz: angka, sumbu: angka) hasil angka {
+    tx := 2 * (qy * vz - qz * vy) / 1000
+    ty := 2 * (qz * vx - qx * vz) / 1000
+    tz := 2 * (qx * vy - qy * vx) / 1000
+    kalau (sumbu == 0) {
+        balik vx + (qw * tx + qy * tz - qz * ty) / 1000
+    }
+    kalau (sumbu == 1) {
+        balik vy + (qw * ty + qz * tx - qx * tz) / 1000
+    }
+    kalau (sumbu == 2) {
+        balik vz + (qw * tz + qx * ty - qy * tx) / 1000
+    }
+    balik 0
+}
+
+// Normalisasi satu komponen kuaternion milli panjang nol nol
+f model_kuaternion_normal_milli(qx: angka, qy: angka, qz: angka, qw: angka, komponen: angka) hasil angka {
+    panjang := model_akar_bulat(qx * qx + qy * qy + qz * qz + qw * qw)
+    kalau (panjang == 0) {
+        balik 0
+    }
+    kalau (komponen == 0) {
+        balik qx * 1000 / panjang
+    }
+    kalau (komponen == 1) {
+        balik qy * 1000 / panjang
+    }
+    kalau (komponen == 2) {
+        balik qz * 1000 / panjang
+    }
+    kalau (komponen == 3) {
+        balik qw * 1000 / panjang
+    }
+    balik 0
+}
+
+f glb_batch_stride() hasil angka {
+    balik 64
+}
+
+f glb_batch_maks_instance() hasil angka {
+    balik 65536
+}
+
+// Permille ke u8 jepit 0 sampai 255
+f glb_permille_u8(v: angka) hasil angka {
+    nilai := v * 255 / 1000
+    kalau (nilai < 0) {
+        balik 0
+    }
+    kalau (nilai > 255) {
+        balik 255
+    }
+    balik nilai
+}
+
+// Bahan terkemas 12 byte warna dasar RGBA metalik kasar mode
+// alpha bendera emisif RGB alpha potong bendera bit0 dua sisi
+// bit3 emisif bukan nol bit1 bit2 diisi pembangun rekaman
+// Material negatif satu bahan bawaan glTF teks kosong rusak
+f glb_bahan_teks(gadai baca data: teks, material_ke: angka) hasil teks {
+    kalau (material_ke == 0 - 1) {
+        hasil := model_byte_teks(255) + model_byte_teks(255)
+        hasil = hasil + model_byte_teks(255) + model_byte_teks(255)
+        hasil = hasil + model_byte_teks(255) + model_byte_teks(255)
+        hasil = hasil + model_byte_teks(0) + model_byte_teks(0)
+        hasil = hasil + model_byte_teks(0) + model_byte_teks(0)
+        hasil = hasil + model_byte_teks(0) + model_byte_teks(127)
+        balik hasil
+    }
+    kalau (glb_material_pbr_sah(gadai baca data, material_ke) == 0) {
+        balik ""
+    }
+    bendera := 0
+    kalau (glb_material_dua_sisi(gadai baca data, material_ke) == 1) {
+        bendera = bendera + 1
+    }
+    emisif_r := glb_material_emisif_milli(gadai baca data, material_ke, 0)
+    emisif_g := glb_material_emisif_milli(gadai baca data, material_ke, 1)
+    emisif_b := glb_material_emisif_milli(gadai baca data, material_ke, 2)
+    kalau (emisif_r > 0 atau emisif_g > 0 atau emisif_b > 0) {
+        bendera = bendera + 8
+    }
+    hasil2 := model_byte_teks(glb_permille_u8(glb_material_warna_milli(gadai baca data, material_ke, 0)))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_warna_milli(gadai baca data, material_ke, 1)))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_warna_milli(gadai baca data, material_ke, 2)))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_warna_milli(gadai baca data, material_ke, 3)))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_metalik_milli(gadai baca data, material_ke)))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_kasar_milli(gadai baca data, material_ke)))
+    hasil2 = hasil2 + model_byte_teks(glb_material_alpha_mode(gadai baca data, material_ke))
+    hasil2 = hasil2 + model_byte_teks(bendera)
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(emisif_r))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(emisif_g))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(emisif_b))
+    hasil2 = hasil2 + model_byte_teks(glb_permille_u8(glb_material_alpha_potong_milli(gadai baca data, material_ke)))
+    balik hasil2
+}
+
+// Transform node terkemas 40 byte i32 geser3 putar4 skala3
+// Kuaternion dinormalisasi teks kosong node atau nilai liar
+f glb_node_transform_teks(gadai baca data: teks, node_ke: angka) hasil teks {
+    kalau (glb_node_objek(gadai baca data, node_ke) < 0) {
+        balik ""
+    }
+    qx := glb_node_transform_milli(gadai baca data, node_ke, 1, 0)
+    qy := glb_node_transform_milli(gadai baca data, node_ke, 1, 1)
+    qz := glb_node_transform_milli(gadai baca data, node_ke, 1, 2)
+    qw := glb_node_transform_milli(gadai baca data, node_ke, 1, 3)
+    kalau (model_mutlak(qx) > 10000 atau model_mutlak(qy) > 10000 atau model_mutlak(qz) > 10000 atau model_mutlak(qw) > 10000) {
+        balik ""
+    }
+    kalau (qx * qx + qy * qy + qz * qz + qw * qw == 0) {
+        balik ""
+    }
+    hasil := ""
+    komponen := 0
+    selama (komponen < 3) {
+        nilai := glb_node_transform_milli(gadai baca data, node_ke, 0, komponen)
+        kalau (model_mutlak(nilai) > 2000000000) {
+            balik ""
+        }
+        hasil = hasil + model_i32le_teks(nilai)
+        komponen = komponen + 1
+    }
+    komponen = 0
+    selama (komponen < 4) {
+        hasil = hasil + model_i32le_teks(model_kuaternion_normal_milli(qx, qy, qz, qw, komponen))
+        komponen = komponen + 1
+    }
+    komponen = 0
+    selama (komponen < 3) {
+        nilai2 := glb_node_transform_milli(gadai baca data, node_ke, 2, komponen)
+        kalau (model_mutlak(nilai2) > 100000000) {
+            balik ""
+        }
+        hasil = hasil + model_i32le_teks(nilai2)
+        komponen = komponen + 1
+    }
+    balik hasil
+}
+
+// Rekaman batch satu node primitif transform akhir per instance
+// Tata letak 64 byte geser xyz i32 putar xyzw i32 skala xyz i32
+// bahan 12 byte material i32 mesh i32 node i32
+// Deskriptor kosong berarti atribut instance bawaan identitas
+f glb_batch_rekaman_node(gadai baca data: teks, node_ke: angka, mesh_ke: angka, material_ke: angka, gadai baca transform_node: teks, gadai baca bahan: teks, gadai baca desk_geser: teks, gadai baca desk_putar: teks, gadai baca desk_skala: teks, jumlah: angka) hasil teks {
+    kalau (teks::panjang(gadai baca transform_node) != 40 atau teks::panjang(gadai baca bahan) != 12) {
+        balik ""
+    }
+    kalau (jumlah < 1 atau jumlah > glb_batch_maks_instance()) {
+        balik ""
+    }
+    node_tx := model_baca_i32le_teks(gadai baca transform_node, 0)
+    node_ty := model_baca_i32le_teks(gadai baca transform_node, 4)
+    node_tz := model_baca_i32le_teks(gadai baca transform_node, 8)
+    node_qx := model_baca_i32le_teks(gadai baca transform_node, 12)
+    node_qy := model_baca_i32le_teks(gadai baca transform_node, 16)
+    node_qz := model_baca_i32le_teks(gadai baca transform_node, 20)
+    node_qw := model_baca_i32le_teks(gadai baca transform_node, 24)
+    node_sx := model_baca_i32le_teks(gadai baca transform_node, 28)
+    node_sy := model_baca_i32le_teks(gadai baca transform_node, 32)
+    node_sz := model_baca_i32le_teks(gadai baca transform_node, 36)
+    bendera_tambah := 0
+    kalau (teks::panjang(gadai baca desk_putar) == 32) {
+        bendera_tambah = bendera_tambah + 2
+    }
+    kalau (teks::panjang(gadai baca desk_skala) == 32) {
+        bendera_tambah = bendera_tambah + 4
+    }
+    hasil := ""
+    ke := 0
+    selama (ke < jumlah) {
+        inst_tx := 0
+        inst_ty := 0
+        inst_tz := 0
+        inst_qx := 0
+        inst_qy := 0
+        inst_qz := 0
+        inst_qw := 1000
+        inst_sx := 1000
+        inst_sy := 1000
+        inst_sz := 1000
+        kalau (teks::panjang(gadai baca desk_geser) == 32) {
+            inst_tx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 0)
+            inst_ty = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 1)
+            inst_tz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_geser, ke, 2)
+        }
+        kalau (teks::panjang(gadai baca desk_putar) == 32) {
+            inst_qx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 0)
+            inst_qy = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 1)
+            inst_qz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 2)
+            inst_qw = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_putar, ke, 3)
+        }
+        kalau (teks::panjang(gadai baca desk_skala) == 32) {
+            inst_sx = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 0)
+            inst_sy = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 1)
+            inst_sz = glb_deskriptor_baca_milli(gadai baca data, gadai baca desk_skala, ke, 2)
+        }
+        kalau (model_mutlak(inst_qx) > 10000 atau model_mutlak(inst_qy) > 10000 atau model_mutlak(inst_qz) > 10000 atau model_mutlak(inst_qw) > 10000) {
+            balik ""
+        }
+        kalau (inst_qx * inst_qx + inst_qy * inst_qy + inst_qz * inst_qz + inst_qw * inst_qw == 0) {
+            balik ""
+        }
+        nqx := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 0)
+        nqy := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 1)
+        nqz := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 2)
+        nqw := model_kuaternion_normal_milli(inst_qx, inst_qy, inst_qz, inst_qw, 3)
+        skala_x := node_sx * inst_sx / 1000
+        skala_y := node_sy * inst_sy / 1000
+        skala_z := node_sz * inst_sz / 1000
+        kalau (model_mutlak(skala_x) > 100000000 atau model_mutlak(skala_y) > 100000000 atau model_mutlak(skala_z) > 100000000) {
+            balik ""
+        }
+        geser_skala_x := inst_tx * node_sx / 1000
+        geser_skala_y := inst_ty * node_sy / 1000
+        geser_skala_z := inst_tz * node_sz / 1000
+        akhir_tx := node_tx + model_kuaternion_putar_milli(node_qx, node_qy, node_qz, node_qw, geser_skala_x, geser_skala_y, geser_skala_z, 0)
+        akhir_ty := node_ty + model_kuaternion_putar_milli(node_qx, node_qy, node_qz, node_qw, geser_skala_x, geser_skala_y, geser_skala_z, 1)
+        akhir_tz := node_tz + model_kuaternion_putar_milli(node_qx, node_qy, node_qz, node_qw, geser_skala_x, geser_skala_y, geser_skala_z, 2)
+        kalau (model_mutlak(akhir_tx) > 2000000000 atau model_mutlak(akhir_ty) > 2000000000 atau model_mutlak(akhir_tz) > 2000000000) {
+            balik ""
+        }
+        mentah_qx := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 0)
+        mentah_qy := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 1)
+        mentah_qz := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 2)
+        mentah_qw := model_kuaternion_kali_milli(node_qx, node_qy, node_qz, node_qw, nqx, nqy, nqz, nqw, 3)
+        akhir_qx := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 0)
+        akhir_qy := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 1)
+        akhir_qz := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 2)
+        akhir_qw := model_kuaternion_normal_milli(mentah_qx, mentah_qy, mentah_qz, mentah_qw, 3)
+        hasil = hasil + model_i32le_teks(akhir_tx) + model_i32le_teks(akhir_ty) + model_i32le_teks(akhir_tz)
+        hasil = hasil + model_i32le_teks(akhir_qx) + model_i32le_teks(akhir_qy)
+        hasil = hasil + model_i32le_teks(akhir_qz) + model_i32le_teks(akhir_qw)
+        hasil = hasil + model_i32le_teks(skala_x) + model_i32le_teks(skala_y) + model_i32le_teks(skala_z)
+        byte_ke := 0
+        selama (byte_ke < 12) {
+            nilai_byte := teks::byte_di(gadai baca bahan, byte_ke)
+            kalau (byte_ke == 7) {
+                nilai_byte = nilai_byte + bendera_tambah
+            }
+            hasil = hasil + model_byte_teks(nilai_byte)
+            byte_ke = byte_ke + 1
+        }
+        hasil = hasil + model_i32le_teks(material_ke)
+        hasil = hasil + model_i32le_teks(mesh_ke)
+        hasil = hasil + model_i32le_teks(node_ke)
+        ke = ke + 1
+    }
+    balik hasil
+}
+
+// Inti kemas batch node pilih negatif semua node mesh
+// Primitif pilih negatif semua primitif node terpilih
+// Kepala 48 byte CHIB versi jumlah stride mesh material mode
+// posisi indeks pasangan node primitif cadangan cadangan
+// Nilai kepala 4294967295 campuran atau bahan bawaan pada
+// material rekaman tetap membawa mesh material node persis
+// Gagal di titik mana pun hasil teks kosong tanpa batch sebagian
+f glb_batch_kemas_inti(gadai baca data: teks, node_pilih: angka, primitif_pilih: angka) hasil teks {
+    kalau (glb_sah(gadai baca data) == 0) {
+        balik ""
+    }
+    kalau (node_pilih < 0 - 1 atau primitif_pilih < 0 - 1) {
+        balik ""
+    }
+    node_total := glb_node_jumlah(gadai baca data)
+    mesh_total := glb_mesh_jumlah(gadai baca data)
+    material_total := glb_material_jumlah(gadai baca data)
+    kalau (node_total < 1 atau mesh_total < 1) {
+        balik ""
+    }
+    kalau (node_pilih >= node_total) {
+        balik ""
+    }
+    node_awal := 0
+    node_akhir := node_total - 1
+    kalau (node_pilih >= 0) {
+        node_awal = node_pilih
+        node_akhir = node_pilih
+    }
+    total := 0
+    pasangan := 0
+    kepala_mesh := 4294967295
+    kepala_material := 4294967295
+    kepala_mode := 4294967295
+    kepala_posisi := 4294967295
+    kepala_indeks := 4294967295
+    rekaman := ""
+    lintasan := 0
+    selama (lintasan < 2) {
+        node_ke := node_awal
+        selama (node_ke <= node_akhir) {
+            mesh_ke := glb_node_mesh(gadai baca data, node_ke)
+            proses := 1
+            kalau (mesh_ke < 0) {
+                proses = 0
+                kalau (node_pilih >= 0) {
+                    balik ""
+                }
+            }
+            kalau (proses == 1) {
+                kalau (mesh_ke >= mesh_total) {
+                    balik ""
+                }
+                primitif_total := glb_mesh_primitif_jumlah(gadai baca data, mesh_ke)
+                kalau (primitif_total < 1) {
+                    balik ""
+                }
+                kalau (primitif_pilih >= primitif_total) {
+                    balik ""
+                }
+                primitif_awal := 0
+                primitif_akhir := primitif_total - 1
+                kalau (primitif_pilih >= 0) {
+                    primitif_awal = primitif_pilih
+                    primitif_akhir = primitif_pilih
+                }
+                primitif_ke := primitif_awal
+                selama (primitif_ke <= primitif_akhir) {
+                    material_ke := glb_primitif_material(gadai baca data, mesh_ke, primitif_ke)
+                    kalau (material_ke >= material_total) {
+                        balik ""
+                    }
+                    mode := glb_primitif_mode(gadai baca data, mesh_ke, primitif_ke)
+                    kalau (mode < 0 atau mode > 6) {
+                        balik ""
+                    }
+                    akses_posisi := glb_primitif_atribut_akses(gadai baca data, mesh_ke, primitif_ke, "\"POSITION\":")
+                    kalau (akses_posisi < 0 atau glb_akses_sah(gadai baca data, akses_posisi) == 0) {
+                        balik ""
+                    }
+                    posisi_hitung := glb_akses_hitung(gadai baca data, akses_posisi)
+                    kalau (posisi_hitung < 1) {
+                        balik ""
+                    }
+                    akses_indeks := glb_primitif_indeks_akses(gadai baca data, mesh_ke, primitif_ke)
+                    indeks_hitung := 0
+                    kalau (akses_indeks >= 0) {
+                        kalau (glb_akses_sah(gadai baca data, akses_indeks) == 0) {
+                            balik ""
+                        }
+                        indeks_hitung = glb_akses_hitung(gadai baca data, akses_indeks)
+                    }
+                    instans_jumlah := glb_node_instans_jumlah(gadai baca data, node_ke)
+                    kalau (instans_jumlah < 1) {
+                        balik ""
+                    }
+                    transform_node := glb_node_transform_teks(gadai baca data, node_ke)
+                    bahan := glb_bahan_teks(gadai baca data, material_ke)
+                    kalau (teks::panjang(gadai baca transform_node) != 40 atau teks::panjang(gadai baca bahan) != 12) {
+                        balik ""
+                    }
+                    kalau (lintasan == 0) {
+                        total = total + instans_jumlah
+                        pasangan = pasangan + 1
+                        kalau (node_pilih >= 0 dan primitif_pilih >= 0) {
+                            kepala_mesh = mesh_ke
+                            kalau (material_ke >= 0) {
+                                kepala_material = material_ke
+                            }
+                            kepala_mode = mode
+                            kepala_posisi = posisi_hitung
+                            kepala_indeks = indeks_hitung
+                        }
+                    }
+                    kalau (lintasan == 1) {
+                        desk_geser := ""
+                        desk_putar := ""
+                        desk_skala := ""
+                        akses_geser := glb_node_instans_akses(gadai baca data, node_ke, 0)
+                        akses_putar := glb_node_instans_akses(gadai baca data, node_ke, 1)
+                        akses_skala := glb_node_instans_akses(gadai baca data, node_ke, 2)
+                        kalau (akses_geser >= 0) {
+                            desk_geser = glb_akses_deskriptor_teks(gadai baca data, akses_geser)
+                        }
+                        kalau (akses_putar >= 0) {
+                            desk_putar = glb_akses_deskriptor_teks(gadai baca data, akses_putar)
+                        }
+                        kalau (akses_skala >= 0) {
+                            desk_skala = glb_akses_deskriptor_teks(gadai baca data, akses_skala)
+                        }
+                        kalau (akses_geser >= 0 dan teks::panjang(gadai baca desk_geser) != 32) {
+                            balik ""
+                        }
+                        kalau (akses_putar >= 0 dan teks::panjang(gadai baca desk_putar) != 32) {
+                            balik ""
+                        }
+                        kalau (akses_skala >= 0 dan teks::panjang(gadai baca desk_skala) != 32) {
+                            balik ""
+                        }
+                        potong := glb_batch_rekaman_node(gadai baca data, node_ke, mesh_ke, material_ke, gadai baca transform_node, gadai baca bahan, gadai baca desk_geser, gadai baca desk_putar, gadai baca desk_skala, instans_jumlah)
+                        kalau (teks::panjang(gadai baca potong) != instans_jumlah * glb_batch_stride()) {
+                            balik ""
+                        }
+                        rekaman = rekaman + potong
+                    }
+                    primitif_ke = primitif_ke + 1
+                }
+            }
+            node_ke = node_ke + 1
+        }
+        kalau (lintasan == 0) {
+            kalau (total < 1 atau total > glb_batch_maks_instance() atau pasangan < 1) {
+                balik ""
+            }
+        }
+        lintasan = lintasan + 1
+    }
+    kalau (teks::panjang(gadai baca rekaman) != total * glb_batch_stride()) {
+        balik ""
+    }
+    kepala := "CHIB" + model_u32le_teks(1) + model_u32le_teks(total)
+    kepala = kepala + model_u32le_teks(glb_batch_stride()) + model_u32le_teks(kepala_mesh)
+    kepala = kepala + model_u32le_teks(kepala_material) + model_u32le_teks(kepala_mode)
+    kepala = kepala + model_u32le_teks(kepala_posisi) + model_u32le_teks(kepala_indeks)
+    kepala = kepala + model_u32le_teks(pasangan) + model_u32le_teks(0)
+    kepala = kepala + model_u32le_teks(0)
+    balik kepala + rekaman
+}
+
+// Kemas satu node satu primitif batch instance PBR
+f glb_batch_kemas_node(gadai baca data: teks, node_ke: angka, primitif_ke: angka) hasil teks {
+    kalau (node_ke < 0 atau primitif_ke < 0) {
+        balik ""
+    }
+    balik glb_batch_kemas_inti(gadai baca data, node_ke, primitif_ke)
+}
+
+// Kemas semua node mesh semua primitif satu batch campuran
+f glb_batch_kemas_semua(gadai baca data: teks) hasil teks {
+    balik glb_batch_kemas_inti(gadai baca data, 0 - 1, 0 - 1)
+}
+
+f glb_batch_sah(gadai baca batch: teks) hasil angka {
+    n := teks::panjang(gadai baca batch)
+    kalau (n < 48 + glb_batch_stride()) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca batch, 0) != 67 atau teks::byte_di(gadai baca batch, 1) != 72) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca batch, 2) != 73 atau teks::byte_di(gadai baca batch, 3) != 66) {
+        balik 0
+    }
+    kalau (model_baca_u32le_teks(gadai baca batch, 4) != 1) {
+        balik 0
+    }
+    jumlah := model_baca_u32le_teks(gadai baca batch, 8)
+    kalau (jumlah < 1 atau jumlah > glb_batch_maks_instance()) {
+        balik 0
+    }
+    kalau (model_baca_u32le_teks(gadai baca batch, 12) != glb_batch_stride()) {
+        balik 0
+    }
+    kalau (n != 48 + jumlah * glb_batch_stride()) {
+        balik 0
+    }
+    balik 1
+}
+
+f glb_batch_jumlah(gadai baca batch: teks) hasil angka {
+    kalau (glb_batch_sah(gadai baca batch) == 0) {
+        balik 0 - 1
+    }
+    balik model_baca_u32le_teks(gadai baca batch, 8)
+}
+
+// Kepala bidang 0 versi 1 jumlah 2 stride 3 mesh 4 material
+// 5 mode 6 posisi 7 indeks 8 pasangan node primitif
+f glb_batch_kepala(gadai baca batch: teks, bidang: angka) hasil angka {
+    kalau (glb_batch_sah(gadai baca batch) == 0 atau bidang < 0 atau bidang > 8) {
+        balik 0 - 1
+    }
+    balik model_baca_u32le_teks(gadai baca batch, 4 + bidang * 4)
+}
+
+// Rekaman i32 bidang 0..2 geser 3..6 putar xyzw 7..9 skala
+// 10 material 11 mesh 12 node hasil nol indeks liar
+f glb_batch_rekaman_i32(gadai baca batch: teks, ke: angka, bidang: angka) hasil angka {
+    jumlah := glb_batch_jumlah(gadai baca batch)
+    kalau (jumlah < 0 atau ke < 0 atau ke >= jumlah) {
+        balik 0
+    }
+    dasar := 48 + ke * glb_batch_stride()
+    kalau (bidang >= 0 dan bidang <= 9) {
+        balik model_baca_i32le_teks(gadai baca batch, dasar + bidang * 4)
+    }
+    kalau (bidang == 10) {
+        balik model_baca_i32le_teks(gadai baca batch, dasar + 52)
+    }
+    kalau (bidang == 11) {
+        balik model_baca_i32le_teks(gadai baca batch, dasar + 56)
+    }
+    kalau (bidang == 12) {
+        balik model_baca_i32le_teks(gadai baca batch, dasar + 60)
+    }
+    balik 0
+}
+
+// Rekaman u8 bidang 0..3 warna dasar RGBA 4 metalik 5 kasar
+// 6 mode alpha 7 bendera 8..10 emisif RGB 11 alpha potong
+// Bendera bit0 dua sisi bit1 putar instance bit2 skala
+// instance bit3 emisif bukan nol hasil nol indeks liar
+f glb_batch_rekaman_u8(gadai baca batch: teks, ke: angka, bidang: angka) hasil angka {
+    jumlah := glb_batch_jumlah(gadai baca batch)
+    kalau (jumlah < 0 atau ke < 0 atau ke >= jumlah atau bidang < 0 atau bidang > 11) {
+        balik 0
+    }
+    balik teks::byte_di(gadai baca batch, 48 + ke * glb_batch_stride() + 40 + bidang)
+}
+
+// Cek jumlah batch deterministik modulo prima negatif rusak
+f glb_batch_cek_jumlah(gadai baca batch: teks) hasil angka {
+    kalau (glb_batch_sah(gadai baca batch) == 0) {
+        balik 0 - 1
+    }
+    cek := 0
+    i := 0
+    selama (i < teks::panjang(gadai baca batch)) {
+        cek = (cek * 131 + teks::byte_di(gadai baca batch, i) + 1) % 1000000007
+        i = i + 1
+    }
+    balik cek
 }

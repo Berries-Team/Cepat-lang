@@ -1,6 +1,7 @@
-# Game Lengkap Cherry — fase 10
+# Game Lengkap Cherry — fase 11
 
-Contoh game lengkap Cherry: fluida ungu, kubus instancing 100rb,
+Contoh game lengkap Cherry: fluida ungu SPH tetangga hash grid
+(WebGPU compute), audio synth WebAudio on-demand, kubus instancing 100rb,
 partikel, post-chain HD, frame graph anggaran adaptif, keyboard
 WASD/panah/spasi, tombol sentuh, HUD skor/nyawa/level, jeda/mulai
 ulang, dan multiplayer WebSocket biner asli ke server native Vue.
@@ -36,16 +37,22 @@ Bangun server lewat Berries (Perify ketat, arsitektur ganda):
 ## Main
 
 - WASD/panah: gerak (prediksi lokal + input biner ke server).
-- Spasi/F/klik adegan: tembak, skor naik, fluida berguncang.
+- Spasi/F/klik adegan: tembak, skor naik, fluida berguncang, nada synth berbunyi.
 - P/Escape: jeda. R: mulai ulang. Enter: segarkan server (ping).
 - Tombol sentuh tersedia untuk HP. Gerakkan penunjuk di adegan
   untuk mengaduk fluida.
-- Lapisan bawah menampilkan diagnostik `gpu fase9:` dan
-  `gpu fase10:` (fluida, frame graph, anggaran, WebSocket) apa
-  adanya termasuk fallback CPU berlabel bila GPU tidak hidup.
+- Lapisan bawah menampilkan diagnostik `gpu fase9:`, `gpu fase10:`
+  (fluida SPH h/sel/sublangkah, frame graph, anggaran, WebSocket),
+  dan `gpu fase11:` (audio) apa adanya termasuk fallback berlabel
+  bila GPU/WebAudio tidak hidup. Tombol FLUIDA/AUDIO di lapisan
+  mematikan dan menghidupkan subsistemnya.
 
 ## Batas
 
-Fluida WebGPU medan tekanan + viskositas + aduk penunjuk (SPH
-tetangga penuh ada di native `stdlib/cherry/fluida.vu`). GPU HP/
-Termux ARM64 asli belum teruji untuk contoh ini.
+Fluida WebGPU SPH tetangga hash grid compute (kerapatan poly6,
+tekanan spiky, viskositas tetangga, sublangkah CFL adaptif,
+jumlah adaptif tier/anggaran sampai 100rb). Fallback WebGL2
+analitik dan CPU sampel berlabel jujur bukan SPH. Audio WebAudio
+synth osilator segitiga, konteks hanya dibuat saat bunyi/toggle
+pertama. GPU/WebAudio HP dan Termux ARM64 asli belum teruji
+untuk contoh ini.

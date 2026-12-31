@@ -1,0 +1,155 @@
+// Uji GLB Cherry fase 11 instance PBR batch terkemas native
+// scenes sengaja sebelum nodes larik angka scenes tidak boleh
+// terbaca sebagai larik objek nodes material kedua tanpa faktor
+// tidak boleh mewarisi faktor material pertama
+masukan <arus>
+masukan <teks>
+masukan "../stdlib/cherry/impor_model.vu"
+
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+
+f bita(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f u32le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256) + bita(v / 65536) + bita(v / 16777216)
+}
+
+f u16le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256)
+}
+
+f buat_glb(gadai baca json_awal: teks, gadai baca bin: teks) hasil teks {
+    json := json_awal
+    selama (teks::panjang(gadai baca json) % 4 != 0) {
+        json = json + " "
+    }
+    total := 12 + 8 + teks::panjang(gadai baca json) + 8 + teks::panjang(gadai baca bin)
+    glb := "glTF" + u32le(2) + u32le(total)
+    glb = glb + u32le(teks::panjang(gadai baca json)) + "JSON" + json
+    glb = glb + u32le(teks::panjang(gadai baca bin)) + "BIN" + bita(0) + bin
+    balik glb
+}
+
+f json_contoh(gadai baca metalik: teks, gadai baca skala_hitung: teks) hasil teks {
+    json := "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[2]}],"
+    json = json + "\"nodes\":["
+    json = json + "{\"mesh\":0,\"translation\":[1,2,3],\"rotation\":[0,0,0.707,0.707],\"scale\":[2,1,1],\"children\":[1],\"extensions\":{\"EXT_mesh_gpu_instancing\":{\"attributes\":{\"TRANSLATION\":2,\"ROTATION\":3,\"SCALE\":4}}}},"
+    json = json + "{\"mesh\":1,\"translation\":[0,0,-5]},"
+    json = json + "{\"children\":[0,1]}],"
+    json = json + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0},{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":1}]},{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+    json = json + "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0.5,0.25,1],\"metallicFactor\":" + metalik + ",\"roughnessFactor\":0.75,\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":0}},\"normalTexture\":{\"index\":0},\"emissiveFactor\":[0.1,0,0.2],\"alphaMode\":\"MASK\",\"alphaCutoff\":0.25,\"doubleSided\":true},{}],"
+    json = json + "\"textures\":[{\"source\":0}],\"images\":[{\"bufferView\":0,\"mimeType\":\"image/png\"}],"
+    json = json + "\"accessors\":["
+    json = json + "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+    json = json + "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},"
+    json = json + "{\"bufferView\":2,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},"
+    json = json + "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"},"
+    json = json + "{\"bufferView\":4,\"componentType\":5126,\"count\":" + skala_hitung + ",\"type\":\"VEC3\"}],"
+    json = json + "\"bufferViews\":["
+    json = json + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+    json = json + "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6},"
+    json = json + "{\"buffer\":0,\"byteOffset\":44,\"byteLength\":24},"
+    json = json + "{\"buffer\":0,\"byteOffset\":68,\"byteLength\":32},"
+    json = json + "{\"buffer\":0,\"byteOffset\":100,\"byteLength\":24}],"
+    json = json + "\"buffers\":[{\"byteLength\":124}]}"
+    balik json
+}
+
+fu() hasil angka {
+    gagal := 0
+    nol := u32le(0)
+    setengah := u32le(1056964608)
+    satu := u32le(1065353216)
+    dua := u32le(1073741824)
+    bin := nol + nol + nol + satu + nol + nol + nol + satu + nol
+    bin = bin + u16le(0) + u16le(1) + u16le(2) + bita(0) + bita(0)
+    bin = bin + satu + nol + nol + nol + satu + nol
+    bin = bin + nol + nol + nol + satu + nol + nol + satu + nol
+    bin = bin + satu + satu + satu + setengah + dua + satu
+    gagal = cek("bin panjang", teks::panjang(gadai baca bin) == 124, gagal)
+    glb := buat_glb(json_contoh("0.25", "2"), gadai baca bin)
+    gagal = cek("glb sah", glb_sah(gadai baca glb) == 1, gagal)
+    gagal = cek("node jumlah scenes dulu", glb_node_jumlah(gadai baca glb) == 3, gagal)
+    gagal = cek("node mesh", glb_node_mesh(gadai baca glb, 0) == 0 dan glb_node_mesh(gadai baca glb, 2) == 0 - 1, gagal)
+    gagal = cek("node anak", glb_node_anak_jumlah(gadai baca glb, 2) == 2 dan glb_node_anak_ke(gadai baca glb, 2, 1) == 1, gagal)
+    gagal = cek("node transform geser", glb_node_transform_milli(gadai baca glb, 0, 0, 0) == 1000 dan glb_node_transform_milli(gadai baca glb, 0, 0, 2) == 3000, gagal)
+    gagal = cek("node transform putar skala", glb_node_transform_milli(gadai baca glb, 0, 1, 2) == 707 dan glb_node_transform_milli(gadai baca glb, 0, 2, 0) == 2000, gagal)
+    gagal = cek("node transform negatif", glb_node_transform_milli(gadai baca glb, 1, 0, 2) == 0 - 5000, gagal)
+    gagal = cek("primitif jumlah", glb_mesh_primitif_jumlah(gadai baca glb, 0) == 2 dan glb_mesh_primitif_jumlah(gadai baca glb, 1) == 1, gagal)
+    gagal = cek("primitif material", glb_primitif_material(gadai baca glb, 0, 1) == 1 dan glb_primitif_material(gadai baca glb, 1, 0) == 0 - 1, gagal)
+    gagal = cek("primitif atribut indeks mode", glb_primitif_atribut_akses(gadai baca glb, 0, 1, "\"POSITION\":") == 0 dan glb_primitif_indeks_akses(gadai baca glb, 0, 0) == 1 dan glb_primitif_mode(gadai baca glb, 0, 0) == 4, gagal)
+    gagal = cek("pbr faktor", glb_material_metalik_milli(gadai baca glb, 0) == 250 dan glb_material_kasar_milli(gadai baca glb, 0) == 750, gagal)
+    gagal = cek("pbr warna emisif", glb_material_warna_milli(gadai baca glb, 0, 1) == 500 dan glb_material_emisif_milli(gadai baca glb, 0, 2) == 200, gagal)
+    gagal = cek("pbr alpha dua sisi", glb_material_alpha_mode(gadai baca glb, 0) == 1 dan glb_material_alpha_potong_milli(gadai baca glb, 0) == 250 dan glb_material_dua_sisi(gadai baca glb, 0) == 1, gagal)
+    gagal = cek("pbr tekstur", glb_material_tekstur(gadai baca glb, 0, 0) == 0 dan glb_material_tekstur(gadai baca glb, 0, 2) == 0 dan glb_material_tekstur(gadai baca glb, 0, 4) == 0 - 1, gagal)
+    gagal = cek("pbr bawaan tidak bocor", glb_material_warna_milli(gadai baca glb, 1, 1) == 1000 dan glb_material_metalik_milli(gadai baca glb, 1) == 1000 dan glb_material_alpha_mode(gadai baca glb, 1) == 0, gagal)
+    gagal = cek("pbr sah", glb_material_pbr_sah(gadai baca glb, 0) == 1 dan glb_material_pbr_sah(gadai baca glb, 1) == 1 dan glb_material_pbr_sah(gadai baca glb, 9) == 0, gagal)
+    gagal = cek("instance ada jumlah", glb_node_instans_ada(gadai baca glb, 0) == 1 dan glb_node_instans_jumlah(gadai baca glb, 0) == 2 dan glb_node_instans_jumlah(gadai baca glb, 1) == 1, gagal)
+    gagal = cek("instance mentah", glb_node_instans_milli(gadai baca glb, 0, 1, 0, 1) == 1000 dan glb_node_instans_milli(gadai baca glb, 0, 1, 1, 2) == 1000 dan glb_node_instans_milli(gadai baca glb, 0, 1, 2, 0) == 500, gagal)
+    deskriptor := glb_akses_deskriptor_teks(gadai baca glb, 2)
+    gagal = cek("deskriptor bidang", teks::panjang(gadai baca deskriptor) == 32 dan glb_deskriptor_bidang(gadai baca deskriptor, 2) == 2 dan glb_deskriptor_bidang(gadai baca deskriptor, 3) == 3, gagal)
+    gagal = cek("deskriptor baca", glb_deskriptor_baca_milli(gadai baca glb, gadai baca deskriptor, 1, 1) == 1000, gagal)
+    deskriptor_liar := glb_akses_deskriptor_teks(gadai baca glb, 99)
+    gagal = cek("deskriptor liar kosong", teks::panjang(gadai baca deskriptor_liar) == 0, gagal)
+
+    batch := glb_batch_kemas_node(gadai baca glb, 0, 0)
+    gagal = cek("batch sah panjang", glb_batch_sah(gadai baca batch) == 1 dan teks::panjang(gadai baca batch) == 48 + 2 * 64, gagal)
+    gagal = cek("batch kepala", glb_batch_kepala(gadai baca batch, 1) == 2 dan glb_batch_kepala(gadai baca batch, 2) == 64 dan glb_batch_kepala(gadai baca batch, 3) == 0 dan glb_batch_kepala(gadai baca batch, 4) == 0, gagal)
+    gagal = cek("batch kepala geometri", glb_batch_kepala(gadai baca batch, 5) == 4 dan glb_batch_kepala(gadai baca batch, 6) == 3 dan glb_batch_kepala(gadai baca batch, 7) == 3 dan glb_batch_kepala(gadai baca batch, 8) == 1, gagal)
+    gagal = cek("batch inst0 geser komposisi", glb_batch_rekaman_i32(gadai baca batch, 0, 0) >= 990 dan glb_batch_rekaman_i32(gadai baca batch, 0, 0) <= 1010 dan glb_batch_rekaman_i32(gadai baca batch, 0, 1) >= 3990 dan glb_batch_rekaman_i32(gadai baca batch, 0, 1) <= 4010 dan glb_batch_rekaman_i32(gadai baca batch, 0, 2) == 3000, gagal)
+    gagal = cek("batch inst0 putar skala", glb_batch_rekaman_i32(gadai baca batch, 0, 5) == 707 dan glb_batch_rekaman_i32(gadai baca batch, 0, 6) == 707 dan glb_batch_rekaman_i32(gadai baca batch, 0, 7) == 2000, gagal)
+    gagal = cek("batch inst1 geser komposisi", glb_batch_rekaman_i32(gadai baca batch, 1, 0) >= 0 - 10 dan glb_batch_rekaman_i32(gadai baca batch, 1, 0) <= 10 dan glb_batch_rekaman_i32(gadai baca batch, 1, 1) >= 1990 dan glb_batch_rekaman_i32(gadai baca batch, 1, 1) <= 2010, gagal)
+    gagal = cek("batch inst1 putar skala", glb_batch_rekaman_i32(gadai baca batch, 1, 5) == 707 dan glb_batch_rekaman_i32(gadai baca batch, 1, 6) == 0 - 707 dan glb_batch_rekaman_i32(gadai baca batch, 1, 7) == 1000 dan glb_batch_rekaman_i32(gadai baca batch, 1, 8) == 2000, gagal)
+    gagal = cek("batch bahan pbr u8", glb_batch_rekaman_u8(gadai baca batch, 0, 0) == 255 dan glb_batch_rekaman_u8(gadai baca batch, 0, 1) == 127 dan glb_batch_rekaman_u8(gadai baca batch, 0, 2) == 63 dan glb_batch_rekaman_u8(gadai baca batch, 0, 4) == 63 dan glb_batch_rekaman_u8(gadai baca batch, 0, 5) == 191, gagal)
+    gagal = cek("batch bahan alpha emisif bendera", glb_batch_rekaman_u8(gadai baca batch, 0, 6) == 1 dan glb_batch_rekaman_u8(gadai baca batch, 0, 7) == 15 dan glb_batch_rekaman_u8(gadai baca batch, 0, 8) == 25 dan glb_batch_rekaman_u8(gadai baca batch, 0, 10) == 51 dan glb_batch_rekaman_u8(gadai baca batch, 0, 11) == 63, gagal)
+    gagal = cek("batch identitas rekaman", glb_batch_rekaman_i32(gadai baca batch, 1, 10) == 0 dan glb_batch_rekaman_i32(gadai baca batch, 1, 11) == 0 dan glb_batch_rekaman_i32(gadai baca batch, 1, 12) == 0, gagal)
+    batch_lagi := glb_batch_kemas_node(gadai baca glb, 0, 0)
+    cek_batch := glb_batch_cek_jumlah(gadai baca batch)
+    gagal = cek("batch deterministik", glb_batch_cek_jumlah(gadai baca batch_lagi) == cek_batch, gagal)
+
+    batch_prim1 := glb_batch_kemas_node(gadai baca glb, 0, 1)
+    gagal = cek("batch prim1 bahan bawaan", glb_batch_jumlah(gadai baca batch_prim1) == 2 dan glb_batch_rekaman_u8(gadai baca batch_prim1, 0, 1) == 255 dan glb_batch_rekaman_u8(gadai baca batch_prim1, 0, 4) == 255 dan glb_batch_rekaman_u8(gadai baca batch_prim1, 0, 7) == 6, gagal)
+    batch_semua := glb_batch_kemas_semua(gadai baca glb)
+    gagal = cek("batch semua jumlah pasangan", glb_batch_jumlah(gadai baca batch_semua) == 5 dan glb_batch_kepala(gadai baca batch_semua, 8) == 3, gagal)
+    gagal = cek("batch semua kepala campuran", glb_batch_kepala(gadai baca batch_semua, 3) == 4294967295, gagal)
+    gagal = cek("batch semua node biasa", glb_batch_rekaman_i32(gadai baca batch_semua, 4, 2) == 0 - 5000 dan glb_batch_rekaman_i32(gadai baca batch_semua, 4, 6) == 1000 dan glb_batch_rekaman_i32(gadai baca batch_semua, 4, 10) == 0 - 1 dan glb_batch_rekaman_i32(gadai baca batch_semua, 4, 11) == 1 dan glb_batch_rekaman_i32(gadai baca batch_semua, 4, 12) == 1, gagal)
+    batch_node_liar := glb_batch_kemas_node(gadai baca glb, 99, 0)
+    gagal = cek("batch node liar kosong", teks::panjang(gadai baca batch_node_liar) == 0, gagal)
+    batch_prim_liar := glb_batch_kemas_node(gadai baca glb, 0, 99)
+    gagal = cek("batch primitif liar kosong", teks::panjang(gadai baca batch_prim_liar) == 0, gagal)
+    batch_rusak := glb_batch_kemas_semua("bukan glb sama sekali panjang")
+    gagal = cek("batch glb rusak kosong", teks::panjang(gadai baca batch_rusak) == 0, gagal)
+
+    glb_bahan_rusak := buat_glb(json_contoh("2", "2"), gadai baca bin)
+    batch_bahan_rusak := glb_batch_kemas_node(gadai baca glb_bahan_rusak, 0, 0)
+    gagal = cek("pbr faktor liar ditolak", glb_material_pbr_sah(gadai baca glb_bahan_rusak, 0) == 0 dan teks::panjang(gadai baca batch_bahan_rusak) == 0, gagal)
+    glb_skala_rusak := buat_glb(json_contoh("0.25", "1"), gadai baca bin)
+    batch_skala_rusak := glb_batch_kemas_node(gadai baca glb_skala_rusak, 0, 0)
+    gagal = cek("instance hitung tak cocok ditolak", glb_node_instans_jumlah(gadai baca glb_skala_rusak, 0) == 0 - 1 dan teks::panjang(gadai baca batch_skala_rusak) == 0, gagal)
+
+    json_matriks := "{\"nodes\":[{\"mesh\":0,\"matrix\":[2,0,0,0,0,1,0,0,0,0,1,0,5,6,7,1]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36}]}"
+    bin_matriks := nol + nol + nol + satu + nol + nol + nol + satu + nol
+    glb_matriks := buat_glb(json_matriks, gadai baca bin_matriks)
+    batch_matriks := glb_batch_kemas_semua(gadai baca glb_matriks)
+    gagal = cek("node matriks ada", glb_node_matriks_ada(gadai baca glb_matriks, 0) == 1 dan glb_node_transform_ada(gadai baca glb_matriks, 0, 0) == 0, gagal)
+    gagal = cek("batch matriks geser skala", glb_batch_jumlah(gadai baca batch_matriks) == 1 dan glb_batch_rekaman_i32(gadai baca batch_matriks, 0, 0) == 5000 dan glb_batch_rekaman_i32(gadai baca batch_matriks, 0, 1) == 6000 dan glb_batch_rekaman_i32(gadai baca batch_matriks, 0, 7) == 2000, gagal)
+    arus::baris("cek_batch")
+    arus::baris(cek_batch)
+    arus::baris("cek_batch_semua")
+    arus::baris(glb_batch_cek_jumlah(gadai baca batch_semua))
+    kalau (gagal > 0) {
+        arus::baris("GLB11_GAGAL")
+        balik 1
+    }
+    arus::baris("GLB11_LULUS")
+    balik 0
+}
