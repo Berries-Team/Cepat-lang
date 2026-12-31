@@ -1,0 +1,1607 @@
+// Vue Lang - Copyright C 2026 Viana Studio Apache-2.0
+// Cherry fase 16 dunia fisika fluida partikel model PBR
+// Pemanggil wajib masukan teks mem bit lalu fisika fluida
+// render3d impor_model sebelum berkas ini urutan sama uji fase 16
+//
+// Smart On Demand API tersedia tidak berarti aktif tiap bingkai
+// dunia yang semua badannya tidur tidak disimulasikan ulang
+// tetangga fluida yang belum bergerak jauh tidak dibangun ulang
+// partikel hanya dialok sekali saat pool dibuat dekode GLB dan
+// tabel PBR dibangun sekali lalu dipakai berkali kali
+//
+// Lima hal baru fase 16
+// 1 dn_fisika pantau pulau tidur plus broadphase grid hash
+//   langkah hemat O1 saat semua tidur hasil posisi kecepatan
+//   sama persis fisika_langkah broadphase urutan pasangan
+//   deterministik sendiri himpunan pasangan sama jalur lama
+// 2 dn_flu cache tetangga Verlet kulit jari per dua gaya
+//   sama persis flu_langkah karena jumlah gaya tidak bergantung
+//   urutan pasangan bangun ulang hanya bila gerak melewati kulit
+// 3 dn_partikel pool SoA tanpa alokasi lahir mati tukar hapus
+//   kemas batch delapan i32 siap render partikel non interaksi
+//   tidak perlu membayar biaya SPH fluida
+// 4 dn_glb dekode akses bulk satu lintasan deskriptor diurai
+//   sekali hasil sama persis glb_akses_baca_milli per elemen
+// 5 dn_pbr tabel LUT material batch distribusi geometri fresnel
+//   difus dan nada dihitung sekali hasil sama persis
+//   r3_pbr_kanal pada masukan yang jalur lama definisikan
+//
+// Semua fungsi bebas hanya boleh dipanggil sekali per objek
+// Semua satuan milli seperti modul Cherry lama fail closed
+// masukan liar ditolak negatif satu atau nol sesuai fungsi
+
+f dn_baca_i32(ptr: angka, indeks: angka) hasil angka {
+    v := mem::baca_u32(ptr, indeks * 4)
+    kalau (v >= 2147483648) {
+        balik v - 4294967296
+    }
+    balik v
+}
+
+f dn_mutlak(v: angka) hasil angka {
+    kalau (v < 0) {
+        balik 0 - v
+    }
+    balik v
+}
+
+f dn_jepit(v: angka, bawah: angka, atas: angka) hasil angka {
+    kalau (v < bawah) {
+        balik bawah
+    }
+    kalau (v > atas) {
+        balik atas
+    }
+    balik v
+}
+
+// 1 Fisika pantau pulau tidur dan broadphase grid urut sel
+// Kepala 256 byte 0 ajaib 8 dunia 16 tidur semua 24 langkah
+// hemat 32 langkah nyata 40 aktif terakhir 48 ember 56 mulai
+// 64 berikut 72 sel x 80 sel y 88 sel z 96 kapasitas
+// Pantau meminjam dunia mutasi langsung lewat API fisika lama
+// wajib diikuti dn_fisika_tandai_berubah atau bangunkan agar
+// bendera tidur tidak basi mutasi lewat pembungkus dn_fisika
+// otomatis membangunkan
+
+f dn_fisika_ajaib() hasil angka {
+    balik 2027011601
+}
+
+f dn_fisika_sah(pantau: angka) hasil angka {
+    kalau (pantau == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(pantau, 0) != dn_fisika_ajaib()) {
+        balik 0
+    }
+    balik fisika_sah(mem::baca_u64(pantau, 8))
+}
+
+f dn_fisika_pantau_buat(dunia: angka) hasil angka {
+    kalau (fisika_sah(dunia) == 0) {
+        balik 0
+    }
+    kapasitas := fisika_kapasitas(dunia)
+    kalau (kapasitas < 1 atau kapasitas > 1000000) {
+        balik 0
+    }
+    ember := 1024
+    selama (ember < kapasitas * 2 dan ember < 262144) {
+        ember = ember * 2
+    }
+    pantau := mem::alok(256)
+    mulai := mem::alok((ember + 1) * 4)
+    urut := mem::alok(kapasitas * 4)
+    selx := mem::alok(kapasitas * 4)
+    sely := mem::alok(kapasitas * 4)
+    selz := mem::alok(kapasitas * 4)
+    kalau (pantau == 0 atau mulai == 0 atau urut == 0 atau selx == 0 atau sely == 0 atau selz == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        w := mem::tulis_u64(pantau, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(pantau, 0, dn_fisika_ajaib())
+    w1 := mem::tulis_u64(pantau, 8, dunia)
+    w2 := mem::tulis_u64(pantau, 48, ember)
+    w3 := mem::tulis_u64(pantau, 56, mulai)
+    w4 := mem::tulis_u64(pantau, 64, urut)
+    w5 := mem::tulis_u64(pantau, 72, selx)
+    w6 := mem::tulis_u64(pantau, 80, sely)
+    w7 := mem::tulis_u64(pantau, 88, selz)
+    w8 := mem::tulis_u64(pantau, 96, kapasitas)
+    balik pantau
+}
+
+f dn_fisika_pantau_bebas(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    ember := mem::baca_u64(pantau, 48)
+    kapasitas := mem::baca_u64(pantau, 96)
+    mulai := mem::baca_u64(pantau, 56)
+    urut := mem::baca_u64(pantau, 64)
+    selx := mem::baca_u64(pantau, 72)
+    sely := mem::baca_u64(pantau, 80)
+    selz := mem::baca_u64(pantau, 88)
+    b0 := mem::bebas(mulai, (ember + 1) * 4)
+    b2 := mem::bebas(urut, kapasitas * 4)
+    b3 := mem::bebas(selx, kapasitas * 4)
+    b4 := mem::bebas(sely, kapasitas * 4)
+    b5 := mem::bebas(selz, kapasitas * 4)
+    w := mem::tulis_u64(pantau, 0, 0)
+    balik mem::bebas(pantau, 256)
+}
+
+f dn_fisika_dunia(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0
+    }
+    balik mem::baca_u64(pantau, 8)
+}
+
+f dn_fisika_tidur(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 16)
+}
+
+f dn_fisika_hemat_jumlah(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 24)
+}
+
+f dn_fisika_nyata_jumlah(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 32)
+}
+
+f dn_fisika_tandai_berubah(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::tulis_u64(pantau, 16, 0)
+}
+
+f dn_fisika_bangunkan(pantau: angka, i: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    dunia := mem::baca_u64(pantau, 8)
+    kalau (fisika_indeks_sah(dunia, i) == 0) {
+        balik 0 - 1
+    }
+    w0 := fisika_tulis(dunia, 13, i, 1)
+    w1 := mem::tulis_u64(pantau, 16, 0)
+    balik 1
+}
+
+f dn_fisika_dorong(pantau: angka, i: angka, ix: angka, iy: angka, iz: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    hasil := fisika_dorong(mem::baca_u64(pantau, 8), i, ix, iy, iz)
+    w := mem::tulis_u64(pantau, 16, 0)
+    balik hasil
+}
+
+f dn_fisika_tambah_bola(pantau: angka, x: angka, y: angka, z: angka, radius: angka, massa_milli: angka, pantul: angka, gesek: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    hasil := fisika_tambah_bola(mem::baca_u64(pantau, 8), x, y, z, radius, massa_milli, pantul, gesek)
+    w := mem::tulis_u64(pantau, 16, 0)
+    balik hasil
+}
+
+f dn_fisika_tambah_kotak(pantau: angka, x: angka, y: angka, z: angka, hx: angka, hy: angka, hz: angka, massa_milli: angka, pantul: angka, gesek: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    hasil := fisika_tambah_kotak(mem::baca_u64(pantau, 8), x, y, z, hx, hy, hz, massa_milli, pantul, gesek)
+    w := mem::tulis_u64(pantau, 16, 0)
+    balik hasil
+}
+
+// Jumlah badan dinamis aktif keadaan satu dan massa terbalik
+// positif statis aktif tidak dihitung karena tidak bergerak
+f dn_fisika_jumlah_aktif(pantau: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    dunia := mem::baca_u64(pantau, 8)
+    jumlah := mem::baca_u64(dunia, 16)
+    ptr_inv := fisika_kolom(dunia, 12)
+    ptr_keadaan := fisika_kolom(dunia, 13)
+    aktif := 0
+    i := 0
+    selama (i < jumlah) {
+        kalau (mem::baca_u32(ptr_inv, i * 4) > 0 dan mem::baca_u32(ptr_keadaan, i * 4) == 1) {
+            aktif = aktif + 1
+        }
+        i = i + 1
+    }
+    balik aktif
+}
+
+// Satu sublangkah integrasi persis fisika_sublangkah lalu
+// broadphase grid hash pasangan yang lolos saringan awal
+// sama himpunannya dengan jalur lama urutan kunjungan sel
+// dx dy dz minus satu sampai satu rantai ember indeks turun
+f dn_fisika_sublangkah(pantau: angka, dt: angka) hasil angka {
+    dunia := mem::baca_u64(pantau, 8)
+    jumlah := mem::baca_u64(dunia, 16)
+    gravitasi := mem::baca_u64(dunia, 24)
+    kalau (gravitasi >= 9223372036854775807 - 10000000) {
+        gravitasi = gravitasi - 18446744073709551616
+    }
+    lantai_aktif := mem::baca_u64(dunia, 40)
+    lantai_y := mem::baca_u64(dunia, 48)
+    kalau (lantai_y >= 9223372036854775807 - 100000000) {
+        lantai_y = lantai_y - 18446744073709551616
+    }
+    dinding_aktif := mem::baca_u64(dunia, 56)
+    redaman := mem::baca_u64(dunia, 112)
+    dinding_min_x := mem::baca_u64(dunia, 64)
+    dinding_maks_x := mem::baca_u64(dunia, 72)
+    dinding_min_z := mem::baca_u64(dunia, 80)
+    dinding_maks_z := mem::baca_u64(dunia, 88)
+    dinding_maks_y := mem::baca_u64(dunia, 176)
+    ptr_x := fisika_kolom(dunia, 0)
+    ptr_y := fisika_kolom(dunia, 1)
+    ptr_z := fisika_kolom(dunia, 2)
+    ptr_vx := fisika_kolom(dunia, 3)
+    ptr_vy := fisika_kolom(dunia, 4)
+    ptr_vz := fisika_kolom(dunia, 5)
+    ptr_ux := fisika_kolom(dunia, 6)
+    ptr_uy := fisika_kolom(dunia, 7)
+    ptr_uz := fisika_kolom(dunia, 8)
+    ptr_pantul := fisika_kolom(dunia, 10)
+    ptr_gesek := fisika_kolom(dunia, 11)
+    ptr_inv := fisika_kolom(dunia, 12)
+    ptr_keadaan := fisika_kolom(dunia, 13)
+    kontak := 0
+    i := 0
+    selama (i < jumlah) {
+        geser := i * 4
+        inv := mem::baca_u32(ptr_inv, geser)
+        keadaan := mem::baca_u32(ptr_keadaan, geser)
+        kalau (inv > 0 dan keadaan == 1) {
+            x := mem::baca_u32(ptr_x, geser)
+            kalau (x >= 2147483648) { x = x - 4294967296 }
+            y := mem::baca_u32(ptr_y, geser)
+            kalau (y >= 2147483648) { y = y - 4294967296 }
+            z := mem::baca_u32(ptr_z, geser)
+            kalau (z >= 2147483648) { z = z - 4294967296 }
+            vx := mem::baca_u32(ptr_vx, geser)
+            kalau (vx >= 2147483648) { vx = vx - 4294967296 }
+            vy := mem::baca_u32(ptr_vy, geser)
+            kalau (vy >= 2147483648) { vy = vy - 4294967296 }
+            vz := mem::baca_u32(ptr_vz, geser)
+            kalau (vz >= 2147483648) { vz = vz - 4294967296 }
+            vy = vy + gravitasi * dt / 1000
+            kalau (redaman > 0) {
+                faktor := 1000 - redaman * dt / 1000
+                kalau (faktor < 0) {
+                    faktor = 0
+                }
+                vx = vx * faktor / 1000
+                vy = vy * faktor / 1000
+                vz = vz * faktor / 1000
+            }
+            x = x + vx * dt / 1000
+            y = y + vy * dt / 1000
+            z = z + vz * dt / 1000
+            ux := mem::baca_u32(ptr_ux, geser)
+            uy := mem::baca_u32(ptr_uy, geser)
+            uz := mem::baca_u32(ptr_uz, geser)
+            pantul := mem::baca_u32(ptr_pantul, geser)
+            gesek := mem::baca_u32(ptr_gesek, geser)
+            kalau (lantai_aktif == 1 dan y - uy < lantai_y) {
+                y = lantai_y + uy
+                kontak = kontak + 1
+                kalau (vy < 0) {
+                    vy = 0 - vy * pantul / 1000
+                    kalau (vy < 250) {
+                        vy = 0
+                    }
+                }
+                faktor_gesek := 1000 - gesek * dt / 16
+                kalau (faktor_gesek < 0) {
+                    faktor_gesek = 0
+                }
+                vx = vx * faktor_gesek / 1000
+                vz = vz * faktor_gesek / 1000
+                kalau (vy == 0 dan vx < 30 dan vx > 0 - 30 dan vz < 30 dan vz > 0 - 30) {
+                    vx = 0
+                    vz = 0
+                    wkeadaan := mem::tulis_u32(ptr_keadaan, geser, 2)
+                }
+            }
+            kalau (dinding_aktif == 1) {
+                kalau (x - ux < dinding_min_x) {
+                    x = dinding_min_x + ux
+                    kontak = kontak + 1
+                    kalau (vx < 0) {
+                        vx = 0 - vx * pantul / 1000
+                    }
+                }
+                kalau (x + ux > dinding_maks_x) {
+                    x = dinding_maks_x - ux
+                    kontak = kontak + 1
+                    kalau (vx > 0) {
+                        vx = 0 - vx * pantul / 1000
+                    }
+                }
+                kalau (z - uz < dinding_min_z) {
+                    z = dinding_min_z + uz
+                    kontak = kontak + 1
+                    kalau (vz < 0) {
+                        vz = 0 - vz * pantul / 1000
+                    }
+                }
+                kalau (z + uz > dinding_maks_z) {
+                    z = dinding_maks_z - uz
+                    kontak = kontak + 1
+                    kalau (vz > 0) {
+                        vz = 0 - vz * pantul / 1000
+                    }
+                }
+                kalau (dinding_maks_y > 0 dan y + uy > dinding_maks_y) {
+                    y = dinding_maks_y - uy
+                    kontak = kontak + 1
+                    kalau (vy > 0) {
+                        vy = 0 - vy * pantul / 1000
+                    }
+                }
+            }
+            w0 := mem::tulis_u32(ptr_x, geser, x)
+            w1 := mem::tulis_u32(ptr_y, geser, y)
+            w2 := mem::tulis_u32(ptr_z, geser, z)
+            w3 := mem::tulis_u32(ptr_vx, geser, vx)
+            w4 := mem::tulis_u32(ptr_vy, geser, vy)
+            w5 := mem::tulis_u32(ptr_vz, geser, vz)
+        }
+        i = i + 1
+    }
+    kalau (jumlah < 2) {
+        balik kontak
+    }
+    ember := mem::baca_u64(pantau, 48)
+    mulai := mem::baca_u64(pantau, 56)
+    urut := mem::baca_u64(pantau, 64)
+    selx := mem::baca_u64(pantau, 72)
+    sely := mem::baca_u64(pantau, 80)
+    selz := mem::baca_u64(pantau, 88)
+    topeng := ember - 1
+    sel := mem::baca_u64(dunia, 144) * 2
+    kalau (sel < 1000) {
+        sel = 1000
+    }
+    e := 0
+    selama (e < ember) {
+        w := mem::tulis_u32(mulai, e * 4, 0 - 1)
+        e = e + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        px := mem::baca_u32(ptr_x, i * 4)
+        kalau (px >= 2147483648) { px = px - 4294967296 }
+        py := mem::baca_u32(ptr_y, i * 4)
+        kalau (py >= 2147483648) { py = py - 4294967296 }
+        pz := mem::baca_u32(ptr_z, i * 4)
+        kalau (pz >= 2147483648) { pz = pz - 4294967296 }
+        cx := px / sel
+        kalau (px < 0) {
+            cx = 0 - ((0 - px + sel - 1) / sel)
+        }
+        cy := py / sel
+        kalau (py < 0) {
+            cy = 0 - ((0 - py + sel - 1) / sel)
+        }
+        cz := pz / sel
+        kalau (pz < 0) {
+            cz = 0 - ((0 - pz + sel - 1) / sel)
+        }
+        w0 := mem::tulis_u32(selx, i * 4, cx)
+        w1 := mem::tulis_u32(sely, i * 4, cy)
+        w2 := mem::tulis_u32(selz, i * 4, cz)
+        ember_i := bit::and(bit::xor(bit::xor(cx * 73856093, cy * 19349663), cz * 83492791), topeng)
+        w3 := mem::tulis_u32(urut, i * 4, mem::baca_u32(mulai, ember_i * 4))
+        w4 := mem::tulis_u32(mulai, ember_i * 4, i)
+        i = i + 1
+    }
+    i = 0
+    selama (i < jumlah) {
+        kalau (mem::baca_u32(ptr_keadaan, i * 4) == 1) {
+            ax := mem::baca_u32(ptr_x, i * 4)
+            kalau (ax >= 2147483648) { ax = ax - 4294967296 }
+            ay := mem::baca_u32(ptr_y, i * 4)
+            kalau (ay >= 2147483648) { ay = ay - 4294967296 }
+            az := mem::baca_u32(ptr_z, i * 4)
+            kalau (az >= 2147483648) { az = az - 4294967296 }
+            au := mem::baca_u32(ptr_ux, i * 4)
+            cx := mem::baca_u32(selx, i * 4)
+            kalau (cx >= 2147483648) { cx = cx - 4294967296 }
+            cy := mem::baca_u32(sely, i * 4)
+            kalau (cy >= 2147483648) { cy = cy - 4294967296 }
+            cz := mem::baca_u32(selz, i * 4)
+            kalau (cz >= 2147483648) { cz = cz - 4294967296 }
+            hx := cx * 73856093
+            hy := cy * 19349663
+            hz := cz * 83492791
+            dx := 0 - 1
+            selama (dx <= 1) {
+                dy := 0 - 1
+                selama (dy <= 1) {
+                    dz := 0 - 1
+                    selama (dz <= 1) {
+                        ember_i := bit::and(bit::xor(bit::xor(hx + dx * 73856093, hy + dy * 19349663), hz + dz * 83492791), topeng)
+                        target_x := cx + dx
+                        kalau (target_x < 0) { target_x = target_x + 4294967296 }
+                        target_y := cy + dy
+                        kalau (target_y < 0) { target_y = target_y + 4294967296 }
+                        target_z := cz + dz
+                        kalau (target_z < 0) { target_z = target_z + 4294967296 }
+                        j := mem::baca_u32(mulai, ember_i * 4)
+                        kalau (j >= 2147483648) { j = j - 4294967296 }
+                        selama (j >= 0) {
+                            kalau (j != i dan mem::baca_u32(selx, j * 4) == target_x dan mem::baca_u32(sely, j * 4) == target_y dan mem::baca_u32(selz, j * 4) == target_z) {
+                                b_keadaan := mem::baca_u32(ptr_keadaan, j * 4)
+                                kalau (j > i atau b_keadaan != 1) {
+                                    batas := au + mem::baca_u32(ptr_ux, j * 4)
+                                    jx := mem::baca_u32(ptr_x, j * 4)
+                                    kalau (jx >= 2147483648) { jx = jx - 4294967296 }
+                                    selisih_x := jx - ax
+                                    kalau (selisih_x < 0) { selisih_x = 0 - selisih_x }
+                                    kalau (selisih_x < batas) {
+                                        jy := mem::baca_u32(ptr_y, j * 4)
+                                        kalau (jy >= 2147483648) { jy = jy - 4294967296 }
+                                        selisih_y := jy - ay
+                                        kalau (selisih_y < 0) { selisih_y = 0 - selisih_y }
+                                        kalau (selisih_y < batas) {
+                                            jz := mem::baca_u32(ptr_z, j * 4)
+                                            kalau (jz >= 2147483648) { jz = jz - 4294967296 }
+                                            selisih_z := jz - az
+                                            kalau (selisih_z < 0) { selisih_z = 0 - selisih_z }
+                                            kalau (selisih_z < batas) {
+                                                kontak = kontak + fisika_tabrak_pasangan(dunia, i, j)
+                                                ax = mem::baca_u32(ptr_x, i * 4)
+                                                kalau (ax >= 2147483648) { ax = ax - 4294967296 }
+                                                ay = mem::baca_u32(ptr_y, i * 4)
+                                                kalau (ay >= 2147483648) { ay = ay - 4294967296 }
+                                                az = mem::baca_u32(ptr_z, i * 4)
+                                                kalau (az >= 2147483648) { az = az - 4294967296 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            j = mem::baca_u32(urut, j * 4)
+                            kalau (j >= 2147483648) { j = j - 4294967296 }
+                        }
+                        dz = dz + 1
+                    }
+                    dy = dy + 1
+                }
+                dx = dx + 1
+            }
+        }
+        i = i + 1
+    }
+    balik kontak
+}
+
+// Langkah dt milidetik jepit sama fisika_langkah 0 sampai 250
+// sublangkah sama bila semua tidur hanya pencacah waktu dan
+// kontak terakhir diperbarui persis jalur lama hasil nol
+f dn_fisika_langkah(pantau: angka, dt_ms: angka) hasil angka {
+    kalau (dn_fisika_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    dunia := mem::baca_u64(pantau, 8)
+    dt := dt_ms
+    kalau (dt < 0) {
+        dt = 0
+    }
+    kalau (dt > 250) {
+        dt = 250
+    }
+    kalau (dt == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(pantau, 16) == 1) {
+        w0 := mem::tulis_u64(dunia, 120, mem::baca_u64(dunia, 120) + dt)
+        w1 := mem::tulis_u64(dunia, 128, 0)
+        w2 := mem::tulis_u64(pantau, 24, mem::baca_u64(pantau, 24) + 1)
+        balik 0
+    }
+    sub := (dt + 15) / 16
+    dt_sub := dt / sub
+    sisa := dt - dt_sub * sub
+    kontak := 0
+    s := 0
+    selama (s < sub) {
+        dt_ini := dt_sub
+        kalau (s < sisa) {
+            dt_ini = dt_ini + 1
+        }
+        kontak = kontak + dn_fisika_sublangkah(pantau, dt_ini)
+        s = s + 1
+    }
+    w0 := mem::tulis_u64(dunia, 120, mem::baca_u64(dunia, 120) + dt)
+    w1 := mem::tulis_u64(dunia, 128, kontak)
+    w2 := mem::tulis_u64(dunia, 136, mem::baca_u64(dunia, 136) + kontak)
+    w3 := mem::tulis_u64(pantau, 32, mem::baca_u64(pantau, 32) + 1)
+    aktif := dn_fisika_jumlah_aktif(pantau)
+    w4 := mem::tulis_u64(pantau, 40, aktif)
+    kalau (aktif == 0) {
+        w5 := mem::tulis_u64(pantau, 16, 1)
+    }
+    balik kontak
+}
+
+// 2 Fluida cache tetangga Verlet
+// Kepala 256 byte 0 ajaib 8 pegangan flu 16 kapasitas
+// 24 pasangan 32 kapasitas pasangan 40 jumlah pasangan
+// 48 acuan x 56 acuan y 64 kulit 72 jari saat bangun
+// 80 jumlah saat bangun 88 bangun ulang 96 langkah
+// 104 sudah bangun 112 kepala hash 120 ember 128 berikut
+// 136 sel x 144 sel y 152 bangun berturut 160 lewati sisa
+// Pasangan disimpan dua i32 per pasangan indeks naik per i
+
+f dn_flu_ajaib() hasil angka {
+    balik 2027011602
+}
+
+f dn_flu_sah(pantau: angka) hasil angka {
+    kalau (pantau == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(pantau, 0) != dn_flu_ajaib()) {
+        balik 0
+    }
+    balik flu_sah(mem::baca_u64(pantau, 8))
+}
+
+f dn_flu_pantau_buat(h: angka) hasil angka {
+    kalau (flu_sah(h) == 0) {
+        balik 0
+    }
+    kapasitas := flu_kapasitas(h)
+    kalau (kapasitas < 1 atau kapasitas > 200000) {
+        balik 0
+    }
+    pasangan_kapasitas := kapasitas * 8
+    kalau (pasangan_kapasitas < 1024) {
+        pasangan_kapasitas = 1024
+    }
+    ember := 1024
+    selama (ember < kapasitas * 2 dan ember < 262144) {
+        ember = ember * 2
+    }
+    pantau := mem::alok(256)
+    pasangan := mem::alok(pasangan_kapasitas * 8)
+    acuan_x := mem::alok(kapasitas * 8)
+    acuan_y := mem::alok(kapasitas * 8)
+    kepala := mem::alok(ember * 4)
+    berikut := mem::alok(kapasitas * 4)
+    selx := mem::alok(kapasitas * 4)
+    sely := mem::alok(kapasitas * 4)
+    kalau (pantau == 0 atau pasangan == 0 atau acuan_x == 0 atau acuan_y == 0 atau kepala == 0 atau berikut == 0 atau selx == 0 atau sely == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        w := mem::tulis_u64(pantau, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(pantau, 0, dn_flu_ajaib())
+    w1 := mem::tulis_u64(pantau, 8, h)
+    w2 := mem::tulis_u64(pantau, 16, kapasitas)
+    w3 := mem::tulis_u64(pantau, 24, pasangan)
+    w4 := mem::tulis_u64(pantau, 32, pasangan_kapasitas)
+    w5 := mem::tulis_u64(pantau, 48, acuan_x)
+    w6 := mem::tulis_u64(pantau, 56, acuan_y)
+    w7 := mem::tulis_u64(pantau, 112, kepala)
+    w8 := mem::tulis_u64(pantau, 120, ember)
+    w9 := mem::tulis_u64(pantau, 128, berikut)
+    w10 := mem::tulis_u64(pantau, 136, selx)
+    w11 := mem::tulis_u64(pantau, 144, sely)
+    balik pantau
+}
+
+f dn_flu_pantau_bebas(pantau: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    kapasitas := mem::baca_u64(pantau, 16)
+    pasangan := mem::baca_u64(pantau, 24)
+    pasangan_kapasitas := mem::baca_u64(pantau, 32)
+    acuan_x := mem::baca_u64(pantau, 48)
+    acuan_y := mem::baca_u64(pantau, 56)
+    kepala := mem::baca_u64(pantau, 112)
+    ember := mem::baca_u64(pantau, 120)
+    berikut := mem::baca_u64(pantau, 128)
+    selx := mem::baca_u64(pantau, 136)
+    sely := mem::baca_u64(pantau, 144)
+    b0 := mem::bebas(pasangan, pasangan_kapasitas * 8)
+    b1 := mem::bebas(acuan_x, kapasitas * 8)
+    b2 := mem::bebas(acuan_y, kapasitas * 8)
+    b3 := mem::bebas(kepala, ember * 4)
+    b4 := mem::bebas(berikut, kapasitas * 4)
+    b5 := mem::bebas(selx, kapasitas * 4)
+    b6 := mem::bebas(sely, kapasitas * 4)
+    w := mem::tulis_u64(pantau, 0, 0)
+    balik mem::bebas(pantau, 256)
+}
+
+f dn_flu_pasangan_jumlah(pantau: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 40)
+}
+
+f dn_flu_bangun_ulang(pantau: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 88)
+}
+
+f dn_flu_kulit(pantau: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 64)
+}
+
+f dn_flu_lewati_sisa(pantau: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(pantau, 160)
+}
+
+// Tumbuhkan penyangga pasangan dua kali lipat salin isi lama
+f dn_flu_pasangan_tumbuh(pantau: angka) hasil angka {
+    lama := mem::baca_u64(pantau, 24)
+    kapasitas_lama := mem::baca_u64(pantau, 32)
+    jumlah := mem::baca_u64(pantau, 40)
+    kalau (kapasitas_lama < 1 atau kapasitas_lama > 100000000) {
+        balik 0 - 1
+    }
+    kapasitas_baru := kapasitas_lama * 2
+    baru := mem::alok(kapasitas_baru * 8)
+    kalau (baru == 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < jumlah * 2) {
+        w := mem::tulis_u32(baru, i * 4, mem::baca_u32(lama, i * 4))
+        i = i + 1
+    }
+    b := mem::bebas(lama, kapasitas_lama * 8)
+    w0 := mem::tulis_u64(pantau, 24, baru)
+    w1 := mem::tulis_u64(pantau, 32, kapasitas_baru)
+    balik 0
+}
+
+// Bangun daftar pasangan jarak di bawah jari tambah kulit
+// grid hash sel sebesar jari tambah kulit rantai ember
+f dn_flu_bangun(pantau: angka) hasil angka {
+    h := mem::baca_u64(pantau, 8)
+    jumlah := mem::baca_u64(h, 24)
+    jari := mem::baca_u64(h, 64)
+    kulit := jari / 2
+    kalau (kulit < 250) {
+        kulit = 250
+    }
+    sel_ukuran := jari + kulit
+    kepala := mem::baca_u64(pantau, 112)
+    ember := mem::baca_u64(pantau, 120)
+    berikut := mem::baca_u64(pantau, 128)
+    selx := mem::baca_u64(pantau, 136)
+    sely := mem::baca_u64(pantau, 144)
+    topeng := ember - 1
+    x_dasar := flu_kolom_dasar(h, 0)
+    y_dasar := flu_kolom_dasar(h, 1)
+    e := 0
+    selama (e < ember) {
+        w := mem::tulis_u32(kepala, e * 4, 0 - 1)
+        e = e + 1
+    }
+    i := 0
+    selama (i < jumlah) {
+        cx := mem::baca_u64(x_dasar, i * 8) / sel_ukuran
+        cy := mem::baca_u64(y_dasar, i * 8) / sel_ukuran
+        w0 := mem::tulis_u32(selx, i * 4, cx)
+        w1 := mem::tulis_u32(sely, i * 4, cy)
+        ember_i := bit::and(bit::xor(cx * 73856093, cy * 19349663), topeng)
+        w2 := mem::tulis_u32(berikut, i * 4, mem::baca_u32(kepala, ember_i * 4))
+        w3 := mem::tulis_u32(kepala, ember_i * 4, i)
+        i = i + 1
+    }
+    pasangan_ptr := mem::baca_u64(pantau, 24)
+    pasangan_maks := mem::baca_u64(pantau, 32)
+    ke := 0
+    batas2 := sel_ukuran * sel_ukuran
+    i = 0
+    selama (i < jumlah) {
+        xi := mem::baca_u64(x_dasar, i * 8)
+        yi := mem::baca_u64(y_dasar, i * 8)
+        cx := mem::baca_u32(selx, i * 4)
+        cy := mem::baca_u32(sely, i * 4)
+        gy := cy - 1
+        selama (gy <= cy + 1) {
+            gx := cx - 1
+            selama (gx <= cx + 1) {
+                ember_i := bit::and(bit::xor(gx * 73856093, gy * 19349663), topeng)
+                j := mem::baca_u32(kepala, ember_i * 4)
+                kalau (j >= 2147483648) { j = j - 4294967296 }
+                selama (j >= 0) {
+                    kalau (j > i dan mem::baca_u32(selx, j * 4) == gx dan mem::baca_u32(sely, j * 4) == gy) {
+                        dx := mem::baca_u64(x_dasar, j * 8) - xi
+                        dy := mem::baca_u64(y_dasar, j * 8) - yi
+                        kalau (dx * dx + dy * dy < batas2) {
+                            kalau (ke >= pasangan_maks) {
+                                w_ke := mem::tulis_u64(pantau, 40, ke)
+                                tumbuh := dn_flu_pasangan_tumbuh(pantau)
+                                kalau (tumbuh != 0) {
+                                    balik 0 - 1
+                                }
+                                pasangan_ptr = mem::baca_u64(pantau, 24)
+                                pasangan_maks = mem::baca_u64(pantau, 32)
+                            }
+                            w0 := mem::tulis_u32(pasangan_ptr, ke * 8, i)
+                            w1 := mem::tulis_u32(pasangan_ptr, ke * 8 + 4, j)
+                            ke = ke + 1
+                        }
+                    }
+                    j = mem::baca_u32(berikut, j * 4)
+                    kalau (j >= 2147483648) { j = j - 4294967296 }
+                }
+                gx = gx + 1
+            }
+            gy = gy + 1
+        }
+        i = i + 1
+    }
+    w_ke_akhir := mem::tulis_u64(pantau, 40, ke)
+    acuan_x := mem::baca_u64(pantau, 48)
+    acuan_y := mem::baca_u64(pantau, 56)
+    i = 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u64(acuan_x, i * 8, mem::baca_u64(x_dasar, i * 8))
+        w1 := mem::tulis_u64(acuan_y, i * 8, mem::baca_u64(y_dasar, i * 8))
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(pantau, 64, kulit)
+    w1 := mem::tulis_u64(pantau, 72, jari)
+    w2 := mem::tulis_u64(pantau, 80, jumlah)
+    w3 := mem::tulis_u64(pantau, 88, mem::baca_u64(pantau, 88) + 1)
+    w4 := mem::tulis_u64(pantau, 104, 1)
+    balik 0
+}
+
+// Satu langkah persis flu_langkah dt 1 sampai 50 hasil jumlah
+// pasangan berinteraksi bangun ulang daftar hanya bila ada
+// partikel bergerak lebih kulit per dua dari posisi acuan
+// atau jumlah jari berubah gaya integer urutan bebas
+f dn_flu_langkah(pantau: angka, dt_ms: angka) hasil angka {
+    kalau (dn_flu_sah(pantau) == 0 atau dt_ms < 1 atau dt_ms > 50) {
+        balik 0 - 1
+    }
+    h := mem::baca_u64(pantau, 8)
+    lewati := mem::baca_u64(pantau, 160)
+    kalau (lewati > 0) {
+        w_lewati := mem::tulis_u64(pantau, 160, lewati - 1)
+        w_langkah := mem::tulis_u64(pantau, 96, mem::baca_u64(pantau, 96) + 1)
+        balik flu_langkah(h, dt_ms)
+    }
+    jumlah := mem::baca_u64(h, 24)
+    jari := mem::baca_u64(h, 64)
+    perlu := 0
+    kalau (mem::baca_u64(pantau, 104) == 0) {
+        perlu = 1
+    }
+    jumlah_saat := mem::baca_u64(pantau, 80)
+    jari_saat := mem::baca_u64(pantau, 72)
+    kalau (jumlah != jumlah_saat atau jari != jari_saat) {
+        perlu = 1
+    }
+    kalau (perlu == 0 dan jumlah > 0) {
+        x_dasar_awal := flu_kolom_dasar(h, 0)
+        y_dasar_awal := flu_kolom_dasar(h, 1)
+        acuan_x := mem::baca_u64(pantau, 48)
+        acuan_y := mem::baca_u64(pantau, 56)
+        setengah := mem::baca_u64(pantau, 64) / 2
+        batas_gerak2 := setengah * setengah
+        i := 0
+        selama (i < jumlah dan perlu == 0) {
+            x_kini := mem::baca_u64(x_dasar_awal, i * 8)
+            y_kini := mem::baca_u64(y_dasar_awal, i * 8)
+            dx := x_kini - mem::baca_u64(acuan_x, i * 8)
+            dy := y_kini - mem::baca_u64(acuan_y, i * 8)
+            kalau (dx * dx + dy * dy > batas_gerak2) {
+                perlu = 1
+            }
+            i = i + 1
+        }
+    }
+    kalau (perlu == 1) {
+        bangun := dn_flu_bangun(pantau)
+        kalau (bangun != 0) {
+            balik 0 - 1
+        }
+        berturut := mem::baca_u64(pantau, 152) + 1
+        w_berturut := mem::tulis_u64(pantau, 152, berturut)
+        pasangan_cache := mem::baca_u64(pantau, 40)
+        kalau ((berturut >= 1 dan pasangan_cache > jumlah * 16) atau (berturut >= 2 dan pasangan_cache > jumlah * 8)) {
+            w_lewati2 := mem::tulis_u64(pantau, 160, 120)
+            w_sudah := mem::tulis_u64(pantau, 104, 0)
+            w_berturut2 := mem::tulis_u64(pantau, 152, 0)
+        }
+    } kalau tidak {
+        w_berturut3 := mem::tulis_u64(pantau, 152, 0)
+    }
+    lebar := mem::baca_u64(h, 32)
+    tinggi := mem::baca_u64(h, 40)
+    gravitasi := mem::baca_u64(h, 48)
+    kekentalan := mem::baca_u64(h, 56)
+    x_dasar := flu_kolom_dasar(h, 0)
+    y_dasar := flu_kolom_dasar(h, 1)
+    vx_dasar := flu_kolom_dasar(h, 2)
+    vy_dasar := flu_kolom_dasar(h, 3)
+    fx_dasar := flu_kolom_dasar(h, 4)
+    fy_dasar := flu_kolom_dasar(h, 5)
+    i := 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u64(fx_dasar, i * 8, 0)
+        w1 := mem::tulis_u64(fy_dasar, i * 8, gravitasi)
+        i = i + 1
+    }
+    jari2 := jari * jari
+    pasangan := mem::baca_u64(pantau, 24)
+    pasangan_jumlah := mem::baca_u64(pantau, 40)
+    berinteraksi := 0
+    i_kini := 0 - 1
+    xi := 0
+    yi := 0
+    vxi := 0
+    vyi := 0
+    fxi := 0
+    fyi := 0
+    p := 0
+    selama (p < pasangan_jumlah) {
+        pi := mem::baca_u32(pasangan, p * 8)
+        pj := mem::baca_u32(pasangan, p * 8 + 4)
+        kalau (pi != i_kini) {
+            kalau (i_kini >= 0) {
+                w0 := mem::tulis_u64(fx_dasar, i_kini * 8, fxi)
+                w1 := mem::tulis_u64(fy_dasar, i_kini * 8, fyi)
+            }
+            i_kini = pi
+            xi = mem::baca_u64(x_dasar, pi * 8)
+            yi = mem::baca_u64(y_dasar, pi * 8)
+            vxi = mem::baca_u64(vx_dasar, pi * 8)
+            vyi = mem::baca_u64(vy_dasar, pi * 8)
+            fxi = mem::baca_u64(fx_dasar, pi * 8)
+            fyi = mem::baca_u64(fy_dasar, pi * 8)
+        }
+        dx := mem::baca_u64(x_dasar, pj * 8) - xi
+        dy := mem::baca_u64(y_dasar, pj * 8) - yi
+        d2 := dx * dx + dy * dy
+        kalau (d2 < jari2) {
+            berinteraksi = berinteraksi + 1
+            kalau (d2 < 1) {
+                dx = jari / 4
+                d2 = dx * dx
+            }
+            koef := (jari2 - d2) * 60000 / jari2
+            gx_gaya := koef * dx / jari
+            gy_gaya := koef * dy / jari
+            dvx := mem::baca_u64(vx_dasar, pj * 8) - vxi
+            dvy := mem::baca_u64(vy_dasar, pj * 8) - vyi
+            visx := dvx * kekentalan / 100
+            visy := dvy * kekentalan / 100
+            fxi = fxi - gx_gaya + visx
+            fyi = fyi - gy_gaya + visy
+            w4 := mem::tulis_u64(fx_dasar, pj * 8, mem::baca_u64(fx_dasar, pj * 8) + gx_gaya - visx)
+            w5 := mem::tulis_u64(fy_dasar, pj * 8, mem::baca_u64(fy_dasar, pj * 8) + gy_gaya - visy)
+        }
+        p = p + 1
+    }
+    kalau (i_kini >= 0) {
+        w0 := mem::tulis_u64(fx_dasar, i_kini * 8, fxi)
+        w1 := mem::tulis_u64(fy_dasar, i_kini * 8, fyi)
+    }
+    energi := 0
+    cek := 0
+    i = 0
+    selama (i < jumlah) {
+        vx_lama := mem::baca_u64(vx_dasar, i * 8)
+        vy_lama := mem::baca_u64(vy_dasar, i * 8)
+        vx := vx_lama + mem::baca_u64(fx_dasar, i * 8) * dt_ms / 1000
+        vy := vy_lama + mem::baca_u64(fy_dasar, i * 8) * dt_ms / 1000
+        kalau (vx < 0 - 300000) { vx = 0 - 300000 }
+        kalau (vx > 300000) { vx = 300000 }
+        kalau (vy < 0 - 300000) { vy = 0 - 300000 }
+        kalau (vy > 300000) { vy = 300000 }
+        x := mem::baca_u64(x_dasar, i * 8) + vx * dt_ms / 1000
+        y := mem::baca_u64(y_dasar, i * 8) + vy * dt_ms / 1000
+        kalau (x < 0) {
+            x = 0
+            vx = 0 - vx / 2
+        }
+        kalau (x > lebar) {
+            x = lebar
+            vx = 0 - vx / 2
+        }
+        kalau (y < 0) {
+            y = 0
+            vy = 0 - vy / 2
+        }
+        kalau (y > tinggi) {
+            y = tinggi
+            vy = 0 - vy / 2
+        }
+        w0 := mem::tulis_u64(x_dasar, i * 8, x)
+        w1 := mem::tulis_u64(y_dasar, i * 8, y)
+        w2 := mem::tulis_u64(vx_dasar, i * 8, vx)
+        w3 := mem::tulis_u64(vy_dasar, i * 8, vy)
+        energi = energi + (vx * vx + vy * vy) / 1000000
+        cek = cek + x + y * 3
+        i = i + 1
+    }
+    w8 := mem::tulis_u64(h, 72, mem::baca_u64(h, 72) + 1)
+    w9 := mem::tulis_u64(h, 80, berinteraksi)
+    w10 := mem::tulis_u64(h, 88, energi)
+    w11 := mem::tulis_u64(h, 128, cek)
+    w12 := mem::tulis_u64(pantau, 96, mem::baca_u64(pantau, 96) + 1)
+    balik berinteraksi
+}
+
+// 3 Pool partikel SoA tanpa alokasi sesudah buat
+// Kepala 256 byte lalu sembilan kolom i32 per kapasitas
+// 0 x 1 y 2 z 3 vx 4 vy 5 vz 6 umur ms 7 ukuran 8 warna
+// Kepala 0 ajaib 8 kapasitas 16 jumlah 24 gravitasi y
+// 32 redaman permille per detik 40 total lahir 48 total mati
+// Indeks slot tidak stabil partikel mati ditukar partikel
+// terakhir agar kolom selalu padat tanpa lubang
+
+f dn_partikel_ajaib() hasil angka {
+    balik 2027011603
+}
+
+f dn_partikel_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != dn_partikel_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f dn_partikel_kolom(p: angka, kolom: angka) hasil angka {
+    balik p + 256 + kolom * mem::baca_u64(p, 8) * 4
+}
+
+f dn_partikel_buat(kapasitas: angka, gravitasi_y: angka, redaman: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > 200000) {
+        balik 0
+    }
+    kalau (gravitasi_y < 0 - 1000000 atau gravitasi_y > 1000000) {
+        balik 0
+    }
+    kalau (redaman < 0 atau redaman > 1000) {
+        balik 0
+    }
+    total := 256 + 9 * kapasitas * 4
+    p := mem::alok(total)
+    kalau (p == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        w := mem::tulis_u64(p, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(p, 0, dn_partikel_ajaib())
+    w1 := mem::tulis_u64(p, 8, kapasitas)
+    w2 := mem::tulis_u64(p, 24, gravitasi_y)
+    w3 := mem::tulis_u64(p, 32, redaman)
+    balik p
+}
+
+f dn_partikel_bebas(p: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0) {
+        balik 0 - 1
+    }
+    total := 256 + 9 * mem::baca_u64(p, 8) * 4
+    w := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, total)
+}
+
+f dn_partikel_jumlah(p: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 16)
+}
+
+f dn_partikel_kapasitas(p: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(p, 8)
+}
+
+// Lahir satu partikel hasil indeks slot negatif satu bila
+// penuh atau masukan liar posisi kecepatan milli per detik
+f dn_partikel_lahir(p: angka, x: angka, y: angka, z: angka, vx: angka, vy: angka, vz: angka, umur_ms: angka, ukuran: angka, warna: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 16)
+    kalau (jumlah >= mem::baca_u64(p, 8)) {
+        balik 0 - 1
+    }
+    kalau (umur_ms < 1 atau umur_ms > 3600000 atau ukuran < 1 atau ukuran > 1000000) {
+        balik 0 - 1
+    }
+    kalau (dn_mutlak(x) > 1000000000 atau dn_mutlak(y) > 1000000000 atau dn_mutlak(z) > 1000000000) {
+        balik 0 - 1
+    }
+    kalau (dn_mutlak(vx) > 1000000000 atau dn_mutlak(vy) > 1000000000 atau dn_mutlak(vz) > 1000000000) {
+        balik 0 - 1
+    }
+    w0 := mem::tulis_u32(dn_partikel_kolom(p, 0), jumlah * 4, x)
+    w1 := mem::tulis_u32(dn_partikel_kolom(p, 1), jumlah * 4, y)
+    w2 := mem::tulis_u32(dn_partikel_kolom(p, 2), jumlah * 4, z)
+    w3 := mem::tulis_u32(dn_partikel_kolom(p, 3), jumlah * 4, vx)
+    w4 := mem::tulis_u32(dn_partikel_kolom(p, 4), jumlah * 4, vy)
+    w5 := mem::tulis_u32(dn_partikel_kolom(p, 5), jumlah * 4, vz)
+    w6 := mem::tulis_u32(dn_partikel_kolom(p, 6), jumlah * 4, umur_ms)
+    w7 := mem::tulis_u32(dn_partikel_kolom(p, 7), jumlah * 4, ukuran)
+    w8 := mem::tulis_u32(dn_partikel_kolom(p, 8), jumlah * 4, warna)
+    w9 := mem::tulis_u64(p, 16, jumlah + 1)
+    w10 := mem::tulis_u64(p, 40, mem::baca_u64(p, 40) + 1)
+    balik jumlah
+}
+
+// Lahir banyak deterministik sebaran kotak benih LCG sama
+// pola fisika_acak hasil jumlah lahir kecepatan awal nol
+// umur dan ukuran sama semua warna sama
+f dn_partikel_lahir_banyak(p: angka, jumlah_minta: angka, benih: angka, lebar: angka, tinggi: angka, kedalaman: angka, umur_ms: angka, ukuran: angka, warna: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0 atau jumlah_minta < 0) {
+        balik 0 - 1
+    }
+    kalau (lebar < 1 atau tinggi < 1 atau kedalaman < 1) {
+        balik 0 - 1
+    }
+    keadaan := benih
+    kalau (keadaan <= 0) {
+        keadaan = 42
+    }
+    lahir := 0
+    i := 0
+    selama (i < jumlah_minta) {
+        keadaan = bit::and(keadaan * 1103515245 + 12345, 2147483647)
+        x := keadaan % lebar - lebar / 2
+        keadaan = bit::and(keadaan * 1103515245 + 12345, 2147483647)
+        y := keadaan % tinggi
+        keadaan = bit::and(keadaan * 1103515245 + 12345, 2147483647)
+        z := keadaan % kedalaman - kedalaman / 2
+        idx := dn_partikel_lahir(p, x, y, z, 0, 0, 0, umur_ms, ukuran, warna)
+        kalau (idx < 0) {
+            balik lahir
+        }
+        lahir = lahir + 1
+        i = i + 1
+    }
+    balik lahir
+}
+
+// Satu langkah batch dt 0 sampai 1000 ms hasil jumlah hidup
+// umur berkurang dulu partikel habis mati tanpa bergerak
+// gravitasi lalu redaman lalu posisi semi implisit
+f dn_partikel_langkah(p: angka, dt_ms: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0 atau dt_ms < 0 atau dt_ms > 1000) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 16)
+    kalau (dt_ms == 0) {
+        balik jumlah
+    }
+    gravitasi := mem::baca_u64(p, 24)
+    redaman := mem::baca_u64(p, 32)
+    faktor := 1000
+    kalau (redaman > 0) {
+        faktor = 1000 - redaman * dt_ms / 1000
+        kalau (faktor < 0) {
+            faktor = 0
+        }
+    }
+    ptr_x := dn_partikel_kolom(p, 0)
+    ptr_y := dn_partikel_kolom(p, 1)
+    ptr_z := dn_partikel_kolom(p, 2)
+    ptr_vx := dn_partikel_kolom(p, 3)
+    ptr_vy := dn_partikel_kolom(p, 4)
+    ptr_vz := dn_partikel_kolom(p, 5)
+    ptr_umur := dn_partikel_kolom(p, 6)
+    ptr_ukuran := dn_partikel_kolom(p, 7)
+    ptr_warna := dn_partikel_kolom(p, 8)
+    mati := 0
+    i := 0
+    selama (i < jumlah) {
+        umur := mem::baca_u32(ptr_umur, i * 4) - dt_ms
+        kalau (umur <= 0) {
+            jumlah = jumlah - 1
+            mati = mati + 1
+            kalau (i != jumlah) {
+                w0 := mem::tulis_u32(ptr_x, i * 4, mem::baca_u32(ptr_x, jumlah * 4))
+                w1 := mem::tulis_u32(ptr_y, i * 4, mem::baca_u32(ptr_y, jumlah * 4))
+                w2 := mem::tulis_u32(ptr_z, i * 4, mem::baca_u32(ptr_z, jumlah * 4))
+                w3 := mem::tulis_u32(ptr_vx, i * 4, mem::baca_u32(ptr_vx, jumlah * 4))
+                w4 := mem::tulis_u32(ptr_vy, i * 4, mem::baca_u32(ptr_vy, jumlah * 4))
+                w5 := mem::tulis_u32(ptr_vz, i * 4, mem::baca_u32(ptr_vz, jumlah * 4))
+                w6 := mem::tulis_u32(ptr_umur, i * 4, mem::baca_u32(ptr_umur, jumlah * 4))
+                w7 := mem::tulis_u32(ptr_ukuran, i * 4, mem::baca_u32(ptr_ukuran, jumlah * 4))
+                w8 := mem::tulis_u32(ptr_warna, i * 4, mem::baca_u32(ptr_warna, jumlah * 4))
+            }
+        } kalau tidak {
+            vx := mem::baca_u32(ptr_vx, i * 4)
+            kalau (vx >= 2147483648) { vx = vx - 4294967296 }
+            vy := mem::baca_u32(ptr_vy, i * 4)
+            kalau (vy >= 2147483648) { vy = vy - 4294967296 }
+            vy = vy + gravitasi * dt_ms / 1000
+            vz := mem::baca_u32(ptr_vz, i * 4)
+            kalau (vz >= 2147483648) { vz = vz - 4294967296 }
+            kalau (redaman > 0) {
+                vx = vx * faktor / 1000
+                vy = vy * faktor / 1000
+                vz = vz * faktor / 1000
+            }
+            x := mem::baca_u32(ptr_x, i * 4)
+            kalau (x >= 2147483648) { x = x - 4294967296 }
+            y := mem::baca_u32(ptr_y, i * 4)
+            kalau (y >= 2147483648) { y = y - 4294967296 }
+            z := mem::baca_u32(ptr_z, i * 4)
+            kalau (z >= 2147483648) { z = z - 4294967296 }
+            w0 := mem::tulis_u32(ptr_x, i * 4, x + vx * dt_ms / 1000)
+            w1 := mem::tulis_u32(ptr_y, i * 4, y + vy * dt_ms / 1000)
+            w2 := mem::tulis_u32(ptr_z, i * 4, z + vz * dt_ms / 1000)
+            w3 := mem::tulis_u32(ptr_vx, i * 4, vx)
+            w4 := mem::tulis_u32(ptr_vy, i * 4, vy)
+            w5 := mem::tulis_u32(ptr_vz, i * 4, vz)
+            w6 := mem::tulis_u32(ptr_umur, i * 4, umur)
+            i = i + 1
+        }
+    }
+    w9 := mem::tulis_u64(p, 16, jumlah)
+    w10 := mem::tulis_u64(p, 48, mem::baca_u64(p, 48) + mati)
+    balik jumlah
+}
+
+// Ambil bidang kolom 0 sampai 8 hasil nol bila liar
+f dn_partikel_ambil(p: angka, i: angka, bidang: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0 atau i < 0 atau i >= mem::baca_u64(p, 16)) {
+        balik 0
+    }
+    kalau (bidang < 0 atau bidang > 8) {
+        balik 0
+    }
+    balik dn_baca_i32(dn_partikel_kolom(p, bidang), i)
+}
+
+f dn_partikel_bersihkan(p: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0) {
+        balik 0 - 1
+    }
+    balik mem::tulis_u64(p, 16, 0)
+}
+
+// Kemas batch delapan i32 per partikel x y z ukuran warna
+// vx vy vz hasil jumlah terkemas negatif satu bila liar
+f dn_partikel_kemas(p: angka, penyangga: angka, maks: angka) hasil angka {
+    kalau (dn_partikel_sah(p) == 0 atau penyangga == 0 atau maks < 0) {
+        balik 0 - 1
+    }
+    jumlah := mem::baca_u64(p, 16)
+    kalau (jumlah > maks) {
+        jumlah = maks
+    }
+    ptr_x := dn_partikel_kolom(p, 0)
+    ptr_y := dn_partikel_kolom(p, 1)
+    ptr_z := dn_partikel_kolom(p, 2)
+    ptr_vx := dn_partikel_kolom(p, 3)
+    ptr_vy := dn_partikel_kolom(p, 4)
+    ptr_vz := dn_partikel_kolom(p, 5)
+    ptr_ukuran := dn_partikel_kolom(p, 7)
+    ptr_warna := dn_partikel_kolom(p, 8)
+    i := 0
+    selama (i < jumlah) {
+        dasar := penyangga + i * 32
+        w0 := mem::tulis_u32(dasar, 0, mem::baca_u32(ptr_x, i * 4))
+        w1 := mem::tulis_u32(dasar, 4, mem::baca_u32(ptr_y, i * 4))
+        w2 := mem::tulis_u32(dasar, 8, mem::baca_u32(ptr_z, i * 4))
+        w3 := mem::tulis_u32(dasar, 12, mem::baca_u32(ptr_ukuran, i * 4))
+        w4 := mem::tulis_u32(dasar, 16, mem::baca_u32(ptr_warna, i * 4))
+        w5 := mem::tulis_u32(dasar, 20, mem::baca_u32(ptr_vx, i * 4))
+        w6 := mem::tulis_u32(dasar, 24, mem::baca_u32(ptr_vy, i * 4))
+        w7 := mem::tulis_u32(dasar, 28, mem::baca_u32(ptr_vz, i * 4))
+        i = i + 1
+    }
+    balik jumlah
+}
+
+// 4 Dekode akses GLB bulk satu lintasan
+// Deskriptor diurai sekali lewat glb_akses_deskriptor_teks
+// yang sudah fail closed glb_akses_sah hasil i32 AoS per
+// elemen komponen sama persis glb_akses_baca_milli
+
+f dn_glb_nilai(gadai baca data: teks, pos: angka, jenis_komponen: angka, ternormal: angka) hasil angka {
+    kalau (jenis_komponen == 5126) {
+        balik model_f32_milli(model_u32le(gadai baca data, pos))
+    }
+    kalau (jenis_komponen == 5121) {
+        v := teks::byte_di(gadai baca data, pos)
+        kalau (ternormal == 1) {
+            balik v * 1000 / 255
+        }
+        balik v
+    }
+    kalau (jenis_komponen == 5120) {
+        v2 := teks::byte_di(gadai baca data, pos)
+        kalau (v2 >= 128) {
+            v2 = v2 - 256
+        }
+        kalau (ternormal == 1) {
+            hasil := v2 * 1000 / 127
+            kalau (hasil < 0 - 1000) {
+                hasil = 0 - 1000
+            }
+            balik hasil
+        }
+        balik v2
+    }
+    kalau (jenis_komponen == 5123) {
+        v3 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (ternormal == 1) {
+            balik v3 * 1000 / 65535
+        }
+        balik v3
+    }
+    kalau (jenis_komponen == 5122) {
+        v4 := teks::byte_di(gadai baca data, pos) + teks::byte_di(gadai baca data, pos + 1) * 256
+        kalau (v4 >= 32768) {
+            v4 = v4 - 65536
+        }
+        kalau (ternormal == 1) {
+            hasil2 := v4 * 1000 / 32767
+            kalau (hasil2 < 0 - 1000) {
+                hasil2 = 0 - 1000
+            }
+            balik hasil2
+        }
+        balik v4
+    }
+    kalau (jenis_komponen == 5125) {
+        balik model_u32le(gadai baca data, pos)
+    }
+    balik 0
+}
+
+f dn_glb_akses_hitung(gadai baca data: teks, akses: angka) hasil angka {
+    deskriptor := glb_akses_deskriptor_teks(gadai baca data, akses)
+    kalau (teks::panjang(gadai baca deskriptor) != 32) {
+        balik 0 - 1
+    }
+    balik glb_deskriptor_bidang(gadai baca deskriptor, 2)
+}
+
+f dn_glb_akses_komponen(gadai baca data: teks, akses: angka) hasil angka {
+    deskriptor := glb_akses_deskriptor_teks(gadai baca data, akses)
+    kalau (teks::panjang(gadai baca deskriptor) != 32) {
+        balik 0 - 1
+    }
+    balik glb_deskriptor_bidang(gadai baca deskriptor, 3)
+}
+
+// Dekode seluruh akses ke keluar i32 AoS maks elemen wajib
+// cukup hasil jumlah elemen negatif satu bila rusak atau
+// penyangga kurang tidak ada tulis sebagian sebelum sah
+f dn_glb_dekode_akses(gadai baca data: teks, akses: angka, keluar: angka, maks_elemen: angka) hasil angka {
+    kalau (keluar == 0 atau maks_elemen < 0) {
+        balik 0 - 1
+    }
+    deskriptor := glb_akses_deskriptor_teks(gadai baca data, akses)
+    kalau (teks::panjang(gadai baca deskriptor) != 32) {
+        balik 0 - 1
+    }
+    dasar := glb_deskriptor_bidang(gadai baca deskriptor, 0)
+    stride := glb_deskriptor_bidang(gadai baca deskriptor, 1)
+    hitung := glb_deskriptor_bidang(gadai baca deskriptor, 2)
+    komponen := glb_deskriptor_bidang(gadai baca deskriptor, 3)
+    jenis_komponen := glb_deskriptor_bidang(gadai baca deskriptor, 4)
+    ternormal := glb_deskriptor_bidang(gadai baca deskriptor, 5)
+    byte_komponen := glb_komponen_byte(jenis_komponen)
+    kalau (hitung < 0 atau hitung > maks_elemen atau komponen < 1 atau komponen > 16) {
+        balik 0 - 1
+    }
+    kalau (byte_komponen == 0 atau stride < komponen * byte_komponen atau dasar < 0) {
+        balik 0 - 1
+    }
+    kalau (hitung > 0) {
+        akhir := dasar + (hitung - 1) * stride + komponen * byte_komponen
+        kalau (akhir > teks::panjang(gadai baca data)) {
+            balik 0 - 1
+        }
+    }
+    e := 0
+    selama (e < hitung) {
+        c := 0
+        selama (c < komponen) {
+            pos := dasar + e * stride + c * byte_komponen
+            nilai := dn_glb_nilai(gadai baca data, pos, jenis_komponen, ternormal)
+            w := mem::tulis_u32(keluar, (e * komponen + c) * 4, nilai)
+            c = c + 1
+        }
+        e = e + 1
+    }
+    balik hitung
+}
+
+// Dekode atribut bernama kunci contoh POSITION dengan tanda
+// kutip dan titik dua sama pola glb_atribut_akses
+f dn_glb_dekode_atribut(gadai baca data: teks, gadai baca kunci_atribut: teks, keluar: angka, maks_elemen: angka) hasil angka {
+    akses := glb_atribut_akses(gadai baca data, gadai baca kunci_atribut)
+    kalau (akses < 0) {
+        balik 0 - 1
+    }
+    balik dn_glb_dekode_akses(gadai baca data, akses, keluar, maks_elemen)
+}
+
+// Kotak pembatas dari hasil dekode i32 AoS keluar enam i32
+// min x y z maks x y z komponen wajib minimal tiga
+f dn_glb_bbox_dekode(dekode: angka, jumlah: angka, komponen: angka, keluar: angka) hasil angka {
+    kalau (dekode == 0 atau keluar == 0 atau jumlah < 1 atau komponen < 3 atau komponen > 16) {
+        balik 0 - 1
+    }
+    sumbu := 0
+    selama (sumbu < 3) {
+        terkecil := dn_baca_i32(dekode, sumbu)
+        terbesar := terkecil
+        e := 1
+        selama (e < jumlah) {
+            nilai := dn_baca_i32(dekode, e * komponen + sumbu)
+            kalau (nilai < terkecil) {
+                terkecil = nilai
+            }
+            kalau (nilai > terbesar) {
+                terbesar = nilai
+            }
+            e = e + 1
+        }
+        w0 := mem::tulis_u32(keluar, sumbu * 4, terkecil)
+        w1 := mem::tulis_u32(keluar, (sumbu + 3) * 4, terbesar)
+        sumbu = sumbu + 1
+    }
+    balik 0
+}
+
+// 5 PBR tabel LUT material dan batch piksel
+// Kepala 256 byte 0 ajaib 8 cahaya milli 16 kuat jepit
+// 24 sekitar 32 dasar milli lalu tabel i32 1001 entri
+// distribusi geometri fresnel difus lalu nada u8 20001
+// Material tetap per objek dot dan bayangan per piksel
+// Masukan batch AoS lima i32 ndotl ndotv ndoth vdoth
+// bayangan keluar u8 per piksel
+
+f dn_pbr_ajaib() hasil angka {
+    balik 2027011604
+}
+
+f dn_pbr_sah(p: angka) hasil angka {
+    kalau (p == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(p, 0) != dn_pbr_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f dn_pbr_total_byte() hasil angka {
+    balik 256 + 4 * 1001 * 4 + 20001
+}
+
+f dn_pbr_tabel(p: angka, ke: angka) hasil angka {
+    balik p + 256 + ke * 1001 * 4
+}
+
+f dn_pbr_nada_dasar(p: angka) hasil angka {
+    balik p + 256 + 4 * 1001 * 4
+}
+
+// Buat tabel material jepit masukan persis r3_pbr_kanal
+f dn_pbr_buat(kasar: angka, logam: angka, dasar: angka, cahaya: angka, kuat: angka, lingkungan: angka) hasil angka {
+    p := mem::alok(dn_pbr_total_byte())
+    kalau (p == 0) {
+        balik 0
+    }
+    kasar2 := dn_jepit(kasar, 40, 1000)
+    logam2 := dn_jepit(logam, 0, 1000)
+    dasar_milli := dn_jepit(dasar, 0, 255) * 1000 / 255
+    cahaya_milli := dn_jepit(cahaya, 0, 255) * 1000 / 255
+    alpha6 := kasar2 * kasar2
+    alpha2_6 := alpha6 * alpha6 / 1000000
+    kk := alpha6 / 2000
+    f0 := 40 + (dasar_milli - 40) * logam2 / 1000
+    sekitar := dasar_milli * dn_jepit(lingkungan, 0, 1000) / 1000
+    i := 0
+    selama (i < 32) {
+        w := mem::tulis_u64(p, i * 8, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(p, 0, dn_pbr_ajaib())
+    w1 := mem::tulis_u64(p, 8, cahaya_milli)
+    w2 := mem::tulis_u64(p, 16, dn_jepit(kuat, 0, 8000))
+    w3 := mem::tulis_u64(p, 24, sekitar)
+    w4 := mem::tulis_u64(p, 32, dasar_milli)
+    tabel_distribusi := dn_pbr_tabel(p, 0)
+    tabel_geometri := dn_pbr_tabel(p, 1)
+    tabel_fresnel := dn_pbr_tabel(p, 2)
+    tabel_difus := dn_pbr_tabel(p, 3)
+    t := 0
+    selama (t <= 1000) {
+        penyebut := t * t / 1000 * (alpha2_6 / 1000 - 1000) / 1000 + 1000
+        kalau (penyebut < 1) {
+            penyebut = 1
+        }
+        distribusi := alpha2_6 * 1000000 / (3142 * penyebut * penyebut)
+        wd := mem::tulis_u32(tabel_distribusi, t * 4, dn_jepit(distribusi, 0, 20000))
+        penyebut_g := t * (1000 - kk) / 1000 + kk
+        g := 0
+        kalau (penyebut_g > 0) {
+            g = t * 1000 / penyebut_g
+        }
+        wg := mem::tulis_u32(tabel_geometri, t * 4, dn_jepit(g, 0, 1000))
+        sisa := 1000 - t
+        sisa2 := sisa * sisa / 1000
+        sisa5 := sisa2 * sisa2 / 1000 * sisa / 1000
+        fresnel := f0 + (1000 - f0) * sisa5 / 1000
+        wf := mem::tulis_u32(tabel_fresnel, t * 4, fresnel)
+        kd := (1000 - fresnel) * (1000 - logam2) / 1000
+        difus := kd * dasar_milli / 1000 * 1000 / 3142
+        wu := mem::tulis_u32(tabel_difus, t * 4, difus)
+        t = t + 1
+    }
+    nada_dasar := dn_pbr_nada_dasar(p)
+    total := 0
+    selama (total <= 20000) {
+        nada := total * 1000 / (total + 1000)
+        wn := mem::tulis_u8(nada_dasar, total, dn_jepit(nada * 255 / 1000, 0, 255))
+        total = total + 1
+    }
+    balik p
+}
+
+f dn_pbr_bebas(p: angka) hasil angka {
+    kalau (dn_pbr_sah(p) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(p, 0, 0)
+    balik mem::bebas(p, dn_pbr_total_byte())
+}
+
+// Satu kanal lewat tabel hasil sama r3_pbr_kanal kecuali
+// penyebut spekular nol jalur lama bagi nol di sini dijepit
+// satu agar tidak crash dan geometri nol saat dot nol
+f dn_pbr_satu(p: angka, ndotl: angka, ndotv: angka, ndoth: angka, vdoth: angka, bayangan: angka) hasil angka {
+    kalau (dn_pbr_sah(p) == 0) {
+        balik 0 - 1
+    }
+    l := dn_jepit(ndotl, 0, 1000)
+    v := dn_jepit(ndotv, 0, 1000)
+    h := dn_jepit(ndoth, 0, 1000)
+    vh := dn_jepit(vdoth, 0, 1000)
+    distribusi := dn_baca_i32(dn_pbr_tabel(p, 0), h)
+    geometri := dn_baca_i32(dn_pbr_tabel(p, 1), l) * dn_baca_i32(dn_pbr_tabel(p, 1), v) / 1000
+    fresnel := dn_baca_i32(dn_pbr_tabel(p, 2), vh)
+    difus := dn_baca_i32(dn_pbr_tabel(p, 3), vh)
+    spekular := distribusi * geometri / 1000 * fresnel / 1000
+    penyebut_spek := 4 * dn_jepit(v, 1, 1000) * dn_jepit(l, 1, 1000) / 1000
+    kalau (penyebut_spek < 1) {
+        penyebut_spek = 1
+    }
+    spekular = spekular * 1000 / penyebut_spek
+    langsung := (difus + spekular) * mem::baca_u64(p, 8) / 1000
+    langsung = langsung * mem::baca_u64(p, 16) / 1000
+    langsung = langsung * l / 1000
+    langsung = langsung * dn_jepit(bayangan, 0, 1000) / 1000
+    total := langsung + mem::baca_u64(p, 24)
+    kalau (total >= 0 dan total <= 20000) {
+        balik mem::baca_u8(dn_pbr_nada_dasar(p), total)
+    }
+    nada := total * 1000 / (total + 1000)
+    balik dn_jepit(nada * 255 / 1000, 0, 255)
+}
+
+// Batch piksel satu material hasil nol negatif satu bila
+// liar jumlah nol sah tanpa menyentuh penyangga
+f dn_pbr_batch(p: angka, masuk: angka, keluar: angka, jumlah: angka) hasil angka {
+    kalau (dn_pbr_sah(p) == 0 atau jumlah < 0 atau jumlah > 10000000) {
+        balik 0 - 1
+    }
+    kalau (jumlah > 0 dan (masuk == 0 atau keluar == 0)) {
+        balik 0 - 1
+    }
+    cahaya_milli := mem::baca_u64(p, 8)
+    kuat := mem::baca_u64(p, 16)
+    sekitar := mem::baca_u64(p, 24)
+    tabel_distribusi := dn_pbr_tabel(p, 0)
+    tabel_geometri := dn_pbr_tabel(p, 1)
+    tabel_fresnel := dn_pbr_tabel(p, 2)
+    tabel_difus := dn_pbr_tabel(p, 3)
+    nada_dasar := dn_pbr_nada_dasar(p)
+    i := 0
+    selama (i < jumlah) {
+        geser := i * 20
+        l := mem::baca_u32(masuk, geser)
+        kalau (l >= 2147483648) { l = 0 }
+        kalau (l > 1000) { l = 1000 }
+        v := mem::baca_u32(masuk, geser + 4)
+        kalau (v >= 2147483648) { v = 0 }
+        kalau (v > 1000) { v = 1000 }
+        h := mem::baca_u32(masuk, geser + 8)
+        kalau (h >= 2147483648) { h = 0 }
+        kalau (h > 1000) { h = 1000 }
+        vh := mem::baca_u32(masuk, geser + 12)
+        kalau (vh >= 2147483648) { vh = 0 }
+        kalau (vh > 1000) { vh = 1000 }
+        bayangan := mem::baca_u32(masuk, geser + 16)
+        kalau (bayangan >= 2147483648) { bayangan = 0 }
+        kalau (bayangan > 1000) { bayangan = 1000 }
+        distribusi := mem::baca_u32(tabel_distribusi, h * 4)
+        geometri := mem::baca_u32(tabel_geometri, l * 4) * mem::baca_u32(tabel_geometri, v * 4) / 1000
+        fresnel := mem::baca_u32(tabel_fresnel, vh * 4)
+        difus := mem::baca_u32(tabel_difus, vh * 4)
+        spekular := distribusi * geometri / 1000 * fresnel / 1000
+        v1 := v
+        kalau (v1 < 1) { v1 = 1 }
+        l1 := l
+        kalau (l1 < 1) { l1 = 1 }
+        penyebut_spek := 4 * v1 * l1 / 1000
+        kalau (penyebut_spek < 1) {
+            penyebut_spek = 1
+        }
+        spekular = spekular * 1000 / penyebut_spek
+        langsung := (difus + spekular) * cahaya_milli / 1000
+        langsung = langsung * kuat / 1000
+        langsung = langsung * l / 1000
+        langsung = langsung * bayangan / 1000
+        total := langsung + sekitar
+        hasil := 0
+        kalau (total >= 0 dan total <= 20000) {
+            hasil = mem::baca_u8(nada_dasar, total)
+        } kalau tidak {
+            nada := total * 1000 / (total + 1000)
+            hasil = dn_jepit(nada * 255 / 1000, 0, 255)
+        }
+        w := mem::tulis_u8(keluar, i, hasil)
+        i = i + 1
+    }
+    balik 0
+}

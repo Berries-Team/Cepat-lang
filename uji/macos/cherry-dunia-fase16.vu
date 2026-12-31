@@ -1,0 +1,151 @@
+// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
+// Setara-Cherry-dunia macOS fase 16: contoh program yang
+// benar-benar bisa dibangun jadi Mach-O ARM64 + x86_64 oleh
+// subset arsitek-vu/macho-alat.vu saat ini.
+//
+// Batas jujur: subset macho HANYA menerima masukan <arus> dan
+// arus::baris/arus::cetak (teks literal/variabel/parameter dan
+// angka), fungsi/rekursi, variabel angka/teks, selama,
+// kalau/kalau tidak, ekspresi angka. Modul Cherry/stdlib asli
+// (<cherry>, <json>, ...), daftar [...], teks runtime, dan
+// berkas ditolak fail-closed; satu-satunya syscall yang
+// diterbitkan codegen adalah write stdout + exit. Jadi berkas
+// ini BUKAN impor Cherry dan BUKAN runtime Cherry macOS:
+// aritmetika inti dunia Cherry fase 16 (integrasi fisika benda
+// dengan pantulan, tetangga + kerapatan fluida SPH, partikel
+// balistik emitter, ukuran penyangga GLB + bayangan PBR
+// sederhana) ditulis ulang sebagai fungsi pengguna murni
+// integer di dalam subset, atas entitas deterministik hasil
+// rumus (bukan daftar), dan diperkecil sampai muat batas satu
+// halaman Mach-O x86_64. Pola keluaran hanya label literal +
+// angka penutup baris lewat garis(), supaya keluaran persis
+// sama di host ELF dan di Mach-O.
+
+masukan <arus>
+
+f mutlak(x: angka) hasil angka {
+    kalau (x < 0) {
+        balik 0 - x
+    }
+    balik x
+}
+
+f garis(gadai baca label: teks, nilai: angka) hasil nol {
+    arus::cetak(label)
+    arus::baris(nilai)
+}
+
+// Posisi partikel fluida ke-i hasil rumus (subset tanpa daftar).
+f fluida_x(i: angka) hasil angka {
+    balik (i * 37) % 61 - 30
+}
+
+f fluida_y(i: angka) hasil angka {
+    balik (i * 53) % 61 - 30
+}
+
+fu() hasil angka {
+    arus::baris("cherry-dunia-macos-fase16")
+
+    // Fisika: 96 benda, 48 langkah Euler semi-implisit,
+    // gravitasi -1/langkah, lantai y=0 restitusi 3/4.
+    fisika_y := 0
+    fisika_vy := 0
+    pantulan := 0
+    i := 0
+    selama (i < 96) {
+        y := 10 + (i * 37) % 50
+        vy := (i * 13) % 17
+        langkah := 0
+        selama (langkah < 48) {
+            vy = vy - 1
+            y = y + vy
+            kalau (y < 0) {
+                y = 0 - y
+                vy = (0 - vy) * 3 / 4
+                pantulan = pantulan + 1
+            }
+            langkah = langkah + 1
+        }
+        fisika_y = fisika_y + y
+        fisika_vy = fisika_vy + mutlak(vy)
+        i = i + 1
+    }
+    garis(gadai baca "fisika-benda: ", 96)
+    garis(gadai baca "fisika-pantulan: ", pantulan)
+    garis(gadai baca "fisika-jumlah-y: ", fisika_y)
+    garis(gadai baca "fisika-jumlah-vy: ", fisika_vy)
+
+    // Fluida SPH: 128 partikel, semua pasangan i<j, tetangga
+    // bila jarak kuadrat < 144 (radius 12); kerapatan memakai
+    // kernel linear (144 - d2).
+    pasangan := 0
+    kerapatan := 0
+    i = 0
+    selama (i < 128) {
+        j := i + 1
+        selama (j < 128) {
+            dx := fluida_x(i) - fluida_x(j)
+            dy := fluida_y(i) - fluida_y(j)
+            d2 := dx * dx + dy * dy
+            kalau (d2 < 144) {
+                pasangan = pasangan + 1
+                kerapatan = kerapatan + 144 - d2
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    garis(gadai baca "fluida-partikel: ", 128)
+    garis(gadai baca "fluida-pasangan: ", pasangan)
+    garis(gadai baca "fluida-kerapatan: ", kerapatan)
+
+    // Partikel emitter: 256 partikel balistik bentuk tertutup,
+    // umur t = i % 40, hidup bila t < 32, di atas tanah y > 0.
+    hidup := 0
+    di_atas := 0
+    partikel_checksum := 0
+    i = 0
+    selama (i < 256) {
+        t := i % 40
+        px := ((i * 17) % 21 - 10) * t
+        py := (20 + (i * 11) % 30) * t - t * t / 2
+        kalau (t < 32) {
+            hidup = hidup + 1
+            partikel_checksum = partikel_checksum + px + py
+            kalau (py > 0) {
+                di_atas = di_atas + 1
+            }
+        }
+        i = i + 1
+    }
+    garis(gadai baca "partikel-emitter: ", 256)
+    garis(gadai baca "partikel-hidup: ", hidup)
+    garis(gadai baca "partikel-di-atas: ", di_atas)
+    garis(gadai baca "partikel-checksum: ", partikel_checksum)
+
+    // GLB + PBR: 64 simpul, penyangga posisi+normal+uv
+    // 32 byte/simpul dan indeks 4 byte x 3 per segitiga
+    // (2 segitiga per simpul). Bayangan milli: dot normal-
+    // cahaya, kekasaran, logam; F0 campuran 40..1000,
+    // keluar = dot * (F0 + 1000 - kasar) / 1000.
+    terang := 0
+    pbr_checksum := 0
+    i = 0
+    selama (i < 64) {
+        dot := (i * 29) % 1001
+        kasar := 100 + (i * 37) % 800
+        f0 := 40 + (i * 53) % 1001 * 960 / 1000
+        pbr_checksum = pbr_checksum + dot * (f0 + 1000 - kasar) / 1000
+        kalau (dot > 500) {
+            terang = terang + 1
+        }
+        i = i + 1
+    }
+    garis(gadai baca "glb-simpul: ", 64)
+    garis(gadai baca "glb-byte-penyangga: ", 64 * 32 + 64 * 2 * 3 * 4)
+    garis(gadai baca "pbr-terang: ", terang)
+    garis(gadai baca "pbr-checksum: ", pbr_checksum)
+    arus::baris("cherry-asli: belum-didukung")
+    balik 0
+}

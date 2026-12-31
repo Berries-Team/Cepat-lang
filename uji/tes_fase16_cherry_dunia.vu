@@ -1,0 +1,437 @@
+// Uji kebenaran fase 16 Cherry dunia fisika pulau tidur
+// broadphase grid fluida cache Verlet partikel pool SoA
+// dekode GLB bulk PBR LUT batch semua lawan jalur lama
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/cherry/fisika.vu"
+masukan "../stdlib/cherry/fluida.vu"
+masukan "../stdlib/cherry/render3d.vu"
+masukan "../stdlib/cherry/impor_model.vu"
+masukan "../stdlib/cherry/dunia.vu"
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+f hash_mem(ptr: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i + 4 <= n) {
+        h = bit::xor(h, mem::baca_u32(ptr, i))
+        h = h * 1099511628211
+        i = i + 4
+    }
+    balik h
+}
+f hash_fisika(dunia: angka) hasil angka {
+    jumlah := fisika_jumlah(dunia)
+    h := jumlah
+    kolom := 0
+    selama (kolom < 6) {
+        h = bit::xor(h, hash_mem(fisika_kolom(dunia, kolom), jumlah * 4))
+        kolom = kolom + 1
+    }
+    balik h
+}
+f bita(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+f u32le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256) + bita(v / 65536) + bita(v / 16777216)
+}
+f u16le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256)
+}
+f buat_glb(gadai baca json_awal: teks, gadai baca bin: teks) hasil teks {
+    json := json_awal
+    selama (teks::panjang(gadai baca json) % 4 != 0) {
+        json = json + " "
+    }
+    total := 12 + 8 + teks::panjang(gadai baca json) + 8 + teks::panjang(gadai baca bin)
+    glb := "glTF" + u32le(2) + u32le(total)
+    glb = glb + u32le(teks::panjang(gadai baca json)) + "JSON" + json
+    glb = glb + u32le(teks::panjang(gadai baca bin)) + "BIN" + bita(0) + bin
+    balik glb
+}
+fu() hasil angka {
+    gagal := 0
+    total := 0
+    // Fisika pasangan tunggal tabrak persis jalur lama
+    d_lama := fisika_buat(10)
+    d_baru := fisika_buat(10)
+    a1 := fisika_tambah_bola(d_lama, 0 - 5000, 5000, 0, 1000, 1000, 500, 100)
+    a2 := fisika_tambah_bola(d_lama, 5000, 5000, 0, 1000, 1000, 500, 100)
+    b1 := fisika_tambah_bola(d_baru, 0 - 5000, 5000, 0, 1000, 1000, 500, 100)
+    b2 := fisika_tambah_bola(d_baru, 5000, 5000, 0, 1000, 1000, 500, 100)
+    v1 := fisika_atur_kecepatan(d_lama, 0, 3000, 0, 0)
+    v2 := fisika_atur_kecepatan(d_lama, 1, 0 - 3000, 0, 0)
+    v3 := fisika_atur_kecepatan(d_baru, 0, 3000, 0, 0)
+    v4 := fisika_atur_kecepatan(d_baru, 1, 0 - 3000, 0, 0)
+    pantau := dn_fisika_pantau_buat(d_baru)
+    total = total + 1
+    gagal = cek("fisika pantau buat", pantau != 0 dan dn_fisika_dunia(pantau) == d_baru, gagal)
+    kontak_lama := 0
+    kontak_baru := 0
+    langkah := 0
+    selama (langkah < 90) {
+        kontak_lama = kontak_lama + fisika_langkah(d_lama, 16)
+        kontak_baru = kontak_baru + dn_fisika_langkah(pantau, 16)
+        langkah = langkah + 1
+    }
+    total = total + 1
+    gagal = cek("fisika tabrak pasangan kontak sama", kontak_baru == kontak_lama dan kontak_lama > 0, gagal)
+    total = total + 1
+    gagal = cek("fisika tabrak pasangan hash sama persis", hash_fisika(d_baru) == hash_fisika(d_lama), gagal)
+    // Fisika banyak badan tanpa kontak integrasi persis
+    d_lama2 := fisika_buat(2000)
+    d_baru2 := fisika_buat(2000)
+    g1 := fisika_atur_gravitasi(d_lama2, 0)
+    g2 := fisika_atur_gravitasi(d_baru2, 0)
+    dibuat_lama := fisika_tambah_banyak(d_lama2, 1000, 42, 400000, 200000, 400000, 1000)
+    dibuat_baru := fisika_tambah_banyak(d_baru2, 1000, 42, 400000, 200000, 400000, 1000)
+    pantau2 := dn_fisika_pantau_buat(d_baru2)
+    langkah = 0
+    selama (langkah < 10) {
+        kl := fisika_langkah(d_lama2, 16)
+        kb := dn_fisika_langkah(pantau2, 16)
+        langkah = langkah + 1
+    }
+    total = total + 1
+    gagal = cek("fisika banyak hash sama persis", dibuat_lama == 1000 dan dibuat_baru == 1000 dan hash_fisika(d_baru2) == hash_fisika(d_lama2), gagal)
+    total = total + 1
+    gagal = cek("fisika aktif terhitung", dn_fisika_jumlah_aktif(pantau2) == 1000 dan dn_fisika_tidur(pantau2) == 0, gagal)
+    // Pulau tidur bola jatuh menetap lalu langkah hemat
+    d_tidur := fisika_buat(10)
+    bola := fisika_tambah_bola(d_tidur, 0, 3000, 0, 1000, 1000, 0, 900)
+    pantau3 := dn_fisika_pantau_buat(d_tidur)
+    langkah = 0
+    selama (langkah < 400 dan dn_fisika_tidur(pantau3) == 0) {
+        kb := dn_fisika_langkah(pantau3, 16)
+        langkah = langkah + 1
+    }
+    total = total + 1
+    gagal = cek("fisika pulau tidur tercapai", dn_fisika_tidur(pantau3) == 1 dan fisika_ambil(d_tidur, 0, 13) == 2, gagal)
+    hash_tidur := hash_fisika(d_tidur)
+    waktu_awal := fisika_waktu_ms(d_tidur)
+    hemat_awal := dn_fisika_hemat_jumlah(pantau3)
+    langkah = 0
+    selama (langkah < 100) {
+        kb := dn_fisika_langkah(pantau3, 16)
+        langkah = langkah + 1
+    }
+    total = total + 1
+    gagal = cek("fisika hemat posisi tetap", hash_fisika(d_tidur) == hash_tidur, gagal)
+    total = total + 1
+    gagal = cek("fisika hemat pencacah persis", fisika_waktu_ms(d_tidur) == waktu_awal + 1600 dan fisika_tabrak_terakhir(d_tidur) == 0 dan dn_fisika_hemat_jumlah(pantau3) == hemat_awal + 100, gagal)
+    dorong := dn_fisika_dorong(pantau3, 0, 0, 5000, 0)
+    total = total + 1
+    gagal = cek("fisika dorong bangunkan", dorong == 1 dan dn_fisika_tidur(pantau3) == 0, gagal)
+    kb := dn_fisika_langkah(pantau3, 16)
+    total = total + 1
+    gagal = cek("fisika sesudah dorong bergerak", fisika_ambil(d_tidur, 0, 1) > 1000, gagal)
+    // Kosong tepi dan liar
+    d_kosong := fisika_buat(4)
+    pantau_kosong := dn_fisika_pantau_buat(d_kosong)
+    total = total + 1
+    gagal = cek("fisika kosong langkah", dn_fisika_langkah(pantau_kosong, 16) == 0 dan dn_fisika_tidur(pantau_kosong) == 1, gagal)
+    total = total + 1
+    gagal = cek("fisika kosong hemat", dn_fisika_langkah(pantau_kosong, 16) == 0 dan dn_fisika_hemat_jumlah(pantau_kosong) == 1 dan fisika_waktu_ms(d_kosong) == 32, gagal)
+    idx_baru := dn_fisika_tambah_bola(pantau_kosong, 0, 5000, 0, 500, 1000, 0, 100)
+    total = total + 1
+    gagal = cek("fisika tambah bangunkan", idx_baru == 0 dan dn_fisika_tidur(pantau_kosong) == 0, gagal)
+    total = total + 1
+    gagal = cek("fisika dt negatif nol", dn_fisika_langkah(pantau_kosong, 0 - 5) == 0 dan fisika_waktu_ms(d_kosong) == 32, gagal)
+    total = total + 1
+    gagal = cek("fisika pantau liar ditolak", dn_fisika_langkah(0, 16) == 0 - 1 dan dn_fisika_bangunkan(pantau_kosong, 99) == 0 - 1 dan dn_fisika_pantau_buat(0) == 0, gagal)
+    total = total + 1
+    gagal = cek("fisika pantau bebas", dn_fisika_pantau_bebas(pantau) == 0 dan dn_fisika_pantau_bebas(pantau2) == 0 dan dn_fisika_pantau_bebas(pantau3) == 0 dan dn_fisika_pantau_bebas(pantau_kosong) == 0, gagal)
+    // Fluida cache Verlet persis jalur lama
+    h_lama := flu_buat(20000, 200000, 120000, 42)
+    h_baru := flu_buat(20000, 200000, 120000, 42)
+    isi_lama := flu_isi_awal(h_lama, 3000)
+    isi_baru := flu_isi_awal(h_baru, 3000)
+    atur_lama := flu_atur(h_lama, 0 - 9810, 160, 4000)
+    atur_baru := flu_atur(h_baru, 0 - 9810, 160, 4000)
+    pantau_flu := dn_flu_pantau_buat(h_baru)
+    total = total + 1
+    gagal = cek("flu pantau buat", pantau_flu != 0, gagal)
+    pasangan_sama := 1
+    langkah = 0
+    selama (langkah < 30) {
+        pl := flu_langkah(h_lama, 16)
+        pb := dn_flu_langkah(pantau_flu, 16)
+        kalau (pl != pb) {
+            pasangan_sama = 0
+        }
+        langkah = langkah + 1
+    }
+    total = total + 1
+    gagal = cek("flu pasangan tiap langkah sama", pasangan_sama == 1, gagal)
+    total = total + 1
+    gagal = cek("flu cek jumlah sama persis", flu_cek_jumlah(h_baru) == flu_cek_jumlah(h_lama) dan flu_stat(h_baru, 3) == flu_stat(h_lama, 3), gagal)
+    total = total + 1
+    gagal = cek("flu stat sama", flu_stat(h_baru, 0) == 30 dan flu_stat(h_baru, 1) == flu_stat(h_lama, 1) dan flu_stat(h_baru, 2) == flu_stat(h_lama, 2), gagal)
+    total = total + 1
+    gagal = cek("flu cache dipakai ulang", dn_flu_bangun_ulang(pantau_flu) >= 1 dan dn_flu_bangun_ulang(pantau_flu) < 30 dan dn_flu_pasangan_jumlah(pantau_flu) > 0 dan dn_flu_kulit(pantau_flu) == 2000, gagal)
+    // Guncang tambah dan jari berubah tetap persis
+    gl := flu_guncang(h_lama, 20000, 7)
+    gb := flu_guncang(h_baru, 20000, 7)
+    pl := flu_langkah(h_lama, 16)
+    pb := dn_flu_langkah(pantau_flu, 16)
+    total = total + 1
+    gagal = cek("flu sesudah guncang sama", pl == pb dan flu_cek_jumlah(h_baru) == flu_cek_jumlah(h_lama), gagal)
+    tl := flu_tambah(h_lama, 100000, 100000, 0, 0)
+    tb := flu_tambah(h_baru, 100000, 100000, 0, 0)
+    pl = flu_langkah(h_lama, 16)
+    pb = dn_flu_langkah(pantau_flu, 16)
+    total = total + 1
+    gagal = cek("flu sesudah tambah sama", tl == tb dan pl == pb dan flu_cek_jumlah(h_baru) == flu_cek_jumlah(h_lama), gagal)
+    al := flu_atur(h_lama, 0 - 9810, 160, 6000)
+    ab := flu_atur(h_baru, 0 - 9810, 160, 6000)
+    pl = flu_langkah(h_lama, 16)
+    pb = dn_flu_langkah(pantau_flu, 16)
+    total = total + 1
+    gagal = cek("flu jari berubah sama", al == 0 dan ab == 0 dan pl == pb dan flu_cek_jumlah(h_baru) == flu_cek_jumlah(h_lama), gagal)
+    total = total + 1
+    gagal = cek("flu dt liar ditolak", dn_flu_langkah(pantau_flu, 99) == 0 - 1 dan dn_flu_langkah(pantau_flu, 0) == 0 - 1 dan dn_flu_langkah(0, 16) == 0 - 1, gagal)
+    // Fluida kosong dan satu
+    h_kosong := flu_buat(10, 200000, 120000, 1)
+    h_kosong2 := flu_buat(10, 200000, 120000, 1)
+    pantau_flu_kosong := dn_flu_pantau_buat(h_kosong)
+    total = total + 1
+    gagal = cek("flu kosong langkah", dn_flu_langkah(pantau_flu_kosong, 16) == 0 dan flu_langkah(h_kosong2, 16) == 0 dan flu_stat(h_kosong, 0) == flu_stat(h_kosong2, 0), gagal)
+    t1 := flu_tambah(h_kosong, 50000, 50000, 1000, 0)
+    t2 := flu_tambah(h_kosong2, 50000, 50000, 1000, 0)
+    pb = dn_flu_langkah(pantau_flu_kosong, 16)
+    pl = flu_langkah(h_kosong2, 16)
+    total = total + 1
+    gagal = cek("flu satu sama", pb == 0 dan pl == 0 dan flu_cek_jumlah(h_kosong) == flu_cek_jumlah(h_kosong2), gagal)
+    total = total + 1
+    gagal = cek("flu pantau bebas", dn_flu_pantau_bebas(pantau_flu) == 0 dan dn_flu_pantau_bebas(pantau_flu_kosong) == 0, gagal)
+    // Partikel pool
+    total = total + 1
+    gagal = cek("partikel buat liar ditolak", dn_partikel_buat(0, 0 - 9810, 0) == 0 dan dn_partikel_buat(10, 0, 2000) == 0, gagal)
+    pool := dn_partikel_buat(100, 0 - 9810, 0)
+    total = total + 1
+    gagal = cek("partikel buat", pool != 0 dan dn_partikel_jumlah(pool) == 0 dan dn_partikel_kapasitas(pool) == 100, gagal)
+    p0 := dn_partikel_lahir(pool, 1000, 10000, 0, 500, 0, 0 - 250, 1000, 100, 4294901760)
+    total = total + 1
+    gagal = cek("partikel lahir", p0 == 0 dan dn_partikel_jumlah(pool) == 1, gagal)
+    sisa := dn_partikel_langkah(pool, 100)
+    total = total + 1
+    gagal = cek("partikel integrasi persis", sisa == 1 dan dn_partikel_ambil(pool, 0, 4) == 0 - 981 dan dn_partikel_ambil(pool, 0, 1) == 9902 dan dn_partikel_ambil(pool, 0, 0) == 1050 dan dn_partikel_ambil(pool, 0, 6) == 900, gagal)
+    total = total + 1
+    gagal = cek("partikel lahir liar ditolak", dn_partikel_lahir(pool, 0, 0, 0, 0, 0, 0, 0, 100, 0) == 0 - 1 dan dn_partikel_lahir(pool, 0, 0, 0, 0, 0, 0, 100, 0, 0) == 0 - 1, gagal)
+    total = total + 1
+    gagal = cek("partikel langkah dt liar", dn_partikel_langkah(pool, 0 - 1) == 0 - 1 dan dn_partikel_langkah(pool, 0) == 1, gagal)
+    pool2 := dn_partikel_buat(3, 0, 0)
+    q0 := dn_partikel_lahir(pool2, 111, 0, 0, 0, 0, 0, 50, 10, 1)
+    q1 := dn_partikel_lahir(pool2, 222, 0, 0, 0, 0, 0, 1000, 10, 2)
+    q2 := dn_partikel_lahir(pool2, 333, 0, 0, 0, 0, 0, 1000, 10, 3)
+    total = total + 1
+    gagal = cek("partikel penuh ditolak", dn_partikel_lahir(pool2, 444, 0, 0, 0, 0, 0, 1000, 10, 4) == 0 - 1, gagal)
+    sisa = dn_partikel_langkah(pool2, 100)
+    total = total + 1
+    gagal = cek("partikel mati tukar hapus", sisa == 2 dan dn_partikel_ambil(pool2, 0, 0) == 333 dan dn_partikel_ambil(pool2, 1, 0) == 222, gagal)
+    kemas := mem::alok(64)
+    terkemas := dn_partikel_kemas(pool2, kemas, 2)
+    total = total + 1
+    gagal = cek("partikel kemas batch", terkemas == 2 dan dn_baca_i32(kemas, 0) == 333 dan dn_baca_i32(kemas, 3) == 10 dan dn_baca_i32(kemas, 4) == 3 dan dn_baca_i32(kemas, 8) == 222, gagal)
+    total = total + 1
+    gagal = cek("partikel kemas liar", dn_partikel_kemas(pool2, 0, 2) == 0 - 1 dan dn_partikel_kemas(0, kemas, 2) == 0 - 1, gagal)
+    pool3 := dn_partikel_buat(2000, 0 - 9810, 100)
+    pool4 := dn_partikel_buat(2000, 0 - 9810, 100)
+    lahir3 := dn_partikel_lahir_banyak(pool3, 1000, 42, 200000, 100000, 200000, 5000, 50, 12345)
+    lahir4 := dn_partikel_lahir_banyak(pool4, 1000, 42, 200000, 100000, 200000, 5000, 50, 12345)
+    langkah = 0
+    selama (langkah < 20) {
+        s3 := dn_partikel_langkah(pool3, 16)
+        s4 := dn_partikel_langkah(pool4, 16)
+        langkah = langkah + 1
+    }
+    ukuran_kemas := 32000
+    kemas3 := mem::alok(ukuran_kemas)
+    kemas4 := mem::alok(ukuran_kemas)
+    k3 := dn_partikel_kemas(pool3, kemas3, 1000)
+    k4 := dn_partikel_kemas(pool4, kemas4, 1000)
+    total = total + 1
+    gagal = cek("partikel banyak deterministik hash", lahir3 == 1000 dan lahir4 == 1000 dan k3 == 1000 dan hash_mem(kemas3, 32000) == hash_mem(kemas4, 32000), gagal)
+    total = total + 1
+    gagal = cek("partikel bersihkan bebas", dn_partikel_bersihkan(pool3) == 0 dan dn_partikel_jumlah(pool3) == 0 dan dn_partikel_bebas(pool) == 0 dan dn_partikel_bebas(pool2) == 0 dan dn_partikel_bebas(pool3) == 0 dan dn_partikel_bebas(pool4) == 0, gagal)
+    // GLB dekode bulk
+    json := "{\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],"
+    json = json + "\"accessors\":["
+    json = json + "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+    json = json + "{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"},"
+    json = json + "{\"bufferView\":2,\"componentType\":5121,\"count\":2,\"type\":\"VEC4\",\"normalized\":true},"
+    json = json + "{\"bufferView\":0,\"componentType\":5126,\"count\":0,\"type\":\"VEC3\"}],"
+    json = json + "\"bufferViews\":["
+    json = json + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+    json = json + "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12},"
+    json = json + "{\"buffer\":0,\"byteOffset\":60,\"byteLength\":8}],"
+    json = json + "\"buffers\":[{\"byteLength\":68}]}"
+    satu := u32le(1065353216)
+    setengah := u32le(1056964608)
+    nol := u32le(0)
+    bin := satu + setengah + u32le(3221225472)
+    bin = bin + nol + nol + nol
+    bin = bin + u32le(1078984704) + u32le(3187671040) + u32le(1092616192)
+    bin = bin + u32le(1120403456) + u32le(3267887104) + setengah
+    bin = bin + u16le(0) + u16le(1) + u16le(2) + u16le(2) + u16le(1) + u16le(3)
+    bin = bin + bita(255) + bita(128) + bita(0) + bita(64) + bita(10) + bita(20) + bita(30) + bita(40)
+    glb := buat_glb(json, gadai baca bin)
+    total = total + 1
+    gagal = cek("glb contoh sah", glb_sah(gadai baca glb) == 1 dan teks::panjang(gadai baca bin) == 68, gagal)
+    dekode := mem::alok(48)
+    total = total + 1
+    gagal = cek("glb akses info", dn_glb_akses_hitung(gadai baca glb, 0) == 4 dan dn_glb_akses_komponen(gadai baca glb, 0) == 3 dan dn_glb_akses_hitung(gadai baca glb, 99) == 0 - 1, gagal)
+    jumlah_dekode := dn_glb_dekode_akses(gadai baca glb, 0, dekode, 4)
+    sama := 1
+    e := 0
+    selama (e < 4) {
+        c := 0
+        selama (c < 3) {
+            kalau (dn_baca_i32(dekode, e * 3 + c) != glb_akses_baca_milli(gadai baca glb, 0, e, c)) {
+                sama = 0
+            }
+            c = c + 1
+        }
+        e = e + 1
+    }
+    total = total + 1
+    gagal = cek("glb dekode posisi sama lama", jumlah_dekode == 4 dan sama == 1, gagal)
+    total = total + 1
+    gagal = cek("glb dekode nilai harap", dn_baca_i32(dekode, 0) == 1000 dan dn_baca_i32(dekode, 1) == 500 dan dn_baca_i32(dekode, 2) == 0 - 2000 dan dn_baca_i32(dekode, 6) == 3250 dan dn_baca_i32(dekode, 9) == 100000 dan dn_baca_i32(dekode, 10) == 0 - 100000, gagal)
+    dekode_atribut := mem::alok(48)
+    total = total + 1
+    gagal = cek("glb dekode atribut sama", dn_glb_dekode_atribut(gadai baca glb, "\"POSITION\":", dekode_atribut, 4) == 4 dan hash_mem(dekode_atribut, 48) == hash_mem(dekode, 48), gagal)
+    dekode_indeks := mem::alok(24)
+    total = total + 1
+    gagal = cek("glb dekode indeks", dn_glb_dekode_akses(gadai baca glb, 1, dekode_indeks, 6) == 6 dan dn_baca_i32(dekode_indeks, 0) == 0 dan dn_baca_i32(dekode_indeks, 3) == 2 dan dn_baca_i32(dekode_indeks, 5) == 3, gagal)
+    dekode_norm := mem::alok(32)
+    sama_norm := dn_glb_dekode_akses(gadai baca glb, 2, dekode_norm, 2)
+    sama = 1
+    e = 0
+    selama (e < 8) {
+        kalau (dn_baca_i32(dekode_norm, e) != glb_akses_baca_milli(gadai baca glb, 2, e / 4, e % 4)) {
+            sama = 0
+        }
+        e = e + 1
+    }
+    total = total + 1
+    gagal = cek("glb dekode ternormal sama lama", sama_norm == 2 dan sama == 1 dan dn_baca_i32(dekode_norm, 0) == 1000, gagal)
+    bbox := mem::alok(24)
+    total = total + 1
+    gagal = cek("glb bbox dekode", dn_glb_bbox_dekode(dekode, 4, 3, bbox) == 0 dan dn_baca_i32(bbox, 0) == 0 dan dn_baca_i32(bbox, 1) == 0 - 100000 dan dn_baca_i32(bbox, 3) == 100000 dan dn_baca_i32(bbox, 5) == 10000, gagal)
+    total = total + 1
+    gagal = cek("glb dekode kosong", dn_glb_dekode_akses(gadai baca glb, 3, dekode, 4) == 0, gagal)
+    sentinel := mem::tulis_u32(dekode, 0, 777)
+    total = total + 1
+    gagal = cek("glb dekode maks kurang ditolak utuh", dn_glb_dekode_akses(gadai baca glb, 0, dekode, 3) == 0 - 1 dan dn_baca_i32(dekode, 0) == 777, gagal)
+    total = total + 1
+    gagal = cek("glb dekode rusak ditolak", dn_glb_dekode_akses("bukan glb sama sekali panjang sekali", 0, dekode, 4) == 0 - 1 dan dn_glb_dekode_akses(gadai baca glb, 99, dekode, 4) == 0 - 1 dan dn_glb_dekode_akses(gadai baca glb, 0 - 1, dekode, 4) == 0 - 1, gagal)
+    total = total + 1
+    gagal = cek("glb dekode keluar nol ditolak", dn_glb_dekode_akses(gadai baca glb, 0, 0, 4) == 0 - 1 dan dn_glb_dekode_atribut(gadai baca glb, "\"TIDAKADA\":", dekode, 4) == 0 - 1, gagal)
+    glb_potong := teks::potong(gadai baca glb, 0, teks::panjang(gadai baca glb) - 20)
+    total = total + 1
+    gagal = cek("glb terpotong ditolak", dn_glb_dekode_akses(gadai baca glb_potong, 0, dekode, 4) == 0 - 1, gagal)
+    // PBR LUT batch
+    pbr := dn_pbr_buat(500, 200, 180, 255, 3000, 300)
+    total = total + 1
+    gagal = cek("pbr buat", pbr != 0, gagal)
+    sama = 1
+    li := 0
+    selama (li < 5) {
+        l := 50 + li * 237
+        kalau (l > 1000) { l = 1000 }
+        vi := 0
+        selama (vi < 4) {
+            v := 50 + vi * 317
+            kalau (v > 1000) { v = 1000 }
+            hi := 0
+            selama (hi < 4) {
+                h := hi * 333
+                kalau (h > 1000) { h = 1000 }
+                vh := (li * 197 + vi * 101 + hi * 53) % 1001
+                bayang := (li + vi + hi) % 3 * 500
+                kalau (dn_pbr_satu(pbr, l, v, h, vh, bayang) != r3_pbr_kanal(l, v, h, vh, 500, 200, 180, 255, 3000, bayang, 300)) {
+                    sama = 0
+                }
+                hi = hi + 1
+            }
+            vi = vi + 1
+        }
+        li = li + 1
+    }
+    total = total + 1
+    gagal = cek("pbr satu sama lama kisi", sama == 1, gagal)
+    piksel := 4096
+    masuk := mem::alok(piksel * 20)
+    keluar := mem::alok(piksel)
+    i := 0
+    selama (i < piksel) {
+        w0 := mem::tulis_u32(masuk, i * 20, 50 + (i * 37) % 951)
+        w1 := mem::tulis_u32(masuk, i * 20 + 4, 50 + (i * 91) % 951)
+        w2 := mem::tulis_u32(masuk, i * 20 + 8, (i * 53) % 1001)
+        w3 := mem::tulis_u32(masuk, i * 20 + 12, (i * 29) % 1001)
+        w4 := mem::tulis_u32(masuk, i * 20 + 16, (i * 17) % 1001)
+        i = i + 1
+    }
+    jalan_batch := dn_pbr_batch(pbr, masuk, keluar, piksel)
+    sama = 1
+    i = 0
+    selama (i < piksel) {
+        harap := r3_pbr_kanal(dn_baca_i32(masuk, i * 5), dn_baca_i32(masuk, i * 5 + 1), dn_baca_i32(masuk, i * 5 + 2), dn_baca_i32(masuk, i * 5 + 3), 500, 200, 180, 255, 3000, dn_baca_i32(masuk, i * 5 + 4), 300)
+        kalau (mem::baca_u8(keluar, i) != harap) {
+            sama = 0
+        }
+        i = i + 1
+    }
+    total = total + 1
+    gagal = cek("pbr batch sama lama 4096", jalan_batch == 0 dan sama == 1, gagal)
+    pbr_halus := dn_pbr_buat(40, 0, 255, 255, 8000, 1000)
+    tepi := dn_pbr_satu(pbr_halus, 0, 0, 1000, 1000, 1000)
+    total = total + 1
+    gagal = cek("pbr tepi dot nol tidak crash", tepi >= 0 dan tepi <= 255 dan dn_pbr_satu(pbr, 0, 500, 500, 500, 1000) >= 0, gagal)
+    total = total + 1
+    gagal = cek("pbr jepit sama lama", dn_pbr_satu(pbr, 2000, 500, 500, 500, 1000) == r3_pbr_kanal(2000, 500, 500, 500, 500, 200, 180, 255, 3000, 1000, 300) dan dn_pbr_satu(pbr, 500, 500, 500, 500, 0 - 100) == r3_pbr_kanal(500, 500, 500, 500, 500, 200, 180, 255, 3000, 0 - 100, 300), gagal)
+    total = total + 1
+    gagal = cek("pbr batch tepi liar", dn_pbr_batch(pbr, masuk, keluar, 0) == 0 dan dn_pbr_batch(pbr, 0, keluar, 10) == 0 - 1 dan dn_pbr_batch(pbr, masuk, keluar, 0 - 1) == 0 - 1 dan dn_pbr_satu(0, 500, 500, 500, 500, 500) == 0 - 1, gagal)
+    total = total + 1
+    gagal = cek("pbr bebas", dn_pbr_bebas(pbr) == 0 dan dn_pbr_bebas(pbr_halus) == 0, gagal)
+    bf1 := fisika_hancur(d_lama)
+    bf2 := fisika_hancur(d_baru)
+    bf3 := fisika_hancur(d_lama2)
+    bf4 := fisika_hancur(d_baru2)
+    bf5 := fisika_hancur(d_tidur)
+    bf6 := fisika_hancur(d_kosong)
+    bf7 := flu_bebas(h_lama)
+    bf8 := flu_bebas(h_baru)
+    bf9 := flu_bebas(h_kosong)
+    bf10 := flu_bebas(h_kosong2)
+    bf11 := mem::bebas(kemas, 64)
+    bf12 := mem::bebas(kemas3, ukuran_kemas)
+    bf13 := mem::bebas(kemas4, ukuran_kemas)
+    bf14 := mem::bebas(dekode, 48)
+    bf15 := mem::bebas(dekode_atribut, 48)
+    bf16 := mem::bebas(dekode_indeks, 24)
+    bf17 := mem::bebas(dekode_norm, 32)
+    bf18 := mem::bebas(bbox, 24)
+    bf19 := mem::bebas(masuk, piksel * 20)
+    bf20 := mem::bebas(keluar, piksel)
+    arus::baris("cek_total")
+    arus::baris(total)
+    arus::baris("cek_gagal")
+    arus::baris(gagal)
+    kalau (gagal > 0) {
+        arus::baris("FASE16_GAGAL")
+        balik 1
+    }
+    arus::baris("FASE16_LULUS")
+    balik 0
+}
