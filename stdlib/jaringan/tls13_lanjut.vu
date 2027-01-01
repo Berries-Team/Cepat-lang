@@ -1,32 +1,5 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// TLS 1 3 lanjutan RFC 8446 HelloRetryRequest, PSK eksternal dan
-// resumption binder, NewSessionTicket, KeyUpdate, dan trust store
-// konfigurasi PEM Semua pengurai fail-closed struktur menyimpang,
-// ekstensi duplikat atau tak dikenal, dan panjang tak konsisten
-// ditolak, bukan ditebak
-//
-// Cakupan jujur
-// - Cipher yang ditawarkan tetap hanya TLS_CHACHA20_POLY1305_SHA256
-//   4867 dan grup hanya x25519 29, sama seperti ClientHello dasar
-//   HRR yang memilih grup atau cipher lain ditolak
-// - PSK mode hanya psk_dhe_ke 1; PSK-only 0 tidak ditawarkan
-// - Early data 0-RTT TIDAK didukung ekstensi early_data tidak
-//   pernah dikirim, dan max_early_data_size di tiket hanya dicatat
-// - Trust store adalah konfigurasi eksplisit pemanggil bundel PEM;
-//   tidak ada trust store bawaan dan tidak ada unduhan AIA
-// Urutan masukan kripto/hkdf_sha256.vu, kripto/sha512.vu,
-// kripto/bignum.vu, kripto/rsa_verifikasi.vu, kripto/p256_ecdsa.vu,
-// kripto/x25519.vu, kripto/ed25519_verifikasi.vu,
-// kripto/tls13_kunci.vu, jaringan/jabat_tangan_tls13.vu,
-// jaringan/selesai_tls13.vu, jaringan/der_x509.vu,
-// jaringan/x509_verifikasi.vu sebelum berkas ini
-// Arena minimum 32768 byte untuk fungsi kripto di berkas ini
-
-// --- HelloRetryRequest RFC 8446 Bagian 4 1 3 ---
-
-// 1 bila random ServerHello adalah sentinel HelloRetryRequest persis
 f tls13_random_hrr(rekaman: angka) hasil angka {
-    // Sentinel SHA-256 dari "HelloRetryRequest" sesuai RFC 8446
+
     kalau (mem::baca_u8(rekaman, 11) != 207 atau mem::baca_u8(rekaman, 12) != 33) { balik 0 }
     kalau (mem::baca_u8(rekaman, 13) != 173 atau mem::baca_u8(rekaman, 14) != 116) { balik 0 }
     kalau (mem::baca_u8(rekaman, 15) != 229 atau mem::baca_u8(rekaman, 16) != 154) { balik 0 }
@@ -46,10 +19,7 @@ f tls13_random_hrr(rekaman: angka) hasil angka {
     balik 1
 }
 
-// Urai HelloRetryRequest out 64 byte +0 cipher, +8 grup terpilih
-// negatif 1 bila tidak ada ekstensi key_share, +16 offset cookie
-// di dalam rekaman, +24 panjang cookie, +32 ada cookie 0/1
-// Balik 0 sah; -1 bukan HRR atau tidak sah fail-closed
+
 f tls13_hrr_urai(rekaman: angka, total_len: angka, out: angka) hasil angka {
     neg := 0 - 1
     kalau (rekaman == 0 atau out == 0 atau total_len < 47 atau total_len > 18432) {
@@ -83,8 +53,8 @@ f tls13_hrr_urai(rekaman: angka, total_len: angka, out: angka) hasil angka {
     }
     pos := 43
     sid_len := mem::baca_u8(rekaman, pos)
-    // ClientHello dasar kami memakai legacy_session_id kosong, jadi
-    // echo HRR wajib kosong juga
+
+
     kalau (sid_len != 0) {
         balik neg
     }
@@ -123,7 +93,7 @@ f tls13_hrr_urai(rekaman: angka, total_len: angka, out: angka) hasil angka {
             }
             versi_ok = 1
         } kalau tidak { kalau (etipe == 51) {
-            // Di HRR, key_share hanya berisi grup terpilih
+
             kalau (grup != neg atau elen != 2) {
                 balik neg
             }
@@ -161,8 +131,7 @@ f tls13_hrr_urai(rekaman: angka, total_len: angka, out: angka) hasil angka {
     balik 0
 }
 
-// Tambahkan ekstensi di akhir blok ekstensi ClientHello dasar dan
-// perbarui tiga kolom panjang Balik panjang rekaman baru atau -1
+
 f tls13_ch_tambah_ekstensi(rekaman: angka, total_len: angka, out_kap: angka, etipe: angka, isi: angka, isi_len: angka) hasil angka {
     neg := 0 - 1
     kalau (rekaman == 0 atau isi == 0 atau total_len < 52 atau isi_len < 0 atau isi_len > 8192) {
@@ -172,9 +141,8 @@ f tls13_ch_tambah_ekstensi(rekaman: angka, total_len: angka, out_kap: angka, eti
     kalau (baru > out_kap atau baru > 18432) {
         balik neg
     }
-    // Kolom panjang ekstensi ClientHello dasar selalu di offset 50
-    // rekaman 5 + header handshake 4 + versi 2 + random 32 + sid 1 +
-    // cipher suites 4 + kompresi 2
+
+
     ext_len := tls13_baca_be16(rekaman, 50)
     kalau (52 + ext_len != total_len) {
         balik neg
@@ -193,10 +161,7 @@ f tls13_ch_tambah_ekstensi(rekaman: angka, total_len: angka, out_kap: angka, eti
     balik baru
 }
 
-// ClientHello kedua sesudah HRR random dan host sama seperti
-// ClientHello pertama, key_share segar untuk grup terpilih x25519,
-// cookie HRR diteruskan persis bila ada Transkrip wajib diganti
-// dulu dengan tls13_transkrip_ganti_hrr lalu HRR dan CH2 ditambah
+
 f tls13_bangun_client_hello2(acak32: angka, nama_host: angka, host_len: angka, kunci_pub: angka, cookie: angka, cookie_len: angka, out_rekaman: angka, out_kap: angka) hasil angka {
     neg := 0 - 1
     kalau (out_rekaman == 0 atau out_kap < 512 atau cookie_len < 0 atau cookie_len > 4096) {
@@ -212,8 +177,8 @@ f tls13_bangun_client_hello2(acak32: angka, nama_host: angka, host_len: angka, k
     kalau (cookie_len == 0) {
         balik total
     }
-    // Isi ekstensi cookie panjang u16 lalu byte cookie Susun di
-    // ekor buffer keluaran lalu tempel sebagai ekstensi terakhir
+
+
     isi := out_rekaman + out_kap - cookie_len - 2
     kalau (isi <= out_rekaman + total) {
         balik neg
@@ -228,11 +193,7 @@ f tls13_bangun_client_hello2(acak32: angka, nama_host: angka, host_len: angka, k
     balik tls13_ch_tambah_ekstensi(out_rekaman, total, out_kap, 44, isi, cookie_len + 2)
 }
 
-// --- PSK binder, ClientHello PSK, pilihan server ---
 
-// Binder PSK RFC 8446 Bagian 4 2 11 2 jenis 0 eksternal
-// "ext binder", 1 resumption "res binder" hash_trunc adalah
-// HashClientHello terpotong tanpa daftar binders, 32 byte
 f tls13_psk_binder_hitung(psk: angka, psk_len: angka, jenis: angka, hash_trunc: angka, out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (psk == 0 atau hash_trunc == 0 atau out == 0 atau arena == 0) {
@@ -267,12 +228,7 @@ f tls13_psk_binder_hitung(psk: angka, psk_len: angka, jenis: angka, hash_trunc: 
     balik 0
 }
 
-// ClientHello dengan satu PSK ekstensi psk_key_exchange_modes
-// hanya psk_dhe_ke lalu pre_shared_key sebagai ekstensi terakhir
-// umur adalah obfuscated_ticket_age u32 0 untuk PSK eksternal
-// Binder dihitung atas ClientHello terpotong sesuai RFC 8446
-// kolom panjang tetap menyatakan panjang penuh, daftar binders
-// tidak ikut di-hash
+
 f tls13_bangun_client_hello_psk(acak32: angka, nama_host: angka, host_len: angka, kunci_pub: angka, ident: angka, ident_len: angka, umur: angka, psk: angka, psk_len: angka, jenis: angka, out_rekaman: angka, out_kap: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (ident == 0 atau psk == 0 atau out_rekaman == 0 atau arena == 0) {
@@ -288,7 +244,7 @@ f tls13_bangun_client_hello_psk(acak32: angka, nama_host: angka, host_len: angka
     kalau (total < 0) {
         balik neg
     }
-    // psk_key_exchange_modes vektor mode 1 byte berisi psk_dhe_ke
+
     modes := arena + 25088
     wm0 := mem::tulis_u8(modes, 0, 1)
     wm1 := mem::tulis_u8(modes, 1, 1)
@@ -296,9 +252,8 @@ f tls13_bangun_client_hello_psk(acak32: angka, nama_host: angka, host_len: angka
     kalau (total < 0) {
         balik neg
     }
-    // Isi pre_shared_key disusun di arena lalu ditempel terakhir
-    // identities vec16  ident vec16, umur u32 , binders vec16
-    //  binder vec8 32 byte
+
+
     isi := arena + 25152
     isi_len := 2 + 2 + ident_len + 4 + 2 + 1 + 32
     wt := tls13_tulis_be16(isi, 0, 2 + ident_len + 4)
@@ -326,8 +281,8 @@ f tls13_bangun_client_hello_psk(acak32: angka, nama_host: angka, host_len: angka
     kalau (total < 0) {
         balik neg
     }
-    // Hash terpotong pesan handshake tanpa header rekaman dan tanpa
-    // daftar binders 35 byte terakhir, panjang tetap penuh
+
+
     hash_trunc := arena + 26624
     trunc_len := total - 5 - 35
     rh := sha256_hitung(out_rekaman + 5, trunc_len, hash_trunc, arena)
@@ -350,8 +305,7 @@ f tls13_bangun_client_hello_psk(acak32: angka, nama_host: angka, host_len: angka
     balik total
 }
 
-// Indeks PSK terpilih di ServerHello balik 1 dan isi indeks_out
-// bila ekstensi pre_shared_key ada, 0 bila tidak ada, -1 tidak sah
+
 f tls13_urai_sh_psk(rekaman: angka, total_len: angka, indeks_out: angka) hasil angka {
     neg := 0 - 1
     kalau (rekaman == 0 atau indeks_out == 0 atau total_len < 47 atau total_len > 18432) {
@@ -432,12 +386,7 @@ f tls13_urai_sh_psk(rekaman: angka, total_len: angka, indeks_out: angka) hasil a
     balik 1
 }
 
-// --- NewSessionTicket dan PSK resumption ---
 
-// Urai NewSessionTicket pesan handshake tanpa header rekaman
-// meta 64 byte +0 lifetime detik, +8 age_add, +16 offset nonce,
-// +24 panjang nonce, +32 offset tiket, +40 panjang tiket,
-// +48 max_early_data_size negatif 1 bila ekstensi tidak ada
 f tls13_urai_new_session_ticket(pesan: angka, panjang: angka, meta: angka) hasil angka {
     neg := 0 - 1
     kalau (pesan == 0 atau meta == 0 atau panjang < 13 atau panjang > 16384) {
@@ -458,7 +407,7 @@ f tls13_urai_new_session_ticket(pesan: angka, panjang: angka, meta: angka) hasil
     }
     pos := 4
     lifetime := tls13_baca_be16(pesan, pos) * 65536 + tls13_baca_be16(pesan, pos + 2)
-    // RFC 8446 lifetime tidak boleh lebih dari 7 hari
+
     kalau (lifetime > 604800) {
         balik neg
     }
@@ -516,15 +465,12 @@ f tls13_urai_new_session_ticket(pesan: angka, panjang: angka, meta: angka) hasil
     balik 0
 }
 
-// Resumption master secret dari master secret dan hash transkrip
-// ClientHelloFinished klien RFC 8446 Bagian 7 1
+
 f tls13_rahasia_master_resumption(rahasia_master: angka, hash_transkrip: angka, out: angka, arena: angka) hasil angka {
     balik tls13_turun_label_teks(rahasia_master, "res master", hash_transkrip, out, arena)
 }
 
-// PSK resumption per tiket Expand-Labelres_master, "resumption",
-// nonce tiket, 32 PSK hasil wajib disimpan seperti kunci rahasia
-// dan hanya dipakai sekali
+
 f tls13_turun_psk_resumption(rahasia_res_master: angka, nonce: angka, nonce_len: angka, psk_out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rahasia_res_master == 0 atau psk_out == 0 atau arena == 0) {
@@ -546,10 +492,7 @@ f tls13_turun_psk_resumption(rahasia_res_master: angka, nonce: angka, nonce_len:
     balik r
 }
 
-// --- KeyUpdate RFC 8446 Bagian 4 6 3 ---
 
-// Bangun pesan KeyUpdate 5 byte minta 1  update_requested,
-// 0  update_not_requested
 f tls13_bangun_key_update(minta: angka, out_pesan: angka) hasil angka {
     neg := 0 - 1
     kalau (out_pesan == 0 atau minta < 0 atau minta > 1) {
@@ -563,7 +506,7 @@ f tls13_bangun_key_update(minta: angka, out_pesan: angka) hasil angka {
     balik 5
 }
 
-// Urai pesan KeyUpdate balik 0/1 sesuai permintaan, -1 tidak sah
+
 f tls13_urai_key_update(pesan: angka, panjang: angka) hasil angka {
     neg := 0 - 1
     kalau (pesan == 0 atau panjang != 5) {
@@ -582,10 +525,7 @@ f tls13_urai_key_update(pesan: angka, panjang: angka) hasil angka {
     balik v
 }
 
-// Generasi rahasia lalu lintas berikutnya sesudah KeyUpdate
-// Expand-Labelrahasia lama, "traffic upd", kosong, 32, lalu
-// kunci dan IV rekaman baru Rahasia lama dinolkan bila buffernya
-// berbeda dari rahasia baru; urutan rekaman wajib direset pemanggil
+
 f tls13_perbarui_rahasia_lalu_lintas(rahasia_lama: angka, rahasia_baru: angka, kunci_out: angka, iv_out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rahasia_lama == 0 atau rahasia_baru == 0 atau kunci_out == 0 atau iv_out == 0 atau arena == 0) {
@@ -597,8 +537,8 @@ f tls13_perbarui_rahasia_lalu_lintas(rahasia_lama: angka, rahasia_baru: angka, k
     kalau (lbl_len < 0) {
         balik neg
     }
-    // Bila buffer sama, turunkan ke temp dulu agar masukan tidak
-    // tertimpa sebelum selesai dibaca HKDF
+
+
     tujuan := rahasia_baru
     temp := arena + 25216
     kalau (rahasia_lama == rahasia_baru) {
@@ -624,7 +564,6 @@ f tls13_perbarui_rahasia_lalu_lintas(rahasia_lama: angka, rahasia_baru: angka, k
     balik tls13_kunci_lalu_lintas(rahasia_baru, kunci_out, iv_out, arena)
 }
 
-// --- Trust store konfigurasi PEM ---
 
 f tls_b64_nilai(b: angka) hasil angka {
     kalau (b >= 65 dan b <= 90) { balik b - 65 }
@@ -635,7 +574,7 @@ f tls_b64_nilai(b: angka) hasil angka {
     balik 0 - 1
 }
 
-// Cocokkan teks ASCII tetap di buf pada offset Balik 1 bila sama
+
 f tls_teks_cocok(buf: angka, off: angka, batas: angka, s: teks) hasil angka {
     n := teks::panjang(gadai baca s)
     kalau (off < 0 atau off + n > batas) {
@@ -653,13 +592,7 @@ f tls_teks_cocok(buf: angka, off: angka, batas: angka, s: teks) hasil angka {
     balik 1
 }
 
-// Urai bundel PEM sertifikat menjadi tabel anchor DER
-// buf dan panjang adalah isi berkas konfigurasi yang dibaca
-// pemanggil; DER ditulis berurutan ke der_out, tabel berisi
-// pasangan ptr, len u64 siap dipakai params autentikasi X 509
-// Hanya blok CERTIFICATE yang diterima; teks di luar blok selain
-// spasi, base64 longgar, DER duplikat, dan jumlah di luar
-// 1 maks_anchor maks 64 ditolak Balik jumlah anchor atau -1
+
 f tls_truststore_urai_pem(buf: angka, panjang: angka, der_out: angka, der_kap: angka, tabel: angka, maks_anchor: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau der_out == 0 atau tabel == 0) {
@@ -683,7 +616,7 @@ f tls_truststore_urai_pem(buf: angka, panjang: angka, der_out: angka, der_kap: a
                 balik neg
             }
             pos = pos + 27
-            // Base64 sampai penanda END; kumpulkan per kuartet
+
             mulai_der := der_pos
             kuartet := 0
             nilai := 0
@@ -741,7 +674,7 @@ f tls_truststore_urai_pem(buf: angka, panjang: angka, der_out: angka, der_kap: a
                         kuartet = 0
                         nilai = 0
                         kalau (pad > 0) {
-                            // Sesudah padding hanya END yang boleh
+
                             pad = 3
                         }
                     }
@@ -754,7 +687,7 @@ f tls_truststore_urai_pem(buf: angka, panjang: angka, der_out: angka, der_kap: a
             kalau (der_len < 1 atau der_len > 16384) {
                 balik neg
             }
-            // Tolak DER duplikat persis
+
             d := 0
             selama (d < jumlah) {
                 p_lama := mem::baca_u64(tabel, d * 16)
@@ -778,8 +711,7 @@ f tls_truststore_urai_pem(buf: angka, panjang: angka, der_out: angka, der_kap: a
     balik jumlah
 }
 
-// Validasi tiap anchor terurai sebagai sertifikat X 509 yang
-// didukung verifier Arena minimum 131072 byte Balik 0 atau -1
+
 f tls_truststore_validasi(tabel: angka, jumlah: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (tabel == 0 atau arena == 0 atau jumlah < 1 atau jumlah > 64) {
@@ -799,7 +731,7 @@ f tls_truststore_validasi(tabel: angka, jumlah: angka, arena: angka) hasil angka
     balik 0
 }
 
-// 1 bila salah satu anchor cocok dengan pin SHA-256 DER 32 byte
+
 f tls_truststore_cek_pin(tabel: angka, jumlah: angka, pin: angka, arena: angka) hasil angka {
     kalau (tabel == 0 atau pin == 0 atau arena == 0 atau jumlah < 1 atau jumlah > 64) {
         balik 0 - 1

@@ -1,4 +1,3 @@
-// Contoh Berries bebas banyak target dan perintah kustom
 #identitas
     nama "berry_bebas"
     versi "1.0.0"

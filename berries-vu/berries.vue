@@ -1,4 +1,3 @@
-// Berries Native — Package & Project Manager 100% Vue! Self-Hosted
 #identitas
     nama "br_vu"
     versi "2.7.0"

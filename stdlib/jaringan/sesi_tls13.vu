@@ -1,34 +1,3 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Sesi TLS 1.3 (RFC 8446): transkrip, key schedule per arah,
-// Finished, dan gerbang autentikasi server fail-closed.
-//
-// Gerbang data aplikasi HANYA terbuka setelah Finished server
-// tercatat terverifikasi DAN tls13_sesi_autentikasi_server_x509
-// lulus penuh: rantai X.509 ke trust anchor eksplisit pemanggil,
-// masa berlaku terhadap waktu tepercaya pemanggil, BasicConstraints
-// CA/pathlen, KeyUsage, EKU serverAuth, SAN dNSName/IP + hostname,
-// dan CertificateVerify kriptografis atas hash transkrip
-// ClientHello..Certificate (lihat jaringan/x509_verifikasi.vu untuk
-// cakupan algoritma persis dan yang ditolak). Kegagalan apa pun
-// menandai sesi gagal (99) dan data aplikasi tetap ditolak.
-// API lama tls13_sesi_autentikasi_server tidak menerima anchor,
-// waktu, maupun hash transkrip sehingga TIDAK dapat mengautentikasi
-// dan tetap selalu gagal fail-closed.
-// Finished valid saja tidak mengautentikasi server (MITM dapat
-// membuat DH+Finished sendiri).
-//
-// Arena minimum 32768 byte untuk fungsi sesi/transkrip; autentikasi
-// X.509 butuh arena >= 131072 byte. Urutan masukan:
-// kripto/hkdf_sha256.vu, kripto/sha512.vu, kripto/bignum.vu,
-// kripto/rsa_verifikasi.vu, kripto/p256_ecdsa.vu, kripto/x25519.vu,
-// kripto/ed25519_verifikasi.vu, kripto/tls13_kunci.vu,
-// jaringan/jabat_tangan_tls13.vu, jaringan/selesai_tls13.vu,
-// jaringan/rekaman_tls.vu, jaringan/der_x509.vu,
-// jaringan/x509_verifikasi.vu sebelum berkas ini.
-
-// Hash dua buffer apa adanya. Untuk transkrip TLS, buffer WAJIB pesan
-// handshake tanpa header rekaman 5 byte; gunakan tls13_hash_ch_sh atau
-// API transkrip di bawah agar header tidak ikut ter-hash.
 f tls13_hash_dua_pesan(pesan_a: angka, len_a: angka, pesan_b: angka, len_b: angka, out_hash: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (pesan_a == 0 atau pesan_b == 0 atau out_hash == 0 atau arena == 0) {
@@ -62,8 +31,7 @@ f tls13_hash_dua_pesan(pesan_a: angka, len_a: angka, pesan_b: angka, len_b: angk
     balik r
 }
 
-// Hash(ClientHello || ServerHello) dari dua rekaman utuh: header
-// rekaman divalidasi dan TIDAK ikut di-hash.
+
 f tls13_hash_ch_sh(rekaman_ch: angka, len_ch: angka, rekaman_sh: angka, len_sh: angka, out_hash: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rekaman_ch == 0 atau rekaman_sh == 0 atau out_hash == 0 atau arena == 0) {
@@ -92,9 +60,7 @@ f tls13_hash_ch_sh(rekaman_ch: angka, len_ch: angka, rekaman_sh: angka, len_sh: 
     balik tls13_hash_dua_pesan(pesan_ch, isi_ch, pesan_sh, isi_sh, out_hash, arena)
 }
 
-// --- Transkrip inkremental ---
-// Buffer pemanggil: +0 panjang u64, +8 kapasitas u64, +16 data.
-// Kapasitas minimum 4112 (16 + 4096); maksimum data 262144.
+
 f tls13_transkrip_mulai(buf: angka, kap: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau kap < 4112 atau kap > 262160) {
@@ -129,8 +95,7 @@ f tls13_transkrip_tambah_mentah(buf: angka, data: angka, data_len: angka) hasil 
     balik 0
 }
 
-// Tambah rangkaian pesan handshake (tanpa header rekaman). Tiap pesan
-// wajib utuh: 4 byte header + panjang24 tepat mengisi buffer.
+
 f tls13_transkrip_tambah_pesan(buf: angka, pesan: angka, pesan_len: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau pesan == 0 atau pesan_len < 4) {
@@ -155,8 +120,7 @@ f tls13_transkrip_tambah_pesan(buf: angka, pesan: angka, pesan_len: angka) hasil
     balik tls13_transkrip_tambah_mentah(buf, pesan, pesan_len)
 }
 
-// Tambah satu rekaman handshake polos (ClientHello/ServerHello):
-// header rekaman divalidasi dan tidak masuk transkrip.
+
 f tls13_transkrip_tambah_rekaman(buf: angka, rekaman: angka, total_len: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau rekaman == 0 atau total_len < 9) {
@@ -185,12 +149,7 @@ f tls13_transkrip_hash(buf: angka, out_hash: angka, arena: angka) hasil angka {
     balik sha256_hitung(data, panjang, out_hash, arena)
 }
 
-// HelloRetryRequest: ganti transkrip berisi tepat satu ClientHello1
-// menjadi pesan sintetis message_hash (RFC 8446 4.4.1):
-// 254 || 0x000020 || Hash(ClientHello1). Sesudah itu tambahkan pesan
-// HelloRetryRequest dan ClientHello2 seperti biasa. Catatan: pengurai
-// ServerHello saat ini menolak HRR (fail-closed); fungsi ini untuk
-// kelengkapan transkrip dan pengujian vektor.
+
 f tls13_transkrip_ganti_hrr(buf: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau arena == 0) {
@@ -222,11 +181,7 @@ f tls13_transkrip_ganti_hrr(buf: angka, arena: angka) hasil angka {
     balik 0
 }
 
-// --- Penurunan kunci per arah ---
-// Struct keluaran 184 byte:
-// +0 rahasia dasar (HS atau Master), +32 rahasia klien, +64 rahasia
-// server, +96 kunci klien[32], +128 iv klien[12], +140 kunci
-// server[32], +172 iv server[12].
+
 f tls13_sesi_kunci_jabat_tangan(rahasia_awal: angka, dh_bersama: angka, hash_ch_sh: angka, out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rahasia_awal == 0 atau dh_bersama == 0 atau hash_ch_sh == 0 atau out == 0 atau arena == 0) {
@@ -255,10 +210,7 @@ f tls13_sesi_kunci_jabat_tangan(rahasia_awal: angka, dh_bersama: angka, hash_ch_
     balik 0
 }
 
-// Application traffic secret dari Handshake Secret dan
-// Hash(ClientHello..server Finished). Struct keluaran sama seperti di
-// atas dengan +0 Master Secret. rahasia_hs dinolkan setelah Master
-// diturunkan agar tidak tertinggal.
+
 f tls13_sesi_kunci_aplikasi(rahasia_hs: angka, hash_ch_sfin: angka, out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rahasia_hs == 0 atau hash_ch_sfin == 0 atau out == 0 atau arena == 0) {
@@ -290,11 +242,7 @@ f tls13_sesi_kunci_aplikasi(rahasia_hs: angka, hash_ch_sfin: angka, out: angka, 
     balik 0
 }
 
-// API LAMA DITUTUP (fail-closed). Dulu fungsi ini menurunkan satu
-// kunci+IV langsung dari Handshake Secret untuk kedua arah sehingga
-// nonce AEAD berulang antar-arah. Tanda tangan dipertahankan agar
-// pemanggil lama gagal keras, bukan diam-diam tidak aman. Gunakan
-// tls13_sesi_kunci_jabat_tangan + tls13_sesi_kunci_aplikasi.
+
 f tls13_sesi_kunci_dari_dh(rahasia_awal: angka, dh_bersama: angka, rahasia_hs_out: angka, kunci_out: angka, iv_out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (rahasia_hs_out != 0) {
@@ -309,9 +257,7 @@ f tls13_sesi_kunci_dari_dh(rahasia_awal: angka, dh_bersama: angka, rahasia_hs_ou
     balik neg
 }
 
-// --- Gerbang autentikasi sesi (256 byte) ---
-// +0 magic u64, +8 tahap u64 (1 mulai, 2 finished server tercatat,
-// 3 terautentikasi, 99 gagal), +16 autentikasi u64, +24 finished u64.
+
 f tls13_sesi_mulai(sesi: angka) hasil angka {
     neg := 0 - 1
     kalau (sesi == 0) {
@@ -331,8 +277,7 @@ f tls13_sesi_tutup(sesi: angka) hasil angka {
     balik tls13_nolkan_buf(sesi, 256)
 }
 
-// Catat bahwa Finished server SUDAH diverifikasi pemanggil lewat
-// tls13_verifikasi_finished. Ini bukan autentikasi identitas.
+
 f tls13_sesi_tandai_finished_server(sesi: angka) hasil angka {
     neg := 0 - 1
     kalau (sesi == 0) {
@@ -348,11 +293,7 @@ f tls13_sesi_tandai_finished_server(sesi: angka) hasil angka {
     balik 0
 }
 
-// API LAMA TANPA KEPERCAYAAN (fail-closed): tanda tangan fungsi ini
-// tidak membawa trust anchor, waktu tepercaya, maupun hash
-// transkrip, jadi identitas server tidak dapat dibuktikan lewat
-// jalur ini. Selalu gagal dan sesi ditandai gagal (99). Gunakan
-// tls13_sesi_autentikasi_server_x509.
+
 f tls13_sesi_autentikasi_server(sesi: angka, pesan_sertifikat: angka, len_sertifikat: angka, pesan_cv: angka, len_cv: angka, host: angka, host_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (sesi == 0 atau arena == 0) {
@@ -371,23 +312,14 @@ f tls13_sesi_autentikasi_server(sesi: angka, pesan_sertifikat: angka, len_sertif
     host_ok := tls13_host_sah(host, host_len)
     zm := tls13_nolkan_buf(meta, 64)
     zm2 := tls13_nolkan_buf(meta2, 64)
-    // r1/r2/host_ok sengaja tidak membuka gerbang: tanpa trust
-    // anchor + waktu + hash transkrip, identitas belum terbukti.
+
+
     w8 := mem::tulis_u64(sesi, 8, 99)
     w16 := mem::tulis_u64(sesi, 16, 0)
     balik neg
 }
 
 
-// Autentikasi server sungguhan. params sama seperti
-// x509_verifikasi_autentikasi (80 byte: pesan Certificate,
-// CertificateVerify, hash transkrip ClientHello..Certificate, host,
-// tabel trust anchor eksplisit, sekarang Unix tepercaya).
-// Syarat tahap: Finished server sudah tercatat (tahap 2) lewat
-// tls13_sesi_tandai_finished_server setelah tls13_verifikasi_finished
-// lulus atas transkrip yang mencakup Certificate/CertificateVerify.
-// Sukses: tahap 3 + autentikasi 1 (gerbang data terbuka).
-// Gagal apa pun: tahap 99, autentikasi 0, balik -1 (fail-closed).
 f tls13_sesi_autentikasi_server_x509(sesi: angka, params: angka, arena: angka, arena_kap: angka) hasil angka {
     neg := 0 - 1
     kalau (sesi == 0 atau params == 0 atau arena == 0 atau arena_kap < 131072) {
@@ -430,8 +362,7 @@ f tls13_sesi_boleh_data_aplikasi(sesi: angka) hasil angka {
     balik 0
 }
 
-// Data aplikasi hanya lewat gerbang ini: sebelum autentikasi X.509
-// + Finished lulus, kedua fungsi menolak sebelum menyentuh isi.
+
 f tls13_bungkus_data_aplikasi(sesi: angka, state_kirim: angka, isi: angka, isi_len: angka, out_rekaman: angka, arena: angka, arena_kap: angka) hasil angka {
     neg := 0 - 1
     kalau (tls13_sesi_boleh_data_aplikasi(sesi) == 0) {
@@ -448,11 +379,7 @@ f tls13_buka_data_aplikasi(sesi: angka, state_terima: angka, rekaman: angka, tot
     balik tls_rekaman_state_buka(state_terima, rekaman, total_len, 23, isi_out, arena, arena_kap)
 }
 
-// Buka rekaman fase aplikasi tergerbang autentikasi dan laporkan
-// tipe dalam ke tipe_out: 23 data aplikasi, 22 handshake pasca-
-// jabat-tangan (mis. NewSessionTicket; KeyUpdate belum didukung dan
-// wajib ditolak pemanggil), 21 alert (wajib dianggap fatal oleh
-// pemanggil). Sebelum autentikasi lulus fungsi ini menolak.
+
 f tls13_buka_rekaman_terautentikasi(sesi: angka, state_terima: angka, rekaman: angka, total_len: angka, isi_out: angka, arena: angka, arena_kap: angka, tipe_out: angka) hasil angka {
     neg := 0 - 1
     kalau (tls13_sesi_boleh_data_aplikasi(sesi) == 0) {

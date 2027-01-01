@@ -1,4 +1,3 @@
-// Contoh proyek backend situs game web Berries dan Perify selalu aktif
 #identitas
     nama "game2d_cherry"
     versi "0.1.0"

@@ -1,4 +1,3 @@
-// Contoh proyek biner Vue-Lang — Berries + Perify selalu aktif
 #identitas
     nama "halo_3_1"
     versi "0.1.0"

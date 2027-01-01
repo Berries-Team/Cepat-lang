@@ -1,5 +1,3 @@
-// Contoh proyek backend situs demo tier efek sinar Berries
-// dan Perify selalu aktif
 #identitas
     nama "game_tier_cherry"
     versi "0.1.0"

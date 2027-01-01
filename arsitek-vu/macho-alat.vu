@@ -1,44 +1,8 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (Apache-2.0)
-// Alat subset compiler Mach-O fase 13: backend "macho" Berries.
-//
-// Berkas ini full .vu full Indo dan berdiri sendiri. Ia
-// dikompilasi compiler Vue-Lang host (Linux x86_64 sandbox
-// atau Termux ARM64) lalu dijalankan Berries dari direktori
-// proyek pengguna tanpa argumen. Kontraknya tetap: baca
-// sementara/macho-permintaan.txt (baris 1 sumber .vu relatif
-// cwd proyek, baris 2 arsitektur arm64 atau x86_64, baris 3
-// keluaran, baris 4 ident tanda tangan), sukses menulis
-// Mach-O ke keluaran lalu mencetak persis MACHO_ALAT:ok dan
-// balik 0, gagal mencetak galat macho: <alasan> ke stdout,
-// balik 1, dan tidak menulis keluaran parsial.
-//
-// Subset bahasa pengguna yang didukung persis: masukan
-// <arus>, komentar // dan /* */, fungsi f dengan parameter
-// angka/teks (gadai baca boleh) hasil angka/teks/nol, fu()
-// hasil angka, variabel lokal := dan penugasan =, balik,
-// selama, kalau/kalau tidak, ekspresi angka (+ - * / %,
-// kurung, unary minus, perbandingan, dan/atau hubung
-// singkat, panggilan fungsi pengguna termasuk rekursi),
-// teks literal (escape \n \t \r \0 \" \\ \'), variabel dan
-// parameter teks, konkatenasi literal+literal yang dilipat
-// saat kompilasi, serta arus::baris dan arus::cetak untuk
-// teks maupun angka (desimal bertanda). Di luar subset
-// ditolak fail-closed dengan alasan menyebut konstruksinya;
-// alat ini tidak pernah diam-diam menghasilkan kode salah.
-//
-// Pembungkus Mach-O di bawah disalin dari arsitek-vu/macho.vu
-// fase 12 (bungkus_macho dan kawan-kawannya), bukan diimpor:
-// masukan "arsitek-vu/macho.vu" tidak aman dari cwd proyek
-// pengguna karena jalurnya relatif cwd itu dan fu modul
-// impor akan ikut jalan menulis sementara/macos-*. Salinan
-// ini menjaga alat tetap satu berkas .vu yang bisa
-// dikompilasi dari mana saja.
 masukan <arus>
 masukan <teks>
 masukan <berkas>
 masukan <kripto>
 
-// ---------- Pembungkus Mach-O (salinan fase 12) ----------
 
 f b(x: angka) hasil teks {
     balik teks::dari_byte(x % 256)
@@ -84,7 +48,7 @@ f nol_banyak(n: angka) hasil teks {
     balik hasil
 }
 
-// Nama segmen/seksi Mach-O tepat 16 byte, diisi nol.
+
 f nama16(gadai baca nama: teks) hasil teks {
     n := teks::panjang(gadai baca nama)
     kalau (n >= 16) {
@@ -103,7 +67,7 @@ f nilai_hex(c: angka) hasil angka {
     balik 0
 }
 
-// kripto::sha256 memberi hex; tanda tangan butuh byte biner.
+
 f hex_ke_bin(gadai baca h: teks) hasil teks {
     hasil := ""
     n := teks::panjang(gadai baca h)
@@ -115,7 +79,7 @@ f hex_ke_bin(gadai baca h: teks) hasil teks {
     balik hasil
 }
 
-// Satu LC_SEGMENT_64 tanpa seksi (72 byte).
+
 f segmen64(gadai baca nama: teks, vmaddr: angka, vmsize: angka, fileoff: angka, filesize: angka, maxprot: angka, initprot: angka) hasil teks {
     hasil := u32le(25) + u32le(72) + nama16(gadai baca nama)
     hasil = hasil + u64le(vmaddr) + u64le(vmsize) + u64le(fileoff) + u64le(filesize)
@@ -123,7 +87,7 @@ f segmen64(gadai baca nama: teks, vmaddr: angka, vmsize: angka, fileoff: angka, 
     balik hasil
 }
 
-// Satu section_64 (80 byte).
+
 f seksi64(gadai baca nama: teks, gadai baca segmen: teks, addr: angka, ukuran: angka, offset: angka, flags: angka) hasil teks {
     hasil := nama16(gadai baca nama) + nama16(gadai baca segmen)
     hasil = hasil + u64le(addr) + u64le(ukuran)
@@ -132,9 +96,7 @@ f seksi64(gadai baca nama: teks, gadai baca segmen: teks, addr: angka, ukuran: a
     balik hasil
 }
 
-// Tanda tangan ad-hoc atas berkas[0:code_limit]. Ukuran hanya
-// bergantung code_limit dan ident, jadi layout dibekukan dulu
-// baru hash dihitung atas byte final.
+
 f tanda_adhoc(gadai baca berkas: teks, code_limit: angka, gadai baca ident: teks) hasil teks {
     n_slot := code_limit / 4096
     ident_n := teks::panjang(gadai baca ident) + 1
@@ -169,13 +131,7 @@ f tanda_adhoc(gadai baca berkas: teks, code_limit: angka, gadai baca ident: teks
     balik hasil
 }
 
-// Bungkus kode+data menjadi Mach-O MH_EXECUTE LC_MAIN.
-// arsitektur 0 = ARM64 Apple Silicon, 1 = x86_64 Intel.
-// Tata letak: header+perintah 632 byte, kode mulai 640,
-// __TEXT satu halaman penuh, __LINKEDIT berisi tanda tangan
-// di akhir berkas persis seperti keluaran ld Apple. Kode
-// yang tidak muat satu halaman ditolak fail-closed (teks
-// kosong).
+
 f bungkus_macho(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks, gadai baca ident: teks) hasil teks {
     halaman := 16384
     cputype := 16777228
@@ -218,10 +174,7 @@ f bungkus_macho(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks,
     balik isi + tanda_adhoc(gadai baca isi, halaman, gadai baca ident)
 }
 
-// ---------- Keadaan compiler subset ----------
-// Tipe nilai: 0 angka, 1 teks, 2 nol, 3 literal teks yang
-// belum diwujudkan (nilainya di hasil_teks, dilipat untuk
-// konkatenasi literal+literal).
+
 bentuk KeadaanMacho {
     src: teks,
     nsrc: angka,
@@ -299,7 +252,7 @@ f m_angka_dari_teks(gadai baca s: teks) hasil angka {
     balik tanda * hasil
 }
 
-// Bidang ke-idx (0-based) dari s yang dipisah byte pemisah.
+
 f m_bidang(gadai baca s: teks, idx: angka, pemisah: angka) hasil teks {
     n := teks::panjang(gadai baca s)
     mulai := 0
@@ -334,8 +287,7 @@ f m_hitung_byte(gadai baca s: teks, byte_cari: angka) hasil angka {
     balik hasil
 }
 
-// Tabel fungsi: entri "nama|hasil|nparam|tipes|pos;" tipes
-// deret digit tipe parameter, pos offset kode atau -1.
+
 f m_cari_fn(gadai baca k: KeadaanMacho, gadai baca nama: teks) hasil angka {
     i := 0
     selama (i < k.nfns) {
@@ -377,8 +329,7 @@ f m_fn_atur_pos(gadai ubah k: KeadaanMacho, idx: angka, pos_baru: angka) hasil n
     k.fns = hasil
 }
 
-// Tabel variabel lokal fungsi berjalan: "nama|tipe;".
-// Indeks entri adalah slot frame-nya.
+
 f m_cari_var(gadai baca k: KeadaanMacho, gadai baca nama: teks) hasil angka {
     i := 0
     selama (i < k.nvars) {
@@ -436,11 +387,7 @@ f m_label_letak(gadai ubah k: KeadaanMacho, id: angka, pos_baru: angka) hasil no
     k.label_pos = hasil
 }
 
-// Perbaikan alamat sesudah semua kode terbit: entri
-// "jenis,pos,indeks,extra;". Jenis 0 panggil fungsi indeks,
-// 1 alamat teks literal indeks, 2 lompat ke label indeks
-// (extra -1 tanpa syarat, 0 sama, 1 tidak sama), 3 panggil
-// runtime cetak angka (label indeks).
+
 f m_fix_tambah(gadai ubah k: KeadaanMacho, jenis: angka, pos: angka, indeks: angka, extra: angka) hasil nol {
     k.fix = k.fix + m_itoa(jenis)
     k.fix = k.fix + ","
@@ -452,11 +399,7 @@ f m_fix_tambah(gadai ubah k: KeadaanMacho, jenis: angka, pos: angka, indeks: ang
     k.fix = k.fix + ";"
 }
 
-// ---------- Lexer subset ----------
-// Jenis token: 0 akhir, 1 nama, 2 angka, 3 teks literal,
-// 10 ( 11 ) 12 { 13 } 14 , 15 : 16 :: 17 := 18 = 19 ==
-// 20 != 21 < 22 <= 23 > 24 >= 25 + 26 - 27 * 28 / 29 %
-// 30 ; 31 . 32 [ 33 ] 34 !
+
 f m_adalah_huruf(c: angka) hasil angka {
     kalau (c >= 97 dan c <= 122) {
         balik 1
@@ -852,7 +795,7 @@ f m_adalah_kata_kunci(gadai baca nama: teks) hasil angka {
     balik 0
 }
 
-// ---------- Emit byte kode dan data ----------
+
 f m_flush_kode(gadai ubah k: KeadaanMacho) hasil nol {
     kalau (k.kode_buf != "") {
         gabung := k.kode + k.kode_buf
@@ -901,7 +844,7 @@ f m_e32(gadai ubah k: KeadaanMacho, v: angka) hasil nol {
     m_e_teks(gadai ubah k, u32le(v))
 }
 
-// Satu instruksi ARM64 32 bit.
+
 f m_op(gadai ubah k: KeadaanMacho, op: angka) hasil nol {
     m_e32(gadai ubah k, op)
 }
@@ -917,15 +860,7 @@ f m_tambal(gadai ubah k: KeadaanMacho, pos: angka, gadai baca bytes: teks) hasil
     k.kode = gabung
 }
 
-// ---------- Emit instruksi per arsitektur ----------
-// Mesin tumpukan sederhana: nilai berjalan di akumulator
-// (ARM64 x0, teks x0=penunjuk x1=panjang; x86_64 rax, teks
-// rax=penunjuk rdx=panjang). Slot lokal 16 byte per variabel
-// di bawah penunjuk frame (x29/rbp), parameter disalin ke
-// slotnya saat masuk fungsi. Argumen dievaluasi kiri ke
-// kanan, didorong ke tumpukan, lalu dipindah ke register
-// argumen (ARM64 x0..x7, x86_64 rdi rsi rdx rcx r8 r9;
-// teks memakai dua register berurutan).
+
 f m_reg_x86(idx: angka) hasil angka {
     kalau (idx == 0) { balik 7 }
     kalau (idx == 1) { balik 6 }
@@ -974,14 +909,7 @@ f m_emit_imm(gadai ubah k: KeadaanMacho, nilai: angka) hasil nol {
     m_e_teks(gadai ubah k, u64le(nilai))
 }
 
-// Wujudkan literal teks: byte masuk data sesudah kode,
-// akumulator menunjuk ke sana. ARM64 memakai adrp+add
-// relatif terhadap PC yang ditambal sesudah panjang kode
-// final diketahui: biner MH_PIE digeser dyld (slide ASLR)
-// saat dimuat, jadi alamat absolut movz/movk ke vmaddr
-// 0x100000000 menunjuk halaman tak terpetakan dan write
-// teks gagal EFAULT diam-diam di Mac asli. x86_64 lea
-// rip-relatif ditambal dengan disp32.
+
 f m_emit_literal_teks(gadai ubah k: KeadaanMacho, gadai baca s: teks) hasil nol {
     panjang := teks::panjang(gadai baca s)
     kalau (panjang > 16000) {
@@ -1033,9 +961,7 @@ f m_emit_dorong(gadai ubah k: KeadaanMacho, tipe: angka) hasil nol {
     }
 }
 
-// Ambil argumen dari tumpukan ke register urutan idx
-// (teks: idx penunjuk, idx+1 panjang). Dipanggil mundur
-// dari argumen terakhir.
+
 f m_emit_ambil_arg(gadai ubah k: KeadaanMacho, idx: angka, tipe: angka) hasil nol {
     kalau (k.arch == 0) {
         kalau (tipe == 1) {
@@ -1067,7 +993,7 @@ f m_emit_pop_reg_x86(gadai ubah k: KeadaanMacho, reg: angka) hasil nol {
     m_e1(gadai ubah k, 89)
 }
 
-// Salin register argumen urutan idx ke slot parameter.
+
 f m_emit_param_ke_slot(gadai ubah k: KeadaanMacho, idx: angka, slot: angka, tipe: angka) hasil nol {
     kalau (k.arch == 0) {
         mag := 16 + slot * 16
@@ -1146,8 +1072,7 @@ f m_emit_simpan_var(gadai ubah k: KeadaanMacho, slot: angka, tipe: angka) hasil 
     }
 }
 
-// Prolog fungsi; mengembalikan posisi tambalan ukuran
-// frame (diketahui sesudah badan fungsi terurai).
+
 f m_emit_prolog(gadai ubah k: KeadaanMacho) hasil angka {
     kalau (k.arch == 0) {
         m_op(gadai ubah k, 2847898621)
@@ -1177,9 +1102,7 @@ f m_tambal_frame(gadai ubah k: KeadaanMacho, pos: angka, nslot: angka) hasil nol
     m_tambal(gadai ubah k, pos, u32le(frame))
 }
 
-// Epilog balik: akumulator sudah berisi hasil. Di fu,
-// akumulator jadi kode keluar proses lewat syscall exit
-// Darwin; di fungsi biasa kembali ke pemanggil.
+
 f m_emit_epilog(gadai ubah k: KeadaanMacho) hasil nol {
     kalau (k.dalam_fu == 1) {
         kalau (k.arch == 0) {
@@ -1271,8 +1194,7 @@ f m_emit_banding_nol(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 192)
 }
 
-// Akumulator = 1 bila perbandingan terakhir dengan nol
-// sesuai syarat (0 sama, 1 tidak sama), selain itu 0.
+
 f m_emit_set_syarat(gadai ubah k: KeadaanMacho, syarat: angka) hasil nol {
     kalau (k.arch == 0) {
         inv := 1 - syarat
@@ -1302,9 +1224,7 @@ f m_emit_neg(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 216)
 }
 
-// Operasi biner angka: operan kiri sudah didorong,
-// operan kanan di akumulator. op: 43 + 45 - 42 * 47 /
-// 37 %, perbandingan 1 == 2 != 3 < 4 <= 5 > 6 >=.
+
 f m_emit_binop(gadai ubah k: KeadaanMacho, op: angka) hasil nol {
     kalau (k.arch == 0) {
         m_op(gadai ubah k, 2852127714)
@@ -1388,9 +1308,7 @@ f m_emit_binop(gadai ubah k: KeadaanMacho, op: angka) hasil nol {
     m_e1(gadai ubah k, 192)
 }
 
-// Tulis akumulator teks ke stdout lewat syscall write
-// Darwin (ARM64 x16=4 svc 0x80, x86_64 rax=33554436),
-// tambah baris baru bila baris_baru 1.
+
 f m_emit_tulis_teks(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
     kalau (k.arch == 0) {
         m_op(gadai ubah k, 2852193250)
@@ -1438,9 +1356,7 @@ f m_emit_tulis_teks(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
     }
 }
 
-// Cetak akumulator angka desimal lewat runtime kecil di
-// akhir kode; penanda baris baru diteruskan sebagai
-// argumen kedua runtime.
+
 f m_emit_tulis_angka(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
     kalau (k.arch == 0) {
         m_op(gadai ubah k, 3531603968 + baris_baru * 32 + 1)
@@ -1452,11 +1368,7 @@ f m_emit_tulis_angka(gadai ubah k: KeadaanMacho, baris_baru: angka) hasil nol {
     m_emit_panggil_runtime(gadai ubah k)
 }
 
-// Runtime cetak angka: bagi 10 berulang di tumpukan,
-// tanda minus untuk negatif (termasuk nilai minimum,
-// magnitudonya dihitung tak bertanda), lalu write Darwin
-// dan baris baru opsional. Hanya register caller-saved
-// yang disentuh; frame pemanggil tidak diganggu.
+
 f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     pos := m_pos(gadai baca k)
     m_label_letak(gadai ubah k, k.cetak_label, pos)
@@ -1523,7 +1435,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     lab_tulis := m_label_baru(gadai ubah k)
     lab_selesai := m_label_baru(gadai ubah k)
     lab_pos := m_label_baru(gadai ubah k)
-    // sub rsp, 40 ; mov [rsp+32], rcx ; lea r9, [rsp+32]
+
     m_e1(gadai ubah k, 72)
     m_e1(gadai ubah k, 131)
     m_e1(gadai ubah k, 236)
@@ -1538,7 +1450,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 76)
     m_e1(gadai ubah k, 36)
     m_e1(gadai ubah k, 32)
-    // mov r10, r9 ; xor r11d, r11d ; test rax, rax ; jge pos
+
     m_e1(gadai ubah k, 77)
     m_e1(gadai ubah k, 137)
     m_e1(gadai ubah k, 202)
@@ -1553,7 +1465,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     pos_jge := m_pos(gadai baca k)
     m_e32(gadai ubah k, 0)
     m_fix_tambah(gadai ubah k, 2, pos_jge, lab_pos, 0)
-    // mov r11d, 1 ; neg rax
+
     m_e1(gadai ubah k, 65)
     m_e1(gadai ubah k, 187)
     m_e32(gadai ubah k, 1)
@@ -1562,14 +1474,14 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 216)
     p := m_pos(gadai baca k)
     m_label_letak(gadai ubah k, lab_pos, p)
-    // mov r8d, 10
+
     m_e1(gadai ubah k, 65)
     m_e1(gadai ubah k, 184)
     m_e32(gadai ubah k, 10)
     p2 := m_pos(gadai baca k)
     m_label_letak(gadai ubah k, lab_putar, p2)
-    // xor edx, edx ; div r8 ; add dl, 48 ; dec r10 ;
-    // mov [r10], dl ; test rax, rax ; jne putar
+
+
     m_e1(gadai ubah k, 49)
     m_e1(gadai ubah k, 210)
     m_e1(gadai ubah k, 73)
@@ -1588,12 +1500,12 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 133)
     m_e1(gadai ubah k, 192)
     m_emit_lompat(gadai ubah k, lab_putar, 1)
-    // test r11d, r11d ; je tulis
+
     m_e1(gadai ubah k, 69)
     m_e1(gadai ubah k, 133)
     m_e1(gadai ubah k, 219)
     m_emit_lompat(gadai ubah k, lab_tulis, 0)
-    // dec r10 ; mov byte [r10], 45
+
     m_e1(gadai ubah k, 73)
     m_e1(gadai ubah k, 255)
     m_e1(gadai ubah k, 202)
@@ -1603,8 +1515,8 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 45)
     p3 := m_pos(gadai baca k)
     m_label_letak(gadai ubah k, lab_tulis, p3)
-    // mov rdx, r9 ; sub rdx, r10 ; mov rsi, r10 ;
-    // mov edi, 1 ; mov eax, write ; syscall
+
+
     m_e1(gadai ubah k, 76)
     m_e1(gadai ubah k, 137)
     m_e1(gadai ubah k, 202)
@@ -1620,7 +1532,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e32(gadai ubah k, 33554436)
     m_e1(gadai ubah k, 15)
     m_e1(gadai ubah k, 5)
-    // mov rcx, [rsp+32] ; test rcx, rcx ; je selesai
+
     m_e1(gadai ubah k, 72)
     m_e1(gadai ubah k, 139)
     m_e1(gadai ubah k, 76)
@@ -1630,8 +1542,8 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 133)
     m_e1(gadai ubah k, 201)
     m_emit_lompat(gadai ubah k, lab_selesai, 0)
-    // mov byte [rsp+32], 10 ; lea rsi, [rsp+32] ;
-    // mov edx, 1 ; mov edi, 1 ; mov eax, write ; syscall
+
+
     m_e1(gadai ubah k, 198)
     m_e1(gadai ubah k, 68)
     m_e1(gadai ubah k, 36)
@@ -1652,7 +1564,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 5)
     p4 := m_pos(gadai baca k)
     m_label_letak(gadai ubah k, lab_selesai, p4)
-    // add rsp, 40 ; ret
+
     m_e1(gadai ubah k, 72)
     m_e1(gadai ubah k, 131)
     m_e1(gadai ubah k, 196)
@@ -1660,9 +1572,7 @@ f m_emit_runtime(gadai ubah k: KeadaanMacho) hasil nol {
     m_e1(gadai ubah k, 195)
 }
 
-// ---------- Parser ekspresi + codegen ----------
-// Setiap fungsi urai mengembalikan tipe nilai di akumulator
-// (3 literal teks belum diwujudkan, nilainya di hasil_teks).
+
 f m_wujudkan(gadai ubah k: KeadaanMacho, tipe: angka) hasil angka {
     kalau (tipe == 3) {
         m_emit_literal_teks(gadai ubah k, gadai baca k.hasil_teks)
@@ -1690,9 +1600,7 @@ f m_lewati_gadai_baca(gadai ubah k: KeadaanMacho) hasil nol {
     }
 }
 
-// Urai daftar argumen panggilan, dorong tiap argumen, lalu
-// pindah ke register argumen. tipes deret digit tipe
-// parameter fungsi tujuan.
+
 f m_urai_argumen(gadai ubah k: KeadaanMacho, gadai baca tipes: teks, nparam: angka, gadai baca nama_fn: teks) hasil nol {
     m_harap(gadai ubah k, 10, "kurung buka argumen panggilan")
     arg_tipes := ""
@@ -2186,7 +2094,7 @@ f m_urai_ekspresi(gadai ubah k: KeadaanMacho) hasil angka {
     balik m_urai_atau(gadai ubah k)
 }
 
-// ---------- Parser pernyataan ----------
+
 f m_urai_blok(gadai ubah k: KeadaanMacho) hasil nol {
     m_harap(gadai ubah k, 12, "kurung kurawal buka blok")
     jalan := 1
@@ -2454,7 +2362,7 @@ f m_urai_pernyataan(gadai ubah k: KeadaanMacho) hasil nol {
     }
 }
 
-// ---------- Header fungsi dan tingkat atas ----------
+
 f m_urai_tipe(gadai ubah k: KeadaanMacho) hasil angka {
     kalau (k.tok == 32) {
         m_galat(gadai ubah k, "tipe daftar [...] tidak didukung subset macho")
@@ -2482,8 +2390,7 @@ f m_urai_tipe(gadai ubah k: KeadaanMacho) hasil angka {
     balik 0
 }
 
-// Urai header f/fu, kembalikan parameter terkode
-// "nama|tipe;" dan isi fn_nama/fn_hasil/dalam_fu.
+
 f m_urai_header(gadai ubah k: KeadaanMacho) hasil teks {
     adalah_fu := 0
     kalau (k.tok_teks == "fu") {
@@ -2646,10 +2553,7 @@ f m_urai_masukan(gadai ubah k: KeadaanMacho) hasil nol {
     m_galat(gadai ubah k, "bentuk masukan tidak dikenal dalam subset macho (hanya masukan <arus>)")
 }
 
-// Lintasan pertama: kumpulkan tanda tangan fungsi agar
-// panggilan maju dan rekursi bisa diurai, validasi masukan
-// dan tingkat atas, lewati badan fungsi dengan hitung
-// kurung kurawal.
+
 f m_pindai(gadai ubah k: KeadaanMacho) hasil nol {
     k.pos = 0
     m_maju(gadai ubah k)
@@ -2752,9 +2656,7 @@ f m_pindai(gadai ubah k: KeadaanMacho) hasil nol {
     }
 }
 
-// Lintasan kedua: terbitkan kode tiap fungsi urut sumber.
-// Byte pertama kode adalah lompat ke fu karena LC_MAIN
-// masuk di awal kode; runtime cetak angka di akhir.
+
 f m_kompilasi_badan(gadai ubah k: KeadaanMacho, gadai baca params: teks) hasil nol {
     p := m_pos(gadai baca k)
     kalau (k.dalam_fu == 1) {
@@ -2835,8 +2737,7 @@ f m_kompilasi(gadai ubah k: KeadaanMacho) hasil nol {
     }
 }
 
-// Tambal semua perbaikan alamat sesudah panjang kode dan
-// data final diketahui.
+
 f m_tambal_semua(gadai ubah k: KeadaanMacho) hasil nol {
     m_flush_kode(gadai ubah k)
     m_flush_data(gadai ubah k)
@@ -2852,11 +2753,8 @@ f m_tambal_semua(gadai ubah k: KeadaanMacho) hasil nol {
         kalau (jenis == 1) {
             off := m_angka_dari_teks(m_bidang(gadai baca k.str_off, indeks, 44))
             kalau (k.arch == 0) {
-                // adrp x0, halaman tujuan relatif halaman PC
-                // lalu add x0, x0, #offset dalam halaman 4K.
-                // Relatif PC sehingga kebal slide MH_PIE;
-                // alamat absolut ke vmaddr tetap salah begitu
-                // dyld menggeser citra.
+
+
                 pc_off := 640 + pos
                 tujuan_off := 640 + kode_len + off
                 delta_halaman := tujuan_off / 4096 - pc_off / 4096

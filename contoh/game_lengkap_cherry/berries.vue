@@ -1,4 +1,3 @@
-// Contoh proyek server game lengkap Cherry Berries dan Perify selalu aktif
 #identitas
     nama "game_lengkap_cherry"
     versi "0.1.0"

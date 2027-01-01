@@ -1,4 +1,3 @@
-// Manifest proyek APK Vue-Lang / VDK 1.0.0
 #identitas
     nama "Dashboard"
     versi "1.0.0"
