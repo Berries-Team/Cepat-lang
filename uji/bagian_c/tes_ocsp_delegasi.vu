@@ -1,0 +1,179 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <berkas>
+masukan <kripto>
+masukan "../../stdlib/kripto/hkdf_sha256.vu"
+masukan "../../stdlib/kripto/sha512.vu"
+masukan "../../stdlib/kripto/bignum.vu"
+masukan "../../stdlib/kripto/rsa_verifikasi.vu"
+masukan "../../stdlib/kripto/p256_ecdsa.vu"
+masukan "../../stdlib/kripto/x25519.vu"
+masukan "../../stdlib/kripto/ed25519_verifikasi.vu"
+masukan "../../stdlib/kripto/csprng.vu"
+masukan "../../stdlib/kripto/tls13_kunci.vu"
+masukan "../../stdlib/jaringan/jabat_tangan_tls13.vu"
+masukan "../../stdlib/jaringan/selesai_tls13.vu"
+masukan "../../stdlib/jaringan/der_x509.vu"
+masukan "../../stdlib/jaringan/x509_verifikasi.vu"
+masukan "../../stdlib/kripto/sha1.vu"
+masukan "../../stdlib/jaringan/tls_pencabutan.vu"
+f nilai_hex(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) { balik b - 48 }
+    kalau (b >= 97 dan b <= 102) { balik b - 97 + 10 }
+    kalau (b >= 65 dan b <= 70) { balik b - 65 + 10 }
+    balik 0 - 1
+}
+
+
+f dekode_hex(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    pos := 0
+    i := 0
+    tinggi := 0 - 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b == 10 atau b == 13 atau b == 32 atau b == 9) {
+            i = i + 1
+        } kalau tidak {
+            v := nilai_hex(b)
+            kalau (v < 0) {
+                balik 0 - 1
+            }
+            kalau (tinggi < 0) {
+                tinggi = v
+            } kalau tidak {
+                w := mem::tulis_u8(dst, pos, tinggi * 16 + v)
+                pos = pos + 1
+                tinggi = 0 - 1
+            }
+            i = i + 1
+        }
+    }
+    kalau (tinggi >= 0) {
+        balik 0 - 1
+    }
+    balik pos
+}
+
+f vfx_u32le(s: teks, off: angka) hasil angka {
+    balik teks::byte_di(s, off) + teks::byte_di(s, off + 1) * 256 + teks::byte_di(s, off + 2) * 65536 + teks::byte_di(s, off + 3) * 16777216
+}
+
+f vfx_hex_byte(b: angka) hasil teks {
+    digit := "0123456789abcdef"
+    hi := b / 16
+    lo := b % 16
+    balik teks::potong(digit, hi, hi + 1) + teks::potong(digit, lo, lo + 1)
+}
+
+f baca_vfx_berkas(dst: angka, path: teks, kap: angka) hasil angka {
+    isi := berkas::baca(path)
+    n := teks::panjang(isi)
+    kalau (n < 64) {
+        balik 0 - 1
+    }
+    kalau (teks::potong(isi, 0, 4) != "VFX1") {
+        balik 0 - 1
+    }
+    kalau (vfx_u32le(isi, 4) != 1) {
+        balik 0 - 1
+    }
+    panjang_payload := vfx_u32le(isi, 16)
+    kalau (panjang_payload != n - 64 atau panjang_payload > kap) {
+        balik 0 - 1
+    }
+    payload := teks::potong(isi, 64, n)
+    sidik := kripto::sha256(payload)
+    i := 0
+    selama (i < 32) {
+        b := teks::byte_di(isi, 24 + i)
+        kalau (vfx_hex_byte(b) != teks::potong(sidik, i * 2, i * 2 + 2)) {
+            balik 0 - 1
+        }
+        i = i + 1
+    }
+    j := 0
+    selama (j < panjang_payload) {
+        w := mem::tulis_u8(dst, j, teks::byte_di(payload, j))
+        j = j + 1
+    }
+    balik panjang_payload
+}
+
+f sama_buf(a: angka, b: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        kalau (mem::baca_u8(a, i) != mem::baca_u8(b, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f isi_rentang(dst: angka, awal: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, awal + i)
+        i = i + 1
+    }
+    balik 0
+}
+
+f isi_teks(dst: angka, s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(dst, i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik n
+}
+
+fu() hasil angka {
+    arena := mem::alok(262144)
+    buf := mem::alok(262144)
+    kalau (arena == 0 atau buf == 0) {
+        arus::baris("GAGAL alok")
+        balik 1
+    }
+    gagal := 0
+    ca := buf
+    n_ca := baca_vfx_berkas(ca, "uji/bagian_c/fixture/ocsp-delegasi-ca.vfx", 4096)
+    baik := buf + 4096
+    n_baik := baca_vfx_berkas(baik, "uji/bagian_c/fixture/ocsp-delegasi-baik.vfx", 4096)
+    cabut := buf + 8192
+    n_cabut := baca_vfx_berkas(cabut, "uji/bagian_c/fixture/ocsp-delegasi-cabut.vfx", 4096)
+    tanpa_eku := buf + 12288
+    n_tanpa_eku := baca_vfx_berkas(tanpa_eku, "uji/bagian_c/fixture/ocsp-delegasi-tanpa-eku.vfx", 4096)
+    tanpa_cert := buf + 16384
+    n_tanpa_cert := baca_vfx_berkas(tanpa_cert, "uji/bagian_c/fixture/ocsp-delegasi-tanpa-cert.vfx", 4096)
+    sekarang := 1798934400
+    serial_baik := buf + 20480
+    n_sb := dekode_hex(serial_baik, "1000")
+    serial_cabut := buf + 24576
+    n_sc := dekode_hex(serial_cabut, "1001")
+    r := x509_ocsp_status(baik, n_baik, ca, n_ca, serial_baik, 2, sekarang, 1, arena)
+    kalau (r != 0) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi baik") }
+    r = x509_ocsp_status(cabut, n_cabut, ca, n_ca, serial_cabut, 2, sekarang, 1, arena)
+    kalau (r != 1) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi cabut") }
+    r = x509_ocsp_status(tanpa_eku, n_tanpa_eku, ca, n_ca, serial_baik, 2, sekarang, 1, arena)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi tanpa eku diterima") }
+    r = x509_ocsp_status(tanpa_cert, n_tanpa_cert, ca, n_ca, serial_baik, 2, sekarang, 1, arena)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi tanpa cert diterima") }
+    r = x509_ocsp_status(baik, n_baik, ca, n_ca, serial_cabut, 2, sekarang, 1, arena)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi serial lain diterima") }
+    wb := mem::tulis_u8(baik, n_baik - 1, bit::xor(mem::baca_u8(baik, n_baik - 1), 1))
+    r = x509_ocsp_status(baik, n_baik, ca, n_ca, serial_baik, 2, sekarang, 1, arena)
+    kalau (r != 0 - 1) { gagal = gagal + 1 arus::baris("GAGAL ocsp delegasi rusak diterima") }
+    mem::bebas(buf, 262144)
+    mem::bebas(arena, 262144)
+    kalau (gagal == 0) {
+        arus::baris("OCSP_DELEGASI_OK")
+        balik 0
+    }
+    arus::baris("OCSP_DELEGASI_GAGAL")
+    balik 1
+}

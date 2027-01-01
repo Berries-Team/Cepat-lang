@@ -478,7 +478,7 @@ f kz3_inflate_blok(keadaan: angka, out: angka, tabel_lit: angka, tabel_jarak: an
     }
     balik 0 - 1
 }
-f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil angka {
+f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka, kotak_pos: angka) hasil angka {
     n := teks::panjang(gadai baca s)
     src := mem::alok(n + 1)
     kalau (src == 0) {
@@ -547,8 +547,15 @@ f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil 
                         kalau (pos + 4 + len > akhir) {
                             hasil = 0 - 1
                         } kalau tidak {
-                            r := pd3_tambah_mem(out, src + pos + 4, len)
-                            w7 := mem::tulis_u64(keadaan, 16, pos + 4 + len)
+                            kalau (pd3_panjang(out) + len > 16777216) {
+                                hasil = 0 - 1
+                            } kalau tidak {
+                                r := pd3_tambah_mem(out, src + pos + 4, len)
+                                kalau (r != 0) {
+                                    hasil = 0 - 1
+                                }
+                                w7 := mem::tulis_u64(keadaan, 16, pos + 4 + len)
+                            }
                         }
                     }
                 }
@@ -601,6 +608,9 @@ f kz3_inflate(gadai baca s: teks, mulai: angka, akhir: angka, out: angka) hasil 
                 selesai = 1
             }
         }
+    }
+    kalau (hasil == 0 dan kotak_pos != 0) {
+        wk := mem::tulis_u64(kotak_pos, 8, mem::baca_u64(keadaan, 16))
     }
     b7 := mem::bebas(tabel_jarak, 32 * 16)
     b8 := mem::bebas(tabel_lit, 288 * 16)
@@ -744,69 +754,140 @@ f kz3_buka_gzip_kotak(gadai baca s: teks, kotak: angka) hasil teks {
     kalau (kotak != 0) {
         w := mem::tulis_u64(kotak, 8, 0 - 1)
     }
-    kalau (n < 18) {
-        balik ""
-    }
-    kalau (teks::byte_di(gadai baca s, 0) != 31 atau teks::byte_di(gadai baca s, 1) != 139 atau teks::byte_di(gadai baca s, 2) != 8) {
-        balik ""
-    }
-    flg := teks::byte_di(gadai baca s, 3)
-    kalau (bit::and(flg, 224) != 0) {
-        balik ""
-    }
-    pos := 10
-    kalau (bit::and(flg, 4) != 0) {
-        kalau (pos + 1 >= n) {
-            balik ""
-        }
-        xlen := teks::byte_di(gadai baca s, pos) + teks::byte_di(gadai baca s, pos + 1) * 256
-        pos = pos + 2 + xlen
-    }
-    kalau (bit::and(flg, 8) != 0) {
-        selama (pos < n dan teks::byte_di(gadai baca s, pos) != 0) {
-            pos = pos + 1
-        }
-        pos = pos + 1
-    }
-    kalau (bit::and(flg, 16) != 0) {
-        selama (pos < n dan teks::byte_di(gadai baca s, pos) != 0) {
-            pos = pos + 1
-        }
-        pos = pos + 1
-    }
-    kalau (bit::and(flg, 2) != 0) {
-        pos = pos + 2
-    }
-    kalau (pos >= n - 8) {
+    kalau (n < 18 atau n > 67108864) {
         balik ""
     }
     out := pd3_buat(1024)
     kalau (out == 0) {
         balik ""
     }
-    r := kz3_inflate(gadai baca s, pos, n - 8, out)
-    kalau (r < 0) {
-        b := pd3_bebas(out)
+    kotak_pos := mem::alok(16)
+    kalau (kotak_pos == 0) {
+        b0 := pd3_bebas(out)
         balik ""
     }
-    crc_harap := teks::byte_di(gadai baca s, n - 8) + teks::byte_di(gadai baca s, n - 7) * 256 + teks::byte_di(gadai baca s, n - 6) * 65536 + teks::byte_di(gadai baca s, n - 5) * 16777216
-    ukuran_harap := teks::byte_di(gadai baca s, n - 4) + teks::byte_di(gadai baca s, n - 3) * 256 + teks::byte_di(gadai baca s, n - 2) * 65536 + teks::byte_di(gadai baca s, n - 1) * 16777216
-    pj_out := pd3_panjang(out)
-    crc_nyata := 0
-    kalau (pj_out > 0) {
-        crc_nyata = crc32_hitung_buf(pd3_data(out), pj_out)
+    pos_member := 0
+    anggota := 0
+    selama (pos_member < n) {
+        anggota = anggota + 1
+        kalau (anggota > 1024) {
+            bk := mem::bebas(kotak_pos, 16)
+            b := pd3_bebas(out)
+            balik ""
+        }
+        kalau (pos_member + 18 > n) {
+            bk2 := mem::bebas(kotak_pos, 16)
+            b2 := pd3_bebas(out)
+            balik ""
+        }
+        kalau (teks::byte_di(gadai baca s, pos_member) != 31 atau teks::byte_di(gadai baca s, pos_member + 1) != 139 atau teks::byte_di(gadai baca s, pos_member + 2) != 8) {
+            bk3 := mem::bebas(kotak_pos, 16)
+            b3 := pd3_bebas(out)
+            balik ""
+        }
+        flg := teks::byte_di(gadai baca s, pos_member + 3)
+        kalau (bit::and(flg, 224) != 0) {
+            bk4 := mem::bebas(kotak_pos, 16)
+            b4 := pd3_bebas(out)
+            balik ""
+        }
+        pos := pos_member + 10
+        kalau (bit::and(flg, 4) != 0) {
+            kalau (pos + 2 > n) {
+                bk5 := mem::bebas(kotak_pos, 16)
+                b5 := pd3_bebas(out)
+                balik ""
+            }
+            xlen := teks::byte_di(gadai baca s, pos) + teks::byte_di(gadai baca s, pos + 1) * 256
+            pos = pos + 2 + xlen
+            kalau (pos > n) {
+                bk6 := mem::bebas(kotak_pos, 16)
+                b6 := pd3_bebas(out)
+                balik ""
+            }
+        }
+        kalau (bit::and(flg, 8) != 0) {
+            awal_nama := pos
+            selama (pos < n dan teks::byte_di(gadai baca s, pos) != 0) {
+                pos = pos + 1
+            }
+            kalau (pos >= n atau pos - awal_nama > 4096) {
+                bk7 := mem::bebas(kotak_pos, 16)
+                b7 := pd3_bebas(out)
+                balik ""
+            }
+            pos = pos + 1
+        }
+        kalau (bit::and(flg, 16) != 0) {
+            awal_komentar := pos
+            selama (pos < n dan teks::byte_di(gadai baca s, pos) != 0) {
+                pos = pos + 1
+            }
+            kalau (pos >= n atau pos - awal_komentar > 4096) {
+                bk8 := mem::bebas(kotak_pos, 16)
+                b8 := pd3_bebas(out)
+                balik ""
+            }
+            pos = pos + 1
+        }
+        kalau (bit::and(flg, 2) != 0) {
+            kalau (pos + 2 > n) {
+                bk9 := mem::bebas(kotak_pos, 16)
+                b9 := pd3_bebas(out)
+                balik ""
+            }
+            kepala := teks::potong(gadai baca s, pos_member, pos)
+            crc_kepala := bit::and(kz3_crc32(gadai baca kepala), 65535)
+            harap_kepala := teks::byte_di(gadai baca s, pos) + teks::byte_di(gadai baca s, pos + 1) * 256
+            kalau (crc_kepala != harap_kepala) {
+                bk10 := mem::bebas(kotak_pos, 16)
+                b10 := pd3_bebas(out)
+                balik ""
+            }
+            pos = pos + 2
+        }
+        kalau (pos + 8 > n) {
+            bk11 := mem::bebas(kotak_pos, 16)
+            b11 := pd3_bebas(out)
+            balik ""
+        }
+        awal_out := pd3_panjang(out)
+        wk := mem::tulis_u64(kotak_pos, 8, 0 - 1)
+        r := kz3_inflate(gadai baca s, pos, n, out, kotak_pos)
+        kalau (r < 0) {
+            bk12 := mem::bebas(kotak_pos, 16)
+            b12 := pd3_bebas(out)
+            balik ""
+        }
+        trailer := mem::baca_u64(kotak_pos, 8)
+        kalau (trailer < pos atau trailer + 8 > n) {
+            bk13 := mem::bebas(kotak_pos, 16)
+            b13 := pd3_bebas(out)
+            balik ""
+        }
+        crc_harap := teks::byte_di(gadai baca s, trailer) + teks::byte_di(gadai baca s, trailer + 1) * 256 + teks::byte_di(gadai baca s, trailer + 2) * 65536 + teks::byte_di(gadai baca s, trailer + 3) * 16777216
+        ukuran_harap := teks::byte_di(gadai baca s, trailer + 4) + teks::byte_di(gadai baca s, trailer + 5) * 256 + teks::byte_di(gadai baca s, trailer + 6) * 65536 + teks::byte_di(gadai baca s, trailer + 7) * 16777216
+        pj_anggota := pd3_panjang(out) - awal_out
+        crc_nyata := 0
+        kalau (pj_anggota > 0) {
+            crc_nyata = crc32_hitung_buf(pd3_data(out) + awal_out, pj_anggota)
+        }
+        kalau (crc_nyata != crc_harap atau bit::and(pj_anggota, 4294967295) != ukuran_harap) {
+            bk14 := mem::bebas(kotak_pos, 16)
+            b14 := pd3_bebas(out)
+            balik ""
+        }
+        pos_member = trailer + 8
     }
-    kalau (crc_nyata != crc_harap atau bit::and(pj_out, 4294967295) != ukuran_harap) {
-        b2 := pd3_bebas(out)
-        balik ""
-    }
+    bk15 := mem::bebas(kotak_pos, 16)
     hasil := pd3_jadi_teks(out)
-    b3 := pd3_bebas(out)
+    b15 := pd3_bebas(out)
     kalau (kotak != 0) {
         w2 := mem::tulis_u64(kotak, 8, 0)
     }
     balik hasil
 }
+
 f kz3_buka_gzip(gadai baca s: teks) hasil teks {
     balik kz3_buka_gzip_kotak(gadai baca s, 0)
 }

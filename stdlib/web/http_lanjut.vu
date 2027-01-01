@@ -76,12 +76,13 @@ f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
     kalau (fd < 0 atau timeout_ms <= 0 atau timeout_ms > 60000) {
         balik ""
     }
+    mulai := waktu::sekarang_ms()
     buf := ""
     nb := 0
     hdr_akhir := 0 - 1
     putaran := 0
     selama (hdr_akhir < 0 dan putaran < 64) {
-        ekstra := http_baca_timeout(fd, timeout_ms)
+        ekstra := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
         ne := teks::panjang(gadai baca ekstra)
         kalau (ne == 0) {
             balik ""
@@ -109,13 +110,15 @@ f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
         chunk_selesai := 0
         selama (chunk_selesai == 0) {
             body_teks := teks::potong(gadai baca buf, hdr_akhir, nb)
-            kalau (http_chunked_valid(gadai baca body_teks) == 1) {
+            terpakai := http_chunked_terpakai(gadai baca body_teks)
+            kalau (terpakai >= 0) {
+                buf = teks::potong(gadai baca buf, 0, hdr_akhir + terpakai)
                 chunk_selesai = 1
             } kalau tidak {
                 kalau (putaran >= 64) {
                     balik ""
                 }
-                ekstra2 := http_baca_timeout(fd, timeout_ms)
+                ekstra2 := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
                 ne2 := teks::panjang(gadai baca ekstra2)
                 kalau (ne2 == 0) {
                     balik ""
@@ -140,7 +143,7 @@ f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
             kalau (putaran >= 64) {
                 balik ""
             }
-            ekstra3 := http_baca_timeout(fd, timeout_ms)
+            ekstra3 := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
             ne3 := teks::panjang(gadai baca ekstra3)
             kalau (ne3 == 0) {
                 balik ""
@@ -187,6 +190,34 @@ f http_ambil_auth_skema(gadai baca req: teks, gadai baca skema: teks) hasil teks
         balik ""
     }
     st := ns + 1
+    j := st
+    selama (j < nh) {
+        bj := teks::byte_di(gadai baca hdr, j)
+        sah := 0
+        kalau (bj >= 65 dan bj <= 90) { sah = 1 }
+        kalau (bj >= 97 dan bj <= 122) { sah = 1 }
+        kalau (bj >= 48 dan bj <= 57) { sah = 1 }
+        kalau (skema == "bearer") {
+            kalau (bj == 45 atau bj == 46 atau bj == 95 atau bj == 126 atau bj == 43 atau bj == 47) { sah = 1 }
+            kalau (bj == 61) {
+                k := j
+                selama (k < nh) {
+                    kalau (teks::byte_di(gadai baca hdr, k) != 61) {
+                        balik ""
+                    }
+                    k = k + 1
+                }
+                sah = 1
+                j = nh - 1
+            }
+        } kalau tidak {
+            kalau (bj == 43 atau bj == 47 atau bj == 61) { sah = 1 }
+        }
+        kalau (sah == 0) {
+            balik ""
+        }
+        j = j + 1
+    }
     out := teks::potong(gadai baca hdr, st, nh)
     balik out
 }
@@ -209,7 +240,7 @@ f http_redirect_aman(gadai baca lokasi: teks) hasil teks {
     idx_c := 0
     selama (idx_c < n_raw) {
         bc := teks::byte_di(gadai baca lokasi, idx_c)
-        kalau (bc < 32) {
+        kalau (bc <= 32) {
             balik "/"
         }
         kalau (bc == 127) {

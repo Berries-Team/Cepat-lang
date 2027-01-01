@@ -1,10 +1,7 @@
-# stdlib/berry/aset/ikon
+# Ikon Berry
 
-Pustaka standar Vue Lang untuk memori, teks, berkas, UI, Berry, dan layanan APK.
-
-Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
-
-## Subfolder
+Ikon SVG Berry dengan `viewBox` 0 0 24 24 dan warna mengikuti
+`currentColor`.
 
 - [`garis/`](garis/README.md)
 - [`solid/`](solid/README.md)

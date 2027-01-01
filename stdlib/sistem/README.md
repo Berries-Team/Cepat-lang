@@ -13,6 +13,7 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `antrean_prioritas.vu`
 - `arena.vu`
 - `baris_token.vu`
+- `berkas_cepat.vu` — penulis berkas; `bc_simpan` menulis berkas sementara lalu ganti nama atomik, gagal tertutup bila berkas sementara sudah ada
 - `base32_rfc4648.vu`
 - `base64_murni.vu`
 - `batas_laju.vu`
@@ -50,7 +51,7 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `sejajar_mem.vu`
 - `slabs_alok.vu`
 - `slip_bingkai.vu`
-- `spsc_indeks.vu`
+- `spsc_indeks.vu` — indeks cincin satu produsen satu konsumen dalam satu utas kooperatif; bukan aman antar-utas OS karena belum ada atomik/pagar memori
 - `tlv_codec.vu`
 - `tumpukan_angka.vu`
 - `tumpukan_arena.vu`

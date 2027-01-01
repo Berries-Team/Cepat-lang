@@ -320,6 +320,290 @@ f tls13_sesi_autentikasi_server(sesi: angka, pesan_sertifikat: angka, len_sertif
 }
 
 
+f tls13_serial_daun(cert: angka, cert_len: angka, meta: angka, out: angka) hasil angka {
+    neg := 0 - 1
+    r := x509_baca_tlv_tag(cert, cert_len, 0, 48, meta)
+    kalau (r < 0) {
+        balik neg
+    }
+    pos := mem::baca_u64(meta, 24)
+    r1 := x509_baca_tlv_tag(cert, cert_len, pos, 48, meta)
+    kalau (r1 < 0) {
+        balik neg
+    }
+    pos = mem::baca_u64(meta, 24)
+    akhir := mem::baca_u64(meta, 32)
+    kalau (pos >= akhir) {
+        balik neg
+    }
+    kalau (mem::baca_u8(cert, pos) == 160) {
+        r2 := x509_baca_tlv_tag(cert, akhir, pos, 160, meta)
+        kalau (r2 < 0) {
+            balik neg
+        }
+        pos = mem::baca_u64(meta, 32)
+    }
+    balik x509_urai_integer_positif(cert, akhir, pos, meta, out)
+}
+
+
+f tls13_penerbit_cocok(daun: angka, penerbit: angka, penerbit_len: angka, arena: angka) hasil angka {
+    info := arena + 4096
+    r := x509_urai_sertifikat(penerbit, penerbit_len, info, arena)
+    kalau (r < 0) {
+        balik 0
+    }
+    kalau (x509_cek_nama_issuer(daun, arena, penerbit, info) != 0) {
+        balik 0
+    }
+    kalau (x509_verifikasi_tanda_tangan(penerbit, info, daun, arena, arena) != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+
+f tls13_cek_pencabutan_daun(params: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    tipe := mem::baca_u64(params, 80)
+    bukti := mem::baca_u64(params, 88)
+    bukti_len := mem::baca_u64(params, 96)
+    kalau (bukti == 0 atau bukti_len < 1) {
+        balik neg
+    }
+    kalau (tipe != 1 dan tipe != 2) {
+        balik neg
+    }
+    pesan_cert := mem::baca_u64(params, 0)
+    len_cert := mem::baca_u64(params, 8)
+    anchors := mem::baca_u64(params, 56)
+    jumlah_anchor := mem::baca_u64(params, 64)
+    sekarang := mem::baca_u64(params, 72)
+    kalau (pesan_cert == 0 atau len_cert < 14 atau len_cert > 131072) {
+        balik neg
+    }
+    kalau (jumlah_anchor < 0 atau jumlah_anchor > 64) {
+        balik neg
+    }
+    kalau (jumlah_anchor > 0 dan anchors == 0) {
+        balik neg
+    }
+    daun_len := tls13_baca_be24(pesan_cert, 8)
+    kalau (daun_len < 1 atau daun_len > len_cert - 13) {
+        balik neg
+    }
+    daun := pesan_cert + 11
+    kalau (x509_urai_sertifikat(daun, daun_len, arena, arena) < 0) {
+        balik neg
+    }
+
+    penerbit := 0
+    penerbit_len := 0
+    ext_len := tls13_baca_be16(pesan_cert, 11 + daun_len)
+    pos := 11 + daun_len + 2 + ext_len
+    kalau (pos + 3 <= len_cert) {
+        c_len := tls13_baca_be24(pesan_cert, pos)
+        c_ptr := pesan_cert + pos + 3
+        kalau (c_len >= 1 dan c_len <= len_cert - pos - 3) {
+            kalau (tls13_penerbit_cocok(daun, c_ptr, c_len, arena) == 1) {
+                penerbit = c_ptr
+                penerbit_len = c_len
+            }
+        }
+    }
+    a := 0
+    selama (a < jumlah_anchor dan penerbit == 0) {
+        a_ptr := mem::baca_u64(anchors, a * 16)
+        a_len := mem::baca_u64(anchors, a * 16 + 8)
+        kalau (tls13_penerbit_cocok(daun, a_ptr, a_len, arena) == 1) {
+            penerbit = a_ptr
+            penerbit_len = a_len
+        }
+        a = a + 1
+    }
+    kalau (penerbit == 0) {
+        balik neg
+    }
+
+    meta := arena + 6400
+    serial := arena + 6464
+    kalau (tls13_serial_daun(daun, daun_len, meta, serial) < 0) {
+        balik neg
+    }
+    s_off := mem::baca_u64(serial, 0)
+    s_len := mem::baca_u64(serial, 8)
+    s_ptr := daun + s_off
+    kalau (tipe == 1) {
+        balik x509_crl_status(bukti, bukti_len, penerbit, penerbit_len, s_ptr, s_len, sekarang, arena)
+    }
+    balik x509_ocsp_status(bukti, bukti_len, penerbit, penerbit_len, s_ptr, s_len, sekarang, 1, arena)
+}
+
+
+f tls13_entri_sertifikat(pesan_cert: angka, len_cert: angka, idx_harap: angka, out_len: angka) hasil angka {
+    neg := 0 - 1
+    kalau (pesan_cert == 0 atau out_len == 0 atau len_cert < 14 atau len_cert > 131072) {
+        balik neg
+    }
+    pos := 8
+    idx := 0
+    selama (pos + 3 <= len_cert dan idx < 8) {
+        c_len := tls13_baca_be24(pesan_cert, pos)
+        c_ptr := pesan_cert + pos + 3
+        kalau (c_len < 1 atau c_len > 16384 atau c_len > len_cert - pos - 3) {
+            balik neg
+        }
+        ext_pos := pos + 3 + c_len
+        kalau (ext_pos + 2 > len_cert) {
+            balik neg
+        }
+        ext_len := tls13_baca_be16(pesan_cert, ext_pos)
+        kalau (ext_len != 0) {
+            balik neg
+        }
+        kalau (idx == idx_harap) {
+            w := mem::tulis_u64(out_len, 0, c_len)
+            balik c_ptr
+        }
+        pos = ext_pos + 2
+        idx = idx + 1
+    }
+    balik neg
+}
+
+f tls13_jumlah_sertifikat(pesan_cert: angka, len_cert: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    out_len := arena + 6528
+    idx := 0
+    selama (idx < 8) {
+        ptr := tls13_entri_sertifikat(pesan_cert, len_cert, idx, out_len)
+        kalau (ptr < 0) {
+            kalau (idx == 0) {
+                balik neg
+            }
+            balik idx
+        }
+        idx = idx + 1
+    }
+    balik 8
+}
+
+f tls13_cek_pencabutan_perantara(params: angka, arena: angka) hasil angka {
+    neg := 0 - 1
+    pesan_cert := mem::baca_u64(params, 0)
+    len_cert := mem::baca_u64(params, 8)
+    anchors := mem::baca_u64(params, 56)
+    jumlah_anchor := mem::baca_u64(params, 64)
+    sekarang := mem::baca_u64(params, 72)
+    jumlah_bukti := mem::baca_u64(params, 104)
+    tabel_bukti := mem::baca_u64(params, 112)
+    kalau (jumlah_bukti < 0 atau jumlah_bukti > 7) {
+        balik neg
+    }
+    kalau (jumlah_bukti > 0 dan tabel_bukti == 0) {
+        balik neg
+    }
+    kalau (jumlah_anchor < 1 atau jumlah_anchor > 64 atau anchors == 0) {
+        balik neg
+    }
+    jumlah := tls13_jumlah_sertifikat(pesan_cert, len_cert, arena)
+    kalau (jumlah < 1) {
+        balik neg
+    }
+    out_len := arena + 6528
+    terpakai := 0
+    idx := 1
+    selesai := 0
+    selama (idx < jumlah dan selesai == 0) {
+        anak := tls13_entri_sertifikat(pesan_cert, len_cert, idx, out_len)
+        anak_len := mem::baca_u64(out_len, 0)
+        kalau (anak < 0) {
+            balik neg
+        }
+        adalah_anchor := 0
+        a := 0
+        selama (a < jumlah_anchor) {
+            a_ptr := mem::baca_u64(anchors, a * 16)
+            a_len := mem::baca_u64(anchors, a * 16 + 8)
+            kalau (a_ptr == 0 atau a_len < 1 atau a_len > 16384) {
+                balik neg
+            }
+            kalau (a_len == anak_len dan x509_byte_sama(a_ptr, 0, anak, 0, anak_len) == 1) {
+                adalah_anchor = 1
+            }
+            a = a + 1
+        }
+        kalau (adalah_anchor == 1) {
+            selesai = 1
+        } kalau tidak {
+            kalau (terpakai >= jumlah_bukti) {
+                balik neg
+            }
+            tipe := mem::baca_u64(tabel_bukti, terpakai * 24)
+            bukti := mem::baca_u64(tabel_bukti, terpakai * 24 + 8)
+            bukti_len := mem::baca_u64(tabel_bukti, terpakai * 24 + 16)
+            terpakai = terpakai + 1
+            kalau (bukti == 0 atau bukti_len < 1 atau bukti_len > 1048576) {
+                balik neg
+            }
+            kalau (tipe != 1 dan tipe != 2) {
+                balik neg
+            }
+            kalau (x509_urai_sertifikat(anak, anak_len, arena, arena) < 0) {
+                balik neg
+            }
+            penerbit := 0
+            penerbit_len := 0
+            kalau (idx + 1 < jumlah) {
+                calon := tls13_entri_sertifikat(pesan_cert, len_cert, idx + 1, out_len)
+                calon_len := mem::baca_u64(out_len, 0)
+                kalau (calon < 0) {
+                    balik neg
+                }
+                kalau (tls13_penerbit_cocok(anak, calon, calon_len, arena) == 1) {
+                    penerbit = calon
+                    penerbit_len = calon_len
+                }
+            }
+            a2 := 0
+            selama (a2 < jumlah_anchor dan penerbit == 0) {
+                a_ptr2 := mem::baca_u64(anchors, a2 * 16)
+                a_len2 := mem::baca_u64(anchors, a2 * 16 + 8)
+                kalau (tls13_penerbit_cocok(anak, a_ptr2, a_len2, arena) == 1) {
+                    penerbit = a_ptr2
+                    penerbit_len = a_len2
+                }
+                a2 = a2 + 1
+            }
+            kalau (penerbit == 0) {
+                balik neg
+            }
+            meta := arena + 6400
+            serial := arena + 6464
+            kalau (tls13_serial_daun(anak, anak_len, meta, serial) < 0) {
+                balik neg
+            }
+            s_off := mem::baca_u64(serial, 0)
+            s_len := mem::baca_u64(serial, 8)
+            s_ptr := anak + s_off
+            status := neg
+            kalau (tipe == 1) {
+                status = x509_crl_status(bukti, bukti_len, penerbit, penerbit_len, s_ptr, s_len, sekarang, arena)
+            } kalau tidak {
+                status = x509_ocsp_status(bukti, bukti_len, penerbit, penerbit_len, s_ptr, s_len, sekarang, 1, arena)
+            }
+            kalau (status != 0) {
+                balik neg
+            }
+        }
+        idx = idx + 1
+    }
+    kalau (terpakai != jumlah_bukti) {
+        balik neg
+    }
+    balik 0
+}
+
 f tls13_sesi_autentikasi_server_x509(sesi: angka, params: angka, arena: angka, arena_kap: angka) hasil angka {
     neg := 0 - 1
     kalau (sesi == 0 atau params == 0 atau arena == 0 atau arena_kap < 131072) {
@@ -341,6 +625,15 @@ f tls13_sesi_autentikasi_server_x509(sesi: angka, params: angka, arena: angka, a
     kalau (r != 0) {
         w9c := mem::tulis_u64(sesi, 8, 99)
         w16c := mem::tulis_u64(sesi, 16, 0)
+        balik neg
+    }
+    cabut := tls13_cek_pencabutan_daun(params, arena)
+    kalau (cabut == 0) {
+        cabut = tls13_cek_pencabutan_perantara(params, arena)
+    }
+    kalau (cabut != 0) {
+        w9d := mem::tulis_u64(sesi, 8, 99)
+        w16e := mem::tulis_u64(sesi, 16, 0)
         balik neg
     }
     w8 := mem::tulis_u64(sesi, 8, 3)

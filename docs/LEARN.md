@@ -1,9 +1,9 @@
 # Belajar Vue-Lang
 
 Urutan belajar: pengenalan → variabel → fungsi → percabangan → perulangan →
-teks & larik → proyek Berries. Semua potongan kode di halaman ini diambil dari
-contoh yang **dijalankan dan terbukti** pada Vue-Lang 3.1 (x86_64);
-berkas aslinya dirujuk di tiap bab. Rilis terbaru Vue-Lang adalah 3.3.0. Contoh dalam dokumen ini terakhir terbukti jalan pada 3.1 dan sedang dipastikan ulang untuk 3.3.0.
+teks & larik → proyek Berries. Potongan kode di halaman ini dari
+contoh yang dijalankan pada Vue-Lang 3.3.0 x86_64; berkas aslinya
+dirujuk di tiap bab.
 
 ## 1. Pengenalan
 
@@ -64,8 +64,9 @@ kepemilikannya; aturan lengkapnya materi lanjutan. Contohnya gadai baca/ubah
 f sapa(gadai baca pesan: teks) hasil nol {
     arus::baris(pesan)
 }
-// panggilan: sapa(gadai baca salam)
 ```
+
+Panggil dengan `sapa(gadai baca salam)`.
 
 ## 4. Percabangan
 
@@ -115,8 +116,9 @@ selama (i < 10) {
     }
     total = total + i
 }
-// total = 1 + 3 + 5 + 7 = 16
 ```
+
+Hasil akhirnya `total = 1 + 3 + 5 + 7 = 16`.
 
 `untuk` dan `pilih` belum ada di Vue-Lang dan ditolak dengan
 diagnostik `VUE013`; pakai `selama` dan rantai
@@ -163,8 +165,9 @@ f buat(x: angka) hasil Hasil {
     res := Hasil { slot: x, indeks: x + 1 }
     balik kurir res
 }
-// h := buat(7); h.slot -> 7; h2 := h; h2.indeks -> 8
 ```
+
+Sesudah `h := buat(7)`, `h.slot` bernilai 7.
 
 ## 7. Proyek Berries
 

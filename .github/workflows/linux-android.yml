@@ -1,0 +1,94 @@
+name: Linux dan Android ARM64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    paths:
+      - "arsitek-vu/**"
+      - "stdlib/**"
+      - "contoh/dasar/**"
+      - "bin/**"
+      - "install.sh"
+      - ".github/workflows/linux-android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "arsitek-vu/**"
+      - "stdlib/**"
+      - "contoh/dasar/**"
+      - "bin/**"
+      - "install.sh"
+      - ".github/workflows/linux-android.yml"
+  workflow_dispatch:
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Ambil sumber commit ini
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verifikasi sidik biner sebelum jalan
+        run: |
+          set -euo pipefail
+          python3 - "${{ matrix.arch }}" <<'PYEOF'
+          import hashlib, pathlib, sys
+          arch = sys.argv[1]
+          man = dict(baris.split("=", 1) for baris in pathlib.Path("bin/sidik-distribusi.txt").read_text().splitlines())
+          for nama in ("br-" + arch, "perify-v4-" + arch, "vue-elf64-" + arch):
+              aktual = hashlib.sha256(pathlib.Path("bin", nama).read_bytes()).hexdigest()
+              assert aktual == man[nama], (nama, man[nama][:12], aktual[:12])
+              print(nama, "sidik cocok", aktual[:12])
+          PYEOF
+      - name: Versi dan contoh dasar
+        run: |
+          set -euo pipefail
+          uname -a
+          echo "ukuran_halaman=$(getconf PAGESIZE)"
+          chmod +x "bin/br-${{ matrix.arch }}" "bin/perify-v4-${{ matrix.arch }}"
+          "./bin/br-${{ matrix.arch }}" versi
+          "./bin/perify-v4-${{ matrix.arch }}" contoh/dasar/helo.vu
+          mkdir -p sementara
+          timeout 300 "./bin/br-${{ matrix.arch }}" jalankan contoh/dasar/helo.vu > /tmp/helo.out
+          cat /tmp/helo.out
+          test "$(cat /tmp/helo.out)" = "helo"
+
+  android-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ambil sumber commit ini
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Periksa biner ARM64 untuk Android dan Termux
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import hashlib, pathlib, struct
+          man = dict(baris.split("=", 1) for baris in pathlib.Path("bin/sidik-distribusi.txt").read_text().splitlines())
+          for nama in ("br-arm64", "br", "perify-v4-arm64", "vue-elf64-arm64"):
+              data = pathlib.Path("bin", nama).read_bytes()
+              assert hashlib.sha256(data).hexdigest() == man[nama], nama
+              assert data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1, nama
+              mesin = struct.unpack_from("<H", data, 18)[0]
+              assert mesin == 183, (nama, mesin)
+              print(nama, "ELF64 ARM64 sidik cocok")
+          PYEOF
+          grep -q "arm64" install.sh

@@ -4,6 +4,10 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 
 on:
   pull_request:
@@ -21,6 +25,10 @@ on:
       - "arsitek-vu/br-ui.vu"
       - "arsitek-vu/token-bersama.vu"
       - "install.sh"
+      - "bin/**"
+      - "pasang.vu"
+      - "alat/**"
+      - "tools/**"
       - "bin/sidik-distribusi.txt"
       - "bin/br"
       - "bin/br-*"
@@ -28,6 +36,9 @@ on:
       - "bin/perify-*"
       - "bin/uji-jalankan-*"
       - "uji/macos/compiler-penuh/**"
+      - "arsitek-vu/**"
+      - "stdlib/**"
+      - "tools/**"
       - ".github/workflows/macos-compiler-penuh.yml"
   push:
     branches: [main]
@@ -45,6 +56,10 @@ on:
       - "arsitek-vu/br-ui.vu"
       - "arsitek-vu/token-bersama.vu"
       - "install.sh"
+      - "bin/**"
+      - "pasang.vu"
+      - "alat/**"
+      - "tools/**"
       - "bin/sidik-distribusi.txt"
       - "bin/br"
       - "bin/br-*"
@@ -52,6 +67,9 @@ on:
       - "bin/perify-*"
       - "bin/uji-jalankan-*"
       - "uji/macos/compiler-penuh/**"
+      - "arsitek-vu/**"
+      - "stdlib/**"
+      - "tools/**"
       - ".github/workflows/macos-compiler-penuh.yml"
   workflow_dispatch:
 
@@ -66,16 +84,28 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
-      - name: Ambil sumber branch
-        env:
-          REF: ${{ github.head_ref || github.ref_name }}
+      - name: Ambil sumber commit ini
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: repo
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verifikasi sidik biner sebelum jalan
+        working-directory: repo
         run: |
           set -euo pipefail
-          curl -fsSL "https://api.github.com/repos/${{ github.repository }}/tarball/${REF}" -o sumber.tar.gz
-          mkdir repo
-          tar -xzf sumber.tar.gz -C repo --strip-components=1
-          ls repo/arsitek-vu/elf-${{ matrix.arch }}.vu
+          ls arsitek-vu/elf-${{ matrix.arch }}.vu
+          python3 - "${{ matrix.arch }}" <<'PYEOF'
+          import hashlib, pathlib, sys
+          arch = sys.argv[1]
+          man = dict(baris.split("=", 1) for baris in pathlib.Path("bin/sidik-distribusi.txt").read_text().splitlines())
+          for nama in ("br-" + arch, "perify-v4-" + arch, "vue-elf64-" + arch):
+              aktual = hashlib.sha256(pathlib.Path("bin", nama).read_bytes()).hexdigest()
+              assert aktual == man[nama], (nama, man[nama][:12], aktual[:12])
+              print(nama, "sidik cocok", aktual[:12])
+          PYEOF
       - name: Bangun ulang Berries dari sumber
         working-directory: repo
         run: |
@@ -83,8 +113,17 @@ jobs:
           chmod +x bin/*-${{ matrix.arch }} bin/br
           mkdir -p sementara
           uname -a
+          echo "ukuran_halaman=$(getconf PAGESIZE)"
+          echo "nproc=$(nproc)"
           grep -m1 -i features /proc/cpuinfo || true
+          grep -m1 -i "model name" /proc/cpuinfo || true
+          file bin/br-${{ matrix.arch }} bin/perify-v4-${{ matrix.arch }} bin/vue-elf64-${{ matrix.arch }}
           ls -la bin
+          set +e
+          ./bin/br-${{ matrix.arch }} versi > /tmp/versi-awal.log 2>&1
+          echo "rc_versi_awal=$?"
+          cat /tmp/versi-awal.log
+          set -e
           set +e
           timeout 600 ./bin/br-${{ matrix.arch }} jalankan arsitek-vu/br-cli.vu versi > /tmp/jalankan.log 2>&1
           rc_jalankan=$?
@@ -98,7 +137,7 @@ jobs:
             ./bin/perify-v4-${{ matrix.arch }} arsitek-vu/br-cli.vu > /tmp/perify.log 2>&1
             rc_perify=$?
             sha256sum bin/br-${{ matrix.arch }} bin/perify-v4-${{ matrix.arch }} bin/vue-elf64-${{ matrix.arch }} > /tmp/sha.log 2>&1
-            diag=$(printf 'rc_jalankan=%s rc_versi=%s rc_perify=%s jalankan=[%s] versi=[%s] perify=[%s] sha=[%s]' "$rc_jalankan" "$rc_versi" "$rc_perify" "$(head -c 600 /tmp/jalankan.log | tr '\n' '|')" "$(head -c 200 /tmp/versi.log | tr '\n' '|')" "$(head -c 400 /tmp/perify.log | tr '\n' '|')" "$(cat /tmp/sha.log | tr '\n' '|')")
+            diag=$(printf 'arch=${{ matrix.arch }} halaman=$(getconf PAGESIZE) uname=[%s] rc_jalankan=%s rc_versi=%s rc_perify=%s jalankan=[%s] versi=[%s] perify=[%s] sha=[%s]' "$(uname -a)" "$rc_jalankan" "$rc_versi" "$rc_perify" "$(head -c 600 /tmp/jalankan.log | tr '\n' '|')" "$(head -c 200 /tmp/versi.log | tr '\n' '|')" "$(head -c 400 /tmp/perify.log | tr '\n' '|')" "$(cat /tmp/sha.log | tr '\n' '|')")
             echo "::error::$diag"
             exit "$rc_jalankan"
           fi
@@ -220,14 +259,14 @@ jobs:
           (cd /tmp/elf-helo && "$GITHUB_WORKSPACE/repo/bin/vue-elf64-x86_64")
           /tmp/elf-helo/sementara/v5_keluaran.elf > /tmp/elf-helo.out
           cmp /tmp/elf-helo.out uji/macos/compiler-penuh/helo/expected.txt
-          echo "9d2d5a8cfe4b876bca13fb163701b9e47ab70f8f7d026b570a48ee6d9c3379bb  /tmp/elf-helo/sementara/v5_keluaran.elf" | sha256sum -c -
+          echo "8afccf404434d9cc332a1ce0786ccfcae444cccbe0494e72561559e7ef001f25  /tmp/elf-helo/sementara/v5_keluaran.elf" | sha256sum -c -
           mkdir -p /tmp/elf-cabang/sementara
           cp uji/macos/compiler-penuh/cabang-2/utama.vu /tmp/elf-cabang/sementara/v5_masukan.vu
           rm -f /tmp/elf-cabang/sementara/backend-permintaan.txt
           (cd /tmp/elf-cabang && "$GITHUB_WORKSPACE/repo/bin/vue-elf64-x86_64")
           /tmp/elf-cabang/sementara/v5_keluaran.elf > /tmp/elf-cabang.out
           cmp /tmp/elf-cabang.out uji/macos/compiler-penuh/cabang-2/expected.txt
-          echo "84d47d2ff72c4329692d968c31af0a38db13d365184bad20d6c4163fb6479bfb  /tmp/elf-cabang/sementara/v5_keluaran.elf" | sha256sum -c -
+          echo "02768314ae015bd134878708ce7760f4aed1a4110c6333fcb07ee8095dabd0e5  /tmp/elf-cabang/sementara/v5_keluaran.elf" | sha256sum -c -
       - name: Bangun toolchain ARM64 untuk bin
         if: matrix.arch == 'arm64'
         working-directory: repo
@@ -331,7 +370,7 @@ jobs:
           chmod +x /tmp/elf-helo-x86/sementara/v5_keluaran.elf
           /tmp/elf-helo-x86/sementara/v5_keluaran.elf > /tmp/elf-helo-x86.out
           cmp /tmp/elf-helo-x86.out uji/macos/compiler-penuh/helo/expected.txt
-          echo "9d2d5a8cfe4b876bca13fb163701b9e47ab70f8f7d026b570a48ee6d9c3379bb  /tmp/elf-helo-x86/sementara/v5_keluaran.elf" | sha256sum -c -
+          echo "8afccf404434d9cc332a1ce0786ccfcae444cccbe0494e72561559e7ef001f25  /tmp/elf-helo-x86/sementara/v5_keluaran.elf" | sha256sum -c -
           {
             echo "commit_sumber=${HEAD_SHA}"
             echo "workflow_run=${{ github.run_id }}"
@@ -349,22 +388,34 @@ jobs:
             bin/vue-elf64-x86_64 bin/vue-elf64-x86_64.source.sha256 \
             bin/perify-v4-x86_64 bin/perify-v4-x86_64.source.sha256 \
             provenance.txt sidik-baris-x86_64.txt | tee SHA256SUMS)
+      - name: Unggah log diagnosis bila gagal
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: log-diagnosis-${{ matrix.arch }}
+          path: |
+            /tmp/jalankan.log
+            /tmp/versi.log
+            /tmp/versi-awal.log
+            /tmp/perify.log
+            /tmp/sha.log
+          if-no-files-found: ignore
       - name: Unggah artefak toolchain x86_64
         if: matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: toolchain-x86_64
           path: toolchain-x86_64
           if-no-files-found: error
       - name: Unggah artefak toolchain ARM64
         if: matrix.arch == 'arm64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: toolchain-arm64
           path: toolchain-arm64
           if-no-files-found: error
       - name: Unggah artefak Mach-O
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: macho-penuh-${{ matrix.arch }}
           path: artefak-${{ matrix.arch }}
@@ -373,18 +424,16 @@ jobs:
   pemeriksa-sidik:
     needs: bangun-linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Ambil sumber commit yang sama
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          curl -fsSL "https://api.github.com/repos/${{ github.repository }}/tarball/${HEAD_SHA}" -o sumber.tar.gz
-          mkdir repo
-          tar -xzf sumber.tar.gz -C repo --strip-components=1
-          ls repo/bin/sidik-distribusi.txt
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: repo
+          persist-credentials: false
       - name: Unduh artefak toolchain kedua arsitektur
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: toolchain-*
           path: toolchain
@@ -405,10 +454,18 @@ jobs:
               return hashlib.sha256(p.read_bytes()).hexdigest()
           kunci_biner = ["br", "br-arm64", "br-cli-arm64", "br-cache-arm64",
               "br-diagnostik-arm64", "vue-elf64-arm64",
-              "perify-v4-arm64", "uji-jalankan-arm64", "br-x86_64",
+              "perify-v4-arm64", "perify-audit-arm64",
+              "berry-desugar-arm64", "uji-jalankan-arm64",
+              "br-format-arm64", "br-lsp-arm64", "br-registry-arm64",
+              "br-pkg-arm64", "br-silang-arm64", "br-kunci-apk-arm64",
+              "br-tanda-apk-arm64", "pasang-arm64", "br-x86_64",
               "br-cli-x86_64", "br-cache-x86_64", "br-diagnostik-x86_64",
               "vue-elf64-x86_64", "perify-v4-x86_64",
-              "perify-audit-x86_64", "uji-jalankan-x86_64"]
+              "perify-audit-x86_64", "berry-desugar-x86_64",
+              "uji-jalankan-x86_64", "br-format-x86_64",
+              "br-lsp-x86_64", "br-registry-x86_64", "br-pkg-x86_64",
+              "br-silang-x86_64", "br-kunci-apk-x86_64",
+              "br-tanda-apk-x86_64", "pasang-x86_64"]
           kunci_sumber = {"sumber-elf-arm64": "arsitek-vu/elf-arm64.vu",
               "sumber-elf-x86_64": "arsitek-vu/elf-x86_64.vu",
               "sumber-perify": "arsitek-vu/perify-v4.vu"}
@@ -445,9 +502,10 @@ jobs:
   uji-macos:
     needs: bangun-linux
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Unduh artefak kedua arsitektur
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: macho-penuh-*
           path: artefak

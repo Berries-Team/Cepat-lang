@@ -3,8 +3,8 @@
 Halaman ini **hanya** membahas fungsi, alat, sintaks, dan pemakaian.
 Pembangunan/internal pengembangan Vue-Lang tidak dibahas di sini.
 Katalog penangan di bawah adalah fungsi yang benar-benar dipakai di
-`contoh/`, `uji/`, dan `stdlib/` Vue-Lang 3.1; yang ditandai ✓
-dijalankan langsung oleh Bagian D di x86_64. Rilis terbaru Vue-Lang adalah 3.3.0. Contoh dalam dokumen ini terakhir terbukti jalan pada 3.1 dan sedang dipastikan ulang untuk 3.3.0.
+`contoh/`, `uji/`, dan `stdlib/` Vue-Lang 3.3.0; yang ditandai ✓
+dijalankan langsung di x86_64.
 
 ## Alat: Berries (`br`)
 
@@ -34,7 +34,7 @@ langsung di dalam `#identitas`.
 
 ## Sintaks ringkas
 
-- Komentar `//`, titik masuk `fu() hasil angka { ... balik 0 }`
+- Titik masuk `fu() hasil angka { ... balik 0 }`
 - Fungsi `f nama(param: tipe) hasil tipe { ... }`, `hasil nol` tanpa nilai
 - `masukan <modul>` / `masukan "berkas.vu"`; `x := nilai` membuat
   variabel baru (deklarasi), `x = nilai` mengisi ulang variabel yang
@@ -58,13 +58,37 @@ langsung di dalam `#identitas`.
 
 `untuk` dan `pilih` bukan sintaks Vue-Lang saat ini dan ditolak
 fail-closed (`untuk` `VUE014`, `pilih` `VUE013`; pakai `selama`
-dan rantai cabang). Pernyataan tak dikenal `VUE013`, nama tak
-dikenal `VUE015`, argumen tak sah `VUE016` — semua dengan posisi
-dan saran berbahasa Indonesia. Batas lain
-yang belum terspesifikasi dicatat jujur di
-[`SPESIFIKASI-BAHASA.md`](SPESIFIKASI-BAHASA.md).
+dan rantai cabang). Batas lain yang belum terspesifikasi dicatat
+jujur di [`SPESIFIKASI-BAHASA.md`](SPESIFIKASI-BAHASA.md).
 
-## Alat Vue resmi (3.1 FULL VUE)
+## Katalog diagnostik
+
+| Kode | Arti |
+| --- | --- |
+| `VUE001` | ukuran sumber melebihi batas 16 MiB |
+| `VUE002` | escape teks tidak dikenal |
+| `VUE003` | kedalaman blok melebihi batas 128 |
+| `VUE004` | kurung kurawal penutup tanpa pembuka |
+| `VUE005` | kedalaman kurung/ekspresi melebihi batas 256 |
+| `VUE006` | kurung penutup tanpa pembuka |
+| `VUE007` | literal desimal melebihi 15 digit berarti |
+| `VUE008` | teks tidak ditutup tanda kutip |
+| `VUE009` | kurung kurawal tidak seimbang |
+| `VUE010` | kurung biasa tidak seimbang |
+| `VUE011` | tipe nilai tidak cocok dengan konteksnya |
+| `VUE012` | `tidak kalau`/`lain` bukan kelanjutan cabang `kalau` |
+| `VUE013` | pernyataan atau kata kunci tidak dikenal/belum didukung |
+| `VUE014` | `untuk` belum didukung |
+| `VUE015` | nama fungsi atau medan tidak dikenal |
+| `VUE016` | argumen atau nilai medan tidak sah |
+| `VUE017` | konstruksi di luar irisan backend Mach-O |
+| `VUE900` | ditolak Perify |
+
+Diagnostik compiler membawa posisi berkas, baris, dan kolom beserta
+saran berbahasa Indonesia. `VUE900` adalah penolakan Perify, bukan
+galat sintaks, dan tidak membawa posisi palsu.
+
+## Alat Vue resmi
 
 Alat berikut adalah program `.vu` di repo; kompilasi dengan compiler
 arsitekturmu lalu jalankan binernya dari akar repo:
@@ -81,13 +105,11 @@ dan dipanggil lewat `br` (argumen dan kode keluar diteruskan):
 | `br silang <sub>` | Kompilasi silang x86_64/ARM64, binding FFI |
 | `br kunci-apk` / `br tanda-apk` | Kunci dan penandatanganan APK |
 | `br pasang` | Installer native dari home Termux |
-| `test_live_viana.vu` | Uji live unduh dan verifikasi paket Viana |
 | `benchmark/publik.vu` + `benchmark/ukur.vu` | Benchmark publik reproduksibel |
 | `benchmark/jalankan.vu` | Runner benchmark native |
 
-Paket inti 3.1 berisi 0 sumber `.sh/.py/.c/.cpp/.h/.js/.ts/.html/
-.css/.hex/.pyc`; ekstensi VSCode dan emulator ARM64 host berada di
-luar paket inti.
+Sumber resmi Vue-Lang full `.vu` dan full Indo; satu-satunya
+pengecualian yang diizinkan adalah `sh` untuk installer.
 
 ## Fungsi penangan bawaan (pemakaian terbukti di repo)
 
@@ -135,9 +157,12 @@ TLS 1.3 + autentikasi X.509 cakupan terbatas: trust anchor eksplisit,
 rantai RSA/ECDSA P-256/P-384/Ed25519, masa berlaku, BasicConstraints,
 KeyUsage, EKU serverAuth, SAN/hostname, CertificateVerify, SHA-384,
 HelloRetryRequest, PSK/resumption, KeyUpdate, trust store PEM ter-pin,
-CRL/OCSP issuer-signed fail-closed tanpa fetch jaringan; **belum** ada
+CRL issuer-signed dan OCSP fail-closed tanpa fetch jaringan (issuer
+langsung atau satu responder delegasi bersertifikat issuer, masih berlaku,
+bukan CA, KeyUsage digitalSignature bila ada, EKU OCSPSigning + OCSP
+NoCheck wajib); **belum** ada
 trust store bawaan, AES-256-GCM-SHA384, atau penawaran grup P-384 —
-jangan klaim "TLS aman" tanpa batas itu (lihat `../BAGIAN-C-3.0.md`).
+jangan klaim "TLS aman" tanpa batas itu (lihat `../SECURITY.md`).
 
 ### `sistem::` / `matematika::` / `json::` / `waktu::`
 `sistem::waktu_ms/arg_jumlah/arg_ambil/jalankan/buat_dir/ada_berkas` ·

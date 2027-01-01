@@ -251,6 +251,37 @@ f tambah_str(gadai baca sdata: teks, gadai baca item: teks) hasil teks {
     balik out
 }
 
+f nama_izin_android(gadai baca kode: teks) hasil teks {
+    kalau (kode == "kamera") {
+        balik "android.permission.CAMERA"
+    }
+    kalau (kode == "internet") {
+        balik "android.permission.INTERNET"
+    }
+    kalau (kode == "mikrofon") {
+        balik "android.permission.RECORD_AUDIO"
+    }
+    kalau (kode == "lokasi") {
+        balik "android.permission.ACCESS_FINE_LOCATION"
+    }
+    kalau (kode == "getar") {
+        balik "android.permission.VIBRATE"
+    }
+    kalau (kode == "notifikasi") {
+        balik "android.permission.POST_NOTIFICATIONS"
+    }
+    kalau (kode == "foto") {
+        balik "android.permission.READ_MEDIA_IMAGES"
+    }
+    kalau (kode == "bluetooth") {
+        balik "android.permission.BLUETOOTH_CONNECT"
+    }
+    kalau (kode == "simpan") {
+        balik "android.permission.WRITE_EXTERNAL_STORAGE"
+    }
+    balik ""
+}
+
 fu() hasil angka {
     pkg := "com.berries.vueapp"
     lbl := "Vue-Lang"
@@ -261,6 +292,9 @@ fu() hasil angka {
 
     has_code := 0
     extract_libs := 0
+    izin_csv := ""
+    izin_daftar := ""
+    izin_jml := 0
     ada := sistem::ada_berkas("android/manifest/app.conf")
     kalau (ada == 1) {
         conf := berkas::baca("android/manifest/app.conf")
@@ -277,6 +311,45 @@ fu() hasil angka {
         ex_s := ambil_nilai_conf(gadai baca conf, "extract_native_libs", "false")
         has_code = str_ke_bool(gadai baca hc_s, 0)
         extract_libs = str_ke_bool(gadai baca ex_s, 0)
+        izin_csv = ambil_nilai_conf(gadai baca conf, "permissions", "")
+    }
+    kalau (teks::panjang(gadai baca izin_csv) > 512) {
+        arus::baris("[eror] permissions app.conf terlalu panjang")
+        balik 1
+    }
+    ip := 0
+    in_n := teks::panjang(gadai baca izin_csv)
+    selama (ip <= in_n dan in_n > 0) {
+        iq := ip
+        selama (iq < in_n dan teks::byte_di(gadai baca izin_csv, iq) != 44) {
+            iq = iq + 1
+        }
+        kode_izin := teks::potong(gadai baca izin_csv, ip, iq)
+        nama_izin := nama_izin_android(gadai baca kode_izin)
+        kalau (teks::panjang(gadai baca nama_izin) == 0) {
+            arus::baris("[eror] permissions app.conf tidak dikenal: " + kode_izin)
+            balik 1
+        }
+        penanda_izin := teks::dari_byte(10) + kode_izin + teks::dari_byte(10)
+        kalau (teks::panjang(gadai baca izin_daftar) > 0) {
+            cek_dup := teks::dari_byte(10) + izin_daftar
+            di := 0
+            dn := teks::panjang(gadai baca cek_dup)
+            ketemu_dup := 0
+            selama (di + teks::panjang(gadai baca penanda_izin) <= dn) {
+                kalau (teks::potong(gadai baca cek_dup, di, di + teks::panjang(gadai baca penanda_izin)) == penanda_izin) {
+                    ketemu_dup = 1
+                }
+                di = di + 1
+            }
+            kalau (ketemu_dup == 1) {
+                arus::baris("[eror] permissions app.conf duplikat: " + kode_izin)
+                balik 1
+            }
+        }
+        izin_daftar = izin_daftar + kode_izin + teks::dari_byte(10)
+        izin_jml = izin_jml + 1
+        ip = iq + 1
     }
 
     offs := ""
@@ -373,6 +446,35 @@ fu() hasil angka {
     cur = teks::panjang(gadai baca sdata)
     offs = offs + u32le(cur)
     sdata = tambah_str(gadai baca sdata, "android.intent.category.LAUNCHER")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "allowBackup")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "debuggable")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "usesCleartextTraffic")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "uses-permission")
+    cur = teks::panjang(gadai baca sdata)
+    offs = offs + u32le(cur)
+    sdata = tambah_str(gadai baca sdata, "maxSdkVersion")
+    ip2 := 0
+    in2_n := teks::panjang(gadai baca izin_daftar)
+    selama (ip2 < in2_n) {
+        iq2 := ip2
+        selama (iq2 < in2_n dan teks::byte_di(gadai baca izin_daftar, iq2) != 10) {
+            iq2 = iq2 + 1
+        }
+        kode2 := teks::potong(gadai baca izin_daftar, ip2, iq2)
+        nama2 := nama_izin_android(gadai baca kode2)
+        cur = teks::panjang(gadai baca sdata)
+        offs = offs + u32le(cur)
+        sdata = tambah_str(gadai baca sdata, gadai baca nama2)
+        ip2 = iq2 + 1
+    }
 
     sdl := teks::panjang(gadai baca sdata)
     rem := sdl % 4
@@ -382,12 +484,13 @@ fu() hasil angka {
     }
 
     sdl = teks::panjang(gadai baca sdata)
-    s_start := 148
+    total_str := 35 + izin_jml
+    s_start := 28 + total_str * 4
     sp_size := s_start + sdl
     sp := u16le(1)
     sp = sp + u16le(28)
     sp = sp + u32le(sp_size)
-    sp = sp + u32le(30)
+    sp = sp + u32le(total_str)
     sp = sp + u32le(0)
     sp = sp + u32le(0)
     sp = sp + u32le(s_start)
@@ -397,7 +500,7 @@ fu() hasil angka {
 
     rm := u16le(384)
     rm = rm + u16le(8)
-    rm = rm + u32le(52)
+    rm = rm + u32le(148)
     rm = rm + u32le(16842753)
     rm = rm + u32le(16842755)
     rm = rm + u32le(16842764)
@@ -409,6 +512,16 @@ fu() hasil angka {
     rm = rm + u32le(16843376)
     rm = rm + u32le(16844010)
     rm = rm + u32le(16842783)
+    ri := 0
+    selama (ri < 19) {
+        rm = rm + u32le(0)
+        ri = ri + 1
+    }
+    rm = rm + u32le(16843392)
+    rm = rm + u32le(16842767)
+    rm = rm + u32le(16844012)
+    rm = rm + u32le(0)
+    rm = rm + u32le(16843377)
 
     neg := 4294967295
     a_ns := 12
@@ -442,7 +555,10 @@ fu() hasil angka {
     at_ap := bangun_attr(a_ns, 0, 19, 3, 19)
     at_ap = at_ap + bangun_attr(a_ns, 2, neg, 18, has_code)
     at_ap = at_ap + bangun_attr(a_ns, 9, neg, 18, extract_libs)
-    el_ap := bangun_start(4, 18, 3, gadai baca at_ap)
+    at_ap = at_ap + bangun_attr(a_ns, 30, neg, 18, 0)
+    at_ap = at_ap + bangun_attr(a_ns, 31, neg, 18, 0)
+    at_ap = at_ap + bangun_attr(a_ns, 32, neg, 18, 0)
+    el_ap := bangun_start(4, 18, 6, gadai baca at_ap)
 
     at_ac := bangun_attr(a_ns, 1, 21, 3, 21)
     at_ac = at_ac + bangun_attr(a_ns, 3, neg, 18, neg)
@@ -466,10 +582,34 @@ fu() hasil angka {
     el_if = el_if + el_cat
     el_if = el_if + bangun_end(10, 25)
 
+    el_izin := ""
+    ip3 := 0
+    idx_izin := 0
+    in3_n := teks::panjang(gadai baca izin_daftar)
+    selama (ip3 < in3_n) {
+        iq3 := ip3
+        selama (iq3 < in3_n dan teks::byte_di(gadai baca izin_daftar, iq3) != 10) {
+            iq3 = iq3 + 1
+        }
+        kode3 := teks::potong(gadai baca izin_daftar, ip3, iq3)
+        str_idx := 35 + idx_izin
+        at_izin := bangun_attr(a_ns, 1, str_idx, 3, str_idx)
+        n_at_izin := 1
+        kalau (kode3 == "simpan") {
+            at_izin = at_izin + bangun_attr(a_ns, 34, neg, 16, 28)
+            n_at_izin = 2
+        }
+        el_izin = el_izin + bangun_start(3, 33, n_at_izin, gadai baca at_izin)
+        el_izin = el_izin + bangun_end(3, 33)
+        idx_izin = idx_izin + 1
+        ip3 = iq3 + 1
+    }
+
     body := sp + rm
     body = body + ns_s
     body = body + el_m
     body = body + el_u
+    body = body + el_izin
     body = body + el_ap
     body = body + el_ac
     body = body + el_md

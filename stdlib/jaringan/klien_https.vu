@@ -1,5 +1,8 @@
 f https_tulis_byte_str(dst: angka, pos: angka, batas: angka, s: teks) hasil angka {
     neg := 0 - 1
+    kalau (dst == 0 atau pos < 0 atau batas < 0 atau pos > batas) {
+        balik neg
+    }
     n := teks::panjang(gadai baca s)
     akhir := pos + n
     kalau (akhir > batas) {
@@ -15,9 +18,170 @@ f https_tulis_byte_str(dst: angka, pos: angka, batas: angka, s: teks) hasil angk
     balik akhir
 }
 
+f https_teks_aman(s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b <= 32 atau b >= 127 atau b == 92) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f https_port_aman(s: teks, awal: angka, akhir: angka) hasil angka {
+    kalau (akhir - awal < 1 atau akhir - awal > 5) {
+        balik 0
+    }
+    nilai := 0
+    i := awal
+    selama (i < akhir) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0
+        }
+        nilai = nilai * 10 + b - 48
+        i = i + 1
+    }
+    kalau (nilai < 1 atau nilai > 65535) {
+        balik 0
+    }
+    balik 1
+}
+
+f https_host_aman(s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1 atau n > 255) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca s, 0) == 91) {
+        tutup := 0 - 1
+        i := 1
+        selama (i < n) {
+            b := teks::byte_di(gadai baca s, i)
+            kalau (b == 93) {
+                tutup = i
+                i = n
+            } kalau tidak {
+                ok := 0
+                kalau (b >= 48 dan b <= 57) {
+                    ok = 1
+                }
+                kalau (b >= 97 dan b <= 102) {
+                    ok = 1
+                }
+                kalau (b >= 65 dan b <= 70) {
+                    ok = 1
+                }
+                kalau (b == 58 atau b == 46) {
+                    ok = 1
+                }
+                kalau (ok == 0) {
+                    balik 0
+                }
+                i = i + 1
+            }
+        }
+        kalau (tutup < 3) {
+            balik 0
+        }
+        kalau (tutup + 1 == n) {
+            balik 1
+        }
+        kalau (teks::byte_di(gadai baca s, tutup + 1) != 58) {
+            balik 0
+        }
+        balik https_port_aman(gadai baca s, tutup + 2, n)
+    }
+    akhir_host := n
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca s, i) == 58) {
+            kalau (akhir_host != n) {
+                balik 0
+            }
+            akhir_host = i
+            kalau (https_port_aman(gadai baca s, i + 1, n) == 0) {
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    kalau (akhir_host < 1 atau akhir_host > 253) {
+        balik 0
+    }
+    seg_awal := 0
+    j := 0
+    selama (j <= akhir_host) {
+        kalau (j == akhir_host atau teks::byte_di(gadai baca s, j) == 46) {
+            seg_len := j - seg_awal
+            kalau (seg_len < 1 atau seg_len > 63) {
+                balik 0
+            }
+            kalau (teks::byte_di(gadai baca s, seg_awal) == 45) {
+                balik 0
+            }
+            kalau (teks::byte_di(gadai baca s, j - 1) == 45) {
+                balik 0
+            }
+            seg_awal = j + 1
+        } kalau tidak {
+            b2 := teks::byte_di(gadai baca s, j)
+            ok2 := 0
+            kalau (b2 >= 97 dan b2 <= 122) {
+                ok2 = 1
+            }
+            kalau (b2 >= 65 dan b2 <= 90) {
+                ok2 = 1
+            }
+            kalau (b2 >= 48 dan b2 <= 57) {
+                ok2 = 1
+            }
+            kalau (b2 == 45) {
+                ok2 = 1
+            }
+            kalau (ok2 == 0) {
+                balik 0
+            }
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
+f https_path_aman(s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1 atau n > 8192) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca s, 0) != 47) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b <= 32 atau b >= 127 atau b == 92 atau b == 35) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
 f https_bangun_get(dst: angka, batas: angka, host: teks, path: teks) hasil angka {
     neg := 0 - 1
     kalau (dst == 0) {
+        balik neg
+    }
+    kalau (https_host_aman(host) == 0) {
+        balik neg
+    }
+    kalau (https_path_aman(path) == 0) {
         balik neg
     }
     pos := 0
@@ -56,46 +220,37 @@ f https_urai_status(buf: angka, len: angka) hasil angka {
     b1 := mem::baca_u8(buf, 1)
     b2 := mem::baca_u8(buf, 2)
     b3 := mem::baca_u8(buf, 3)
-    kalau (b0 != 72) {
+    b4 := mem::baca_u8(buf, 4)
+    b5 := mem::baca_u8(buf, 5)
+    b6 := mem::baca_u8(buf, 6)
+    b7 := mem::baca_u8(buf, 7)
+    b8 := mem::baca_u8(buf, 8)
+    kalau (b0 != 72 atau b1 != 84 atau b2 != 84 atau b3 != 80) {
         balik neg
     }
-    kalau (b1 != 84) {
+    kalau (b4 != 47 atau b6 != 46 atau b8 != 32) {
         balik neg
     }
-    kalau (b2 != 84) {
+    kalau (b5 < 48 atau b5 > 57 atau b7 < 48 atau b7 > 57) {
         balik neg
     }
-    kalau (b3 != 80) {
+    d1 := mem::baca_u8(buf, 9)
+    d2 := mem::baca_u8(buf, 10)
+    d3 := mem::baca_u8(buf, 11)
+    kalau (d1 < 49 atau d1 > 53) {
         balik neg
     }
-    i := 0
-    sp := neg
-    selama (i < len) {
-        bi := mem::baca_u8(buf, i)
-        kalau (bi == 32) {
-            sp = i
-            i = len
+    kalau (d2 < 48 atau d2 > 57) {
+        balik neg
+    }
+    kalau (d3 < 48 atau d3 > 57) {
+        balik neg
+    }
+    kalau (len > 12) {
+        b12 := mem::baca_u8(buf, 12)
+        kalau (b12 != 32 dan b12 != 13 dan b12 != 10) {
+            balik neg
         }
-        i = i + 1
-    }
-    kalau (sp < 0) {
-        balik neg
-    }
-    cek := sp + 4
-    kalau (cek > len) {
-        balik neg
-    }
-    p1 := sp + 1
-    p2 := sp + 2
-    p3 := sp + 3
-    d1 := mem::baca_u8(buf, p1)
-    d2 := mem::baca_u8(buf, p2)
-    d3 := mem::baca_u8(buf, p3)
-    kalau (d1 < 48) {
-        balik neg
-    }
-    kalau (d1 > 57) {
-        balik neg
     }
     n1 := d1 - 48
     n2 := d2 - 48

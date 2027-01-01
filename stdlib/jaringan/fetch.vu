@@ -1,42 +1,74 @@
+f klien_nama_kepala_terlarang(gadai baca nama: teks) hasil angka {
+    kecil := ""
+    i := 0
+    n := teks::panjang(gadai baca nama)
+    selama (i < n) {
+        b := teks::byte_di(gadai baca nama, i)
+        kalau (b >= 65 dan b <= 90) {
+            b = b + 32
+        }
+        kecil = kecil + teks::dari_byte(b)
+        i = i + 1
+    }
+    kalau (kecil == "content-length") { balik 1 }
+    kalau (kecil == "transfer-encoding") { balik 1 }
+    kalau (kecil == "host") { balik 1 }
+    kalau (kecil == "connection") { balik 1 }
+    kalau (kecil == "content-type") { balik 1 }
+    kalau (kecil == "trailer") { balik 1 }
+    kalau (kecil == "upgrade") { balik 1 }
+    balik 0
+}
+
 f klien_tambah_header(gadai baca req: teks, gadai baca nama: teks, gadai baca nilai: teks) hasil teks {
+    kalau (klien_token_sah(gadai baca nama, 64) == 0 atau klien_nama_kepala_terlarang(gadai baca nama) == 1) {
+        balik ""
+    }
+    nv := teks::panjang(gadai baca nilai)
+    kalau (nv == 0 atau nv > 4096) {
+        balik ""
+    }
+    i := 0
+    selama (i < nv) {
+        b := teks::byte_di(gadai baca nilai, i)
+        kalau ((b < 32 dan b != 9) atau b == 127) {
+            balik ""
+        }
+        i = i + 1
+    }
     n := teks::panjang(gadai baca req)
     crlf := klien_crlf()
-    nm := klien_bersih_header(gadai baca nama)
-    vl := klien_bersih_header(gadai baca nilai)
-    hdr_line := nm + ": " + vl + crlf
+    hdr_line := nama + ": " + nilai + crlf
     pos := 0
     selama (pos + 3 < n) {
-        p1 := pos + 1
-        p2 := pos + 2
-        p3 := pos + 3
         b0 := teks::byte_di(gadai baca req, pos)
-        b1 := teks::byte_di(gadai baca req, p1)
-        b2 := teks::byte_di(gadai baca req, p2)
-        b3 := teks::byte_di(gadai baca req, p3)
+        b1 := teks::byte_di(gadai baca req, pos + 1)
+        b2 := teks::byte_di(gadai baca req, pos + 2)
+        b3 := teks::byte_di(gadai baca req, pos + 3)
         kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
-            kepala := teks::potong(gadai baca req, 0, p2)
-            sisa := teks::potong(gadai baca req, p2, n)
-            out := kepala + hdr_line + sisa
-            balik out
+            kepala := teks::potong(gadai baca req, 0, pos + 2)
+            sisa := teks::potong(gadai baca req, pos + 2, n)
+            balik kepala + hdr_line + sisa
         }
         pos = pos + 1
     }
-    balik req
+    balik ""
 }
 
 f klien_buat_request(gadai baca metode: teks, gadai baca host: teks, gadai baca path: teks, gadai baca tipe: teks, gadai baca isi: teks) hasil teks {
-    crlf := klien_crlf()
-    hm := klien_bersih_header(gadai baca metode)
-    hh := klien_bersih_header(gadai baca host)
-    hp := klien_bersih_header(gadai baca path)
-    ht := klien_bersih_header(gadai baca tipe)
+    kalau (klien_metode_sah(gadai baca metode) == 0 atau klien_host_sah(gadai baca host) == 0 atau klien_path_sah(gadai baca path) == 0) {
+        balik ""
+    }
     nisi := teks::panjang(gadai baca isi)
-    cl := klien_angka_teks(nisi)
-    req := hm + " " + hp + " HTTP/1.1" + crlf
-    req = req + "Host: " + hh + crlf
+    kalau (nisi > 0 dan klien_tipe_sah(gadai baca tipe) == 0) {
+        balik ""
+    }
+    crlf := klien_crlf()
+    req := metode + " " + path + " HTTP/1.1" + crlf
+    req = req + "Host: " + host + crlf
     kalau (nisi > 0) {
-        req = req + "Content-Type: " + ht + crlf
-        req = req + "Content-Length: " + cl + crlf
+        req = req + "Content-Type: " + tipe + crlf
+        req = req + "Content-Length: " + klien_angka_teks(nisi) + crlf
     }
     req = req + "Connection: close" + crlf + crlf + isi
     balik req
@@ -80,4 +112,129 @@ f klien_kirim_teks_publik(gadai baca ip: teks, port: angka, gadai baca req: teks
         balik ""
     }
     balik klien_kirim_teks(gadai baca ip, port, gadai baca req, timeout_ms)
+}
+
+f klien_host_redirect_publik(gadai baca host: teks) hasil angka {
+    kalau (klien_host_sah(gadai baca host) == 0) {
+        balik 0
+    }
+    kecil := ""
+    i := 0
+    n := teks::panjang(gadai baca host)
+    selama (i < n) {
+        b := teks::byte_di(gadai baca host, i)
+        kalau (b >= 65 dan b <= 90) {
+            b = b + 32
+        }
+        kecil = kecil + teks::dari_byte(b)
+        i = i + 1
+    }
+    kalau (kecil == "localhost") {
+        balik 0
+    }
+    akhiran := ".localhost"
+    kalau (n > 10 dan teks::potong(gadai baca kecil, n - 10, n) == akhiran) { balik 0 }
+    kalau (n > 6 dan teks::potong(gadai baca kecil, n - 6, n) == ".local") { balik 0 }
+    kalau (n > 9 dan teks::potong(gadai baca kecil, n - 9, n) == ".internal") { balik 0 }
+    kalau (n > 10 dan teks::potong(gadai baca kecil, n - 10, n) == ".home.arpa") { balik 0 }
+    hanya_angka_titik := 1
+    j := 0
+    selama (j < n) {
+        bj := teks::byte_di(gadai baca kecil, j)
+        kalau ((bj < 48 atau bj > 57) dan bj != 46) {
+            hanya_angka_titik = 0
+        }
+        j = j + 1
+    }
+    kalau (hanya_angka_titik == 1) {
+        balik klien_ip_publik_aman(gadai baca kecil)
+    }
+    balik 1
+}
+
+f klien_redirect_aman(gadai baca resp: teks) hasil teks {
+    kode := klien_ambil_status(gadai baca resp)
+    kalau (kode != 301 dan kode != 302 dan kode != 303 dan kode != 307 dan kode != 308) {
+        balik ""
+    }
+    kalau (http_hitung_header(gadai baca resp, "location") != 1) {
+        balik ""
+    }
+    lokasi := http_ambil_header(gadai baca resp, "location")
+    n := teks::panjang(gadai baca lokasi)
+    kalau (n == 0 atau n > 4096) {
+        balik ""
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca lokasi, i)
+        kalau (b <= 32 atau b == 92 atau b == 127) {
+            balik ""
+        }
+        i = i + 1
+    }
+    kalau (teks::byte_di(gadai baca lokasi, 0) == 47) {
+        kalau (n >= 2 dan teks::byte_di(gadai baca lokasi, 1) == 47) {
+            balik ""
+        }
+        balik lokasi
+    }
+    skema_pj := 0
+    kalau (n > 7 dan teks::potong(gadai baca lokasi, 0, 7) == "http://") {
+        skema_pj = 7
+    }
+    kalau (n > 8 dan teks::potong(gadai baca lokasi, 0, 8) == "https://") {
+        skema_pj = 8
+    }
+    kalau (skema_pj == 0) {
+        balik ""
+    }
+    akhir := skema_pj
+    selama (akhir < n dan teks::byte_di(gadai baca lokasi, akhir) != 47 dan teks::byte_di(gadai baca lokasi, akhir) != 63 dan teks::byte_di(gadai baca lokasi, akhir) != 35) {
+        akhir = akhir + 1
+    }
+    otoritas := teks::potong(gadai baca lokasi, skema_pj, akhir)
+    no := teks::panjang(gadai baca otoritas)
+    k := 0
+    selama (k < no) {
+        bk := teks::byte_di(gadai baca otoritas, k)
+        kalau (bk == 64 atau bk == 91 atau bk == 93) {
+            balik ""
+        }
+        k = k + 1
+    }
+    host := otoritas
+    kolon := 0 - 1
+    m := 0
+    selama (m < no) {
+        kalau (teks::byte_di(gadai baca otoritas, m) == 58) {
+            kolon = m
+        }
+        m = m + 1
+    }
+    kalau (kolon >= 0) {
+        host = teks::potong(gadai baca otoritas, 0, kolon)
+        port_teks := teks::potong(gadai baca otoritas, kolon + 1, no)
+        np := teks::panjang(gadai baca port_teks)
+        kalau (np < 1 atau np > 5) {
+            balik ""
+        }
+        port := 0
+        q := 0
+        selama (q < np) {
+            bq := teks::byte_di(gadai baca port_teks, q)
+            kalau (bq < 48 atau bq > 57) {
+                balik ""
+            }
+            port = port * 10 + (bq - 48)
+            q = q + 1
+        }
+        kalau (port < 1 atau port > 65535) {
+            balik ""
+        }
+    }
+    kalau (klien_host_redirect_publik(gadai baca host) == 0) {
+        balik ""
+    }
+    balik lokasi
 }

@@ -501,12 +501,37 @@ f validasi(s: teks) hasil angka {
     balik 1
 }
 
+
 f kode_ars() hasil angka {
-    rc := sistem::jalankan("case $(uname -m) in x86_64|amd64) exit 10;; aarch64|arm64) exit 11;; *) exit 12;; esac")
-    kalau (rc == 10) {
+    buf := mem::alok(512)
+    kalau (buf == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 512) {
+        rz := mem::tulis_u8(buf, i, 0)
+        i = i + 1
+    }
+    rc := sys::panggil3(63, buf, 0, 0)
+    mesin := ""
+    kalau (rc == 0) {
+        mesin = mem_ke_teks(buf + 260, 64)
+    }
+    kalau (mesin == "" atau ada_sub(mesin, "x86_64") == 0 dan ada_sub(mesin, "aarch64") == 0 dan ada_sub(mesin, "arm64") == 0) {
+        rc2 := sys::panggil3(160, buf, 0, 0)
+        kalau (rc2 == 0) {
+            mesin = mem_ke_teks(buf + 260, 64)
+        }
+    }
+    fb := mem::bebas(buf, 512)
+    pos_nul := cari_sub(mesin, teks::dari_byte(0), 0)
+    kalau (pos_nul >= 0) {
+        mesin = potong_aman(mesin, 0, pos_nul)
+    }
+    kalau (mesin == "x86_64" atau mesin == "amd64") {
         balik 1
     }
-    kalau (rc == 11) {
+    kalau (mesin == "aarch64" atau mesin == "arm64") {
         balik 2
     }
     balik 0
@@ -538,6 +563,9 @@ f nr_sys(ars: angka, id: angka) hasil angka {
         kalau (id == 15) { balik 52 }
         kalau (id == 16) { balik 113 }
         kalau (id == 17) { balik 78 }
+        kalau (id == 18) { balik 160 }
+        kalau (id == 19) { balik 32 }
+        kalau (id == 20) { balik 101 }
         balik 0 - 1
     }
     kalau (id == 1) { balik 0 }
@@ -557,29 +585,36 @@ f nr_sys(ars: angka, id: angka) hasil angka {
     kalau (id == 15) { balik 91 }
     kalau (id == 16) { balik 228 }
     kalau (id == 17) { balik 267 }
+    kalau (id == 18) { balik 63 }
+    kalau (id == 19) { balik 73 }
+    kalau (id == 20) { balik 35 }
     balik 0 - 1
 }
 
-f teks_ke_mem(ptr: angka, s: teks) hasil angka {
+
+f teks_ke_mem(ptr: angka, s: teks, batas: angka) hasil angka {
     n := teks::panjang(s)
+    kalau (ptr == 0 atau batas <= 0 atau n >= batas) {
+        kalau (ptr != 0 dan batas > 0) {
+            wz := mem::tulis_u8(ptr, 0, 0)
+        }
+        balik 0 - 1
+    }
     i := 0
     selama (i < n) {
         w := mem::tulis_u8(ptr, i, teks::byte_di(s, i))
         i = i + 1
     }
-    wz := mem::tulis_u8(ptr, n, 0)
+    wz2 := mem::tulis_u8(ptr, n, 0)
     balik n
 }
 
+
 f mem_ke_teks(ptr: angka, n: angka) hasil teks {
-    hasil := ""
-    i := 0
-    selama (i < n) {
-        c := mem::baca_u8(ptr, i)
-        hasil = hasil + teks::dari_byte(c)
-        i = i + 1
+    kalau (ptr == 0 atau n <= 0) {
+        balik ""
     }
-    balik hasil
+    balik teks::dari_mem(ptr, n)
 }
 
 f lstat_mode(ars: angka, path: teks) hasil angka {
@@ -592,7 +627,7 @@ f lstat_mode(ars: angka, path: teks) hasil angka {
         fb := mem::bebas(pbuf, 4096)
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
     neg100 := 0 - 100
     rc := sys::panggil6(nr_sys(ars, 6), neg100, pbuf, st, 256, 0, 0)
     hasil := 0 - 1
@@ -618,7 +653,7 @@ f lstat_ukuran(ars: angka, path: teks) hasil angka {
         fb := mem::bebas(pbuf, 4096)
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
     neg100 := 0 - 100
     rc := sys::panggil6(nr_sys(ars, 6), neg100, pbuf, st, 256, 0, 0)
     hasil := 0 - 1
@@ -674,34 +709,207 @@ f ada_path(ars: angka, path: teks) hasil angka {
     balik 0
 }
 
-f chmod_jalur(ars: angka, path: teks, mode: angka) hasil angka {
-    kalau (adalah_symlink(ars, path) == 1) {
+f komponen_aman(ars: angka, path: teks) hasil angka {
+    kalau (path == "" atau ada_sub(path, teks::dari_byte(0)) == 1) {
+        balik 0
+    }
+    n := teks::panjang(path)
+    absolut := mulai_dengan(path, "/")
+    kedalaman := 0
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(path, i) == 47) {
+            seg_awal := 0
+            j := i - 1
+            selama (j >= 0 dan teks::byte_di(path, j) != 47) {
+                j = j - 1
+            }
+            seg_awal = j + 1
+            seg := potong_aman(path, seg_awal, i)
+            kalau (seg != "" dan seg != ".") {
+                kedalaman = kedalaman + 1
+                periksa := 1
+                kalau (absolut == 1 dan kedalaman <= 2) {
+                    periksa = 0
+                }
+                kalau (seg == "..") {
+                    periksa = 0
+                }
+                kalau (periksa == 1) {
+                    awalan := potong_aman(path, 0, i)
+                    kalau (adalah_symlink(ars, awalan) == 1) {
+                        balik 0
+                    }
+                    kalau (ada_path(ars, awalan) == 1 dan adalah_dir(ars, awalan) == 0) {
+                        balik 0
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f tidur_ms(ars: angka, ms: angka) hasil angka {
+    buf := mem::alok(32)
+    kalau (buf == 0) {
         balik 0 - 1
+    }
+    i := 0
+    selama (i < 32) {
+        rz := mem::tulis_u8(buf, i, 0)
+        i = i + 1
+    }
+    w1 := mem::tulis_u64(buf, 0, ms / 1000)
+    w2 := mem::tulis_u64(buf, 8, (ms % 1000) * 1000000)
+    rc := sys::panggil3(nr_sys(ars, 20), buf, 0, 0)
+    fb := mem::bebas(buf, 32)
+    balik rc
+}
+
+f kunci_dir(ars: angka, dir: teks) hasil angka {
+    kalau (adalah_symlink(ars, dir) == 1) {
+        balik 0 - 1
+    }
+    rc_mkdir := mkdir_p(ars, dir, 448)
+    kalau (rc_mkdir != 0 atau adalah_dir(ars, dir) == 0) {
+        balik 0 - 1
+    }
+    jalur := gabung_jalur(dir, ".kunci")
+    flags := 655426
+    kalau (ars == 2) {
+        flags = 557122
     }
     pbuf := mem::alok(4096)
     kalau (pbuf == 0) {
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, jalur, 4096)
+    kalau (t < 0) {
+        fb := mem::bebas(pbuf, 4096)
+        balik 0 - 1
+    }
     neg100 := 0 - 100
-    rc := sys::panggil6(nr_sys(ars, 11), neg100, pbuf, mode, 0, 0, 0)
-    fb := mem::bebas(pbuf, 4096)
+    fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, 384, 0, 0)
+    fb2 := mem::bebas(pbuf, 4096)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    percobaan := 0
+    selama (percobaan < 600) {
+        rc := sys::panggil3(nr_sys(ars, 19), fd, 6, 0)
+        kalau (rc == 0) {
+            balik fd
+        }
+        percobaan = percobaan + 1
+        tidur := tidur_ms(ars, 50)
+    }
+    tc := sys::panggil1(nr_sys(ars, 4), fd)
+    balik 0 - 1
+}
+
+f sidik_nilai_manifest(isi: teks, kunci: teks) hasil teks {
+    n := teks::panjang(isi)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(isi, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            baris := potong_aman(isi, awal, i)
+            pos := cari_sub(baris, "=", 0)
+            kalau (pos > 0 dan potong_aman(baris, 0, pos) == kunci) {
+                balik potong_aman(baris, pos + 1, teks::panjang(baris))
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f sidik_alat_sah(ars: angka, jalur_bin: teks) hasil angka {
+    nama := nama_dasar(jalur_bin)
+    manifest := gabung_jalur(dir_dari(jalur_bin), "sidik-distribusi.txt")
+    isi := baca_berkas_aman(ars, manifest, 16384)
+    kalau (adalah_gagal(isi) == 1) {
+        balik 0
+    }
+    harapan := sidik_nilai_manifest(isi, nama)
+    kalau (sah_hex64(harapan) == 0) {
+        balik 0
+    }
+    aktual := sha256_berkas(ars, jalur_bin, 67108864)
+    kalau (aktual == "" atau aktual != harapan) {
+        balik 0
+    }
+    balik 1
+}
+
+
+f chmod_jalur(ars: angka, path: teks, mode: angka) hasil angka {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik 0 - 1
+    }
+    kalau (adalah_symlink(ars, path) == 1) {
+        balik 0 - 1
+    }
+    flags := 655360
+    kalau (ars == 2) {
+        flags = 557056
+    }
+    kalau (adalah_dir(ars, path) == 1) {
+        flags = flags + 65536
+        kalau (ars == 2) {
+            flags = 557056 + 16384
+        }
+    }
+    pbuf := mem::alok(4096)
+    kalau (pbuf == 0) {
+        balik 0 - 1
+    }
+    t := teks_ke_mem(pbuf, path, 4096)
+    kalau (t < 0) {
+        fb := mem::bebas(pbuf, 4096)
+        balik 0 - 1
+    }
+    neg100 := 0 - 100
+    fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, 0, 0, 0)
+    fb2 := mem::bebas(pbuf, 4096)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    rc := sys::panggil3(nr_sys(ars, 15), fd, mode, 0)
+    tc := sys::panggil1(nr_sys(ars, 4), fd)
     balik rc
 }
 
 f mkdir_jalur(ars: angka, path: teks, mode: angka) hasil angka {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik 0 - 1
+    }
     pbuf := mem::alok(4096)
     kalau (pbuf == 0) {
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
+    kalau (t < 0) {
+        fb0 := mem::bebas(pbuf, 4096)
+        balik 0 - 1
+    }
     neg100 := 0 - 100
     rc := sys::panggil6(nr_sys(ars, 8), neg100, pbuf, mode, 0, 0, 0)
     fb := mem::bebas(pbuf, 4096)
     balik rc
 }
 
-f mkdir_p(ars: angka, path: teks) hasil angka {
+
+f mkdir_p(ars: angka, path: teks, mode: angka) hasil angka {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik 0 - 1
+    }
     kalau (adalah_dir(ars, path) == 1) {
         balik 0
     }
@@ -713,21 +921,23 @@ f mkdir_p(ars: angka, path: teks) hasil angka {
     selama (i < n) {
         kalau (teks::byte_di(path, i) == 47) {
             sub := potong_aman(path, 0, i)
-            kalau (adalah_dir(ars, sub) == 0) {
-                kalau (ada_path(ars, sub) == 1) {
-                    balik 0 - 1
-                }
-                rc := mkdir_jalur(ars, sub, 493)
-                kalau (rc != 0) {
-                    kalau (adalah_dir(ars, sub) == 0) {
+            kalau (sub != "" dan sub != ".") {
+                kalau (adalah_dir(ars, sub) == 0) {
+                    kalau (ada_path(ars, sub) == 1) {
                         balik 0 - 1
+                    }
+                    rc := mkdir_jalur(ars, sub, mode)
+                    kalau (rc != 0) {
+                        kalau (adalah_dir(ars, sub) == 0) {
+                            balik 0 - 1
+                        }
                     }
                 }
             }
         }
         i = i + 1
     }
-    rc2 := mkdir_jalur(ars, path, 493)
+    rc2 := mkdir_jalur(ars, path, mode)
     kalau (rc2 != 0) {
         kalau (adalah_dir(ars, path) == 0) {
             balik 0 - 1
@@ -737,11 +947,14 @@ f mkdir_p(ars: angka, path: teks) hasil angka {
 }
 
 f unlink_jalur(ars: angka, path: teks, dirflag: angka) hasil angka {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik 0 - 1
+    }
     pbuf := mem::alok(4096)
     kalau (pbuf == 0) {
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
     neg100 := 0 - 100
     flags := 0
     kalau (dirflag == 1) {
@@ -753,6 +966,9 @@ f unlink_jalur(ars: angka, path: teks, dirflag: angka) hasil angka {
 }
 
 f rename_jalur(ars: angka, lama: teks, baru: teks) hasil angka {
+    kalau (komponen_aman(ars, lama) == 0 atau komponen_aman(ars, baru) == 0) {
+        balik 0 - 1
+    }
     p1 := mem::alok(4096)
     kalau (p1 == 0) {
         balik 0 - 1
@@ -762,8 +978,8 @@ f rename_jalur(ars: angka, lama: teks, baru: teks) hasil angka {
         fb := mem::bebas(p1, 4096)
         balik 0 - 1
     }
-    t1 := teks_ke_mem(p1, lama)
-    t2 := teks_ke_mem(p2, baru)
+    t1 := teks_ke_mem(p1, lama, 4096)
+    t2 := teks_ke_mem(p2, baru, 4096)
     neg100 := 0 - 100
     rc := sys::panggil6(nr_sys(ars, 10), neg100, p1, neg100, p2, 0, 0)
     f1 := mem::bebas(p1, 4096)
@@ -771,28 +987,42 @@ f rename_jalur(ars: angka, lama: teks, baru: teks) hasil angka {
     balik rc
 }
 
+
 f daftar_isi_dir(ars: angka, path: teks) hasil teks {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik teks::dari_byte(1) + "GAGAL"
+    }
     pbuf := mem::alok(4096)
     kalau (pbuf == 0) {
         balik teks::dari_byte(1) + "GAGAL"
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
+    kalau (t < 0) {
+        fb0 := mem::bebas(pbuf, 4096)
+        balik teks::dari_byte(1) + "GAGAL"
+    }
     neg100 := 0 - 100
-    fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, 65536, 0, 0, 0)
+    flags := 720896
+    kalau (ars == 2) {
+        flags = 573440
+    }
+    fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, 0, 0, 0)
     fb := mem::bebas(pbuf, 4096)
     kalau (fd < 0) {
         balik teks::dari_byte(1) + "GAGAL"
     }
-    buf := mem::alok(32768)
+    buf := mem::alok(65536)
     kalau (buf == 0) {
         tc := sys::panggil1(nr_sys(ars, 4), fd)
         balik teks::dari_byte(1) + "GAGAL"
     }
     hasil := ""
+    batch := ""
+    jumlah := 0
     gagal := 0
     lanjut_d := 1
     selama (lanjut_d == 1) {
-        n := sys::panggil3(nr_sys(ars, 7), fd, buf, 32768)
+        n := sys::panggil3(nr_sys(ars, 7), fd, buf, 65536)
         kalau (n < 0) {
             gagal = 1
             lanjut_d = 0
@@ -802,34 +1032,34 @@ f daftar_isi_dir(ars: angka, path: teks) hasil teks {
         }
         kalau (n > 0) {
             pos := 0
-            selama (pos < n) {
+            selama (pos + 19 < n) {
                 reclen := mem::baca_u8(buf, pos + 16) + (mem::baca_u8(buf, pos + 17) * 256)
-                kalau (reclen < 20) {
+                kalau (reclen < 20 atau pos + reclen > n) {
                     gagal = 1
                     pos = n
-                }
-                kalau (reclen >= 20) {
-                    nama := ""
-                    j := pos + 19
-                    batas_nama := pos + reclen
-                    selama (j < batas_nama) {
-                        c := mem::baca_u8(buf, j)
-                        kalau (c == 0) {
-                            j = batas_nama
-                        }
-                        kalau (j < batas_nama) {
-                            kalau (c != 0) {
-                                nama = nama + teks::dari_byte(c)
-                                j = j + 1
-                            }
-                        }
+                    lanjut_d = 0
+                } kalau tidak {
+                    nama := mem_ke_teks(buf + pos + 19, reclen - 19)
+                    pos_nul := cari_sub(nama, teks::dari_byte(0), 0)
+                    kalau (pos_nul >= 0) {
+                        nama = potong_aman(nama, 0, pos_nul)
                     }
-                    kalau (nama != ".") {
-                        kalau (nama != "..") {
-                            kalau (ada_sub(nama, nl_teks()) == 1) {
-                                gagal = 1
+                    kalau (nama != "." dan nama != "..") {
+                        jumlah = jumlah + 1
+                        kalau (jumlah > 65536 atau teks::panjang(hasil) + teks::panjang(batch) + teks::panjang(nama) > 8388608) {
+                            gagal = 1
+                            lanjut_d = 0
+                            pos = n
+                        } kalau tidak kalau (ada_sub(nama, nl_teks()) == 1) {
+                            gagal = 1
+                            lanjut_d = 0
+                            pos = n
+                        } kalau tidak {
+                            batch = batch + nama + nl_teks()
+                            kalau (teks::panjang(batch) >= 65536) {
+                                hasil = hasil + batch
+                                batch = ""
                             }
-                            hasil = hasil + nama + nl_teks()
                         }
                     }
                     pos = pos + reclen
@@ -838,11 +1068,11 @@ f daftar_isi_dir(ars: angka, path: teks) hasil teks {
         }
     }
     tc2 := sys::panggil1(nr_sys(ars, 4), fd)
-    fb2 := mem::bebas(buf, 32768)
+    fb2 := mem::bebas(buf, 65536)
     kalau (gagal == 1) {
         balik teks::dari_byte(1) + "GAGAL"
     }
-    balik hasil
+    balik hasil + batch
 }
 
 f berkas_aman(ars: angka, path: teks, maks: angka) hasil angka {
@@ -859,13 +1089,75 @@ f berkas_aman(ars: angka, path: teks, maks: angka) hasil angka {
     balik 1
 }
 
+
 f baca_berkas_aman(ars: angka, path: teks, maks: angka) hasil teks {
+    kalau (komponen_aman(ars, path) == 0) {
+        balik teks::dari_byte(1) + "GAGAL"
+    }
     kalau (berkas_aman(ars, path, maks) == 0) {
         balik teks::dari_byte(1) + "GAGAL"
     }
-    isi := berkas::baca(path)
-    kalau (teks::panjang(isi) != lstat_ukuran(ars, path)) {
+    ukuran := lstat_ukuran(ars, path)
+    flags := 655360
+    kalau (ars == 2) {
+        flags = 557056
+    }
+    pbuf := mem::alok(4096)
+    kalau (pbuf == 0) {
         balik teks::dari_byte(1) + "GAGAL"
+    }
+    t := teks_ke_mem(pbuf, path, 4096)
+    kalau (t < 0) {
+        fb0 := mem::bebas(pbuf, 4096)
+        balik teks::dari_byte(1) + "GAGAL"
+    }
+    neg100 := 0 - 100
+    fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, 0, 0, 0)
+    fb := mem::bebas(pbuf, 4096)
+    kalau (fd < 0) {
+        balik teks::dari_byte(1) + "GAGAL"
+    }
+    buf := mem::alok(maks + 65537)
+    kalau (buf == 0) {
+        tc := sys::panggil1(nr_sys(ars, 4), fd)
+        balik teks::dari_byte(1) + "GAGAL"
+    }
+    total := 0
+    lanjut_b := 1
+    selama (lanjut_b == 1) {
+        rc := sys::panggil3(nr_sys(ars, 1), fd, buf + total, maks + 1 - total)
+        kalau (rc < 0) {
+            total = 0 - 1
+            lanjut_b = 0
+        }
+        kalau (rc == 0) {
+            lanjut_b = 0
+        }
+        kalau (rc > 0) {
+            total = total + rc
+            kalau (total > maks) {
+                lanjut_b = 0
+            }
+        }
+    }
+    tc2 := sys::panggil1(nr_sys(ars, 4), fd)
+    kalau (total != ukuran) {
+        fb2 := mem::bebas(buf, maks + 65537)
+        balik teks::dari_byte(1) + "GAGAL"
+    }
+    hasil := mem_ke_teks(buf, total)
+    fb3 := mem::bebas(buf, maks + 65537)
+    kalau (lstat_ukuran(ars, path) != ukuran) {
+        balik teks::dari_byte(1) + "GAGAL"
+    }
+    balik hasil
+}
+
+
+f baca_atau_kosong(ars: angka, path: teks, maks: angka) hasil teks {
+    isi := baca_berkas_aman(ars, path, maks)
+    kalau (adalah_gagal(isi) == 1) {
+        balik ""
     }
     balik isi
 }
@@ -882,9 +1174,15 @@ f adalah_gagal(s: teks) hasil angka {
 }
 
 f tulis_berkas_sys(ars: angka, path: teks, isi: teks, mode: angka, eksklusif: angka) hasil angka {
-    flags := 1 + 64 + 131072
-    kalau (eksklusif == 1) {
-        flags = flags + 128
+    kalau (komponen_aman(ars, path) == 0) {
+        balik 0 - 1
+    }
+    flags := 655553
+    kalau (ars == 2) {
+        flags = 557249
+    }
+    kalau (eksklusif == 0) {
+        flags = flags - 128
     }
     kalau (eksklusif == 0) {
         flags = flags + 512
@@ -893,7 +1191,7 @@ f tulis_berkas_sys(ars: angka, path: teks, isi: teks, mode: angka, eksklusif: an
     kalau (pbuf == 0) {
         balik 0 - 1
     }
-    t := teks_ke_mem(pbuf, path)
+    t := teks_ke_mem(pbuf, path, 4096)
     neg100 := 0 - 100
     fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, mode, 0, 0)
     fb := mem::bebas(pbuf, 4096)
@@ -906,7 +1204,7 @@ f tulis_berkas_sys(ars: angka, path: teks, isi: teks, mode: angka, eksklusif: an
         tc := sys::panggil1(nr_sys(ars, 4), fd)
         balik 0 - 1
     }
-    t2 := teks_ke_mem(buf, isi)
+    t2 := teks_ke_mem(buf, isi, total + 4096)
     tertulis := 0
     gagal := 0
     selama (tertulis < total) {
@@ -936,16 +1234,25 @@ f tulis_baru_aman(ars: angka, path: teks, isi: teks, mode: angka) hasil angka {
     balik tulis_berkas_sys(ars, path, isi, mode, 1)
 }
 
+
 f tulis_timpa_aman(ars: angka, path: teks, isi: teks, mode: angka) hasil angka {
-    kalau (adalah_symlink(ars, path) == 1) {
+    kalau (komponen_aman(ars, path) == 0) {
         balik 0 - 1
     }
-    kalau (ada_path(ars, path) == 1) {
-        kalau (adalah_reguler(ars, path) == 0) {
-            balik 0 - 1
-        }
+    kalau (ada_path(ars, path) == 1 dan adalah_reguler(ars, path) == 0 dan adalah_symlink(ars, path) == 0) {
+        balik 0 - 1
     }
-    balik tulis_berkas_sys(ars, path, isi, mode, 0)
+    induk := dir_dari(path)
+    tmp := gabung_jalur(induk, ".vue-tmp-" + kripto::hex_encode(kripto::acak_byte(8)))
+    rc := tulis_berkas_sys(ars, tmp, isi, mode, 1)
+    kalau (rc != 0) {
+        balik 0 - 1
+    }
+    kalau (rename_jalur(ars, tmp, path) != 0) {
+        u := unlink_jalur(ars, tmp, 0)
+        balik 0 - 1
+    }
+    balik 0
 }
 
 f sah_nama_env(nama: teks) hasil angka {
@@ -990,7 +1297,7 @@ f env_cari(ars: angka, nama: teks, hanya_ada: angka) hasil teks {
         balik ""
     }
     jalur := "/" + "proc" + "/" + "self" + "/" + "environ"
-    t := teks_ke_mem(pbuf, jalur)
+    t := teks_ke_mem(pbuf, jalur, 4096)
     neg100 := 0 - 100
     fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, 0, 0, 0, 0)
     hasil := ""
@@ -1146,7 +1453,7 @@ f jalur_exe_sendiri(ars: angka) hasil teks {
         balik ""
     }
     jalur := "/" + "proc" + "/" + "self" + "/" + "exe"
-    t := teks_ke_mem(pbuf, jalur)
+    t := teks_ke_mem(pbuf, jalur, 4096)
     neg100 := 0 - 100
     rc := sys::panggil6(nr_sys(ars, 17), neg100, pbuf, obuf, 4095, 0, 0)
     hasil := ""
@@ -1167,6 +1474,10 @@ f akar_dari_exe(ars: angka, exe: teks) hasil teks {
         kalau (adalah_reguler(ars, gabung_jalur(induk, "berries.vue")) == 1) {
             balik induk
         }
+        share := gabung_jalur(gabung_jalur(induk, "share"), "vue-lang")
+        kalau (adalah_reguler(ars, gabung_jalur(share, "berries.vue")) == 1 dan adalah_dir(ars, gabung_jalur(share, "bin")) == 1) {
+            balik share
+        }
     }
     kalau (dasar == "berries_pkg" atau dasar == "silang" atau dasar == "native") {
         induk2 := dir_dari(dir_dari(d))
@@ -1180,51 +1491,21 @@ f akar_dari_exe(ars: angka, exe: teks) hasil teks {
     balik ""
 }
 
+
 f akar_repo(ars: angka) hasil teks {
+    akar_exe := akar_dari_exe(ars, jalur_exe_sendiri(ars))
+    kalau (akar_exe == "") {
+        balik ""
+    }
     env_root := env_ambil(ars, "VUE_LANG_ROOT")
-    kalau (env_root != "") {
-        kalau (adalah_reguler(ars, gabung_jalur(env_root, "berries.vue")) == 1) {
-            balik env_root
-        }
+    kalau (env_root != "" dan env_root != akar_exe) {
+        balik ""
     }
     env_home := env_ambil(ars, "VUE_LANG_HOME")
-    kalau (env_home != "") {
-        kalau (adalah_reguler(ars, gabung_jalur(env_home, "berries.vue")) == 1) {
-            balik env_home
-        }
+    kalau (env_home != "" dan env_home != akar_exe) {
+        balik ""
     }
-    akar_exe := akar_dari_exe(ars, jalur_exe_sendiri(ars))
-    kalau (akar_exe != "") {
-        balik akar_exe
-    }
-    a0 := arg0_teks()
-    kalau (ada_sub(a0, "/") == 1) {
-        d := dir_dari(jalur_absolut(ars, a0))
-        dasar := nama_dasar(d)
-        kalau (dasar == "bin") {
-            balik dir_dari(d)
-        }
-        kalau (dasar == "tools") {
-            balik dir_dari(d)
-        }
-        kalau (dasar == "alat") {
-            balik dir_dari(d)
-        }
-        kalau (dasar == "berries_pkg") {
-            balik dir_dari(dir_dari(d))
-        }
-        kalau (dasar == "silang") {
-            balik dir_dari(dir_dari(d))
-        }
-        kalau (adalah_reguler(ars, gabung_jalur(d, "berries.vue")) == 1) {
-            balik d
-        }
-    }
-    cwd := cwd_teks(ars)
-    kalau (adalah_reguler(ars, gabung_jalur(cwd, "berries.vue")) == 1) {
-        balik cwd
-    }
-    balik cwd
+    balik akar_exe
 }
 
 f dapat_dieksekusi(ars: angka, path: teks) hasil angka {
@@ -1241,39 +1522,29 @@ f dapat_dieksekusi(ars: angka, path: teks) hasil angka {
     balik 1
 }
 
+
 f jalur_perify(ars: angka) hasil teks {
-    env_p := env_ambil(ars, "BR_PERIFY_BIN")
-    kalau (env_p != "") {
-        kalau (dapat_dieksekusi(ars, env_p) == 1) {
-            balik env_p
-        }
-        balik ""
-    }
-    env_p2 := env_ambil(ars, "VUE_PERIFY_BIN")
-    kalau (env_p2 != "") {
-        kalau (dapat_dieksekusi(ars, env_p2) == 1) {
-            balik env_p2
-        }
+    akar := akar_repo(ars)
+    kalau (akar == "") {
         balik ""
     }
     nama := "perify-v4-" + label_ars(ars)
-    akar := akar_repo(ars)
-    kandidat1 := gabung_jalur(gabung_jalur(akar, "bin"), nama)
-    kalau (dapat_dieksekusi(ars, kandidat1) == 1) {
-        balik kandidat1
+    kandidat := gabung_jalur(gabung_jalur(akar, "bin"), nama)
+    env_p := env_ambil(ars, "BR_PERIFY_BIN")
+    kalau (env_p != "" dan env_p != kandidat) {
+        balik ""
     }
-    a0 := arg0_teks()
-    kalau (ada_sub(a0, "/") == 1) {
-        kandidat2 := gabung_jalur(dir_dari(jalur_absolut(ars, a0)), nama)
-        kalau (dapat_dieksekusi(ars, kandidat2) == 1) {
-            balik kandidat2
-        }
+    env_p2 := env_ambil(ars, "VUE_PERIFY_BIN")
+    kalau (env_p2 != "" dan env_p2 != kandidat) {
+        balik ""
     }
-    kandidat3 := gabung_jalur("bin", nama)
-    kalau (dapat_dieksekusi(ars, kandidat3) == 1) {
-        balik kandidat3
+    kalau (dapat_dieksekusi(ars, kandidat) == 0) {
+        balik ""
     }
-    balik ""
+    kalau (sidik_alat_sah(ars, kandidat) == 0) {
+        balik ""
+    }
+    balik kandidat
 }
 
 f dir_sementara_sah(ars: angka, jalur: teks) hasil angka {
@@ -1299,13 +1570,14 @@ f dir_sementara_sah(ars: angka, jalur: teks) hasil angka {
 
 f tmp_dir(ars: angka) hasil teks {
     td := env_ambil(ars, "TMPDIR")
-
-
-    kalau (td != "/tmp" dan dir_sementara_sah(ars, td) == 1) {
-        balik td
+    kalau (td != "" dan td != "/tmp" dan mulai_dengan(td, "/") == 1 dan komponen_aman(ars, td) == 1) {
+        mode_td := lstat_mode(ars, td)
+        kalau (mode_td >= 0 dan bit::and(mode_td, 18) == 0 dan dir_sementara_sah(ars, td) == 1) {
+            balik td
+        }
     }
     home := env_ambil(ars, "HOME")
-    kalau (home != "") {
+    kalau (home != "" dan mulai_dengan(home, "/") == 1) {
         cache := gabung_jalur(home, ".cache")
         rc_cache := mkdir_p(ars, cache, 448)
         induk := gabung_jalur(cache, "vue-lang")
@@ -1320,6 +1592,9 @@ f tmp_dir(ars: angka) hasil teks {
 
 
     akar := akar_repo(ars)
+    kalau (akar == "") {
+        balik ""
+    }
     kandidat2 := gabung_jalur(akar, "sementara")
     rc2 := mkdir_p(ars, kandidat2, 448)
     cm2 := chmod_jalur(ars, kandidat2, 448)
@@ -1339,8 +1614,10 @@ f nama_tmp(ars: angka, pref: teks) hasil teks {
     balik gabung_jalur(dir_tmp, pref + acak)
 }
 
+
 f jalankan_ke_berkas(cmd: teks, out_path: teks) hasil angka {
-    penuh := cmd + " > " + saring_jalur(out_path) + " 2>&1"
+    awalan := "unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH BR_PERIFY_BIN BR_PERIFY_SHA256 VUE_PERIFY_BIN; export PATH=/data/data/com.termux/files/usr/bin:/usr/local/bin:/usr/bin:/bin; "
+    penuh := awalan + cmd + " > " + saring_jalur(out_path) + " 2>&1"
     balik sistem::jalankan(penuh)
 }
 
@@ -1349,15 +1626,19 @@ f tangkap_teks(ars: angka, cmd: teks) hasil teks {
     rc := jalankan_ke_berkas(cmd, out_path)
     keluar := ""
     kalau (adalah_reguler(ars, out_path) == 1) {
-        isi_out := berkas::baca(out_path)
-        keluar = isi_out
+        isi_out := baca_berkas_aman(ars, out_path, 8388608)
+        kalau (adalah_gagal(isi_out) == 0) {
+            keluar = isi_out
+        }
         u := unlink_jalur(ars, out_path, 0)
     }
     balik keluar
 }
 
+
 f jalankan_senyap(cmd: teks) hasil angka {
-    balik sistem::jalankan(cmd + " >/dev/null 2>&1")
+    awalan := "unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH BR_PERIFY_BIN BR_PERIFY_SHA256 VUE_PERIFY_BIN; export PATH=/data/data/com.termux/files/usr/bin:/usr/local/bin:/usr/bin:/bin; "
+    balik sistem::jalankan(awalan + cmd + " >/dev/null 2>&1")
 }
 
 f perintah_ada(nama: teks) hasil angka {
@@ -1981,7 +2262,7 @@ f scrypt_kunci(pass: teks, salt: teks) hasil teks {
         fb5 := mem::bebas(ybuf, 1024)
         balik ""
     }
-    t := teks_ke_mem(xbuf, b)
+    t := teks_ke_mem(xbuf, b, 4096)
     i := 0
     selama (i < 32768) {
         salin := salin_mem(vbuf + (i * 1024), xbuf, 1024)
@@ -2971,7 +3252,7 @@ f sidik_jari_pubkey(ars: angka, pubkey_path: teks) hasil teks {
     hasil := ""
     kalau (rc == 0) {
         kalau (adalah_reguler(ars, out_der) == 1) {
-            der := berkas::baca(out_der)
+            der := baca_atau_kosong(ars, out_der, 67108864)
             kalau (teks::panjang(der) > 0) {
                 hasil = kripto::sha256(der)
             }
@@ -3031,7 +3312,7 @@ f tanda_tangani(ars: angka, kunci_pem: teks, data: teks) hasil teks {
             rc := jalankan_senyap(cmd)
             kalau (rc == 0) {
                 kalau (adalah_reguler(ars, sig_path) == 1) {
-                    isi_sig := berkas::baca(sig_path)
+                    isi_sig := baca_atau_kosong(ars, sig_path, 67108864)
                     hasil = isi_sig
                 }
             }
@@ -3074,7 +3355,7 @@ f ambil_passphrase(ars: angka, passphrase_file: teks) hasil teks {
         rc := sistem::jalankan(cmd)
         hasil2 := ""
         kalau (adalah_reguler(ars, out_pass) == 1) {
-            isi_pass := berkas::baca(out_pass)
+            isi_pass := baca_atau_kosong(ars, out_pass, 67108864)
             hasil2 = isi_pass
             nol := nol_byte(teks::panjang(hasil2))
             w := tulis_timpa_aman(ars, out_pass, nol, 384)
@@ -3207,6 +3488,141 @@ f kunci_pem_dari_pilihan(ars: angka, keystore: teks, kunci_priv: teks, passphras
     balik gagal_teks("wajib --keystore atau --kunci-priv")
 }
 
+f tar_nama_norm(entri: teks) hasil teks {
+    s := entri
+    selama (mulai_dengan(s, "./") == 1) {
+        s = potong_aman(s, 2, teks::panjang(s))
+    }
+    kalau (berakhir_dengan(s, "/") == 1 dan teks::panjang(s) > 1) {
+        s = potong_aman(s, 0, teks::panjang(s) - 1)
+    }
+    balik s
+}
+
+f tar_nama_aman(entri: teks) hasil angka {
+    n := teks::panjang(entri)
+    kalau (n == 0 atau n > 4096) {
+        balik 0
+    }
+    kalau (teks::byte_di(entri, 0) == 47) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(entri, i)
+        kalau (b < 32 atau b == 127 atau b == 92 atau b == 34) {
+            balik 0
+        }
+        i = i + 1
+    }
+    s := tar_nama_norm(entri)
+    sn := teks::panjang(s)
+    kalau (sn == 0) {
+        kalau (entri == "./") {
+            balik 1
+        }
+        balik 0
+    }
+    seg_awal := 0
+    j := 0
+    selama (j <= sn) {
+        kalau (j == sn atau teks::byte_di(s, j) == 47) {
+            seg := potong_aman(s, seg_awal, j)
+            kalau (seg == "" atau seg == "." atau seg == "..") {
+                balik 0
+            }
+            kalau (seg_awal == 0 dan ada_sub(seg, ":") == 1) {
+                balik 0
+            }
+            seg_awal = j + 1
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
+f tar_ukuran_baris(baris_t: teks) hasil angka {
+    n := teks::panjang(baris_t)
+    token := 0
+    i := 0
+    selama (i < n) {
+        selama (i < n dan teks::byte_di(baris_t, i) == 32) {
+            i = i + 1
+        }
+        awal := i
+        selama (i < n dan teks::byte_di(baris_t, i) != 32) {
+            i = i + 1
+        }
+        kalau (awal < i) {
+            kalau (token == 2) {
+                tok := potong_aman(baris_t, awal, i)
+                kalau (sah_angka(tok, 0) == 0 atau teks::panjang(tok) > 12) {
+                    balik 0 - 1
+                }
+                balik urai_angka(tok)
+            }
+            token = token + 1
+        }
+    }
+    balik 0 - 1
+}
+
+f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka) hasil angka {
+    jumlah := jumlah_baris(daftar)
+    jumlah_t := jumlah_baris(tipe)
+    kalau (jumlah == 0 atau jumlah > maks_entri atau jumlah != jumlah_t) {
+        balik 0
+    }
+    terlihat := nl_teks()
+    total := 0
+    idx := 0
+    selama (idx < jumlah) {
+        entri := ambil_baris(daftar, idx)
+        baris_t := ambil_baris(tipe, idx)
+        kalau (tar_nama_aman(entri) == 0 atau baris_t == "") {
+            balik 0
+        }
+        jenis := teks::byte_di(baris_t, 0)
+        kalau (jenis != 45 dan jenis != 100) {
+            balik 0
+        }
+        kalau (jenis == 100 dan berakhir_dengan(entri, "/") == 0 dan entri != "./") {
+            balik 0
+        }
+        ukuran := tar_ukuran_baris(baris_t)
+        kalau (ukuran < 0 atau ukuran > maks_bytes) {
+            balik 0
+        }
+        total = total + ukuran
+        kalau (total > maks_bytes) {
+            balik 0
+        }
+        norm := tar_nama_norm(entri)
+        kalau (norm != "") {
+            penanda := nl_teks() + norm + nl_teks()
+            kalau (ada_sub(terlihat, penanda) == 1) {
+                balik 0
+            }
+            terlihat = terlihat + norm + nl_teks()
+        }
+        idx = idx + 1
+    }
+    balik 1
+}
+
+f tar_daftar_tipe_reg(ars: angka, path: teks) hasil teks {
+    daftar_path := nama_tmp(ars, ".vue31c-tartipe-")
+    cmd := "tar -tvzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null"
+    rc := sistem::jalankan(cmd)
+    kalau (rc != 0) {
+        u := unlink_jalur(ars, daftar_path, 0)
+        balik gagal_teks("arsip tar tidak dapat dibaca " + path)
+    }
+    isi := berkas::baca(daftar_path)
+    u2 := unlink_jalur(ars, daftar_path, 0)
+    balik isi
+}
+
 f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
     kalau (berkas_aman(ars, path, 67108864) == 0) {
         balik gagal_teks("vpkg tidak dapat dibaca " + path)
@@ -3221,8 +3637,15 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         u := unlink_jalur(ars, daftar_path, 0)
         balik gagal_teks("vpkg tidak dapat dibaca " + path)
     }
-    daftar := berkas::baca(daftar_path)
+    daftar := baca_atau_kosong(ars, daftar_path, 67108864)
     u2 := unlink_jalur(ars, daftar_path, 0)
+    tipe := tar_daftar_tipe_reg(ars, path)
+    kalau (adalah_gagal(tipe) == 1) {
+        balik gagal_teks("vpkg tidak dapat dibaca " + path)
+    }
+    kalau (tar_daftar_aman(daftar, tipe, 100, 268435456) == 0) {
+        balik gagal_teks("vpkg memuat entri tidak aman")
+    }
     ada_manifest := 0
     jumlah := jumlah_baris(daftar)
     idx := 0
@@ -3230,12 +3653,6 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         entri := ambil_baris(daftar, idx)
         kalau (entri == "manifest.br") {
             ada_manifest = 1
-        }
-        kalau (mulai_dengan(entri, "/") == 1) {
-            balik gagal_teks("vpkg memuat entri tidak aman")
-        }
-        kalau (ada_sub(entri, "../") == 1) {
-            balik gagal_teks("vpkg memuat entri tidak aman")
         }
         idx = idx + 1
     }
@@ -3249,7 +3666,7 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         u3 := unlink_jalur(ars, manifest_path, 0)
         balik gagal_teks("vpkg tidak dapat dibaca " + path)
     }
-    isi := berkas::baca(manifest_path)
+    isi := baca_atau_kosong(ars, manifest_path, 67108864)
     u4 := unlink_jalur(ars, manifest_path, 0)
     kalau (teks::panjang(isi) > 65536) {
         balik gagal_teks("manifest.br terlalu besar")
@@ -3337,7 +3754,7 @@ f buat_indeks(ars: angka, direktori: teks, nama_registry: teks, urutan: angka, t
                     balik gagal_teks("paket duplikat di registry " + nama + " " + versi)
                 }
                 terlihat = terlihat + kunci_terlihat + nl_teks()
-                data := berkas::baca(path)
+                data := baca_atau_kosong(ars, path, 67108864)
                 sha := kripto::sha256(data)
                 ukuran := teks::panjang(data)
                 kunci_urut := nama + teks::dari_byte(1) + versi + teks::dari_byte(1) + nama_berkas + teks::dari_byte(2)
@@ -3541,44 +3958,49 @@ f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks,
     urutan_s := bidang_simbol(kepala, 1)
     urutan := urai_angka(urutan_s)
     hash_indeks := kripto::sha256(data)
-    kalau (state_path != "") {
-        kalau (ada_path(ars, state_path) == 1) {
-            kalau (adalah_reguler(ars, state_path) == 0) {
-                balik gagal_teks("berkas state anti rollback tidak sah")
-            }
-            isi_state_mentah := berkas::baca(state_path)
-            isi_state := pangkas(isi_state_mentah)
-            spasi := cari_sub(isi_state, " ", 0)
-            kalau (spasi < 0) {
-                balik gagal_teks("berkas state anti rollback menyimpang")
-            }
-            urutan_lama_s := potong_aman(isi_state, 0, spasi)
-            hash_lama := pangkas(potong_aman(isi_state, spasi + 1, teks::panjang(isi_state)))
-            kalau (sah_angka(urutan_lama_s, 0) == 0) {
-                balik gagal_teks("berkas state anti rollback menyimpang")
-            }
-            kalau (sah_hex64(hash_lama) == 0) {
-                balik gagal_teks("berkas state anti rollback menyimpang")
-            }
-            urutan_lama := urai_angka(urutan_lama_s)
-            kalau (urutan < urutan_lama) {
-                balik gagal_teks("urutan indeks mundur rollback ditolak")
-            }
-            kalau (urutan == urutan_lama) {
-                kalau (hash_indeks != hash_lama) {
-                    balik gagal_teks("urutan sama tetapi indeks berbeda ditolak")
-                }
-            }
+    state_efektif := state_path
+    kalau (state_efektif == "") {
+        home := env_ambil(ars, "HOME")
+        kalau (home == "" atau mulai_dengan(home, "/") == 0) {
+            balik gagal_teks("state anti rollback persisten butuh HOME absolut atau --state")
         }
-        tmp_state := state_path + ".tmp-" + kripto::hex_encode(kripto::acak_byte(4))
-        w := tulis_baru_aman(ars, tmp_state, urutan_s + " " + hash_indeks + nl_teks(), 384)
-        kalau (w != 0) {
-            balik gagal_teks("gagal menulis state anti rollback")
+        dir_state := gabung_jalur(normalisasi_jalur(home), ".berries")
+        rc_ds := mkdir_p(ars, dir_state, 448)
+        kalau (rc_ds != 0 atau adalah_symlink(ars, dir_state) == 1) {
+            balik gagal_teks("direktori state anti rollback tidak sah")
         }
-        rc_rename := rename_jalur(ars, tmp_state, state_path)
-        kalau (rc_rename != 0) {
-            u := unlink_jalur(ars, tmp_state, 0)
-            balik gagal_teks("gagal menulis state anti rollback")
+        cm_ds := chmod_jalur(ars, dir_state, 448)
+        state_efektif = gabung_jalur(dir_state, "state-registry-" + potong_aman(kripto::sha256(pin + "|" + nama_registry), 0, 32) + ".txt")
+    }
+    dir_state2 := dir_dari(state_efektif)
+    kalau (dir_state2 == "") {
+        dir_state2 = "."
+    }
+    rc_mds := mkdir_p(ars, dir_state2, 448)
+    fd_kunci_state := kunci_dir(ars, dir_state2)
+    kalau (fd_kunci_state < 0) {
+        balik gagal_teks("gagal mengunci state anti rollback")
+    }
+    kalau (ada_path(ars, state_efektif) == 1) {
+        kalau (adalah_reguler(ars, state_efektif) == 0) {
+            balik gagal_teks("berkas state anti rollback tidak sah")
+        }
+        isi_state := pangkas(baca_berkas_aman(ars, state_efektif, 4096))
+        spasi := cari_sub(isi_state, " ", 0)
+        kalau (spasi < 0) {
+            balik gagal_teks("berkas state anti rollback menyimpang")
+        }
+        urutan_lama_s := potong_aman(isi_state, 0, spasi)
+        hash_lama := pangkas(potong_aman(isi_state, spasi + 1, teks::panjang(isi_state)))
+        kalau (sah_angka(urutan_lama_s, 0) == 0 atau sah_hex64(hash_lama) == 0) {
+            balik gagal_teks("berkas state anti rollback menyimpang")
+        }
+        urutan_lama := urai_angka(urutan_lama_s)
+        kalau (urutan < urutan_lama) {
+            balik gagal_teks("urutan indeks mundur rollback ditolak")
+        }
+        kalau (urutan == urutan_lama dan hash_indeks != hash_lama) {
+            balik gagal_teks("urutan sama tetapi indeks berbeda ditolak")
         }
     }
     entri := potong_aman(urai, teks::panjang(kepala) + 1, teks::panjang(urai))
@@ -3618,6 +4040,16 @@ f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks,
             }
             idx = idx + 1
         }
+    }
+    tmp_state := state_efektif + ".tmp-" + kripto::hex_encode(kripto::acak_byte(6))
+    w_state := tulis_baru_aman(ars, tmp_state, urutan_s + " " + hash_indeks + nl_teks(), 384)
+    kalau (w_state != 0) {
+        balik gagal_teks("gagal menulis state anti rollback")
+    }
+    rc_state := rename_jalur(ars, tmp_state, state_efektif)
+    kalau (rc_state != 0) {
+        u_state := unlink_jalur(ars, tmp_state, 0)
+        balik gagal_teks("gagal menulis state anti rollback")
     }
     balik nama_registry + "|" + urutan_s + "|" + hash_indeks + nl_teks() + entri
 }
@@ -3799,33 +4231,50 @@ f cari_semua_pilihan(nama: teks) hasil teks {
     balik hasil
 }
 
+
 f jalur_br_pkg(ars: angka) hasil teks {
-    env_bin := env_ambil(ars, "BR_PKG_BIN")
-    kalau (env_bin != "") {
-        kalau (dapat_dieksekusi(ars, env_bin) == 1) {
-            balik env_bin
-        }
+    akar := akar_repo(ars)
+    kalau (akar == "") {
         balik ""
     }
-    nama := "br-pkg-" + label_ars(ars)
-    akar := akar_repo(ars)
-    kandidat1 := gabung_jalur(gabung_jalur(akar, "bin"), nama)
-    kalau (dapat_dieksekusi(ars, kandidat1) == 1) {
-        balik kandidat1
+    kandidat := gabung_jalur(gabung_jalur(akar, "bin"), "br-pkg-" + label_ars(ars))
+    kalau (dapat_dieksekusi(ars, kandidat) == 0 atau sidik_alat_sah(ars, kandidat) == 0) {
+        balik ""
     }
-    a0 := arg0_teks()
-    kalau (ada_sub(a0, "/") == 1) {
-        kandidat2 := gabung_jalur(dir_dari(jalur_absolut(ars, a0)), nama)
-        kalau (dapat_dieksekusi(ars, kandidat2) == 1) {
-            balik kandidat2
-        }
-    }
-    balik ""
+    balik kandidat
 }
 
 fu() hasil angka {
     ars := kode_ars()
+    kalau (ars == 0) {
+        balik 1
+    }
     perintah := arg_ke(1)
+    i_arg := 1
+    selama (i_arg < sistem::arg_jumlah()) {
+        a_arg := sistem::arg_ambil(i_arg)
+        sah_arg := 0
+        kalau (i_arg == 1 dan (a_arg == "buat-keystore" atau a_arg == "buat-indeks" atau a_arg == "verifikasi-indeks")) { sah_arg = 1 }
+        kalau (i_arg == 1 dan (a_arg == "buat-lock" atau a_arg == "verifikasi-lock" atau a_arg == "pasang-lokal")) { sah_arg = 1 }
+        kalau (a_arg == "--kunci" atau a_arg == "--keluar" atau a_arg == "--passphrase-file" atau a_arg == "--direktori") { sah_arg = 1 }
+        kalau (a_arg == "--nama-registry" atau a_arg == "--urutan" atau a_arg == "--ttl-hari" atau a_arg == "--keystore") { sah_arg = 1 }
+        kalau (a_arg == "--kunci-priv" atau a_arg == "--indeks" atau a_arg == "--pubkey" atau a_arg == "--pin") { sah_arg = 1 }
+        kalau (a_arg == "--state" atau a_arg == "--paket" atau a_arg == "--lock" atau a_arg == "--nama" atau a_arg == "--versi") { sah_arg = 1 }
+        kalau (i_arg > 1 dan mulai_dengan(sistem::arg_ambil(i_arg - 1), "--") == 1) { sah_arg = 1 }
+        pref_sah := 0
+        kalau (mulai_dengan(a_arg, "--kunci=") == 1 atau mulai_dengan(a_arg, "--keluar=") == 1) { pref_sah = 1 }
+        kalau (mulai_dengan(a_arg, "--direktori=") == 1 atau mulai_dengan(a_arg, "--indeks=") == 1) { pref_sah = 1 }
+        kalau (mulai_dengan(a_arg, "--pubkey=") == 1 atau mulai_dengan(a_arg, "--pin=") == 1) { pref_sah = 1 }
+        kalau (mulai_dengan(a_arg, "--state=") == 1 atau mulai_dengan(a_arg, "--paket=") == 1) { pref_sah = 1 }
+        kalau (mulai_dengan(a_arg, "--lock=") == 1 atau mulai_dengan(a_arg, "--nama=") == 1) { pref_sah = 1 }
+        kalau (mulai_dengan(a_arg, "--versi=") == 1 atau mulai_dengan(a_arg, "--urutan=") == 1) { pref_sah = 1 }
+        kalau (pref_sah == 1) { sah_arg = 1 }
+        kalau (sah_arg == 0) {
+            arus::salah("pemakaian br registry buat-keystore|buat-indeks|verifikasi-indeks|buat-lock|verifikasi-lock|pasang-lokal")
+            balik 2
+        }
+        i_arg = i_arg + 1
+    }
     kalau (perintah == "buat-keystore") {
         kunci_path := cari_pilihan("--kunci")
         keluar := cari_pilihan("--keluar")
@@ -3881,10 +4330,17 @@ fu() hasil angka {
                 balik 2
             }
             ttl = urai_angka(ttl_s)
+            kalau (ttl < 1 atau ttl > 365) {
+                arus::salah("pemakaian br registry buat-indeks --ttl-hari 1 sampai 365")
+                balik 2
+            }
         }
         kalau (keluar2 == "") {
             arus::salah("pemakaian br registry buat-indeks --keluar indeks")
             balik 2
+        }
+        kalau (ada_path(ars, keluar2) == 1 atau ada_path(ars, keluar2 + ".sig") == 1) {
+            balik galat("berkas keluaran indeks atau tanda tangan sudah ada menolak menimpa")
         }
         data := buat_indeks(ars, direktori, nama_registry, urai_angka(urutan_s), ttl)
         kalau (adalah_gagal(data) == 1) {
@@ -4021,11 +4477,9 @@ fu() hasil angka {
         kalau (br_pkg == "") {
             balik galat("biner br-pkg tidak tersedia fail-closed")
         }
-        akar := akar_repo(ars)
-        cmd := "BR_PKG_DIR=" + saring_jalur(gabung_jalur(gabung_jalur(akar, "tools"), "berries_pkg"))
-        cmd = cmd + " BERRIES_PUBKEY=" + saring_jalur(jalur_absolut(ars, pubkey))
+        cmd := "BERRIES_PUBKEY=" + saring_jalur(jalur_absolut(ars, pubkey))
         cmd = cmd + " BERRIES_PUBKEY_SHA256=" + saring_jalur(pin)
-        cmd = cmd + " " + saring_jalur(br_pkg) + " install " + saring_jalur(paket_path) + " " + saring_jalur(jalur_absolut(ars, pubkey)) + " " + saring_jalur(nama_paket)
+        cmd = cmd + " " + saring_jalur(br_pkg) + " install " + saring_jalur(paket_path) + " " + saring_jalur(nama_paket) + " " + saring_jalur(versi_terpilih)
         rc5 := sistem::jalankan(cmd)
         kalau (rc5 != 0) {
             balik galat("pemasangan paket lokal gagal di br_pkg_install")

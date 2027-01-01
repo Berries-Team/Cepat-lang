@@ -86,7 +86,16 @@ bentuk BrKeadaan {
     buf_kap: angka,
     buf_pakai: angka,
     stat_ukuran: angka,
-    sidik_galat: teks
+    sidik_galat: teks,
+    fd_kunci: angka,
+    bv_sidik_awal: teks,
+    rahasia_cache: teks,
+    peta_tabel: angka,
+    peta_kap: angka,
+    peta_jumlah: angka,
+    peta_arena: angka,
+    peta_arena_kap: angka,
+    peta_arena_pakai: angka
 }
 
 f sis_teks_dari(s: teks) hasil teks {
@@ -693,6 +702,12 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
         kalau (kode == 29) { balik 36 }
         kalau (kode == 30) { balik 129 }
         kalau (kode == 31) { balik 37 }
+        kalau (kode == 32) { balik 32 }
+        kalau (kode == 33) { balik 52 }
+        kalau (kode == 34) { balik 157 }
+        kalau (kode == 35) { balik 101 }
+        kalau (kode == 36) { balik 172 }
+        kalau (kode == 37) { balik 25 }
         balik 0 - 1
     }
     kalau (kode == 1) { balik 0 }
@@ -726,6 +741,12 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
     kalau (kode == 29) { balik 88 }
     kalau (kode == 30) { balik 62 }
     kalau (kode == 31) { balik 86 }
+    kalau (kode == 32) { balik 73 }
+    kalau (kode == 33) { balik 91 }
+    kalau (kode == 34) { balik 112 }
+    kalau (kode == 35) { balik 35 }
+    kalau (kode == 36) { balik 39 }
+    kalau (kode == 37) { balik 72 }
     balik 0 - 1
 }
 
@@ -1024,6 +1045,179 @@ f sis_jenis(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     balik 4
 }
 
+f sis_pid(gadai ubah k: BrKeadaan) hasil angka {
+    nr := sis_nr(gadai ubah k, 36)
+    balik sys::panggil1(nr, 0)
+}
+
+f sis_tidur_ms(gadai ubah k: BrKeadaan, ms: angka) hasil angka {
+    buf := mem::alok(32)
+    kalau (buf == 0) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < 32) {
+        rz := mem::tulis_u8(buf, i, 0)
+        i = i + 1
+    }
+    w1 := mem::tulis_u64(buf, 0, ms / 1000)
+    w2 := mem::tulis_u64(buf, 8, (ms % 1000) * 1000000)
+    nr := sis_nr(gadai ubah k, 35)
+    rc := sys::panggil3(nr, buf, 0, 0)
+    rb := mem::bebas(buf, 32)
+    balik rc
+}
+
+f sis_nlink(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    p := sis_cstr(jalur)
+    kalau (p == 0) {
+        balik 0 - 1
+    }
+    buf := mem::alok(256)
+    kalau (buf == 0) {
+        rb0 := mem::bebas(p, teks::panjang(jalur) + 1)
+        balik 0 - 1
+    }
+    rc := 0 - 1
+    kalau (k.ars == 1) {
+        nr := sis_nr(gadai ubah k, 5)
+        neg := 0 - 100
+        rc = sys::panggil6(nr, neg, p, buf, 256, 0, 0)
+    } kalau tidak {
+        nr2 := sis_nr(gadai ubah k, 6)
+        rc = sys::panggil3(nr2, p, buf, 0)
+    }
+    hasil := 0 - 1
+    kalau (rc == 0) {
+        kalau (k.ars == 1) {
+            hasil = mem::baca_u8(buf, 20) + mem::baca_u8(buf, 21) * 256
+            hasil = hasil + mem::baca_u8(buf, 22) * 65536 + mem::baca_u8(buf, 23) * 16777216
+        } kalau tidak {
+            hasil = mem::baca_u64(buf, 16)
+        }
+    }
+    rb := mem::bebas(buf, 256)
+    rb2 := mem::bebas(p, teks::panjang(jalur) + 1)
+    balik hasil
+}
+
+f sis_komponen_aman(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    kalau (jalur == "" atau sis_ada_sub(jalur, teks::dari_byte(0)) == 1) {
+        balik 0
+    }
+    periksa := jalur
+    kalau (sis_mulai(jalur, "/") == 1) {
+        basis := ""
+        rumah := sis_teks_dari(k.rumah)
+        akar := sis_teks_dari(k.akar)
+        kalau (rumah != "" dan sis_mulai(jalur, rumah + "/") == 1) {
+            basis = rumah
+        }
+        kalau (akar != "" dan akar != "." dan sis_mulai(jalur, akar + "/") == 1) {
+            kalau (teks::panjang(akar) > teks::panjang(basis)) {
+                basis = akar
+            }
+        }
+        kalau (basis == "") {
+            balik 1
+        }
+        periksa = teks::potong(jalur, teks::panjang(basis) + 1, teks::panjang(jalur))
+        awalan := basis
+        n := teks::panjang(periksa)
+        awal := 0
+        i := 0
+        selama (i < n) {
+            kalau (teks::byte_di(periksa, i) == 47) {
+                seg := teks::potong(periksa, awal, i)
+                kalau (seg == "" atau seg == "..") {
+                    balik 0
+                }
+                kalau (seg != ".") {
+                    awalan = awalan + "/" + seg
+                    jenis := sis_jenis(gadai ubah k, awalan)
+                    kalau (jenis == 3) {
+                        balik 0
+                    }
+                    kalau (jenis != 0 dan jenis != 2) {
+                        balik 0
+                    }
+                }
+                awal = i + 1
+            }
+            i = i + 1
+        }
+        balik 1
+    }
+    n2 := teks::panjang(periksa)
+    awal2 := 0
+    j := 0
+    selama (j < n2) {
+        kalau (teks::byte_di(periksa, j) == 47) {
+            seg2 := teks::potong(periksa, awal2, j)
+            kalau (seg2 == "") {
+                balik 0
+            }
+            kalau (seg2 != ".." dan seg2 != ".") {
+                awalan2 := teks::potong(periksa, 0, j)
+                jenis2 := sis_jenis(gadai ubah k, awalan2)
+                kalau (jenis2 == 3) {
+                    balik 0
+                }
+                kalau (jenis2 != 0 dan jenis2 != 2) {
+                    balik 0
+                }
+            }
+            awal2 = j + 1
+        }
+        j = j + 1
+    }
+    balik 1
+}
+
+f sis_alat_jalur(gadai ubah k: BrKeadaan, nama: teks) hasil teks {
+    akar := sis_teks_dari(k.akar)
+    kalau (akar == "" atau akar == "." atau sis_mulai(akar, "/") == 0) {
+        balik ""
+    }
+    kalau (nama == "" atau sis_ada_sub(nama, "/") == 1) {
+        balik ""
+    }
+    balik akar + "/bin/" + nama
+}
+
+f sis_kunci_folder(gadai ubah k: BrKeadaan) hasil angka {
+    kalau (k.fd_kunci >= 0) {
+        balik 0
+    }
+    kalau (sis_jenis(gadai ubah k, "sementara") == 3) {
+        balik 0 - 1
+    }
+    kalau (sis_dir_aman(gadai ubah k, "sementara", 448) != 0) {
+        balik 0 - 1
+    }
+    bendera := 655426
+    kalau (k.ars == 1) {
+        bendera = 557122
+    }
+    fd := sis_buka(gadai ubah k, "sementara/.kunci", bendera, 384)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    nr := sis_nr(gadai ubah k, 32)
+    percobaan := 0
+    selama (percobaan < 600) {
+        rc := sys::panggil3(nr, fd, 6, 0)
+        kalau (rc == 0) {
+            k.fd_kunci = fd
+            balik 0
+        }
+        percobaan = percobaan + 1
+        tidur := sis_tidur_ms(gadai ubah k, 50)
+    }
+    rc_tutup := sis_tutup(gadai ubah k, fd)
+    balik 0 - 2
+}
+
 f sis_stat_penuh(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     p := sis_cstr(jalur)
     k.stat_ukuran = 0 - 1
@@ -1080,7 +1274,11 @@ f sis_izin(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     balik bit::and(mode, 4095)
 }
 
+
 f sis_bisa_eksekusi(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+        balik 0
+    }
     p := sis_cstr(jalur)
     kalau (p == 0) {
         balik 0
@@ -1104,33 +1302,98 @@ f sis_ukuran(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     balik sistem::ukuran_berkas(jalur)
 }
 
+
 f sis_baca_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
-    kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
         balik ""
     }
-    isi := berkas::baca(jalur)
+    kalau (sis_stat_penuh(gadai ubah k, jalur) != 1) {
+        balik ""
+    }
+    ukuran := k.stat_ukuran
+    kalau (ukuran < 0 atau ukuran > 536870912) {
+        balik ""
+    }
+    bendera := 655360
+    kalau (k.ars == 1) {
+        bendera = 557056
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 0)
+    kalau (fd < 0) {
+        balik ""
+    }
+    isi := sis_baca_fd_semua(gadai ubah k, fd, ukuran)
+    rc_tutup := sis_tutup(gadai ubah k, fd)
+    kalau (teks::panjang(isi) != ukuran) {
+        balik ""
+    }
+    kalau (sis_stat_penuh(gadai ubah k, jalur) != 1) {
+        balik ""
+    }
+    kalau (k.stat_ukuran != ukuran) {
+        balik ""
+    }
     balik isi
 }
 
+
 f sis_tulis_berkas_inti(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka, pakai_fsync: angka) hasil angka {
-    bendera := 131649
-    kalau (k.ars == 1) {
-        bendera = 33345
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
+        balik 0 - 1
     }
-    fd := sis_buka(gadai ubah k, jalur, bendera, mode)
+    jenis := sis_jenis(gadai ubah k, jalur)
+    kalau (jenis == 2 atau jenis == 3 atau jenis == 4) {
+        balik 0 - 1
+    }
+    induk := sis_dir_induk(jalur)
+    nama := sis_nama_dasar(jalur)
+    kalau (nama == "" atau nama == "." atau nama == "..") {
+        balik 0 - 1
+    }
+    bendera := 655553
+    kalau (k.ars == 1) {
+        bendera = 557249
+    }
+    fd := 0 - 1
+    tmp := ""
+    percobaan := 0
+    selama (percobaan < 16 dan fd < 0) {
+        acak := kripto::hex_encode(kripto::acak_byte(8))
+        tmp = induk + "/.vue-tmp-" + sis_teks_angka(sis_pid(gadai ubah k)) + "-" + acak
+        fd = sis_buka(gadai ubah k, tmp, bendera, mode)
+        percobaan = percobaan + 1
+    }
     kalau (fd < 0) {
         balik 0 - 1
     }
+    nr_fchmod := sis_nr(gadai ubah k, 33)
+    rc_fchmod := sys::panggil3(nr_fchmod, fd, mode, 0)
     rc := sis_tulis_fd(gadai ubah k, fd, isi)
     kalau (pakai_fsync == 1) {
         nr_fsync := sis_nr(gadai ubah k, 27)
         rf := sys::panggil1(nr_fsync, fd)
     }
     rc_tutup := sis_tutup(gadai ubah k, fd)
-    kalau (rc < 0) {
+    kalau (rc < 0 atau rc_fchmod != 0) {
+        rc_hapus := sis_hapus(gadai ubah k, tmp)
         balik 0 - 1
     }
-    rc_chmod := sis_chmod(gadai ubah k, jalur, mode)
+    kalau (sis_ganti_nama(gadai ubah k, tmp, jalur) != 0) {
+        rc_hapus2 := sis_hapus(gadai ubah k, tmp)
+        balik 0 - 1
+    }
+    kalau (pakai_fsync == 1) {
+        bendera_dir := 720896
+        kalau (k.ars == 1) {
+            bendera_dir = 573440
+        }
+        fd_dir := sis_buka(gadai ubah k, induk, bendera_dir, 0)
+        kalau (fd_dir >= 0) {
+            nr_fsync2 := sis_nr(gadai ubah k, 27)
+            rf2 := sys::panggil1(nr_fsync2, fd_dir)
+            rc_tutup2 := sis_tutup(gadai ubah k, fd_dir)
+        }
+    }
     balik 0
 }
 
@@ -1143,10 +1406,21 @@ f sis_tulis_berkas_cepat(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: 
     balik sis_tulis_berkas_inti(gadai ubah k, jalur, isi, mode, 0)
 }
 
+
 f sis_tambah_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks) hasil angka {
-    bendera := 132161
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
+        balik 0 - 1
+    }
+    jenis := sis_jenis(gadai ubah k, jalur)
+    kalau (jenis == 3 atau jenis == 2 atau jenis == 4) {
+        balik 0 - 1
+    }
+    kalau (jenis == 1 dan sis_nlink(gadai ubah k, jalur) != 1) {
+        balik 0 - 1
+    }
+    bendera := 656449
     kalau (k.ars == 1) {
-        bendera = 33857
+        bendera = 558145
     }
     fd := sis_buka(gadai ubah k, jalur, bendera, 384)
     kalau (fd < 0) {
@@ -1160,24 +1434,39 @@ f sis_tambah_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks) hasil angka
     balik 0
 }
 
+
 f sis_chmod(gadai ubah k: BrKeadaan, jalur: teks, mode: angka) hasil angka {
-    p := sis_cstr(jalur)
-    kalau (p == 0) {
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
         balik 0 - 1
     }
-    nr := sis_nr(gadai ubah k, 22)
-    rc := 0 - 1
-    kalau (k.ars == 1) {
-        neg := 0 - 100
-        rc = sys::panggil6(nr, neg, p, mode, 0, 0, 0)
-    } kalau tidak {
-        rc = sys::panggil3(nr, p, mode, 0)
+    jenis := sis_jenis(gadai ubah k, jalur)
+    kalau (jenis == 0 atau jenis == 3) {
+        balik 0 - 1
     }
-    rb := mem::bebas(p, teks::panjang(jalur) + 1)
+    bendera := 655360
+    kalau (k.ars == 1) {
+        bendera = 557056
+    }
+    kalau (jenis == 2) {
+        bendera = bendera + 65536
+        kalau (k.ars == 1) {
+            bendera = 557056 + 16384
+        }
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 0)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    nr := sis_nr(gadai ubah k, 33)
+    rc := sys::panggil3(nr, fd, mode, 0)
+    rc_tutup := sis_tutup(gadai ubah k, fd)
     balik rc
 }
 
 f sis_buat_dir(gadai ubah k: BrKeadaan, jalur: teks, mode: angka) hasil angka {
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
+        balik 0 - 1
+    }
     jenis := sis_jenis(gadai ubah k, jalur)
     kalau (jenis == 3) {
         balik 0 - 1
@@ -1229,6 +1518,9 @@ f sis_dir_aman(gadai ubah k: BrKeadaan, jalur: teks, mode: angka) hasil angka {
 }
 
 f sis_ganti_nama(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
+    kalau (sis_komponen_aman(gadai ubah k, dari) == 0 atau sis_komponen_aman(gadai ubah k, ke) == 0) {
+        balik 0 - 1
+    }
     pa := sis_cstr(dari)
     pb := sis_cstr(ke)
     kalau (pa == 0 atau pb == 0) {
@@ -1248,6 +1540,9 @@ f sis_ganti_nama(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
 }
 
 f sis_hapus(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
+        balik 0 - 1
+    }
     jenis := sis_jenis(gadai ubah k, jalur)
     kalau (jenis == 0) {
         balik 0
@@ -1278,11 +1573,16 @@ f sis_hapus(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     balik rc
 }
 
+
 f sis_daftar_dir(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     k.galat = 0
-    bendera := 65536
+    kalau (sis_komponen_aman(gadai ubah k, jalur) == 0) {
+        k.galat = 1
+        balik ""
+    }
+    bendera := 720896
     kalau (k.ars == 1) {
-        bendera = 16384
+        bendera = 573440
     }
     fd := sis_buka(gadai ubah k, jalur, bendera, 0)
     kalau (fd < 0) {
@@ -1296,7 +1596,8 @@ f sis_daftar_dir(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         balik ""
     }
     nr := sis_nr(gadai ubah k, 24)
-    hasil := ""
+    rc_kosong := sis_penyangga_kosong(gadai ubah k)
+    jumlah := 0
     selesai := 0
     selama (selesai == 0) {
         nb := sys::panggil3(nr, fd, buf, 65536)
@@ -1314,19 +1615,44 @@ f sis_daftar_dir(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
                 r1 := mem::baca_u8(buf, off + 17)
                 reclen := r0 + r1 * 256
                 kalau (reclen < 20) {
+                    k.galat = 1
                     off = nb
+                    selesai = 1
                 } kalau tidak {
                     nama := sis_baca_cstr(buf + off + 19, reclen - 19)
                     kalau (nama != "." dan nama != "..") {
-                        hasil = sis_daftar_tambah(hasil, nama)
+                        jumlah = jumlah + 1
+                        kalau (jumlah > 65536 atau k.buf_pakai + teks::panjang(nama) + 1 > 8388608) {
+                            k.galat = 2
+                            selesai = 1
+                            off = nb
+                        } kalau tidak kalau (sis_ada_sub(nama, "\n") == 1) {
+                            k.galat = 1
+                            selesai = 1
+                            off = nb
+                        } kalau tidak {
+                            kalau (k.buf_pakai > 0) {
+                                rc_nl := sis_penyangga_tambah(gadai ubah k, "\n")
+                            }
+                            rc_tambah := sis_penyangga_tambah(gadai ubah k, nama)
+                            kalau (rc_tambah == 0) {
+                                k.galat = 1
+                                selesai = 1
+                                off = nb
+                            }
+                        }
                     }
                     off = off + reclen
                 }
             }
         }
     }
+    hasil := sis_penyangga_teks(gadai ubah k)
     rb := mem::bebas(buf, 65536)
     rc_tutup := sis_tutup(gadai ubah k, fd)
+    kalau (k.galat != 0) {
+        balik ""
+    }
     balik sis_daftar_urut(gadai ubah k, hasil)
 }
 
@@ -1369,7 +1695,7 @@ f sis_salin(gadai ubah k: BrKeadaan, dari: teks, ke: teks, mode: angka) hasil an
     kalau (sis_jenis(gadai ubah k, ke) == 3) {
         balik 0 - 1
     }
-    isi := berkas::baca(dari)
+    isi := sis_baca_berkas(gadai ubah k, dari)
     kalau (teks::panjang(isi) != sis_ukuran(gadai ubah k, dari)) {
         balik 0 - 1
     }
@@ -1383,7 +1709,7 @@ f sis_salin_cepat(gadai ubah k: BrKeadaan, dari: teks, ke: teks, mode: angka) ha
     kalau (sis_jenis(gadai ubah k, ke) == 3) {
         balik 0 - 1
     }
-    isi := berkas::baca(dari)
+    isi := sis_baca_berkas(gadai ubah k, dari)
     kalau (teks::panjang(isi) != sis_ukuran(gadai ubah k, dari)) {
         balik 0 - 1
     }
@@ -1428,19 +1754,18 @@ f sis_taut_keras(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
     balik 0
 }
 
+
 f sis_ambil_cache_elf(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
-    kalau (sis_taut_keras(gadai ubah k, dari, ke) == 0) {
-        balik 0
-    }
     balik sis_salin_cepat(gadai ubah k, dari, ke, 448)
 }
+
 
 f sis_sha_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     kalau (sis_stat_penuh(gadai ubah k, jalur) != 1) {
         balik ""
     }
     ukuran := k.stat_ukuran
-    isi := berkas::baca(jalur)
+    isi := sis_baca_berkas(gadai ubah k, jalur)
     kalau (teks::panjang(isi) != ukuran) {
         balik ""
     }
@@ -1500,6 +1825,14 @@ f sis_tabel_hash(kunci: teks) hasil angka {
 }
 
 f sis_tabel_ambil(gadai ubah k: BrKeadaan, pilihan: angka, kolom: angka) hasil angka {
+    kalau (pilihan == 2) {
+        kalau (kolom == 0) { balik k.peta_tabel }
+        kalau (kolom == 1) { balik k.peta_kap }
+        kalau (kolom == 2) { balik k.peta_jumlah }
+        kalau (kolom == 3) { balik k.peta_arena }
+        kalau (kolom == 4) { balik k.peta_arena_kap }
+        balik k.peta_arena_pakai
+    }
     kalau (pilihan == 1) {
         kalau (kolom == 0) { balik k.graf_tabel }
         kalau (kolom == 1) { balik k.graf_kap }
@@ -1517,6 +1850,15 @@ f sis_tabel_ambil(gadai ubah k: BrKeadaan, pilihan: angka, kolom: angka) hasil a
 }
 
 f sis_tabel_taruh(gadai ubah k: BrKeadaan, pilihan: angka, kolom: angka, nilai: angka) hasil angka {
+    kalau (pilihan == 2) {
+        kalau (kolom == 0) { k.peta_tabel = nilai }
+        kalau (kolom == 1) { k.peta_kap = nilai }
+        kalau (kolom == 2) { k.peta_jumlah = nilai }
+        kalau (kolom == 3) { k.peta_arena = nilai }
+        kalau (kolom == 4) { k.peta_arena_kap = nilai }
+        kalau (kolom == 5) { k.peta_arena_pakai = nilai }
+        balik nilai
+    }
     kalau (pilihan == 1) {
         kalau (kolom == 0) { k.graf_tabel = nilai }
         kalau (kolom == 1) { k.graf_kap = nilai }
@@ -1545,7 +1887,7 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     kalau (kap <= 0 atau kap > 67108864) {
         balik 0
     }
-    ukuran_tabel := kap * 24
+    ukuran_tabel := kap * 42
     tabel := mem::alok(ukuran_tabel)
     kalau (tabel == 0) {
         balik 0
@@ -1554,6 +1896,8 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
 
     kalau (pilihan == 1) {
         k.graf_tabel = tabel
+    } kalau tidak kalau (pilihan == 2) {
+        k.peta_tabel = tabel
     } kalau tidak {
         k.memo_tabel = tabel
     }
@@ -1564,18 +1908,22 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
         rb_gagal := mem::bebas(tabel, ukuran_tabel)
         kalau (pilihan == 1) {
             k.graf_tabel = 0
+        } kalau tidak kalau (pilihan == 2) {
+            k.peta_tabel = 0
         } kalau tidak {
             k.memo_tabel = 0
         }
         balik 0
     }
     i := 0
-    selama (i < kap * 3) {
+    selama (i < kap * 4) {
         rz := mem::tulis_u64(tabel, i * 8, 0)
         i = i + 1
     }
     kalau (pilihan == 1) {
         k.graf_arena = arena
+    } kalau tidak kalau (pilihan == 2) {
+        k.peta_arena = arena
     } kalau tidak {
         k.memo_arena = arena
     }
@@ -1590,7 +1938,7 @@ f sis_tabel_kosong(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
     kalau (tabel != 0) {
         i := 0
-        batas := sis_tabel_ambil(gadai ubah k, pilihan, 1) * 3
+        batas := sis_tabel_ambil(gadai ubah k, pilihan, 1) * 4
         selama (i < batas) {
             rz := mem::tulis_u64(tabel, i * 8, 0)
             i = i + 1
@@ -1612,7 +1960,7 @@ f sis_tabel_cari(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks, h: angka)
     n := teks::panjang(kunci)
     coba := 0
     selama (coba < kap) {
-        dasar := idx * 24
+        dasar := idx * 32
         slot_h := mem::baca_u64(tabel, dasar)
         kalau (slot_h == 0) {
             balik 0 - 1
@@ -1655,36 +2003,39 @@ f sis_tabel_tumbuh(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     kalau (kap_baru <= 0 atau kap_baru > 67108864) {
         balik 0
     }
-    ukuran_baru := kap_baru * 24
+    ukuran_baru := kap_baru * 42
     tabel_baru := mem::alok(ukuran_baru)
     kalau (tabel_baru == 0) {
         balik 0
     }
     i := 0
-    selama (i < kap_baru * 3) {
+    selama (i < kap_baru * 4) {
         rz := mem::tulis_u64(tabel_baru, i * 8, 0)
         i = i + 1
     }
     j := 0
     selama (j < kap_lama) {
-        dasar := j * 24
+        dasar := j * 32
         slot_h := mem::baca_u64(tabel_lama, dasar)
         kalau (slot_h != 0) {
             idx := bit::and(slot_h, kap_baru - 1)
-            selama (mem::baca_u64(tabel_baru, idx * 24) != 0) {
+            selama (mem::baca_u64(tabel_baru, idx * 32) != 0) {
                 idx = bit::and(idx + 1, kap_baru - 1)
             }
-            rw1 := mem::tulis_u64(tabel_baru, idx * 24, slot_h)
-            rw2 := mem::tulis_u64(tabel_baru, idx * 24 + 8, mem::baca_u64(tabel_lama, dasar + 8))
-            rw3 := mem::tulis_u64(tabel_baru, idx * 24 + 16, mem::baca_u64(tabel_lama, dasar + 16))
+            rw1 := mem::tulis_u64(tabel_baru, idx * 32, slot_h)
+            rw2 := mem::tulis_u64(tabel_baru, idx * 32 + 8, mem::baca_u64(tabel_lama, dasar + 8))
+            rw3 := mem::tulis_u64(tabel_baru, idx * 32 + 16, mem::baca_u64(tabel_lama, dasar + 16))
+            rw4 := mem::tulis_u64(tabel_baru, idx * 32 + 24, mem::baca_u64(tabel_lama, dasar + 24))
         }
         j = j + 1
     }
-    rb := mem::bebas(tabel_lama, kap_lama * 24)
+    rb := mem::bebas(tabel_lama, kap_lama * 32)
 
 
     kalau (pilihan == 1) {
         k.graf_tabel = tabel_baru
+    } kalau tidak kalau (pilihan == 2) {
+        k.peta_tabel = tabel_baru
     } kalau tidak {
         k.memo_tabel = tabel_baru
     }
@@ -1741,6 +2092,8 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
 
         kalau (pilihan == 1) {
             k.graf_arena = arena_baru
+        } kalau tidak kalau (pilihan == 2) {
+            k.peta_arena = arena_baru
         } kalau tidak {
             k.memo_arena = arena_baru
         }
@@ -1760,20 +2113,43 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
 
 
     coba_sisip := 0
-    selama (mem::baca_u64(tabel, idx * 24) != 0) {
+    selama (mem::baca_u64(tabel, idx * 32) != 0) {
         idx = bit::and(idx + 1, kap - 1)
         coba_sisip = coba_sisip + 1
         kalau (coba_sisip >= kap) {
             balik 0
         }
     }
-    rw3 := mem::tulis_u64(tabel, idx * 24, h)
-    rw4 := mem::tulis_u64(tabel, idx * 24 + 8, offset)
-    rw5 := mem::tulis_u64(tabel, idx * 24 + 16, n)
+    rw3 := mem::tulis_u64(tabel, idx * 32, h)
+    rw4 := mem::tulis_u64(tabel, idx * 32 + 8, offset)
+    rw5 := mem::tulis_u64(tabel, idx * 32 + 16, n)
     rc4 := sis_tabel_taruh(gadai ubah k, pilihan, 2, jumlah + 1)
     balik 1
 }
 
+
+
+f sis_tabel_catat_nilai(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks, nilai: angka) hasil angka {
+    kalau (sis_tabel_catat(gadai ubah k, pilihan, kunci) == 0) {
+        balik 0
+    }
+    idx := sis_tabel_cari(gadai ubah k, pilihan, kunci, sis_tabel_hash(kunci))
+    kalau (idx < 0) {
+        balik 0
+    }
+    tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    rw := mem::tulis_u64(tabel, idx * 32 + 24, nilai)
+    balik 1
+}
+
+f sis_tabel_ambil_nilai(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil angka {
+    idx := sis_tabel_cari(gadai ubah k, pilihan, kunci, sis_tabel_hash(kunci))
+    kalau (idx < 0) {
+        balik 0 - 1
+    }
+    tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
+    balik mem::baca_u64(tabel, idx * 32 + 24)
+}
 
 f sis_memo_perify_kosong(gadai ubah k: BrKeadaan) hasil angka {
     k.memo_perify = ""
@@ -1874,9 +2250,12 @@ f sis_nama_dasar(jalur: teks) hasil teks {
     balik jalur
 }
 
+
 f sis_sidik_daftar_kunci() hasil teks {
-    s := "versi\nrilis\nbr\nbr-arm64\nbr-cli-arm64\nbr-cache-arm64\nbr-diagnostik-arm64\nvue-elf64-arm64\nperify-v4-arm64\nuji-jalankan-arm64"
-    s = s + "\nbr-x86_64\nbr-cli-x86_64\nbr-cache-x86_64\nbr-diagnostik-x86_64\nvue-elf64-x86_64\nperify-v4-x86_64\nperify-audit-x86_64\nuji-jalankan-x86_64"
+    s := "versi\nrilis\nbr\nbr-arm64\nbr-cli-arm64\nbr-cache-arm64\nbr-diagnostik-arm64\nvue-elf64-arm64\nperify-v4-arm64\nperify-audit-arm64\nberry-desugar-arm64\nuji-jalankan-arm64"
+    s = s + "\nbr-format-arm64\nbr-lsp-arm64\nbr-registry-arm64\nbr-pkg-arm64\nbr-silang-arm64\nbr-kunci-apk-arm64\nbr-tanda-apk-arm64\npasang-arm64"
+    s = s + "\nbr-x86_64\nbr-cli-x86_64\nbr-cache-x86_64\nbr-diagnostik-x86_64\nvue-elf64-x86_64\nperify-v4-x86_64\nperify-audit-x86_64\nberry-desugar-x86_64\nuji-jalankan-x86_64"
+    s = s + "\nbr-format-x86_64\nbr-lsp-x86_64\nbr-registry-x86_64\nbr-pkg-x86_64\nbr-silang-x86_64\nbr-kunci-apk-x86_64\nbr-tanda-apk-x86_64\npasang-x86_64"
     s = s + "\nsumber-elf-arm64\nsumber-elf-x86_64\nsumber-perify"
     balik s
 }
@@ -1951,11 +2330,11 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         balik ""
     }
     ukuran := sis_ukuran(gadai ubah k, jalur)
-    kalau (ukuran <= 0 atau ukuran > 8192) {
+    kalau (ukuran <= 0 atau ukuran > 16384) {
         k.sidik_galat = "manifest sidik distribusi rusak: ukuran tidak wajar"
         balik ""
     }
-    isi := berkas::baca(jalur)
+    isi := sis_baca_berkas(gadai ubah k, jalur)
     kalau (teks::panjang(isi) != ukuran) {
         k.sidik_galat = "manifest sidik distribusi rusak: tidak terbaca utuh"
         balik ""
@@ -2029,7 +2408,14 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         kalau (d < nd dan teks::byte_di(daftar, d) == 10) { akhir_d = 1 }
         kalau (akhir_d == 1) {
             kunci_wajib := teks::potong(daftar, awal_d, d)
-            kalau (sis_sidik_nilai(isi, kunci_wajib) == "") {
+            wajib_host := 1
+            kalau (k.ars_label == "x86_64" dan sis_pos_sub(kunci_wajib, "-arm64", 0) >= 0) {
+                wajib_host = 0
+            }
+            kalau (k.ars_label == "arm64" dan sis_pos_sub(kunci_wajib, "-x86_64", 0) >= 0) {
+                wajib_host = 0
+            }
+            kalau (wajib_host == 1 dan sis_sidik_nilai(isi, kunci_wajib) == "") {
                 k.sidik_galat = "manifest sidik distribusi rusak: kunci hilang " + kunci_wajib
                 balik ""
             }
@@ -2053,7 +2439,7 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         kalau (h < nd dan teks::byte_di(daftar, h) == 10) { akhir_h = 1 }
         kalau (akhir_h == 1) {
             kunci_h := teks::potong(daftar, awal_h, h)
-            kalau (kunci_h != "versi" dan kunci_h != "rilis") {
+            kalau (kunci_h != "versi" dan kunci_h != "rilis" dan sis_sidik_nilai(isi, kunci_h) != "") {
                 kalau (sis_sidik_hex64(sis_sidik_nilai(isi, kunci_h)) == 0) {
                     k.sidik_galat = "manifest sidik distribusi rusak: sidik bukan 64 heksa pada " + kunci_h
                     balik ""
@@ -2297,6 +2683,9 @@ f sis_env_daftar(gadai ubah k: BrKeadaan, tambahan: teks) hasil teks {
                     kunci = teks::potong(entri, 0, pos)
                 }
                 timpa := 0
+                kalau (kunci == "BR_PERIFY_BIN" atau kunci == "BR_PERIFY_SHA256" atau kunci == "VUE_PERIFY_BIN" atau kunci == "LD_PRELOAD" atau kunci == "LD_LIBRARY_PATH" atau kunci == "LD_AUDIT" atau kunci == "DYLD_INSERT_LIBRARIES" atau kunci == "DYLD_LIBRARY_PATH") {
+                    timpa = 1
+                }
                 jml_t := sis_daftar_jumlah(tambahan)
                 j := 0
                 selama (j < jml_t) {
@@ -2426,6 +2815,7 @@ f sis_tunggu(gadai ubah k: BrKeadaan, pid: angka) hasil angka {
     balik bit::geser_kanan(status, 8)
 }
 
+
 f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks) hasil angka {
     k.tangkap_out = ""
     daftar_arg := sis_pecah_enc(argv_enc)
@@ -2444,7 +2834,12 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
         balik 127
     }
     nr_pipe := sis_nr(gadai ubah k, 9)
-    rp := sys::panggil3(nr_pipe, fds, 0, 0)
+    rp := 0 - 1
+    kalau (k.ars == 1) {
+        rp = sys::panggil3(nr_pipe, fds, 524288, 0)
+    } kalau tidak {
+        rp = sys::panggil3(nr_pipe, fds, 0, 0)
+    }
     kalau (rp != 0) {
         rb_f := mem::bebas(fds, 16)
         rb_p := mem::bebas(prog, teks::panjang(prog_nama) + 1)
@@ -2456,6 +2851,8 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
     fd_w := mem::baca_u8(fds, 4) + mem::baca_u8(fds, 5) * 256
     pid := sis_fork(gadai ubah k)
     kalau (pid == 0) {
+        nr_setsid := sis_nr(gadai ubah k, 34)
+        rs := sys::panggil1(nr_setsid, 0)
         d1 := sis_dup2(gadai ubah k, fd_w, 1)
         d2 := sis_dup2(gadai ubah k, fd_w, 2)
         fd_null := sis_buka(gadai ubah k, "/dev/null", 0, 0)
@@ -2480,15 +2877,105 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
         balik 127
     }
     c5 := sis_tutup(gadai ubah k, fd_w)
-    keluar := sis_baca_fd_semua(gadai ubah k, fd_r, 8388608)
+    nr_fcntl := sis_nr(gadai ubah k, 37)
+    bendera_fd := sys::panggil3(nr_fcntl, fd_r, 3, 0)
+    kalau (bendera_fd >= 0) {
+        rf := sys::panggil3(nr_fcntl, fd_r, 4, bit::or(bendera_fd, 2048))
+    }
+    buf := mem::alok(65536)
+    rc_kosong := sis_penyangga_kosong(gadai ubah k)
+    mulai := sis_waktu(gadai ubah k, 1)
+    batas_detik := 300
+    rc_paksa := 0
+    eof := 0
+    selesai_anak := 0
+    status_anak := 127
+    selama (eof == 0 atau selesai_anak == 0) {
+        kalau (eof == 0) {
+            nr_baca := sis_nr(gadai ubah k, 1)
+            nb := sys::panggil3(nr_baca, fd_r, buf, 65536)
+            kalau (nb == 0) {
+                eof = 1
+            }
+            kalau (nb > 0) {
+                kalau (k.buf_pakai + nb > 8388608) {
+                    rc_paksa = 125
+                    eof = 1
+                } kalau tidak {
+                    rc_tambah := sis_penyangga_tambah_mem(gadai ubah k, buf, nb)
+                    kalau (rc_tambah == 0) {
+                        rc_paksa = 125
+                        eof = 1
+                    }
+                }
+            }
+        }
+        kalau (selesai_anak == 0) {
+            stbuf := mem::alok(32)
+            i0 := 0
+            selama (i0 < 32) {
+                rz := mem::tulis_u8(stbuf, i0, 0)
+                i0 = i0 + 1
+            }
+            nr_tunggu := sis_nr(gadai ubah k, 13)
+            wp := sys::panggil6(nr_tunggu, pid, stbuf, 1, 0, 0, 0)
+            kalau (wp == pid) {
+                status := mem::baca_u8(stbuf, 0) + mem::baca_u8(stbuf, 1) * 256
+                sinyal := bit::and(status, 127)
+                kalau (sinyal != 0) {
+                    status_anak = 128 + sinyal
+                } kalau tidak {
+                    status_anak = bit::geser_kanan(status, 8)
+                }
+                selesai_anak = 1
+            }
+            kalau (wp < 0) {
+                selesai_anak = 1
+            }
+            rb_st := mem::bebas(stbuf, 32)
+        }
+        kalau (rc_paksa != 0 dan selesai_anak == 0) {
+            nr_kill := sis_nr(gadai ubah k, 30)
+            rk1 := sys::panggil3(nr_kill, 0 - pid, 9, 0)
+            rk2 := sys::panggil3(nr_kill, pid, 9, 0)
+        }
+        kalau (eof == 0 atau selesai_anak == 0) {
+            sekarang := sis_waktu(gadai ubah k, 1)
+            kalau (sekarang - mulai >= batas_detik) {
+                kalau (rc_paksa == 0) {
+                    rc_paksa = 124
+                }
+                nr_kill2 := sis_nr(gadai ubah k, 30)
+                rk3 := sys::panggil3(nr_kill2, 0 - pid, 9, 0)
+                rk4 := sys::panggil3(nr_kill2, pid, 9, 0)
+                kalau (selesai_anak == 0) {
+                    status_anak = sis_tunggu(gadai ubah k, pid)
+                    selesai_anak = 1
+                }
+                eof = 1
+            } kalau tidak {
+                tidur := sis_tidur_ms(gadai ubah k, 5)
+            }
+        }
+    }
     c6 := sis_tutup(gadai ubah k, fd_r)
-    rc := sis_tunggu(gadai ubah k, pid)
+    rb_buf := mem::bebas(buf, 65536)
+    keluar := sis_penyangga_teks(gadai ubah k)
+    kalau (rc_paksa == 125) {
+        keluar = keluar + "\n[keluaran anak melebihi batas 8 MiB dan proses dihentikan]\n"
+    }
+    kalau (rc_paksa == 124) {
+        keluar = keluar + "\n[proses anak melebihi batas waktu 300 detik dan dihentikan]\n"
+    }
     k.tangkap_out = keluar
     rb_f3 := mem::bebas(fds, 16)
     rb_p3 := mem::bebas(prog, teks::panjang(prog_nama) + 1)
     ra3 := sis_bebas_argv(argv, daftar_arg, jml_arg)
     re3 := sis_bebas_argv(envp, daftar_env, jml_env)
-    balik rc
+    kalau (rc_paksa != 0) {
+        balik rc_paksa
+    }
+    balik status_anak
 }
 
 f sis_jalan_waris(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks) hasil angka {
@@ -2619,13 +3106,12 @@ f sis_inisialisasi(gadai ubah k: BrKeadaan) hasil angka {
     um := sis_umask(gadai ubah k, 63)
 
 
-    awalan_bin := "bin/"
-    kalau (sis_teks_dari(k.akar) != "." dan sis_teks_dari(k.akar) != "") {
-        awalan_bin = sis_teks_dari(k.akar) + "/bin/"
-    }
-    k.perify_bin = awalan_bin + "perify-v4-" + sis_teks_dari(k.ars_label)
-    k.compiler_bin = awalan_bin + "vue-elf64-" + sis_teks_dari(k.ars_label)
-    k.audit_bin = awalan_bin + "perify-audit-" + sis_teks_dari(k.ars_label)
+    k.fd_kunci = 0 - 1
+    k.bv_sidik_awal = ""
+    k.rahasia_cache = ""
+    k.perify_bin = sis_alat_jalur(gadai ubah k, "perify-v4-" + sis_teks_dari(k.ars_label))
+    k.compiler_bin = sis_alat_jalur(gadai ubah k, "vue-elf64-" + sis_teks_dari(k.ars_label))
+    k.audit_bin = sis_alat_jalur(gadai ubah k, "perify-audit-" + sis_teks_dari(k.ars_label))
     balik 0
 }
 
@@ -2637,9 +3123,6 @@ f sis_di_akar_toolchain(gadai ubah k: BrKeadaan) hasil angka {
             balik 1
         }
         balik 0
-    }
-    kalau (sis_jenis(gadai ubah k, "arsitek-vu/br-cli.vu") == 1 dan sis_jenis(gadai ubah k, "bin") == 2) {
-        balik 1
     }
     balik 0
 }

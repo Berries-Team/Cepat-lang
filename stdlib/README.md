@@ -1,25 +1,36 @@
-# stdlib
+# Pustaka standar Vue-Lang
 
-Pustaka standar Vue Lang untuk memori, teks, berkas, UI, Berry, dan layanan APK.
-
-Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
+Modul `.vu` berbahasa Indonesia untuk data, jaringan, sistem, UI
+Berry, Cherry Engine, modul `situs`, dan layanan APK.
 
 ## Subfolder
 
-- [`apk/`](apk/README.md)
-- [`berry/`](berry/README.md)
-- [`berry_vue/`](berry_vue/README.md)
-- [`data/`](data/README.md)
-- [`jaringan/`](jaringan/README.md)
-- [`kripto/`](kripto/README.md)
-- [`sistem/`](sistem/README.md)
-- [`ui/`](ui/README.md)
-- [`vgd/`](vgd/README.md)
-- [`vulkan/`](vulkan/README.md)
-- [`web/`](web/README.md)
+- `android/`
+- `apk/`
+- `berry/`
+- `berry_vue/`
+- `cherry/`
+- `data/`
+- `desimal/`
+- `gambar/`
+- `grafis3/`
+- `jaringan/`
+- `konkurensi/`
+- `kripto/`
+- `profil/`
+- `sesuai_perlu/`
+- `sistem/`
+- `situs/`
+- `ui/`
+- `vgd/`
+- `vulkan/`
+- `web/`
 
-## Berkas
+## Berkas akar
 
 - `berry.vu`
 - `kripto_tier1.vu`
+- `matriks.vu`
 - `vulkan.vu`
+
+Lisensi: Apache-2.0, lihat `LICENSE` dan `COPYRIGHT.md` di akar repo.

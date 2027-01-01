@@ -1,4 +1,5 @@
 masukan <arus>
+masukan "token-bersama.vu"
 masukan <teks>
 masukan <berkas>
 masukan <sistem>
@@ -633,6 +634,9 @@ f cek_sumber_taint(isi: teks) hasil angka {
     kalau (ada_subteks(isi, "sistem::env(") == 1) {
         balik 1
     }
+    kalau (ada_subteks(isi, "arus::ambil_baris(") == 1) {
+        balik 1
+    }
     balik 0
 }
 
@@ -645,7 +649,8 @@ f sanitizer_nyata(kode: teks, nama: teks) hasil angka {
     kalau (hitung_subteks(kode, panggil) < 2) {
         balik 0
     }
-    balik 1
+    hasil_nyata := pf_sanitizer_nyata(kode, nama)
+    balik hasil_nyata
 }
 
 f cek_taint_sanitasi(isi: teks) hasil angka {
@@ -2246,6 +2251,448 @@ f cek_kata_kunci_h(isi: teks) hasil angka {
 }
 
 
+f pf_peta_ambil(daftar: teks, kunci: teks) hasil teks {
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        e := entri_ke(daftar, i)
+        p := cari_subteks(e, "=")
+        kalau (p > 0) {
+            k := teks::potong(e, 0, p)
+            kalau (k == kunci) {
+                v := teks::potong(e, p + 1, teks::panjang(e))
+                balik v
+            }
+        }
+        i = i + 1
+    }
+    balik ""
+}
+f pf_peta_hapus(daftar: teks, kunci: teks) hasil teks {
+    out := ""
+    jml := jumlah_entri(daftar)
+    i := 0
+    selama (i < jml) {
+        e := entri_ke(daftar, i)
+        p := cari_subteks(e, "=")
+        simpan := 1
+        kalau (p > 0) {
+            k := teks::potong(e, 0, p)
+            kalau (k == kunci) {
+                simpan = 0
+            }
+        }
+        kalau (simpan == 1) {
+            out = tambah_entri(out, e)
+        }
+        i = i + 1
+    }
+    balik out
+}
+f pf_peta_set(daftar: teks, kunci: teks, nilai: teks) hasil teks {
+    out := pf_peta_hapus(daftar, kunci)
+    e := kunci + "="
+    e = e + nilai
+    out = tambah_entri(out, e)
+    balik out
+}
+f pf_akar(alias: teks, nm: teks) hasil teks {
+    cur := nm
+    langkah := 0
+    selama (langkah < 32) {
+        nxt := pf_peta_ambil(alias, cur)
+        kalau (teks::panjang(nxt) == 0) {
+            balik cur
+        }
+        cur = nxt
+        langkah = langkah + 1
+    }
+    balik cur
+}
+f pf_literal_angka(s: teks) hasil angka {
+    t := pangkas_spasi(s)
+    n := teks::panjang(t)
+    kalau (n == 0) {
+        balik -2
+    }
+    i := 0
+    neg := 0
+    b0 := teks::byte_di(t, 0)
+    kalau (b0 == 45) {
+        neg = 1
+        i = 1
+    }
+    kalau (i >= n) {
+        balik -2
+    }
+    v := 0
+    selama (i < n) {
+        b := teks::byte_di(t, i)
+        kalau (b < 48 atau b > 57) {
+            balik -2
+        }
+        v = v * 10 + b - 48
+        i = i + 1
+    }
+    kalau (neg == 1) {
+        balik 0 - v
+    }
+    balik v
+}
+f pf_arg_ke(ln: teks, pref: teks, ke: angka) hasil teks {
+    idx := cari_subteks(ln, pref)
+    kalau (idx < 0) {
+        balik ""
+    }
+    n := teks::panjang(ln)
+    i := idx + teks::panjang(pref)
+    dalam := 1
+    arg_no := 0
+    awal := i
+    selama (i < n) {
+        b := teks::byte_di(ln, i)
+        kalau (b == 40) {
+            dalam = dalam + 1
+        }
+        kalau (b == 41) {
+            dalam = dalam - 1
+            kalau (dalam == 0) {
+                kalau (arg_no == ke) {
+                    pot := teks::potong(ln, awal, i)
+                    balik pangkas_spasi(pot)
+                }
+                balik ""
+            }
+        }
+        kalau (b == 44 dan dalam == 1) {
+            kalau (arg_no == ke) {
+                pot2 := teks::potong(ln, awal, i)
+                balik pangkas_spasi(pot2)
+            }
+            arg_no = arg_no + 1
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik ""
+}
+f pf_ada_kata(ln: teks, kata: teks) hasil angka {
+    n := teks::panjang(ln)
+    m := teks::panjang(kata)
+    kalau (m == 0 atau n < m) {
+        balik 0
+    }
+    i := 0
+    batas := n - m
+    selama (i <= batas) {
+        pot := teks::potong(ln, i, i + m)
+        kalau (pot == kata) {
+            kiri_ok := 1
+            kanan_ok := 1
+            kalau (i > 0) {
+                kiri_ok = 1 - byte_ident(teks::byte_di(ln, i - 1))
+            }
+            kalau (i + m < n) {
+                kanan_ok = 1 - byte_ident(teks::byte_di(ln, i + m))
+            }
+            kalau (kiri_ok == 1 dan kanan_ok == 1) {
+                balik 1
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+f pf_lhs_rhs(ln: teks) hasil teks {
+    n := teks::panjang(ln)
+    i := 0
+    lagi := 1
+    selama (i < n dan lagi == 1) {
+        b := teks::byte_di(ln, i)
+        kalau (byte_ident(b) == 1) {
+            i = i + 1
+        } kalau tidak {
+            lagi = 0
+        }
+    }
+    kalau (i == 0) {
+        balik ""
+    }
+    nm := teks::potong(ln, 0, i)
+    j := lewati_spasi(ln, i)
+    kalau (j < n dan teks::byte_di(ln, j) == 58) {
+        j = j + 1
+    }
+    kalau (j >= n atau teks::byte_di(ln, j) != 61) {
+        balik ""
+    }
+    kalau (j + 1 < n dan teks::byte_di(ln, j + 1) == 61) {
+        balik ""
+    }
+    rhs := teks::potong(ln, j + 1, n)
+    out := nm + "|"
+    out = out + pangkas_spasi(rhs)
+    balik out
+}
+f pf_sanitizer_nyata(isi: teks, nama: teks) hasil angka {
+    def := "f " + nama + "("
+    idx := cari_subteks(isi, def)
+    kalau (idx < 0) {
+        balik 0
+    }
+    n := teks::panjang(isi)
+    akhir := idx + 6000
+    kalau (akhir > n) {
+        akhir = n
+    }
+    badan := teks::potong(isi, idx, akhir)
+    nxt := cari_subteks_dari(badan, "\nf ", 10)
+    kalau (nxt > 0) {
+        badan = teks::potong(badan, 0, nxt)
+    }
+    kalau (ada_subteks(badan, "kalau") == 0) {
+        balik 0
+    }
+    bukti := 0
+    kalau (ada_subteks(badan, "../") == 1) { bukti = 1 }
+    kalau (ada_subteks(badan, "byte_di") == 1) { bukti = 1 }
+    kalau (ada_subteks(badan, "balik \"\"") == 1) { bukti = 1 }
+    kalau (ada_subteks(badan, "balik 0") == 1) { bukti = 1 }
+    kalau (ada_subteks(badan, "dari_byte") == 1) { bukti = 1 }
+    balik bukti
+}
+f pf_nama_panggil(rhs: teks) hasil teks {
+    n := teks::panjang(rhs)
+    i := 0
+    lagi := 1
+    selama (i < n dan lagi == 1) {
+        b := teks::byte_di(rhs, i)
+        kalau (byte_ident(b) == 1) {
+            i = i + 1
+        } kalau tidak {
+            lagi = 0
+        }
+    }
+    kalau (i == 0 atau i >= n) {
+        balik ""
+    }
+    kalau (teks::byte_di(rhs, i) != 40) {
+        balik ""
+    }
+    nm := teks::potong(rhs, 0, i)
+    balik nm
+}
+f cek_lanjut_perify(isi: teks) hasil teks {
+    alias := ""
+    bebas_set := ""
+    ukuran := ""
+    alok_loop := ""
+    taint := ""
+    tumpuk := ""
+    n := teks::panjang(isi)
+    awal := 0
+    i := 0
+    baris_no := 1
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) {
+            akhir_b = 1
+        } kalau tidak {
+            kalau (teks::byte_di(isi, i) == 10) {
+                akhir_b = 1
+            }
+        }
+        kalau (akhir_b == 1) {
+            kalau (i > awal) {
+                ln0 := teks::potong(isi, awal, i)
+                ln := pangkas_spasi(bersihkan_baris_kode(ln0))
+                nm_fn := nama_fungsi_baris(ln)
+                kalau (teks::panjang(nm_fn) > 0) {
+                    alias = ""
+                    bebas_set = ""
+                    ukuran = ""
+                    alok_loop = ""
+                    taint = ""
+                    tumpuk = ""
+                }
+                loop_depth := hitung_subteks(tumpuk, "L")
+                kalau (awalan_teks(ln, "selama") == 1) {
+                    loop_depth = loop_depth + 1
+                }
+                lr := pf_lhs_rhs(ln)
+                lhs := ""
+                rhs := ""
+                kalau (teks::panjang(lr) > 0) {
+                    pipa := cari_subteks(lr, "|")
+                    lhs = teks::potong(lr, 0, pipa)
+                    rhs = teks::potong(lr, pipa + 1, teks::panjang(lr))
+                }
+                kalau (ada_subteks(ln, "mem::alok(") == 1 dan teks::panjang(lhs) > 0) {
+                    arg_alok := pf_arg_ke(ln, "mem::alok(", 0)
+                    lit := pf_literal_angka(arg_alok)
+                    neg_expr := 0
+                    kalau (awalan_teks(arg_alok, "0 -") == 1) { neg_expr = 1 }
+                    kalau (awalan_teks(arg_alok, "0-") == 1) { neg_expr = 1 }
+                    kalau (lit == 0 atau lit == -1 atau neg_expr == 1) {
+                        balik angka_ke_teks(baris_no) + "|ukuran mem::alok tidak valid nol atau negatif"
+                    }
+                    akar_lhs := pf_akar(alias, lhs)
+                    bebas_set = hapus_entri(bebas_set, akar_lhs)
+                    bebas_set = hapus_entri(bebas_set, lhs)
+                    alias = pf_peta_hapus(alias, lhs)
+                    kalau (lit > 0) {
+                        ukuran = pf_peta_set(ukuran, lhs, angka_ke_teks(lit))
+                    } kalau tidak {
+                        ukuran = pf_peta_hapus(ukuran, lhs)
+                    }
+                    alok_loop = pf_peta_set(alok_loop, lhs, angka_ke_teks(loop_depth))
+                } kalau tidak {
+                    kalau (teks::panjang(lhs) > 0 dan teks::panjang(rhs) > 0) {
+                        akar_rhs := pf_akar(alias, rhs)
+                        rhs_dikenal := 0
+                        kalau (teks::panjang(pf_peta_ambil(ukuran, akar_rhs)) > 0) { rhs_dikenal = 1 }
+                        kalau (teks::panjang(pf_peta_ambil(alok_loop, akar_rhs)) > 0) { rhs_dikenal = 1 }
+                        kalau (teks::panjang(pf_peta_ambil(alias, rhs)) > 0) { rhs_dikenal = 1 }
+                        kalau (rhs_dikenal == 1 dan pf_literal_angka(rhs) == -2) {
+                            alias = pf_peta_set(alias, lhs, akar_rhs)
+                        }
+                    }
+                }
+                kalau (ada_subteks(ln, "mem::bebas(") == 1) {
+                    p_beb := ambil_arg_ptr(ln, "mem::bebas(")
+                    kalau (teks::panjang(p_beb) > 0) {
+                        akar_beb := pf_akar(alias, p_beb)
+                        kalau (ada_entri(bebas_set, akar_beb) == 1 dan p_beb != akar_beb) {
+                            balik angka_ke_teks(baris_no) + "|celah double-free lewat alias pointer"
+                        }
+                        sz_beb := pf_literal_angka(pf_arg_ke(ln, "mem::bebas(", 1))
+                        sz_alok := pf_literal_angka(pf_peta_ambil(ukuran, akar_beb))
+                        kalau (sz_beb > 0 dan sz_alok > 0 dan sz_beb != sz_alok) {
+                            balik angka_ke_teks(baris_no) + "|ukuran mem::bebas tidak sama dengan ukuran mem::alok"
+                        }
+                        lvl_alok := pf_literal_angka(pf_peta_ambil(alok_loop, akar_beb))
+                        atas := ""
+                        kalau (teks::panjang(tumpuk) > 0) {
+                            atas = teks::potong(tumpuk, teks::panjang(tumpuk) - 1, teks::panjang(tumpuk))
+                        }
+                        kalau (lvl_alok >= 0 dan loop_depth > lvl_alok dan atas == "L") {
+                            balik angka_ke_teks(baris_no) + "|mem::bebas di dalam loop untuk alokasi di luar loop"
+                        }
+                        bebas_set = tambah_entri(bebas_set, akar_beb)
+                    }
+                }
+                akses := ""
+                lebar := 0
+                kalau (ada_subteks(ln, "mem::baca_u8(") == 1) { akses = "mem::baca_u8("; lebar = 1 }
+                kalau (ada_subteks(ln, "mem::tulis_u8(") == 1) { akses = "mem::tulis_u8("; lebar = 1 }
+                kalau (ada_subteks(ln, "mem::baca_u32(") == 1) { akses = "mem::baca_u32("; lebar = 4 }
+                kalau (ada_subteks(ln, "mem::tulis_u32(") == 1) { akses = "mem::tulis_u32("; lebar = 4 }
+                kalau (ada_subteks(ln, "mem::baca_u64(") == 1) { akses = "mem::baca_u64("; lebar = 8 }
+                kalau (ada_subteks(ln, "mem::tulis_u64(") == 1) { akses = "mem::tulis_u64("; lebar = 8 }
+                kalau (teks::panjang(akses) > 0) {
+                    p_aks := ambil_arg_ptr(ln, akses)
+                    kalau (teks::panjang(p_aks) > 0) {
+                        akar_aks := pf_akar(alias, p_aks)
+                        kalau (ada_entri(bebas_set, akar_aks) == 1 dan p_aks != akar_aks) {
+                            balik angka_ke_teks(baris_no) + "|celah use-after-free lewat alias pointer"
+                        }
+                        off_s := pf_arg_ke(ln, akses, 1)
+                        off := pf_literal_angka(off_s)
+                        kalau (off == -1 atau awalan_teks(off_s, "0 -") == 1 atau awalan_teks(off_s, "0-") == 1) {
+                            balik angka_ke_teks(baris_no) + "|offset akses memori negatif"
+                        }
+                        sz_aks := pf_literal_angka(pf_peta_ambil(ukuran, akar_aks))
+                        kalau (off >= 0 dan sz_aks > 0 dan off + lebar > sz_aks) {
+                            balik angka_ke_teks(baris_no) + "|akses memori di luar ukuran alokasi"
+                        }
+                    }
+                }
+                kalau (teks::panjang(lhs) > 0) {
+                    sumber := 0
+                    kalau (ada_subteks(rhs, "sistem::arg_ambil(") == 1) { sumber = 1 }
+                    kalau (ada_subteks(rhs, "arus::ambil_baris(") == 1) { sumber = 1 }
+                    kalau (ada_subteks(rhs, "arus::baca(") == 1) { sumber = 1 }
+                    kalau (ada_subteks(rhs, "sistem::env(") == 1) { sumber = 1 }
+                    kalau (ada_subteks(rhs, "jaringan::terima(") == 1) { sumber = 1 }
+                    kotor := sumber
+                    jml_t := jumlah_entri(taint)
+                    it := 0
+                    selama (it < jml_t) {
+                        v_t := entri_ke(taint, it)
+                        kalau (pf_ada_kata(rhs, v_t) == 1) {
+                            kotor = 1
+                        }
+                        it = it + 1
+                    }
+                    nama_san := pf_nama_panggil(rhs)
+                    san_nyata := 0
+                    kalau (teks::panjang(nama_san) > 0) {
+                        aw_san := 0
+                        kalau (awalan_teks(nama_san, "saring") == 1) { aw_san = 1 }
+                        kalau (awalan_teks(nama_san, "validasi") == 1) { aw_san = 1 }
+                        kalau (awalan_teks(nama_san, "bersih") == 1) { aw_san = 1 }
+                        kalau (nama_san == "kutip_sh") { aw_san = 1 }
+                        kalau (aw_san == 1 dan pf_sanitizer_nyata(isi, nama_san) == 1) {
+                            san_nyata = 1
+                        }
+                    }
+                    kalau (kotor == 1 dan san_nyata == 0) {
+                        kalau (ada_entri(taint, lhs) == 0) {
+                            taint = tambah_entri(taint, lhs)
+                        }
+                    }
+                    kalau (san_nyata == 1) {
+                        taint = hapus_entri(taint, lhs)
+                    }
+                }
+                sink := ""
+                kalau (ada_subteks(ln, "sistem::jalankan(") == 1) { sink = "sistem::jalankan(" }
+                kalau (ada_subteks(ln, "berkas::hapus(") == 1) { sink = "berkas::hapus(" }
+                kalau (teks::panjang(sink) > 0) {
+                    arg_sink := pf_arg_ke(ln, sink, 0)
+                    jml_t2 := jumlah_entri(taint)
+                    it2 := 0
+                    selama (it2 < jml_t2) {
+                        v_t2 := entri_ke(taint, it2)
+                        kalau (pf_ada_kata(arg_sink, v_t2) == 1) {
+                            balik angka_ke_teks(baris_no) + "|aliran data kotor taint masuk sink tanpa sanitasi nyata"
+                        }
+                        it2 = it2 + 1
+                    }
+                    kalau (ada_subteks(arg_sink, "arus::ambil_baris(") == 1 atau ada_subteks(arg_sink, "sistem::arg_ambil(") == 1) {
+                        balik angka_ke_teks(baris_no) + "|aliran data kotor taint masuk sink tanpa sanitasi nyata"
+                    }
+                }
+                is_loop := 0
+                kalau (awalan_teks(ln, "selama") == 1) { is_loop = 1 }
+                bi := 0
+                bn := teks::panjang(ln)
+                selama (bi < bn) {
+                    bb := teks::byte_di(ln, bi)
+                    kalau (bb == 123) {
+                        kalau (is_loop == 1) {
+                            tumpuk = tumpuk + "L"
+                            is_loop = 0
+                        } kalau tidak {
+                            tumpuk = tumpuk + "B"
+                        }
+                    }
+                    kalau (bb == 125) {
+                        kalau (teks::panjang(tumpuk) > 0) {
+                            tumpuk = teks::potong(tumpuk, 0, teks::panjang(tumpuk) - 1)
+                        }
+                    }
+                    bi = bi + 1
+                }
+            }
+            awal = i + 1
+            baris_no = baris_no + 1
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
 f perify_satu(target: teks, mode_batch: angka) hasil angka {
     tn := teks::panjang(target)
     kalau (target == "--bebas") {
@@ -2330,6 +2777,8 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
         _ce3 := cetak_item_eror(1, target, "berkas melebihi batas pindai 16 MiB (ditolak demi keamanan)", "196")
         balik 1
     }
+    galat_lanjut := cek_lanjut_perify(isi)
+    galat_validasi := validasi_lanjut(isi)
     alok_jml := 0
     bebas_jml := 0
     u16_jml := 0
@@ -2727,6 +3176,12 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
     kalau (kata_h_baris > 0) {
         jml_eror = jml_eror + 1
     }
+    kalau (teks::panjang(galat_lanjut) > 0) {
+        jml_eror = jml_eror + 1
+    }
+    kalau (teks::panjang(galat_validasi) > 0) {
+        jml_eror = jml_eror + 1
+    }
     kalau (jml_eror > 0) {
         arus::baris("x gagal")
         arus::baris("")
@@ -2813,6 +3268,21 @@ f perify_satu(target: teks, mode_batch: angka) hasil angka {
             s_kata_h := angka_ke_teks(kata_h_baris)
             loc_h = loc_h + s_kata_h
             _ce := cetak_item_eror(no_e, loc_h, "kata kunci VUE013/VUE014 untuk atau pilih belum didukung atau henti lanjut di luar selama", "196")
+        }
+        kalau (teks::panjang(galat_lanjut) > 0) {
+            no_e = no_e + 1
+            pipa_gl := cari_subteks(galat_lanjut, "|")
+            loc_gl := target + ":"
+            loc_gl = loc_gl + teks::potong(galat_lanjut, 0, pipa_gl)
+            pesan_gl := teks::potong(galat_lanjut, pipa_gl + 1, teks::panjang(galat_lanjut))
+            _ce := cetak_item_eror(no_e, loc_gl, pesan_gl, "196")
+        }
+        kalau (teks::panjang(galat_validasi) > 0) {
+            no_e = no_e + 1
+            kode_gv := vl_bagian(galat_validasi, 0)
+            pesan_gv := vl_bagian(galat_validasi, 2)
+            pesan_gv = kode_gv + " " + pesan_gv
+            _ce := cetak_item_eror(no_e, target, pesan_gv, "196")
         }
     }
     ada_dtor := ada_dtor_def

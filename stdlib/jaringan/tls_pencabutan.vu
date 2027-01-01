@@ -460,6 +460,53 @@ f cabut_alg_hash_cert_id(buf: angka, batas: angka, pos: angka, arena: angka) has
 }
 
 
+f cabut_validasi_delegasi(resp: angka, cp: angka, c_len: angka, issuer: angka, issuer_info: angka, sekarang: angka, arena: angka, delegasi_info: angka) hasil angka {
+    neg := 0 - 1
+    r := x509_urai_sertifikat(resp + cp, c_len, delegasi_info, arena)
+    kalau (r < 0) {
+        balik neg
+    }
+    nb := mem::baca_u64(delegasi_info, 72)
+    na := mem::baca_u64(delegasi_info, 80)
+    kalau (sekarang < nb) {
+        balik neg
+    }
+    kalau (sekarang > na) {
+        balik neg
+    }
+    is_ca := mem::baca_u64(delegasi_info, 128)
+    kalau (is_ca == 1) {
+        balik neg
+    }
+    ku := mem::baca_u64(delegasi_info, 144)
+    kalau (ku != neg) {
+        kalau (bit::and(ku, 1) == 0) {
+            balik neg
+        }
+    }
+    eku_ada := mem::baca_u64(delegasi_info, 152)
+    eku_ocsp := mem::baca_u64(delegasi_info, 232)
+    kalau (eku_ada != 1) {
+        balik neg
+    }
+    kalau (eku_ocsp != 1) {
+        balik neg
+    }
+    nocheck := mem::baca_u64(delegasi_info, 240)
+    kalau (nocheck != 1) {
+        balik neg
+    }
+    rn := x509_cek_nama_issuer(resp + cp, delegasi_info, issuer, issuer_info)
+    kalau (rn < 0) {
+        balik neg
+    }
+    rt := x509_verifikasi_tanda_tangan(issuer, issuer_info, resp + cp, delegasi_info, arena)
+    kalau (rt < 0) {
+        balik neg
+    }
+    balik 0
+}
+
 f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angka, serial: angka, serial_len: angka, sekarang: angka, wajib_next: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (resp == 0 atau issuer == 0 atau arena == 0) {
@@ -489,6 +536,13 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
     }
     kunci_off := mem::baca_u64(kunci, 0)
     kunci_len := mem::baca_u64(kunci, 8)
+    signer_buf := issuer
+    signer_info := issuer_info
+    signer_subj_off := subj_off
+    signer_subj_len := subj_len
+    signer_kunci_ptr := issuer + kunci_off
+    signer_kunci_len := kunci_len
+    delegasi_info := arena + 6144
     meta := arena + 4608
     meta2 := arena + 4672
     meta3 := arena + 4736
@@ -612,6 +666,8 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
             balik neg
         }
         jumlah_cert := 0
+        delegasi_cp := 0 - 1
+        delegasi_len := 0
         cp := certs_pos
         selama (cp < certs_akhir) {
             rc3 := x509_baca_tlv_tag(resp, certs_akhir, cp, 48, meta2)
@@ -619,17 +675,45 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
                 balik neg
             }
             c_akhir := mem::baca_u64(meta2, 32)
-            kalau (c_akhir - cp != issuer_len) {
-                balik neg
+            c_len := c_akhir - cp
+            sama_issuer := 0
+            kalau (c_len == issuer_len) {
+                kalau (x509_byte_sama(resp, cp, issuer, 0, issuer_len) == 1) {
+                    sama_issuer = 1
+                }
             }
-            kalau (x509_byte_sama(resp, cp, issuer, 0, issuer_len) != 1) {
-                balik neg
+            kalau (sama_issuer == 0) {
+                kalau (delegasi_cp >= 0) {
+                    balik neg
+                }
+                rd := cabut_validasi_delegasi(resp, cp, c_len, issuer, issuer_info, sekarang, arena, delegasi_info)
+                kalau (rd < 0) {
+                    balik neg
+                }
+                delegasi_cp = cp
+                delegasi_len = c_len
             }
             cp = c_akhir
             jumlah_cert = jumlah_cert + 1
+            kalau (jumlah_cert > 4) {
+                balik neg
+            }
         }
-        kalau (cp != certs_akhir atau jumlah_cert != 1) {
+        kalau (cp != certs_akhir atau jumlah_cert < 1) {
             balik neg
+        }
+        kalau (delegasi_cp >= 0) {
+            signer_buf = resp + delegasi_cp
+            signer_info = delegasi_info
+            signer_subj_off = mem::baca_u64(delegasi_info, 56)
+            signer_subj_len = mem::baca_u64(delegasi_info, 64)
+            kunci_d := arena + 81984
+            rk2 := cabut_kunci_pub_issuer(signer_buf, delegasi_len, delegasi_info, arena, kunci_d)
+            kalau (rk2 < 0) {
+                balik neg
+            }
+            signer_kunci_ptr = signer_buf + mem::baca_u64(kunci_d, 0)
+            signer_kunci_len = mem::baca_u64(kunci_d, 8)
         }
     }
 
@@ -671,10 +755,10 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         nama_off := mem::baca_u64(meta2, 24)
         nama_len := mem::baca_u64(meta2, 8)
         nama_akhir := mem::baca_u64(meta2, 32)
-        kalau (nama_len != subj_len) {
+        kalau (nama_len != signer_subj_len) {
             balik neg
         }
-        kalau (x509_byte_sama(resp, nama_off, issuer, subj_off, nama_len) != 1) {
+        kalau (x509_byte_sama(resp, nama_off, signer_buf, signer_subj_off, nama_len) != 1) {
             balik neg
         }
         pos = nama_akhir
@@ -690,7 +774,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
             balik neg
         }
         hash_buf := arena + 82016
-        rh := sha1_hitung(issuer + kunci_off, kunci_len, hash_buf, arena + 73728)
+        rh := sha1_hitung(signer_kunci_ptr, signer_kunci_len, hash_buf, arena + 73728)
         kalau (rh < 0) {
             balik neg
         }
@@ -877,6 +961,11 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         kalau (wajib_next == 1 dan ada_next == 0) {
             balik neg
         }
+        kalau (ada_next == 0) {
+            kalau (this_update < sekarang - 604800) {
+                balik neg
+            }
+        }
         kalau (p < single_akhir) {
             rx := x509_baca_tlv_tag(resp, single_akhir, p, 161, meta2)
             kalau (rx < 0) {
@@ -937,7 +1026,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
     kalau (pos != tbs_akhir) {
         balik neg
     }
-    rver := cabut_verifikasi_tanda_tangan(issuer, issuer_info, resp, tbs_pos, tbs_len, kode_alg, sig_off, sig_len, arena)
+    rver := cabut_verifikasi_tanda_tangan(signer_buf, signer_info, resp, tbs_pos, tbs_len, kode_alg, sig_off, sig_len, arena)
     kalau (rver < 0) {
         balik neg
     }

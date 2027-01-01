@@ -1,192 +1,225 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
-
+PATH="/data/data/com.termux/files/usr/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH
+umask 022
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-HOME_DIR="${HOME:-/data/data/com.termux/files/home}"
-
-case "$0" in
-  */*) SRC_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ;;
-  *) SRC_DIR=$(pwd) ;;
-esac
-
-if [ -L "$SRC_DIR/berries.vue" ] || [ ! -f "$SRC_DIR/berries.vue" ] || [ ! -s "$SRC_DIR/berries.vue" ] || [ ! -d "$SRC_DIR/bin" ]; then
-  echo "x gagal sumber paket tidak ditemukan di $SRC_DIR" >&2
-  echo "  jalankan dari folder paket: sh install.sh" >&2
+HOME_DIR="${HOME:-}"
+gagal() {
+  echo "x gagal $1" >&2
   exit 1
-fi
-
+}
+case "$PREFIX" in
+  /*) ;;
+  *) gagal "PREFIX wajib jalur absolut" ;;
+esac
+[ "$PREFIX" != "/" ] || gagal "PREFIX tidak boleh akar"
+case "$PREFIX" in
+  *"
+"*) gagal "PREFIX tidak sah" ;;
+esac
+case "$0" in
+  */*) SRC_MENTAH=$(dirname -- "$0") ;;
+  *) gagal "jalankan dengan jalur eksplisit sh ./install.sh" ;;
+esac
+[ ! -L "$SRC_MENTAH" ] || gagal "sumber adalah symlink ditolak"
+SRC_DIR=$(CDPATH= cd -- "$SRC_MENTAH" && pwd -P)
+[ -f "$SRC_DIR/berries.vue" ] && [ ! -L "$SRC_DIR/berries.vue" ] || gagal "sumber paket tidak ditemukan di $SRC_DIR"
+[ -f "$SRC_DIR/pasang.vu" ] && [ -f "$SRC_DIR/arsitek-vu/br-cli.vu" ] || gagal "sumber paket tidak lengkap"
+[ -d "$SRC_DIR/bin" ] && [ ! -L "$SRC_DIR/bin" ] || gagal "bin sumber tidak sah"
 ARCH=$(uname -m)
 case "$ARCH" in
   aarch64|arm64) LABEL=arm64 ;;
   x86_64|amd64) LABEL=x86_64 ;;
-  *)
-    echo "x gagal arsitektur tidak didukung: $ARCH" >&2
-    exit 1
-    ;;
+  *) gagal "arsitektur tidak didukung: $ARCH" ;;
 esac
-
-if [ ! -f "$SRC_DIR/bin/br-$LABEL" ]; then
-  echo "x gagal biner br-$LABEL tidak ditemukan di $SRC_DIR/bin" >&2
-  exit 1
-fi
-
 MANIFEST="$SRC_DIR/bin/sidik-distribusi.txt"
-sidik_tolak() {
-  echo "x gagal sidik distribusi tidak sinkron: bin/$1" >&2
-  echo "  $2" >&2
-  echo "  harapan $3 aktual $4 (manifest bin/sidik-distribusi.txt)" >&2
-  echo "  biner tidak dijalankan dan instalasi lama tidak disentuh." >&2
-  echo "  Perbaikan: ambil paket utuh dari satu commit yang sama ke folder" >&2
-  echo "  baru, lalu jalankan sh install.sh dari folder itu. Jangan" >&2
-  echo "  menimpa berkas bin/ satu per satu." >&2
-  exit 1
-}
-if [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
-  sidik_tolak "br-$LABEL" "manifest sidik distribusi tidak ditemukan" "(tidak ada)" "(tidak ada)"
-fi
-if ! command -v sha256sum >/dev/null 2>&1; then
-  sidik_tolak "br-$LABEL" "sha256sum tidak tersedia untuk memeriksa sidik distribusi" "(tidak ada)" "(tidak ada)"
-fi
-KUNCI_DIKENAL=" versi rilis br br-arm64 br-cli-arm64 br-cache-arm64 br-diagnostik-arm64 vue-elf64-arm64 perify-v4-arm64 uji-jalankan-arm64 br-x86_64 br-cli-x86_64 br-cache-x86_64 br-diagnostik-x86_64 vue-elf64-x86_64 perify-v4-x86_64 perify-audit-x86_64 uji-jalankan-x86_64 sumber-elf-arm64 sumber-elf-x86_64 sumber-perify "
+[ -f "$MANIFEST" ] && [ ! -L "$MANIFEST" ] || gagal "manifest sidik distribusi tidak ditemukan"
+command -v sha256sum >/dev/null 2>&1 || gagal "sha256sum tidak tersedia"
+KUNCI_DIKENAL=" versi rilis br br-arm64 br-cli-arm64 br-cache-arm64 br-diagnostik-arm64 vue-elf64-arm64 perify-v4-arm64 perify-audit-arm64 berry-desugar-arm64 uji-jalankan-arm64 br-format-arm64 br-lsp-arm64 br-registry-arm64 br-pkg-arm64 br-silang-arm64 br-kunci-apk-arm64 br-tanda-apk-arm64 pasang-arm64 br-x86_64 br-cli-x86_64 br-cache-x86_64 br-diagnostik-x86_64 vue-elf64-x86_64 perify-v4-x86_64 perify-audit-x86_64 berry-desugar-x86_64 uji-jalankan-x86_64 br-format-x86_64 br-lsp-x86_64 br-registry-x86_64 br-pkg-x86_64 br-silang-x86_64 br-kunci-apk-x86_64 br-tanda-apk-x86_64 pasang-x86_64 sumber-elf-arm64 sumber-elf-x86_64 sumber-perify "
 TERLIHAT=" "
-V_versi="" V_rilis="" V_br=""
-V_br_arm64="" V_br_cli_arm64="" V_br_cache_arm64="" V_br_diagnostik_arm64="" V_vue_arm64="" V_perify_arm64="" V_uji_arm64=""
-V_br_x86_64="" V_br_cli_x86_64="" V_br_cache_x86_64="" V_br_diagnostik_x86_64="" V_vue_x86_64="" V_perify_x86_64="" V_audit_x86_64="" V_uji_x86_64=""
 while IFS= read -r baris || [ -n "$baris" ]; do
   case "$baris" in
-    ""|*" "*|*"	"*|*"="*"="*)
-      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: baris tidak sah" "(tidak ada)" "(tidak ada)" ;;
+    ""|*" "*|*"="*"="*) gagal "manifest sidik distribusi rusak" ;;
     *=*) ;;
-    *)
-      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: baris tanpa kunci=nilai" "(tidak ada)" "(tidak ada)" ;;
+    *) gagal "manifest sidik distribusi rusak" ;;
   esac
   kunci=${baris%%=*}
   nilai=${baris#*=}
   case "$KUNCI_DIKENAL" in
     *" $kunci "*) ;;
-    *) sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci asing $kunci" "(tidak ada)" "(tidak ada)" ;;
+    *) gagal "manifest sidik distribusi kunci asing $kunci" ;;
   esac
   case "$TERLIHAT" in
-    *" $kunci "*)
-      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci dobel $kunci" "(tidak ada)" "(tidak ada)" ;;
+    *" $kunci "*) gagal "manifest sidik distribusi kunci dobel $kunci" ;;
   esac
   TERLIHAT="$TERLIHAT$kunci "
   case "$kunci" in
-    versi) V_versi=$nilai ;;
-    rilis) V_rilis=$nilai ;;
-    br) V_br=$nilai ;;
-    br-arm64) V_br_arm64=$nilai ;;
-    br-cli-arm64) V_br_cli_arm64=$nilai ;;
-    br-cache-arm64) V_br_cache_arm64=$nilai ;;
-    br-diagnostik-arm64) V_br_diagnostik_arm64=$nilai ;;
-    vue-elf64-arm64) V_vue_arm64=$nilai ;;
-    perify-v4-arm64) V_perify_arm64=$nilai ;;
-    uji-jalankan-arm64) V_uji_arm64=$nilai ;;
-    br-x86_64) V_br_x86_64=$nilai ;;
-    br-cli-x86_64) V_br_cli_x86_64=$nilai ;;
-    br-cache-x86_64) V_br_cache_x86_64=$nilai ;;
-    br-diagnostik-x86_64) V_br_diagnostik_x86_64=$nilai ;;
-    vue-elf64-x86_64) V_vue_x86_64=$nilai ;;
-    perify-v4-x86_64) V_perify_x86_64=$nilai ;;
-    perify-audit-x86_64) V_audit_x86_64=$nilai ;;
-    uji-jalankan-x86_64) V_uji_x86_64=$nilai ;;
-    sumber-elf-arm64|sumber-elf-x86_64|sumber-perify) ;;
-  esac
-  case "$kunci" in
     versi|rilis) ;;
     *)
-      if [ "${#nilai}" -ne 64 ]; then
-        sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: sidik bukan 64 heksa pada $kunci" "(tidak ada)" "(tidak ada)"
-      fi
+      [ "${#nilai}" -eq 64 ] || gagal "manifest sidik bukan 64 heksa pada $kunci"
       case "$nilai" in
-        *[!0-9a-f]*)
-          sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: sidik bukan 64 heksa pada $kunci" "(tidak ada)" "(tidak ada)" ;;
+        *[!0-9a-f]*) gagal "manifest sidik bukan 64 heksa pada $kunci" ;;
       esac
       ;;
   esac
+  var=$(printf '%s' "$kunci" | tr '-' '_')
+  eval "V_$var=\$nilai"
 done < "$MANIFEST"
-for kunci in $KUNCI_DIKENAL; do
+for kunci in versi rilis br "br-$LABEL" "br-cli-$LABEL" "br-cache-$LABEL" "br-diagnostik-$LABEL" "vue-elf64-$LABEL" "perify-v4-$LABEL" "perify-audit-$LABEL" "berry-desugar-$LABEL" "uji-jalankan-$LABEL" "br-format-$LABEL" "br-lsp-$LABEL" "br-registry-$LABEL" "br-pkg-$LABEL" "br-silang-$LABEL" "br-kunci-apk-$LABEL" "br-tanda-apk-$LABEL" "pasang-$LABEL" sumber-elf-arm64 sumber-elf-x86_64 sumber-perify; do
   case "$TERLIHAT" in
     *" $kunci "*) ;;
-    *) sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci hilang $kunci" "(tidak ada)" "(tidak ada)" ;;
+    *) gagal "manifest sidik distribusi kunci hilang $kunci" ;;
   esac
 done
-if [ "$V_versi" != "1" ]; then
-  sidik_tolak "br-$LABEL" "manifest sidik distribusi versi tidak didukung: $V_versi" "(tidak ada)" "(tidak ada)"
-fi
-if [ "$V_rilis" != "3.3.0" ]; then
-  sidik_tolak "br-$LABEL" "manifest sidik distribusi rilis tidak cocok: $V_rilis" "(tidak ada)" "(tidak ada)"
-fi
+[ "$V_versi" = "1" ] || gagal "manifest sidik versi tidak didukung"
+[ "$V_rilis" = "3.3.0" ] || gagal "manifest sidik rilis tidak cocok"
 cek_sidik() {
-  if [ -L "$SRC_DIR/bin/$1" ] || [ ! -f "$SRC_DIR/bin/$1" ]; then
-    sidik_tolak "$1" "biner tidak ditemukan atau symlink" "$(printf '%.12s' "$2")..." "(tidak ada)"
-  fi
-  aktual=$(sha256sum "$SRC_DIR/bin/$1" | awk '{print $1}')
-  if [ "$aktual" != "$2" ]; then
-    sidik_tolak "$1" "sidik biner tidak sama dengan manifest" "$(printf '%.12s' "$2")..." "$(printf '%.12s' "$aktual")..."
-  fi
+  berkas="$SRC_DIR/bin/$1"
+  [ -f "$berkas" ] && [ ! -L "$berkas" ] || gagal "biner tidak ditemukan atau symlink bin/$1"
+  aktual=$(sha256sum "$berkas" | awk '{print $1}')
+  [ "$aktual" = "$2" ] || gagal "sidik biner tidak sama manifest bin/$1"
 }
 cek_sidik "br" "$V_br"
-if [ "$LABEL" = "arm64" ]; then
-  cek_sidik "br-arm64" "$V_br_arm64"
-  cek_sidik "br-cli-arm64" "$V_br_cli_arm64"
-  cek_sidik "br-cache-arm64" "$V_br_cache_arm64"
-  cek_sidik "br-diagnostik-arm64" "$V_br_diagnostik_arm64"
-  cek_sidik "vue-elf64-arm64" "$V_vue_arm64"
-  cek_sidik "perify-v4-arm64" "$V_perify_arm64"
-  cek_sidik "uji-jalankan-arm64" "$V_uji_arm64"
-else
-  cek_sidik "br-x86_64" "$V_br_x86_64"
-  cek_sidik "br-cli-x86_64" "$V_br_cli_x86_64"
-  cek_sidik "br-cache-x86_64" "$V_br_cache_x86_64"
-  cek_sidik "br-diagnostik-x86_64" "$V_br_diagnostik_x86_64"
-  cek_sidik "vue-elf64-x86_64" "$V_vue_x86_64"
-  cek_sidik "perify-v4-x86_64" "$V_perify_x86_64"
-  cek_sidik "perify-audit-x86_64" "$V_audit_x86_64"
-  cek_sidik "uji-jalankan-x86_64" "$V_uji_x86_64"
+for nama in "br-$LABEL" "br-cli-$LABEL" "br-cache-$LABEL" "br-diagnostik-$LABEL" "vue-elf64-$LABEL" "perify-v4-$LABEL" "perify-audit-$LABEL" "berry-desugar-$LABEL" "uji-jalankan-$LABEL" "br-format-$LABEL" "br-lsp-$LABEL" "br-registry-$LABEL" "br-pkg-$LABEL" "br-silang-$LABEL" "br-kunci-apk-$LABEL" "br-tanda-apk-$LABEL" "pasang-$LABEL"; do
+  var=$(printf '%s' "$nama" | tr '-' '_')
+  eval "harapan=\$V_$var"
+  cek_sidik "$nama" "$harapan"
+done
+[ ! -L "$PREFIX" ] || gagal "PREFIX adalah symlink ditolak"
+SHARE="$PREFIX/share"
+BINDIR="$PREFIX/bin"
+DEST="$SHARE/vue-lang"
+LAUNCHER="$BINDIR/br"
+[ ! -L "$SHARE" ] && [ ! -L "$BINDIR" ] || gagal "share atau bin PREFIX adalah symlink ditolak"
+[ ! -L "$DEST" ] && [ ! -L "$LAUNCHER" ] || gagal "tujuan atau launcher adalah symlink ditolak"
+case "$DEST" in
+  "$SRC_DIR"|"$SRC_DIR"/*) gagal "tujuan di dalam sumber ditolak alias" ;;
+esac
+case "$SRC_DIR" in
+  "$DEST"/*) gagal "sumber di dalam tujuan ditolak alias" ;;
+esac
+case "$PREFIX" in
+  "$SRC_DIR"/*) gagal "PREFIX di dalam sumber ditolak alias" ;;
+esac
+if [ -e "$DEST" ] && [ "$DEST" -ef "$SRC_DIR" ]; then
+  gagal "sumber dan tujuan sama ditolak alias"
 fi
-
-DEST="$PREFIX/share/vue-lang"
-mkdir -p "$PREFIX/share" "$PREFIX/bin"
-
-if [ -e "$DEST" ] && [ "$DEST" != "$SRC_DIR" ]; then
-  CADANGAN="$DEST.cadangan-$(date +%Y%m%d%H%M%S)"
+mkdir -p "$SHARE" "$BINDIR"
+[ -d "$SHARE" ] && [ -d "$BINDIR" ] || gagal "gagal membuat share atau bin PREFIX"
+[ ! -L "$SHARE" ] && [ ! -L "$BINDIR" ] || gagal "share atau bin PREFIX adalah symlink ditolak"
+TAHAP="$SHARE/.vue-lang-tahap-$$"
+[ ! -e "$TAHAP" ] && [ ! -L "$TAHAP" ] || gagal "staging sudah ada ditolak"
+mkdir -m 700 "$TAHAP"
+bersihkan_tahap() {
+  if [ -d "$TAHAP" ] && [ ! -L "$TAHAP" ]; then
+    rm -rf "$TAHAP"
+  fi
+}
+trap bersihkan_tahap EXIT INT TERM
+IZIN="alat arsitek arsitek-vu benchmark berries-vu bin blueprint cherry-fase0 cherry-fase2-web contoh docs stdlib tools uji berries.vue install.sh pasang.vu LICENSE README.md CHANGELOG.md CONTRIBUTING.md COPYRIGHT.md SECURITY.md .gitignore"
+for nama in $IZIN; do
+  src="$SRC_DIR/$nama"
+  if [ -e "$src" ]; then
+    [ ! -L "$src" ] || gagal "symlink sumber ditolak $nama"
+    if [ -d "$src" ]; then
+      if [ -n "$(find "$src" -type l -print -quit)" ]; then
+        gagal "symlink di sumber ditolak $nama"
+      fi
+      if [ -n "$(find "$src" ! -type f ! -type d -print -quit)" ]; then
+        gagal "berkas khusus di sumber ditolak $nama"
+      fi
+      cp -R "$src" "$TAHAP/$nama"
+    else
+      cp "$src" "$TAHAP/$nama"
+    fi
+  fi
+done
+rm -rf "$TAHAP/sementara" "$TAHAP/hasil" "$TAHAP/.git"
+find "$TAHAP" -name '.env*' -exec rm -rf {} + 2>/dev/null || true
+mkdir -m 700 "$TAHAP/sementara"
+find "$TAHAP/bin" -type f -exec chmod 755 {} +
+chmod 644 "$TAHAP/bin/sidik-distribusi.txt"
+for berkas in "$TAHAP"/bin/*.sha256 "$TAHAP"/bin/README.md; do
+  if [ -f "$berkas" ]; then
+    chmod 644 "$berkas"
+  fi
+done
+chmod 755 "$TAHAP/install.sh"
+VERSI_TAHAP=$("$TAHAP/bin/br-$LABEL" versi 2>/dev/null || true)
+case "$VERSI_TAHAP" in
+  *"3.3.0"*"$LABEL"*) ;;
+  *) gagal "launcher staging tidak cocok instalasi lama tidak disentuh" ;;
+esac
+CADANGAN=""
+if [ -e "$DEST" ]; then
+  CADANGAN="$DEST.cadangan-$(date +%Y%m%d%H%M%S)-$$"
   mv "$DEST" "$CADANGAN"
-  echo "Instalasi lama dicadangkan di $CADANGAN"
 fi
-
-mkdir -p "$DEST"
-cp -R "$SRC_DIR"/. "$DEST"/
-
-chmod 755 "$DEST"/bin/br "$DEST"/bin/br-* "$DEST"/bin/pasang-* \
-  "$DEST"/bin/perify-* "$DEST"/bin/vue-* "$DEST"/bin/berry-* \
-  "$DEST"/bin/bench-* "$DEST"/bin/uji-* 2>/dev/null || true
-chmod 644 "$DEST"/bin/README.md "$DEST"/bin/*.sha256 "$DEST"/bin/sidik-distribusi.txt 2>/dev/null || true
-chmod 644 "$DEST"/blueprint/* 2>/dev/null || true
-chmod 700 "$DEST/sementara" 2>/dev/null || mkdir -p "$DEST/sementara"
-chmod 755 "$DEST/install.sh" 2>/dev/null || true
-
-cp "$DEST/bin/br-$LABEL" "$PREFIX/bin/br"
-chmod 755 "$PREFIX/bin/br"
-
-VERSI_OUT=$("$PREFIX/bin/br" versi 2>/dev/null || true)
+if ! mv "$TAHAP" "$DEST"; then
+  if [ -n "$CADANGAN" ]; then
+    mv "$CADANGAN" "$DEST" || true
+  fi
+  gagal "gagal memasang staging instalasi di-rollback"
+fi
+trap - EXIT INT TERM
+CADANGAN_LAUNCHER=""
+if [ -e "$LAUNCHER" ]; then
+  CADANGAN_LAUNCHER="$LAUNCHER.cadangan-$$"
+  mv "$LAUNCHER" "$CADANGAN_LAUNCHER"
+fi
+TMP_LAUNCHER="$BINDIR/.br-tahap-$$"
+rollback_pasang() {
+  rm -rf "$DEST"
+  if [ -n "$CADANGAN" ]; then
+    mv "$CADANGAN" "$DEST" || true
+  fi
+  rm -f "$LAUNCHER"
+  if [ -n "$CADANGAN_LAUNCHER" ]; then
+    mv "$CADANGAN_LAUNCHER" "$LAUNCHER" || true
+  fi
+}
+if ! cp "$DEST/bin/br-$LABEL" "$TMP_LAUNCHER" || ! chmod 755 "$TMP_LAUNCHER" || ! mv "$TMP_LAUNCHER" "$LAUNCHER"; then
+  rm -f "$TMP_LAUNCHER"
+  rollback_pasang
+  gagal "gagal memasang launcher instalasi di-rollback"
+fi
+VERSI_OUT=$("$LAUNCHER" versi 2>/dev/null || true)
 case "$VERSI_OUT" in
   *"3.3.0"*"$LABEL"*) ;;
   *)
-    echo "x gagal launcher tidak cocok: $VERSI_OUT" >&2
-    echo "  diharapkan Vue-Lang 3.3.0 arsitektur $LABEL dari bin/br-$LABEL" >&2
-    echo "  jangan jalankan bin/br langsung; pasang lewat sh install.sh" >&2
-    exit 1
+    rollback_pasang
+    gagal "launcher tidak cocok instalasi di-rollback"
     ;;
 esac
-
-if [ -n "$HOME_DIR" ] && [ ! -e "$HOME_DIR/.berries_tema" ]; then
-  printf 'ungu\n' > "$HOME_DIR/.berries_tema" 2>/dev/null || true
+if [ -n "$CADANGAN_LAUNCHER" ]; then
+  rm -f "$CADANGAN_LAUNCHER"
 fi
-
+case "$HOME_DIR" in
+  /*) ;;
+  *)
+    rollback_pasang
+    gagal "HOME absolut tidak ada instalasi di-rollback"
+    ;;
+esac
+TEMA="$HOME_DIR/.berries_tema"
+if [ -L "$TEMA" ]; then
+  rollback_pasang
+  gagal "berkas tema adalah symlink ditolak instalasi di-rollback"
+fi
+if [ ! -e "$TEMA" ]; then
+  if ! (set -C; printf 'ungu\n' > "$TEMA") 2>/dev/null; then
+    if [ -L "$TEMA" ] || [ ! -f "$TEMA" ]; then
+      rollback_pasang
+      gagal "gagal membuat berkas tema instalasi di-rollback"
+    fi
+  fi
+fi
 echo "Vue-Lang terpasang di $DEST"
-"$PREFIX/bin/br" versi
-
+if [ -n "$CADANGAN" ]; then
+  echo "Instalasi lama dicadangkan di $CADANGAN"
+fi
+"$LAUNCHER" versi
 CONTOH="$HOME_DIR/halo-vue"
 if [ -e "$CONTOH" ] || [ -L "$CONTOH" ]; then
   echo "Contoh proyek sudah ada di $CONTOH dan tidak ditimpa"
@@ -231,7 +264,8 @@ fu() hasil angka {
 EOF
   echo "Contoh proyek dibuat di $CONTOH"
 else
-  echo "Contoh proyek gagal dibuat di $CONTOH" >&2
+  echo "x gagal contoh proyek gagal dibuat di $CONTOH" >&2
+  exit 1
 fi
 echo "Coba: br versi"
 echo "Lalu: cd ~/halo-vue && br bangun && br jalankan"

@@ -283,6 +283,9 @@ f sql3_varint_tulis(p: angka, v: angka) hasil angka {
     balik 0
 }
 f sql3_varint_baca_mem(src: angka, n: angka, pos: angka, kotak: angka) hasil angka {
+    kalau (src == 0 atau kotak == 0 atau n < 0 atau pos < 0 atau pos >= n) {
+        balik 0 - 1
+    }
     v := 0
     i := 0
     selama (i < 9) {
@@ -575,6 +578,9 @@ f sql3_sel_mentah(db: angka, tabel_idx: angka, baris_idx: angka, kolom_idx: angk
     awal := mem::baca_u64(kb, 8)
     payload_len := mem::baca_u64(kb, 16)
     b2 := mem::bebas(kb, 32)
+    kalau (sql3_record_sah(data, awal, payload_len) == 0) {
+        balik 0 - 1
+    }
     kv := mem::alok(16)
     kalau (kv == 0) {
         balik 0 - 1
@@ -638,8 +644,95 @@ f sql3_tipe_lebar(tipe: angka) hasil angka {
     kalau (tipe >= 12) {
         balik (tipe - 12) / 2
     }
-    balik 0
+    balik 0 - 1
 }
+
+f sql3_record_sah(data: angka, awal: angka, payload_len: angka) hasil angka {
+    kalau (data == 0 atau awal < 0 atau payload_len <= 0) {
+        balik 0
+    }
+    kotak := mem::alok(16)
+    kalau (kotak == 0) {
+        balik 0
+    }
+    pos := sql3_varint_baca_mem(data + awal, payload_len, 0, kotak)
+    kalau (pos < 0) {
+        b := mem::bebas(kotak, 16)
+        balik 0
+    }
+    kepala_len := mem::baca_u64(kotak, 8)
+    kalau (kepala_len < pos atau kepala_len > payload_len) {
+        b2 := mem::bebas(kotak, 16)
+        balik 0
+    }
+    tipe_pos := pos
+    nilai_pos := kepala_len
+    selama (tipe_pos < kepala_len) {
+        pos2 := sql3_varint_baca_mem(data + awal, payload_len, tipe_pos, kotak)
+        kalau (pos2 < 0 atau pos2 > kepala_len) {
+            b3 := mem::bebas(kotak, 16)
+            balik 0
+        }
+        tipe := mem::baca_u64(kotak, 8)
+        lebar := sql3_tipe_lebar(tipe)
+        kalau (lebar < 0 atau nilai_pos + lebar > payload_len) {
+            b4 := mem::bebas(kotak, 16)
+            balik 0
+        }
+        nilai_pos = nilai_pos + lebar
+        tipe_pos = pos2
+    }
+    b5 := mem::bebas(kotak, 16)
+    balik 1
+}
+
+f sql3_float_milli(data: angka, awal: angka) hasil angka {
+    bit64 := 0
+    i := 0
+    selama (i < 8) {
+        bit64 = bit::geser_kiri(bit64, 8) + mem::baca_u8(data, awal + i)
+        i = i + 1
+    }
+    tanda := 1
+    kalau (bit64 < 0) {
+        tanda = 0 - 1
+    }
+    eksponen := bit::and(bit::geser_kanan(bit64, 52), 2047)
+    mantisa := bit::and(bit64, 4503599627370495)
+    kalau (eksponen == 2047 atau eksponen == 0) {
+        balik 0
+    }
+    mantisa = mantisa + 4503599627370496
+    e := eksponen - 1023
+    kalau (e >= 53) {
+        balik tanda * 9007199254740991
+    }
+    kalau (e < 0 - 20) {
+        balik 0
+    }
+    utuh := 0
+    pecahan_milli := 0
+    kalau (e >= 52) {
+        utuh = mantisa * 2
+    } kalau tidak {
+        sisa_bit := 52 - e
+        kalau (e >= 0) {
+            utuh = bit::geser_kanan(mantisa, sisa_bit)
+        }
+        pecahan := mantisa - bit::geser_kiri(utuh, sisa_bit)
+        kalau (sisa_bit > 40) {
+            pecahan = bit::geser_kanan(pecahan, sisa_bit - 40)
+            pecahan_milli = pecahan * 1000 / 1099511627776
+        } kalau tidak {
+            pecahan_milli = pecahan * 1000 / bit::geser_kiri(1, sisa_bit)
+        }
+    }
+    kalau (utuh > 9007199254740) {
+        balik tanda * 9007199254740991
+    }
+    balik tanda * (utuh * 1000 + pecahan_milli)
+}
+
 f sql3_sel_jenis(db: angka, tabel_idx: angka, baris_idx: angka, kolom_idx: angka) hasil angka {
     kotak := mem::alok(32)
     kalau (kotak == 0) {
@@ -678,8 +771,27 @@ f sql3_sel_teks(db: angka, tabel_idx: angka, baris_idx: angka, kolom_idx: angka)
     kalau (tipe == 0) {
         balik ""
     }
+    kalau (tipe == 7) {
+        milli := sql3_float_milli(data, awal)
+        neg := 0
+        kalau (milli < 0) {
+            neg = 1
+            milli = 0 - milli
+        }
+        utuh := milli / 1000
+        pecahan := milli % 1000
+        out_f := sql3_angka_teks(utuh)
+        kalau (neg == 1) {
+            out_f = "-" + out_f
+        }
+        kalau (pecahan > 0) {
+            p_teks := sql3_angka_teks(pecahan + 1000)
+            out_f = out_f + "." + teks::potong(gadai baca p_teks, 1, 4)
+        }
+        balik out_f
+    }
     kalau (tipe >= 12) {
-        kalau (lebar <= 0) {
+        kalau (lebar < 0) {
             balik ""
         }
         out := teks::dari_mem(data + awal, lebar)
@@ -723,6 +835,9 @@ f sql3_sel_angka(db: angka, tabel_idx: angka, baris_idx: angka, kolom_idx: angka
             v = v - bit::geser_kiri(1, bit_jml)
         }
         balik v
+    }
+    kalau (tipe == 7) {
+        balik sql3_float_milli(data, awal) / 1000
     }
     kalau (tipe >= 13) {
         t := sql3_sel_teks(db, tabel_idx, baris_idx, kolom_idx)
@@ -1181,104 +1296,191 @@ f sql3_tulis_tabel(berkas_p: angka, db: angka, ti: angka, akar: angka, daun_jml:
     balik 0
 }
 f sql3_baca_u16be(src: angka, pos: angka) hasil angka {
+    kalau (src == 0 atau pos < 0) {
+        balik 0 - 1
+    }
     balik mem::baca_u8(src, pos) * 256 + mem::baca_u8(src, pos + 1)
 }
 f sql3_baca_u32be(src: angka, pos: angka) hasil angka {
+    kalau (src == 0 atau pos < 0) {
+        balik 0 - 1
+    }
     balik mem::baca_u8(src, pos) * 16777216 + mem::baca_u8(src, pos + 1) * 65536 + mem::baca_u8(src, pos + 2) * 256 + mem::baca_u8(src, pos + 3)
 }
 f sql3_pindai_btree(src: angka, total: angka, halaman: angka, ukuran_halaman: angka, keluar: angka, dalam: angka) hasil angka {
+    kalau (src == 0 atau total < 100 atau ukuran_halaman < 512) {
+        balik 0 - 1
+    }
+    reserved := mem::baca_u8(src, 20)
+    anggaran := mem::alok(16)
+    kalau (anggaran == 0) {
+        balik 0 - 1
+    }
+    jml_halaman := total / ukuran_halaman
+    w := mem::tulis_u64(anggaran, 8, jml_halaman * 4 + 1024)
+    r := sql3_pindai_btree2(src, total, halaman, ukuran_halaman, reserved, keluar, dalam, anggaran)
+    b := mem::bebas(anggaran, 16)
+    balik r
+}
+f sql3_pindai_btree2(src: angka, total: angka, halaman: angka, ukuran_halaman: angka, reserved: angka, keluar: angka, dalam: angka, anggaran: angka) hasil angka {
     kalau (dalam > 64 atau halaman <= 0) {
         balik 0 - 1
     }
-    basis := (halaman - 1) * ukuran_halaman
-    kalau (basis >= total) {
+    sisa_anggaran := mem::baca_u64(anggaran, 8)
+    kalau (sisa_anggaran <= 0) {
         balik 0 - 1
     }
+    w_ang := mem::tulis_u64(anggaran, 8, sisa_anggaran - 1)
+    usable := ukuran_halaman - reserved
+    kalau (usable < 480 atau total % ukuran_halaman != 0) {
+        balik 0 - 1
+    }
+    jml_halaman := total / ukuran_halaman
+    kalau (halaman > jml_halaman) {
+        balik 0 - 1
+    }
+    basis := (halaman - 1) * ukuran_halaman
     kepala := basis
     kalau (halaman == 1) {
         kepala = basis + 100
     }
     jenis := mem::baca_u8(src, kepala)
-    sel_jml := sql3_baca_u16be(src, kepala + 3)
+    interior := 0
+    indeks := 0
     kalau (jenis == 5) {
-        i := 0
-        selama (i < sel_jml) {
-            sel_pos := sql3_baca_u16be(src, kepala + 12 + i * 2)
-            anak := sql3_baca_u32be(src, basis + sel_pos)
-            r := sql3_pindai_btree(src, total, anak, ukuran_halaman, keluar, dalam + 1)
+        interior = 1
+    }
+    kalau (jenis == 2) {
+        interior = 1
+        indeks = 1
+    }
+    kalau (jenis == 10) {
+        indeks = 1
+    }
+    kalau (jenis != 5 dan jenis != 2 dan jenis != 13 dan jenis != 10) {
+        balik 0 - 1
+    }
+    hdr := 8
+    kalau (interior == 1) {
+        hdr = 12
+    }
+    kepala_rel := kepala - basis
+    kalau (kepala_rel + hdr > usable) {
+        balik 0 - 1
+    }
+    sel_jml := sql3_baca_u16be(src, kepala + 3)
+    isi_awal := sql3_baca_u16be(src, kepala + 5)
+    kalau (isi_awal == 0) {
+        isi_awal = 65536
+    }
+    kalau (isi_awal > usable) {
+        balik 0 - 1
+    }
+    kalau (kepala_rel + hdr + sel_jml * 2 > usable) {
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < sel_jml) {
+        sel_pos := sql3_baca_u16be(src, kepala + hdr + i * 2)
+        kalau (sel_pos < kepala_rel + hdr + sel_jml * 2 atau sel_pos >= usable) {
+            balik 0 - 1
+        }
+        pos := basis + sel_pos
+        kalau (interior == 1) {
+            kalau (sel_pos + 4 > usable) {
+                balik 0 - 1
+            }
+            anak := sql3_baca_u32be(src, pos)
+            r := sql3_pindai_btree2(src, total, anak, ukuran_halaman, reserved, keluar, dalam + 1, anggaran)
             kalau (r < 0) {
                 balik 0 - 1
             }
-            i = i + 1
+        } kalau tidak {
+            kotak := mem::alok(16)
+            kalau (kotak == 0) {
+                balik 0 - 1
+            }
+            batas_sel := basis + usable
+            pos2 := sql3_varint_baca_mem(src, batas_sel, pos, kotak)
+            payload_len := mem::baca_u64(kotak, 8)
+            rowid := 0
+            pos3 := pos2
+            kalau (indeks == 0) {
+                pos3 = sql3_varint_baca_mem(src, batas_sel, pos2, kotak)
+                rowid = mem::baca_u64(kotak, 8)
+            }
+            bk := mem::bebas(kotak, 16)
+            kalau (pos2 < 0 atau pos3 < 0 atau payload_len <= 0 atau payload_len > 16777216) {
+                balik 0 - 1
+            }
+            lokal := payload_len
+            x := usable - 35
+            kalau (indeks == 1) {
+                x = (usable - 12) * 64 / 255 - 23
+            }
+            kalau (payload_len > x) {
+                m := (usable - 12) * 32 / 255 - 23
+                k := m + (payload_len - m) % (usable - 4)
+                kalau (k <= x) {
+                    lokal = k
+                } kalau tidak {
+                    lokal = m
+                }
+            }
+            kalau (pos3 + lokal > batas_sel) {
+                balik 0 - 1
+            }
+            sisa := payload_len - lokal
+            kalau (sisa > 0 dan pos3 + lokal + 4 > batas_sel) {
+                balik 0 - 1
+            }
+            kalau (pd3_panjang(keluar) + 16 + payload_len > 67108864) {
+                balik 0 - 1
+            }
+            k2 := 0
+            selama (k2 < 8) {
+                r2 := pd3_tambah_byte(keluar, bit::and(bit::geser_kanan(rowid, k2 * 8), 255))
+                k2 = k2 + 1
+            }
+            k2 = 0
+            selama (k2 < 8) {
+                r3 := pd3_tambah_byte(keluar, bit::and(bit::geser_kanan(payload_len, k2 * 8), 255))
+                k2 = k2 + 1
+            }
+            r4 := pd3_tambah_mem(keluar, src + pos3, lokal)
+            kalau (sisa > 0) {
+                overflow := sql3_baca_u32be(src, pos3 + lokal)
+                langkah := 0
+                selama (sisa > 0) {
+                    langkah = langkah + 1
+                    kalau (overflow <= 0 atau overflow > jml_halaman atau langkah > jml_halaman + 1) {
+                        balik 0 - 1
+                    }
+                    obasis := (overflow - 1) * ukuran_halaman
+                    berikut := sql3_baca_u32be(src, obasis)
+                    ambil := sisa
+                    kalau (ambil > usable - 4) {
+                        ambil = usable - 4
+                    }
+                    r5 := pd3_tambah_mem(keluar, src + obasis + 4, ambil)
+                    sisa = sisa - ambil
+                    overflow = berikut
+                }
+            }
         }
+        i = i + 1
+    }
+    kalau (interior == 1) {
         kanan := sql3_baca_u32be(src, kepala + 8)
-        balik sql3_pindai_btree(src, total, kanan, ukuran_halaman, keluar, dalam + 1)
-    }
-    kalau (jenis != 13) {
-        balik 0 - 1
-    }
-    i2 := 0
-    selama (i2 < sel_jml) {
-        sel_pos2 := sql3_baca_u16be(src, kepala + 8 + i2 * 2)
-        pos := basis + sel_pos2
-        kotak := mem::alok(16)
-        kalau (kotak == 0) {
-            balik 0 - 1
-        }
-        pos2 := sql3_varint_baca_mem(src, total, pos, kotak)
-        payload_len := mem::baca_u64(kotak, 8)
-        pos3 := sql3_varint_baca_mem(src, total, pos2, kotak)
-        rowid := mem::baca_u64(kotak, 8)
-        bk := mem::bebas(kotak, 16)
-        kalau (pos2 < 0 atau pos3 < 0 atau payload_len < 0 atau payload_len > 16777216) {
-            balik 0 - 1
-        }
-        lokal := payload_len
-        usable := ukuran_halaman
-        x := usable - 35
-        kalau (payload_len > x) {
-            m := (usable - 12) * 32 / 255 - 23
-            k := m + (payload_len - m) % (usable - 4)
-            kalau (k <= x) {
-                lokal = k
-            } kalau tidak {
-                lokal = m
-            }
-        }
-        k2 := 0
-        selama (k2 < 8) {
-            r2 := pd3_tambah_byte(keluar, bit::and(bit::geser_kanan(rowid, k2 * 8), 255))
-            k2 = k2 + 1
-        }
-        k2 = 0
-        selama (k2 < 8) {
-            r3 := pd3_tambah_byte(keluar, bit::and(bit::geser_kanan(payload_len, k2 * 8), 255))
-            k2 = k2 + 1
-        }
-        r4 := pd3_tambah_mem(keluar, src + pos3, lokal)
-        sisa := payload_len - lokal
-        kalau (sisa > 0) {
-            overflow := sql3_baca_u32be(src, pos3 + lokal)
-            selama (sisa > 0) {
-                kalau (overflow <= 0) {
-                    balik 0 - 1
-                }
-                obasis := (overflow - 1) * ukuran_halaman
-                berikut := sql3_baca_u32be(src, obasis)
-                ambil := sisa
-                kalau (ambil > ukuran_halaman - 4) {
-                    ambil = ukuran_halaman - 4
-                }
-                r5 := pd3_tambah_mem(keluar, src + obasis + 4, ambil)
-                sisa = sisa - ambil
-                overflow = berikut
-            }
-        }
-        i2 = i2 + 1
+        balik sql3_pindai_btree2(src, total, kanan, ukuran_halaman, reserved, keluar, dalam + 1, anggaran)
     }
     balik 0
 }
+
 f sql3_record_sel_teks(data: angka, awal: angka, payload_len: angka, kolom_idx: angka) hasil teks {
+    kalau (sql3_record_sah(data, awal, payload_len) == 0) {
+        balik ""
+    }
     kotak := mem::alok(16)
     kalau (kotak == 0) {
         balik ""
@@ -1304,6 +1506,9 @@ f sql3_record_sel_teks(data: angka, awal: angka, payload_len: angka, kolom_idx: 
                 }
                 balik out
             }
+            kalau (tipe == 7) {
+                balik sql3_angka_teks(sql3_float_milli(data, awal + nilai_pos) / 1000)
+            }
             kalau (tipe >= 1 dan tipe <= 6) {
                 v := 0
                 k2 := 0
@@ -1323,6 +1528,9 @@ f sql3_record_sel_teks(data: angka, awal: angka, payload_len: angka, kolom_idx: 
     balik ""
 }
 f sql3_record_sel_angka(data: angka, awal: angka, payload_len: angka, kolom_idx: angka) hasil angka {
+    kalau (sql3_record_sah(data, awal, payload_len) == 0) {
+        balik 0
+    }
     kotak := mem::alok(16)
     kalau (kotak == 0) {
         balik 0
@@ -1340,6 +1548,9 @@ f sql3_record_sel_angka(data: angka, awal: angka, payload_len: angka, kolom_idx:
             bk := mem::bebas(kotak, 16)
             kalau (tipe == 9) {
                 balik 1
+            }
+            kalau (tipe == 7) {
+                balik sql3_float_milli(data, awal + nilai_pos) / 1000
             }
             kalau (tipe >= 1 dan tipe <= 6) {
                 v := 0
@@ -1581,8 +1792,23 @@ f sql3_buka_teks(gadai baca isi: teks) hasil angka {
     kalau (ukuran == 1) {
         ukuran = 65536
     }
-    kalau (ukuran < 512 atau ukuran > 65536) {
+    pangkat := 512
+    sah_pangkat := 0
+    selama (pangkat <= 65536) {
+        kalau (pangkat == ukuran) {
+            sah_pangkat = 1
+        }
+        pangkat = pangkat * 2
+    }
+    reserved := mem::baca_u8(src, 20)
+    encoding := sql3_baca_u32be(src, 56)
+    halaman_db := sql3_baca_u32be(src, 28)
+    kalau (sah_pangkat == 0 atau n % ukuran != 0 atau reserved >= ukuran atau encoding < 1 atau encoding > 3) {
         b := mem::bebas(src, n + 1)
+        balik 0
+    }
+    kalau (halaman_db != 0 dan halaman_db != n / ukuran) {
+        b_uk := mem::bebas(src, n + 1)
         balik 0
     }
     master := pd3_buat(4096)

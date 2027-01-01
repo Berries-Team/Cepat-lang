@@ -16,5 +16,10 @@ Desimal f32 native Vue-Lang, full `.vu`.
 - `arus::baris` menolak desimal agar pola bit tidak tercetak
   menyesatkan. Pakai `desimal_cetak` atau `desimal_cetak_digit`
   dari `desimal.vu`, atau `desimal::ke_angka` untuk trunc bulat.
-- Batas: belum notasi eksponen, belum f64, cetak teks untuk nilai
-  bulat sangat besar mengikuti batas `ke_angka` i64.
+- `desimal_ke_teks(x, digit)` menglem `digit` ke 0..9, mencetak `NaN`
+  dan `inf`/`-inf`, menghilangkan tanda pada hasil nol terbulatkan,
+  dan memakai notasi eksponen untuk nilai 1000000000000000 ke atas.
+- `desimal_pangkat(x, n)` pangkat bulat: `x^0 = 1`, pangkat negatif
+  membalik basis, `0` pangkat negatif menghasilkan `inf`, dan luapan
+  mengikuti f32 (`inf` atau `0`).
+- Batas: literal belum notasi eksponen dan belum f64.

@@ -1,31 +1,55 @@
 name: macOS fase 13
 
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
     paths:
       - "uji/macos/**"
+      - "bin/**"
+      - "tools/**"
+      - "alat/**"
+      - "pasang.vu"
+      - "install.sh"
+      - "arsitek-vu/br-*.vu"
       - "arsitek-vu/macho.vu"
       - "arsitek-vu/macho-alat.vu"
       - "arsitek-vu/br-pipeline.vu"
       - "arsitek-vu/br-cache.vu"
       - "contoh/macos-halo/**"
+      - "arsitek-vu/elf-arm64.vu"
+      - "arsitek-vu/elf-x86_64.vu"
+      - "arsitek-vu/br-cli.vu"
+      - "arsitek-vu/br-sistem.vu"
+      - "arsitek-vu/token-bersama.vu"
+      - "arsitek-vu/perify-v4.vu"
+      - "bin/sidik-distribusi.txt"
       - ".github/workflows/macos-fase13.yml"
   workflow_dispatch:
 
 jobs:
   macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      - name: Unduh biner uji dari main
+      - name: Ambil sumber commit ini
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verifikasi sidik biner uji
         run: |
-          mkdir -p uji/macos
-          for f in macos-halo-arm64 macos-fib-arm64 macos-halo-x86_64 macos-fib-x86_64 br-halo-arm64 br-fib-arm64 br-halo-x86_64 br-fib-x86_64; do
-            curl -fsSL -o "uji/macos/$f" "https://raw.githubusercontent.com/Berries-Team/Vue-Lang/main/uji/macos/$f"
-          done
-          ls -l uji/macos
-          shasum -a 256 uji/macos/*
+          set -euo pipefail
+          cd uji/macos
+          shasum -a 256 -c SHA256SUMS.txt
+          ls -l
       - name: Info runner
         run: |
           uname -a
@@ -38,7 +62,8 @@ jobs:
           for f in uji/macos/*; do
             echo "== $f"
             codesign --verify --verbose=2 "$f" || gagal=1
-            codesign -dvvv "$f" 2>&1 | head -n 20 || true
+            codesign -dvvv "$f" > /tmp/codesign.txt 2>&1
+            head -n 20 /tmp/codesign.txt
           done
           echo "codesign gagal=$gagal"
           test "$gagal" = "0"
@@ -74,7 +99,6 @@ jobs:
             python3 -c "print(f'$bin native 200x: {($end-$start)/1e6:.1f} ms total, {($end-$start)/200/1e6:.3f} ms/run')"
           done
       - name: Biner arsitektur lain (Rosetta, hanya bukti jalan)
-        continue-on-error: true
         run: |
           arch="$(uname -m)"
           if [ "$arch" = "arm64" ]; then

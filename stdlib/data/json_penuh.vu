@@ -52,14 +52,43 @@ f j3_urai_teks_mentah(src: angka, n: angka, pos: angka, kotak: angka) hasil angk
                 kalau (p + 5 >= n) {
                     balik 0 - 1
                 }
+                cp := 0
                 k := 0
                 selama (k < 4) {
-                    kalau (j3_heks(mem::baca_u8(src, p + 2 + k)) < 0) {
+                    hv := j3_heks(mem::baca_u8(src, p + 2 + k))
+                    kalau (hv < 0) {
                         balik 0 - 1
                     }
+                    cp = cp * 16 + hv
                     k = k + 1
                 }
-                p = p + 6
+                kalau (cp >= 55296 dan cp <= 56319) {
+                    kalau (p + 11 >= n) {
+                        balik 0 - 1
+                    }
+                    kalau (mem::baca_u8(src, p + 6) != 92 atau mem::baca_u8(src, p + 7) != 117) {
+                        balik 0 - 1
+                    }
+                    cp2 := 0
+                    k2 := 0
+                    selama (k2 < 4) {
+                        hv2 := j3_heks(mem::baca_u8(src, p + 8 + k2))
+                        kalau (hv2 < 0) {
+                            balik 0 - 1
+                        }
+                        cp2 = cp2 * 16 + hv2
+                        k2 = k2 + 1
+                    }
+                    kalau (cp2 < 56320 atau cp2 > 57343) {
+                        balik 0 - 1
+                    }
+                    p = p + 12
+                } kalau tidak {
+                    kalau (cp >= 56320 dan cp <= 57343) {
+                        balik 0 - 1
+                    }
+                    p = p + 6
+                }
             }
         } kalau tidak {
             p = p + 1
@@ -173,6 +202,9 @@ f j3_simpul_baru(doc: angka, jenis: angka, awal: angka, akhir: angka) hasil angk
         kalau (kap_baru < 64) {
             kap_baru = 64
         }
+        kalau (kap_baru > 1048576) {
+            balik 0 - 1
+        }
         simpul_baru := mem::alok(kap_baru * 80)
         kalau (simpul_baru == 0) {
             balik 0 - 1
@@ -279,6 +311,19 @@ f j3_urai_nilai(doc: angka, pos: angka, dalam: angka, kotak: angka) hasil angka 
             anak := j3_urai_nilai(doc, p + 1, dalam + 1, kotak)
             kalau (anak < 0) {
                 balik 0 - 1
+            }
+            kunci_baru := j3_buka_escape(src, k_awal, k_akhir)
+            lama := mem::baca_u64(j3_alamat(doc, idx), 40)
+            jml_anak := 0
+            selama (lama >= 0) {
+                jml_anak = jml_anak + 1
+                kalau (jml_anak > 4096) {
+                    balik 0 - 1
+                }
+                kalau (j3_kunci(doc, lama) == kunci_baru) {
+                    balik 0 - 1
+                }
+                lama = mem::baca_u64(j3_alamat(doc, lama), 48)
             }
             aa := j3_alamat(doc, anak)
             w1 := mem::tulis_u64(aa, 24, k_awal)
@@ -702,10 +747,13 @@ f j3_angka_milli(doc: angka, idx: angka) hasil angka {
         p = p + 1
     }
     nilai := 0
+    jenuh_milli := 0
     selama (p < akhir) {
         b := mem::baca_u8(src, p)
         kalau (b >= 48 dan b <= 57) {
-            kalau (nilai < 9000000000000000) {
+            kalau (nilai > 900719925474) {
+                nilai = 9007199254740991 / 1000 jenuh_milli = 1
+            } kalau tidak {
                 nilai = nilai * 10 + b - 48
             }
             p = p + 1
@@ -733,6 +781,10 @@ f j3_angka_milli(doc: angka, idx: angka) hasil angka {
         p2 = p2 + 1
     }
     nilai = nilai + pecahan
+    kalau (jenuh_milli == 1) { nilai = 9007199254740991 }
+    kalau (nilai > 9007199254740991) {
+        nilai = 9007199254740991
+    }
     eksponen := 0
     p3 := mem::baca_u64(a, 8)
     selama (p3 < akhir) {
@@ -763,7 +815,8 @@ f j3_angka_milli(doc: angka, idx: angka) hasil angka {
         }
     }
     selama (eksponen > 0) {
-        kalau (nilai > 900000000000000000) {
+        kalau (nilai > 900719925474099) {
+            nilai = 9007199254740991
             eksponen = 0
         } kalau tidak {
             nilai = nilai * 10

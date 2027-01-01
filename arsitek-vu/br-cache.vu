@@ -5,7 +5,7 @@ masukan "arsitek-vu/br-ui.vu"
 masukan "arsitek-vu/br-diagnostik.vu"
 
 f cache_versi() hasil teks {
-    balik "vue-cache-fase21-a1"
+    balik "vue-cache-tuntas-b1"
 }
 
 
@@ -58,12 +58,200 @@ f cache_profil_disk(gadai ubah k: BrKeadaan) hasil teks {
     balik "ketat"
 }
 
+f cache_dir(gadai ubah k: BrKeadaan) hasil teks {
+    rumah := sis_teks_dari(k.rumah)
+    kalau (rumah == "" atau sis_mulai(rumah, "/") == 0) {
+        balik ""
+    }
+    kalau (sis_jenis(gadai ubah k, rumah) != 2) {
+        balik ""
+    }
+    tingkat := rumah + "/.cache"
+    kalau (sis_dir_aman(gadai ubah k, tingkat, 448) != 0) {
+        balik ""
+    }
+    tingkat = tingkat + "/vue-lang"
+    kalau (sis_dir_aman(gadai ubah k, tingkat, 448) != 0) {
+        balik ""
+    }
+    tingkat = tingkat + "/cache_berries"
+    kalau (sis_dir_aman(gadai ubah k, tingkat, 448) != 0) {
+        balik ""
+    }
+    balik tingkat
+}
+
+f cache_rahasia_muat(gadai ubah k: BrKeadaan) hasil teks {
+    kalau (sis_teks_dari(k.rahasia_cache) != "") {
+        balik sis_teks_dari(k.rahasia_cache)
+    }
+    dir := cache_dir(gadai ubah k)
+    kalau (dir == "") {
+        balik ""
+    }
+    jalur := dir + "/.rahasia"
+    kalau (sis_jenis(gadai ubah k, jalur) == 1) {
+        kalau (sis_nlink(gadai ubah k, jalur) != 1) {
+            balik ""
+        }
+        izin := sis_izin(gadai ubah k, jalur)
+        kalau (izin < 0 atau bit::and(izin, 63) != 0) {
+            balik ""
+        }
+        isi := sis_pangkas(sis_baca_berkas(gadai ubah k, jalur))
+        kalau (cache_valid_sha(isi) == 1) {
+            k.rahasia_cache = isi
+            balik isi
+        }
+        balik ""
+    }
+    kalau (sis_jenis(gadai ubah k, jalur) != 0) {
+        balik ""
+    }
+    baru := kripto::hex_encode(kripto::acak_byte(32))
+    bendera := 655553
+    kalau (k.ars == 1) {
+        bendera = 557249
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 384)
+    kalau (fd < 0) {
+        isi2 := sis_pangkas(sis_baca_berkas(gadai ubah k, jalur))
+        kalau (cache_valid_sha(isi2) == 1) {
+            k.rahasia_cache = isi2
+            balik isi2
+        }
+        balik ""
+    }
+    rc := sis_tulis_fd(gadai ubah k, fd, baru + "\n")
+    rc_tutup := sis_tutup(gadai ubah k, fd)
+    kalau (rc < 0) {
+        balik ""
+    }
+    k.rahasia_cache = baru
+    balik baru
+}
+
+f cache_rahasia_rotasi(gadai ubah k: BrKeadaan) hasil angka {
+    dir := cache_dir(gadai ubah k)
+    kalau (dir == "") {
+        balik 0 - 1
+    }
+    baru := kripto::hex_encode(kripto::acak_byte(32))
+    kalau (sis_tulis_berkas(gadai ubah k, dir + "/.rahasia", baru + "\n", 384) != 0) {
+        balik 0 - 1
+    }
+    k.rahasia_cache = baru
+    k.memo_disk_muat = 0
+    balik 0
+}
+
+f cache_mac(gadai ubah k: BrKeadaan, konteks: teks) hasil teks {
+    rahasia := cache_rahasia_muat(gadai ubah k)
+    kalau (rahasia == "") {
+        balik ""
+    }
+    balik sis_sha_teks(rahasia + teks::dari_byte(0) + konteks)
+}
+
+f cache_meta_tulis(gadai ubah k: BrKeadaan, jalur: teks, isi: teks) hasil angka {
+    mac := cache_mac(gadai ubah k, "meta" + teks::dari_byte(0) + isi)
+    kalau (mac == "") {
+        balik 0 - 1
+    }
+    balik sis_tulis_berkas(gadai ubah k, jalur, isi + "mac=" + mac + "\n", 384)
+}
+
+f cache_meta_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
+    kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+        balik ""
+    }
+    kalau (sis_ukuran(gadai ubah k, jalur) > 1048576) {
+        balik ""
+    }
+    isi := sis_baca_berkas(gadai ubah k, jalur)
+    n := teks::panjang(isi)
+    kalau (n < 70 atau teks::byte_di(isi, n - 1) != 10) {
+        balik ""
+    }
+    awal_baris := n - 2
+    selama (awal_baris >= 0 dan teks::byte_di(isi, awal_baris) != 10) {
+        awal_baris = awal_baris - 1
+    }
+    baris := teks::potong(isi, awal_baris + 1, n - 1)
+    kalau (sis_mulai(baris, "mac=") == 0) {
+        balik ""
+    }
+    mac := teks::potong(baris, 4, teks::panjang(baris))
+    badan := teks::potong(isi, 0, awal_baris + 1)
+    kalau (cache_valid_sha(mac) == 0 atau cache_mac(gadai ubah k, "meta" + teks::dari_byte(0) + badan) != mac) {
+        balik ""
+    }
+    balik badan
+}
+
+f cache_artefak_jalur(gadai ubah k: BrKeadaan, target: teks) hasil teks {
+    dir := cache_dir(gadai ubah k)
+    kalau (dir == "") {
+        balik ""
+    }
+    sub := dir + "/jalankan"
+    kalau (sis_dir_aman(gadai ubah k, sub, 448) != 0) {
+        balik ""
+    }
+    kunci := sis_sha_teks(sis_cwd(gadai ubah k) + teks::dari_byte(0) + target)
+    balik sub + "/" + kunci + ".meta"
+}
+
+f cache_catat_artefak(gadai ubah k: BrKeadaan, target: teks) hasil angka {
+    kalau (target == "" atau target == "-") {
+        balik 0
+    }
+    jalur := cache_artefak_jalur(gadai ubah k, target)
+    kalau (jalur == "") {
+        balik 0 - 1
+    }
+    sha_target := sis_sha_berkas(gadai ubah k, target)
+    sha_bv := sis_sha_berkas(gadai ubah k, "berries.vue")
+    kalau (sha_target == "" atau sha_bv == "") {
+        balik 0 - 1
+    }
+    isi := target + "\n" + sha_target + "\n" + sha_bv + "\n"
+    balik cache_meta_tulis(gadai ubah k, jalur, isi)
+}
+
+f cache_cek_artefak(gadai ubah k: BrKeadaan, target: teks) hasil angka {
+    jalur := cache_artefak_jalur(gadai ubah k, target)
+    kalau (jalur == "") {
+        balik 0
+    }
+    isi := cache_meta_baca(gadai ubah k, jalur)
+    kalau (isi == "") {
+        balik 0
+    }
+    sha_target := sis_sha_berkas(gadai ubah k, target)
+    sha_bv := sis_sha_berkas(gadai ubah k, "berries.vue")
+    kalau (sha_target == "" atau sha_bv == "") {
+        balik 0
+    }
+    harap := target + "\n" + sha_target + "\n" + sha_bv + "\n"
+    kalau (isi != harap) {
+        balik 0
+    }
+    balik 1
+}
+
+
 f cache_memo_disk_jalur(gadai ubah k: BrKeadaan, sha_pbin: teks) hasil teks {
     kalau (cache_valid_sha(sha_pbin) == 0) {
         balik ""
     }
-    balik "sementara/cache_berries/perify-" + sha_pbin + "-" + cache_profil_disk(gadai ubah k) + ".idx"
+    dir := cache_dir(gadai ubah k)
+    kalau (dir == "") {
+        balik ""
+    }
+    balik dir + "/perify-" + sha_pbin + "-" + cache_profil_disk(gadai ubah k) + ".idx"
 }
+
 
 f cache_memo_disk_muat(gadai ubah k: BrKeadaan, sha_pbin: teks) hasil angka {
     kalau (k.memo_disk_muat == 1) {
@@ -74,19 +262,13 @@ f cache_memo_disk_muat(gadai ubah k: BrKeadaan, sha_pbin: teks) hasil angka {
     kalau (idx == "") {
         balik 0
     }
-    kalau (sis_jenis(gadai ubah k, "sementara") == 3) {
-        balik 0
-    }
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
-        balik 0
-    }
     kalau (sis_jenis(gadai ubah k, idx) != 1) {
         balik 0
     }
     kalau (sis_ukuran(gadai ubah k, idx) > 8388608) {
         balik 0
     }
-    isi := berkas::baca(idx)
+    isi := sis_baca_berkas(gadai ubah k, idx)
     n := teks::panjang(isi)
     awal := 0
     i := 0
@@ -96,8 +278,13 @@ f cache_memo_disk_muat(gadai ubah k: BrKeadaan, sha_pbin: teks) hasil angka {
         kalau (i < n dan teks::byte_di(isi, i) == 10) { akhir_b = 1 }
         kalau (akhir_b == 1) {
             baris := teks::potong(isi, awal, i)
-            kalau (cache_valid_sha(baris) == 1) {
-                rc_catat := sis_memo_perify_catat(gadai ubah k, "", baris, sha_pbin)
+            kalau (teks::panjang(baris) == 129 dan teks::byte_di(baris, 64) == 32) {
+                sha_isi := teks::potong(baris, 0, 64)
+                mac := teks::potong(baris, 65, 129)
+                harap := cache_mac(gadai ubah k, "memo" + teks::dari_byte(0) + sha_pbin + teks::dari_byte(0) + cache_profil_disk(gadai ubah k) + teks::dari_byte(0) + sha_isi)
+                kalau (cache_valid_sha(sha_isi) == 1 dan harap != "" dan mac == harap) {
+                    rc_catat := sis_memo_perify_catat(gadai ubah k, "", sha_isi, sha_pbin)
+                }
             }
             awal = i + 1
         }
@@ -105,6 +292,7 @@ f cache_memo_disk_muat(gadai ubah k: BrKeadaan, sha_pbin: teks) hasil angka {
     }
     balik 0
 }
+
 
 f cache_memo_disk_catat(gadai ubah k: BrKeadaan, sha_pbin: teks, daftar_sha: teks) hasil angka {
     kalau (daftar_sha == "") {
@@ -114,21 +302,41 @@ f cache_memo_disk_catat(gadai ubah k: BrKeadaan, sha_pbin: teks, daftar_sha: tek
     kalau (idx == "") {
         balik 0 - 1
     }
-    dir := cache_dir(gadai ubah k)
-    kalau (dir == "") {
+    keluaran := ""
+    n := teks::panjang(daftar_sha)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(daftar_sha, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            sha_isi := sis_pangkas(teks::potong(daftar_sha, awal, i))
+            kalau (cache_valid_sha(sha_isi) == 1) {
+                mac := cache_mac(gadai ubah k, "memo" + teks::dari_byte(0) + sha_pbin + teks::dari_byte(0) + cache_profil_disk(gadai ubah k) + teks::dari_byte(0) + sha_isi)
+                kalau (mac == "") {
+                    balik 0 - 1
+                }
+                keluaran = keluaran + sha_isi + " " + mac + "\n"
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    kalau (keluaran == "") {
         balik 0 - 1
     }
     jenis_idx := sis_jenis(gadai ubah k, idx)
-    kalau (jenis_idx == 3 atau jenis_idx == 2) {
+    kalau (jenis_idx == 3 atau jenis_idx == 2 atau jenis_idx == 4) {
         balik 0 - 1
     }
     kalau (jenis_idx == 1 dan sis_ukuran(gadai ubah k, idx) > 8388608) {
-        balik sis_tulis_berkas_cepat(gadai ubah k, idx, daftar_sha + "\n", 384)
+        balik sis_tulis_berkas_cepat(gadai ubah k, idx, keluaran, 384)
     }
     kalau (jenis_idx == 0) {
-        balik sis_tulis_berkas_cepat(gadai ubah k, idx, daftar_sha + "\n", 384)
+        balik sis_tulis_berkas_cepat(gadai ubah k, idx, keluaran, 384)
     }
-    balik sis_tambah_berkas(gadai ubah k, idx, daftar_sha + "\n")
+    balik sis_tambah_berkas(gadai ubah k, idx, keluaran)
 }
 
 f cache_baris_mungkin_impor(isi: teks, awal: angka, akhir: angka) hasil angka {
@@ -261,7 +469,7 @@ f cache_graf_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) ha
         k.galat = 1
         balik 0 - 1
     }
-    isi := berkas::baca(normal)
+    isi := sis_baca_berkas(gadai ubah k, normal)
     kalau (teks::panjang(isi) != ukuran_graf) {
         k.galat = 4
         balik 0 - 1
@@ -337,7 +545,7 @@ f cache_gabung_kunjungi(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) 
         balik ""
     }
     ukuran_gabung := k.stat_ukuran
-    isi := berkas::baca(normal)
+    isi := sis_baca_berkas(gadai ubah k, normal)
     kalau (teks::panjang(isi) != ukuran_gabung) {
         k.galat = 4
         balik ""
@@ -430,10 +638,6 @@ f cache_perify_satu(gadai ubah k: BrKeadaan, jalur: teks, sha_pbin: teks) hasil 
         balik ui_eror_blok(gadai ubah k, jalur, "jalur Perify tidak aman dan pembangunan dihentikan fail-closed")
     }
     pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
     sha_sebelum := sis_sha_berkas(gadai ubah k, jalur)
     kalau (sha_sebelum == "") {
         balik ui_eror_blok(gadai ubah k, jalur, "berkas Perify tidak bisa dibaca fail-closed")
@@ -464,10 +668,6 @@ f cache_perify_potong(gadai ubah k: BrKeadaan, perlu: teks, perlu_sha: teks, sha
         balik 0
     }
     pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
     sep := teks::dari_byte(31)
     argv := pbin + sep + "--batch"
     n := teks::panjang(perlu)
@@ -539,22 +739,12 @@ f cache_perify_batch(gadai ubah k: BrKeadaan, daftar: teks, daftar_sha: teks) ha
         balik 0
     }
     pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
     kalau (sis_jenis(gadai ubah k, pbin) == 3 atau sis_bisa_eksekusi(gadai ubah k, pbin) == 0) {
         balik ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
     }
-    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
-    sha_pbin := ""
-    kalau (pin_sha != "") {
-        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
-        kalau (sha_pbin != pin_sha) {
-            balik ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
-        }
-    } kalau tidak {
-        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
+    sha_pbin := sis_sidik_perify(gadai ubah k, pbin)
+    kalau (sis_sidik_gerbang(gadai ubah k, pbin, sha_pbin) != 0) {
+        balik 1
     }
     rc_muat_disk := cache_memo_disk_muat(gadai ubah k, sha_pbin)
     pakai_sha := 0
@@ -642,16 +832,7 @@ f cache_kunci_dari_graf(gadai ubah k: BrKeadaan, compiler: teks) hasil angka {
     }
     sha_compiler := sis_sidik_compiler(gadai ubah k, compiler)
     pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
-    sha_perify := ""
-    kalau (sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256") != "") {
-        sha_perify = sis_sha_berkas(gadai ubah k, pbin)
-    } kalau tidak {
-        sha_perify = sis_sidik_perify(gadai ubah k, pbin)
-    }
+    sha_perify := sis_sidik_perify(gadai ubah k, pbin)
     kalau (sha_compiler == "" atau sha_perify == "") {
         balik 2
     }
@@ -663,14 +844,13 @@ f cache_kunci_dari_graf(gadai ubah k: BrKeadaan, compiler: teks) hasil angka {
     bahan = bahan + teks::dari_byte(0) + sis_teks_dari(k.bv_grafis)
     bahan = bahan + teks::dari_byte(0) + sha_compiler
     bahan = bahan + teks::dari_byte(0) + sha_perify
-    awalan_desugar := "bin/"
-    kalau (sis_teks_dari(k.akar) != "." dan sis_teks_dari(k.akar) != "") {
-        awalan_desugar = sis_teks_dari(k.akar) + "/bin/"
-    }
-    bin_desugar := awalan_desugar + "berry-desugar-" + sis_teks_dari(k.ars_label)
+    bin_desugar := sis_alat_jalur(gadai ubah k, "berry-desugar-" + sis_teks_dari(k.ars_label))
     sha_desugar := ""
-    kalau (sis_jenis(gadai ubah k, bin_desugar) == 1) {
+    kalau (bin_desugar != "" dan sis_jenis(gadai ubah k, bin_desugar) == 1) {
         sha_desugar = sis_sha_berkas(gadai ubah k, bin_desugar)
+        kalau (sis_sidik_gerbang(gadai ubah k, bin_desugar, sha_desugar) != 0) {
+            balik 2
+        }
     }
     bahan = bahan + teks::dari_byte(0) + sha_desugar
     bahan = bahan + teks::dari_byte(0) + sis_teks_dari(k.bv_profil)
@@ -695,18 +875,6 @@ f cache_kunci(gadai ubah k: BrKeadaan, sumber: teks, compiler: teks) hasil angka
     }
     k.graf_perify_ok = 1
     balik cache_kunci_dari_graf(gadai ubah k, compiler)
-}
-
-f cache_dir(gadai ubah k: BrKeadaan) hasil teks {
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
-        balik ""
-    }
-    rc1 := sis_dir_aman(gadai ubah k, "sementara", 448)
-    rc2 := sis_dir_aman(gadai ubah k, "sementara/cache_berries", 448)
-    kalau (rc1 != 0 atau rc2 != 0) {
-        balik ""
-    }
-    balik "sementara/cache_berries"
 }
 
 f cache_ambil_json_teks(isi: teks, kunci: teks) hasil teks {
@@ -750,7 +918,10 @@ f cache_cek_manifest(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, elf) != 1) {
         balik 3
     }
-    isi := berkas::baca(manifest)
+    kalau (sis_ukuran(gadai ubah k, manifest) > 65536) {
+        balik 3
+    }
+    isi := sis_baca_berkas(gadai ubah k, manifest)
     kalau (cache_ambil_json_teks(isi, "kunci") != sis_teks_dari(k.kunci_cache)) {
         balik 3
     }
@@ -771,6 +942,14 @@ f cache_cek_manifest(gadai ubah k: BrKeadaan) hasil angka {
     }
     sha_elf := cache_ambil_json_teks(isi, "sha_elf")
     kalau (cache_valid_sha(sha_elf) == 0 atau sis_sha_berkas(gadai ubah k, elf) != sha_elf) {
+        balik 3
+    }
+    uji_teks := "0"
+    kalau (sis_ada_sub(isi, "\"uji_lolos\": true") == 1) {
+        uji_teks = "1"
+    }
+    mac_harap := cache_mac(gadai ubah k, "manifest" + teks::dari_byte(0) + sis_teks_dari(k.kunci_cache) + teks::dari_byte(0) + sha_elf + teks::dari_byte(0) + uji_teks + teks::dari_byte(0) + sis_teks_dari(k.ars_label) + teks::dari_byte(0) + cache_sasaran(gadai ubah k) + teks::dari_byte(0) + sis_teks_dari(k.sha_compiler) + teks::dari_byte(0) + sis_teks_dari(k.bv_profil))
+    kalau (mac_harap == "" atau cache_ambil_json_teks(isi, "mac") != mac_harap) {
         balik 3
     }
     k.cache_elf = elf
@@ -823,12 +1002,27 @@ f cache_simpan_dari_kunci(gadai ubah k: BrKeadaan, sumber: teks, elf: teks, uji_
         balik 0 - 1
     }
     tujuan := entri + "/keluaran.elf"
-    rc_salin := sis_salin(gadai ubah k, elf, tujuan, 448)
+    tahap := entri + "/.keluaran-" + sis_teks_angka(sis_pid(gadai ubah k)) + "-" + kripto::hex_encode(kripto::acak_byte(8)) + ".elf"
+    rc_salin := sis_salin(gadai ubah k, elf, tahap, 448)
     kalau (rc_salin != 0) {
         balik 0 - 1
     }
-    sha_elf := sis_sha_berkas(gadai ubah k, tujuan)
+    sha_elf := sis_sha_berkas(gadai ubah k, tahap)
     kalau (sha_elf == "") {
+        rc_hapus_tahap := sis_hapus(gadai ubah k, tahap)
+        balik 0 - 1
+    }
+    uji_teks := "0"
+    kalau (uji_lolos == 1) {
+        uji_teks = "1"
+    }
+    mac := cache_mac(gadai ubah k, "manifest" + teks::dari_byte(0) + sis_teks_dari(k.kunci_cache) + teks::dari_byte(0) + sha_elf + teks::dari_byte(0) + uji_teks + teks::dari_byte(0) + sis_teks_dari(k.ars_label) + teks::dari_byte(0) + cache_sasaran(gadai ubah k) + teks::dari_byte(0) + sis_teks_dari(k.sha_compiler) + teks::dari_byte(0) + sis_teks_dari(k.bv_profil))
+    kalau (mac == "") {
+        rc_hapus_tahap2 := sis_hapus(gadai ubah k, tahap)
+        balik 0 - 1
+    }
+    kalau (sis_ganti_nama(gadai ubah k, tahap, tujuan) != 0) {
+        rc_hapus_tahap3 := sis_hapus(gadai ubah k, tahap)
         balik 0 - 1
     }
     man := "{\n"
@@ -845,9 +1039,10 @@ f cache_simpan_dari_kunci(gadai ubah k: BrKeadaan, sumber: teks, elf: teks, uji_
     } kalau tidak {
         man = man + " \"uji_lolos\": false,\n"
     }
+    man = man + " \"mac\": \"" + mac + "\",\n"
     man = man + " \"dibuat\": " + sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n"
     man = man + "}\n"
-    tmp := entri + "/manifest.json.tmp"
+    tmp := entri + "/.manifest-" + sis_teks_angka(sis_pid(gadai ubah k)) + "-" + kripto::hex_encode(kripto::acak_byte(8)) + ".tmp"
     rc_tulis := sis_tulis_berkas(gadai ubah k, tmp, man, 384)
     kalau (rc_tulis != 0) {
         balik 0 - 1
@@ -864,21 +1059,14 @@ f cache_simpan(gadai ubah k: BrKeadaan, sumber: teks, compiler: teks, elf: teks,
     balik cache_simpan_dari_kunci(gadai ubah k, sumber, elf, uji_lolos)
 }
 
+
 f cache_pbin(gadai ubah k: BrKeadaan) hasil teks {
-    pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
-    balik pbin
+    balik sis_teks_dari(k.perify_bin)
 }
 
+
 f cache_sidik_pbin(gadai ubah k: BrKeadaan) hasil teks {
-    pbin := cache_pbin(gadai ubah k)
-    kalau (sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256") != "") {
-        balik sis_sha_berkas(gadai ubah k, pbin)
-    }
-    balik sis_sidik_perify(gadai ubah k, pbin)
+    balik sis_sidik_perify(gadai ubah k, cache_pbin(gadai ubah k))
 }
 
 f cache_kunci_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil teks {
@@ -897,17 +1085,15 @@ f cache_cek_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil angka {
     kalau (cache_sidik_pbin(gadai ubah k) == "") {
         balik 3
     }
-    kalau (sis_jenis(gadai ubah k, "sementara") == 3) {
-        balik 3
-    }
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
-        balik 3
-    }
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries/cepat") == 3) {
+    dir_cache := cache_dir(gadai ubah k)
+    kalau (dir_cache == "") {
         balik 3
     }
     kunci := cache_kunci_cepat(gadai ubah k, sha_sumber)
-    dir := "sementara/cache_berries/cepat"
+    dir := dir_cache + "/cepat"
+    kalau (sis_dir_aman(gadai ubah k, dir, 448) != 0) {
+        balik 3
+    }
     elf := dir + "/" + kunci + ".elf"
     meta := dir + "/" + kunci + ".meta"
     kalau (sis_jenis(gadai ubah k, elf) != 1) {
@@ -916,7 +1102,7 @@ f cache_cek_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil angka {
     kalau (sis_jenis(gadai ubah k, meta) != 1) {
         balik 3
     }
-    isi_meta := sis_pangkas(berkas::baca(meta))
+    isi_meta := sis_pangkas(sis_baca_berkas(gadai ubah k, meta))
     pos1 := sis_pos_sub(isi_meta, " ", 0)
     kalau (pos1 < 0) {
         balik 3
@@ -927,7 +1113,16 @@ f cache_cek_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil angka {
     }
     kunci_meta := teks::potong(isi_meta, 0, pos1)
     sha_meta := teks::potong(isi_meta, pos1 + 1, pos2)
-    uji_meta := sis_pangkas(teks::potong(isi_meta, pos2 + 1, teks::panjang(isi_meta)))
+    pos3 := sis_pos_sub(isi_meta, " ", pos2 + 1)
+    kalau (pos3 < 0) {
+        balik 3
+    }
+    uji_meta := teks::potong(isi_meta, pos2 + 1, pos3)
+    mac_meta := sis_pangkas(teks::potong(isi_meta, pos3 + 1, teks::panjang(isi_meta)))
+    mac_harap := cache_mac(gadai ubah k, "cepat" + teks::dari_byte(0) + kunci + teks::dari_byte(0) + sha_meta + teks::dari_byte(0) + uji_meta)
+    kalau (mac_harap == "" atau mac_meta != mac_harap) {
+        balik 3
+    }
     kalau (kunci_meta != kunci atau cache_valid_sha(sha_meta) == 0) {
         balik 3
     }
@@ -957,16 +1152,25 @@ f cache_simpan_cepat(gadai ubah k: BrKeadaan, sha_sumber: teks) hasil angka {
     }
     kunci := cache_kunci_cepat(gadai ubah k, sha_sumber)
     elf := dir + "/" + kunci + ".elf"
-    rc_salin := sis_salin(gadai ubah k, "sementara/v5_keluaran.elf", elf, 448)
+    tahap := dir + "/." + kunci + "-" + sis_teks_angka(sis_pid(gadai ubah k)) + "-" + kripto::hex_encode(kripto::acak_byte(8)) + ".elf"
+    rc_salin := sis_salin(gadai ubah k, "sementara/v5_keluaran.elf", tahap, 448)
     kalau (rc_salin != 0) {
         balik 0 - 1
     }
-    sha_elf := sis_sha_berkas(gadai ubah k, elf)
+    sha_elf := sis_sha_berkas(gadai ubah k, tahap)
+    kalau (sis_ganti_nama(gadai ubah k, tahap, elf) != 0) {
+        rc_hapus_tahap := sis_hapus(gadai ubah k, tahap)
+        balik 0 - 1
+    }
     kalau (cache_valid_sha(sha_elf) == 0) {
         balik 0 - 1
     }
-    meta_isi := kunci + " " + sha_elf + " 1\n"
-    tmp_meta := dir + "/" + kunci + ".meta.tmp"
+    mac := cache_mac(gadai ubah k, "cepat" + teks::dari_byte(0) + kunci + teks::dari_byte(0) + sha_elf + teks::dari_byte(0) + "1")
+    kalau (mac == "") {
+        balik 0 - 1
+    }
+    meta_isi := kunci + " " + sha_elf + " 1 " + mac + "\n"
+    tmp_meta := dir + "/." + kunci + "-" + sis_teks_angka(sis_pid(gadai ubah k)) + "-" + kripto::hex_encode(kripto::acak_byte(8)) + ".tmp"
     rc_tulis := sis_tulis_berkas(gadai ubah k, tmp_meta, meta_isi, 384)
     kalau (rc_tulis != 0) {
         balik 0 - 1

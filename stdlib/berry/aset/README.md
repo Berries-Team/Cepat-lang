@@ -1,10 +1,9 @@
-# stdlib/berry/aset
+# Aset Berry
 
-Pustaka standar Vue Lang untuk memori, teks, berkas, UI, Berry, dan layanan APK.
+Aset visual Berry Cair.
 
-Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
+- [`font/`](font/README.md) — status font; tidak ada font terbundel
+- [`ikon/`](ikon/README.md) — ikon SVG garis dan solid
 
-## Subfolder
-
-- [`font/`](font/README.md)
-- [`ikon/`](ikon/README.md)
+Lisensi kode dan aset proyek: Apache-2.0, lihat `LICENSE` dan
+`COPYRIGHT.md` di akar repo.

@@ -1,4 +1,4 @@
-# Spesifikasi Bahasa Vue-Lang 3.1
+# Spesifikasi Bahasa Vue-Lang 3.3.0
 
 Dokumen ini hanya mencatat perilaku yang **terbukti** dijalankan
 (x86_64 native; ARM64 lewat compiler ARM64 yang dibangun dari sumber
@@ -34,6 +34,7 @@ self-hosting penuh, 0 GC, tanpa LLVM.
 | --- | --- |
 | `angka` | bilangan bulat bertanda 64-bit; `7 / 2` = `3`, `7 % 3` = `1`, `0 - 5` = `-5` |
 | `teks` | literal `"..."`; konkatenasi dengan `+` (`"halo" + " dunia"`) |
+| `desimal` | f32; literal `1.5`, `.5`, paling banyak 15 digit berarti; campuran dengan `angka` ditolak, ubah eksplisit lewat `desimal::dari_angka`/`ke_angka` |
 | `logika` | `benar`, `salah` (dipakai di `kalau (aktif)`) |
 | `nol` | tipe hasil fungsi tanpa nilai |
 | bentuk | `bentuk Nama { field: tipe ... }`, literal `Nama { field: nilai }` |
@@ -49,9 +50,9 @@ bentuk, penugasan ulang, tulis/baca berkas, dan pencetakan langsung
 `\` dan `t`). Uji pengunci: `uji/tes_escape_alias_teks.vu` dan
 `uji/compiler/tes_bagian_d_3_1.vu`.
 
-**[BELUM TERSPESIFIKASI]** lebar/jangkauan pasti `angka` di semua
-operasi, overflow (wrap vs trap), floating point, dan
-karakter/Unicode di luar byte.
+**[BELUM TERSPESIFIKASI]** overflow `angka` di semua operasi
+(wrap vs trap) dan karakter/Unicode di luar byte pada inti bahasa;
+modul `stdlib/data/unicode.vu` menangani UTF-8 secara eksplisit.
 
 ## Variabel, gadai, dan bentuk
 
@@ -133,7 +134,7 @@ fungsi yang benar-benar dipakai di `contoh/`, `uji/`, `stdlib/` ada di
 [`DOCS.md`](DOCS.md) — katalog itu daftar pemakaian, bukan jaminan
 stabilitas API.
 
-## Batas compiler yang diketahui (3.1)
+## Batas compiler yang diketahui
 
 - Sumber maksimum 16 MiB (`VUE001`), kedalaman blok maksimum 128
   (`VUE003`), kedalaman kurung/ekspresi maksimum 256 (`VUE005`),
@@ -142,7 +143,7 @@ stabilitas API.
   kunci Bagian H (`henti`/`lanjut` yatim, `bukan` tanpa operand
   logika, `pilih`) `VUE013`, `untuk` `VUE014`, nama tak dikenal
   `VUE015`, argumen/nilai medan tak sah `VUE016`.
-  Kode diagnostik `VUE001`–`VUE016` stabil dan berbahasa Indonesia
+  Kode diagnostik `VUE001`–`VUE017` dan `VUE900` (Perify) stabil dan berbahasa Indonesia
   dengan posisi berkas/baris/kolom dan saran.
 - Perbandingan dan `dan`/`atau` tingkat teratas adalah nilai
   logika di penugasan, `balik`, dan argumen panggilan kedua
@@ -164,7 +165,7 @@ stabilitas API.
   fail-closed karena jarak branch). Pecah fungsi besar menjadi
   beberapa fungsi.
 
-## 3.1 FULL VUE
+## Full Vue
 
 Alat resmi proyek ditulis dalam Vue. Fitur bahasa baru hanya masuk
 spesifikasi ini bila disertai contoh/uji yang jalan dan dicatat di

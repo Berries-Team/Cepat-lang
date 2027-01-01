@@ -214,70 +214,101 @@ f dns_lewati_nama(gadai baca pkt: teks, pos: angka) hasil angka {
     balik 0 - 1
 }
 
-f dns_nama_sama_domain(gadai baca pkt: teks, pos: angka, gadai baca domain: teks) hasil angka {
-
+f dns_nama_teks(gadai baca pkt: teks, pos: angka) hasil teks {
     n := teks::panjang(gadai baca pkt)
-    nd := teks::panjang(gadai baca domain)
-    akhir_d := nd
-    kalau (nd > 0) {
-        bd_akhir := teks::byte_di(gadai baca domain, nd - 1)
-        kalau (bd_akhir == 46) {
-            akhir_d = nd - 1
-        }
+    kalau (pos < 0 atau pos >= n) {
+        balik ""
     }
     p := pos
-    d := 0
-    selama (1 == 1) {
-        kalau (p >= n) {
-            balik 0
-        }
+    lompat := 0
+    out := ""
+    total := 0
+    selama (p < n) {
         lbl := teks::byte_di(gadai baca pkt, p)
         kalau (lbl == 0) {
-            kalau (d == akhir_d) {
-                balik 1
+            balik out
+        }
+        kalau (lbl >= 192) {
+            kalau (p + 1 >= n) {
+                balik ""
             }
-            balik 0
-        }
-        kalau (lbl > 63) {
-            balik 0
-        }
-        kalau (p + 1 + lbl > n) {
-            balik 0
-        }
-        kalau (d + lbl > akhir_d) {
-            balik 0
-        }
-        k := 0
-        selama (k < lbl) {
-            bw := teks::byte_di(gadai baca pkt, p + 1 + k)
-            bd := teks::byte_di(gadai baca domain, d + k)
-            kalau (bw >= 65 dan bw <= 90) {
-                bw = bw + 32
+            target := (lbl - 192) * 256 + teks::byte_di(gadai baca pkt, p + 1)
+            kalau (target >= pos) {
+                balik ""
             }
-            kalau (bd >= 65 dan bd <= 90) {
-                bd = bd + 32
+            lompat = lompat + 1
+            kalau (lompat > 16) {
+                balik ""
             }
-            kalau (bw != bd) {
-                balik 0
+            p = target
+        } kalau tidak {
+            kalau (lbl > 63 atau p + 1 + lbl > n) {
+                balik ""
             }
-            k = k + 1
+            total = total + lbl + 1
+            kalau (total > 255) {
+                balik ""
+            }
+            kalau (teks::panjang(gadai baca out) > 0) {
+                out = out + "."
+            }
+            k := 0
+            selama (k < lbl) {
+                b := teks::byte_di(gadai baca pkt, p + 1 + k)
+                kalau (b < 33 atau b > 126 atau b == 46) {
+                    balik ""
+                }
+                kalau (b >= 65 dan b <= 90) {
+                    b = b + 32
+                }
+                out = out + teks::dari_byte(b)
+                k = k + 1
+            }
+            p = p + 1 + lbl
         }
-        d = d + lbl
-        p = p + 1 + lbl
-        kalau (d < akhir_d) {
-            bdot := teks::byte_di(gadai baca domain, d)
-            kalau (bdot != 46) {
-                balik 0
-            }
-            d = d + 1
+    }
+    balik ""
+}
+
+f dns_domain_normal(gadai baca domain: teks) hasil teks {
+    n := teks::panjang(gadai baca domain)
+    akhir := n
+    kalau (n > 0 dan teks::byte_di(gadai baca domain, n - 1) == 46) {
+        akhir = n - 1
+    }
+    out := ""
+    i := 0
+    selama (i < akhir) {
+        b := teks::byte_di(gadai baca domain, i)
+        kalau (b >= 65 dan b <= 90) {
+            b = b + 32
         }
+        out = out + teks::dari_byte(b)
+        i = i + 1
+    }
+    balik out
+}
+
+f dns_nama_sama_domain(gadai baca pkt: teks, pos: angka, gadai baca domain: teks) hasil angka {
+    nama := dns_nama_teks(gadai baca pkt, pos)
+    kalau (teks::panjang(gadai baca nama) == 0) {
+        balik 0
+    }
+    kalau (nama == dns_domain_normal(gadai baca domain)) {
+        balik 1
     }
     balik 0
 }
 
+f dns_baca_ttl(gadai baca pkt: teks, off: angka) hasil angka {
+    n := teks::panjang(gadai baca pkt)
+    kalau (off < 0 atau off + 4 > n) {
+        balik 0 - 1
+    }
+    balik teks::byte_di(gadai baca pkt, off) * 16777216 + teks::byte_di(gadai baca pkt, off + 1) * 65536 + teks::byte_di(gadai baca pkt, off + 2) * 256 + teks::byte_di(gadai baca pkt, off + 3)
+}
+
 f dns_respons_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) hasil angka {
-
-
     n := teks::panjang(gadai baca pkt)
     kalau (n < 12 atau n > 4096) {
         balik 0
@@ -288,19 +319,16 @@ f dns_respons_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) has
     an := dns_baca_u16(gadai baca pkt, 6)
     ns := dns_baca_u16(gadai baca pkt, 8)
     ar := dns_baca_u16(gadai baca pkt, 10)
-    kalau (rid != id) {
-        balik 0
-    }
-    kalau (flags < 32768) {
+    kalau (rid != id atau flags < 32768) {
         balik 0
     }
     opcode := (flags / 2048) % 16
     tc := (flags / 512) % 2
     rcode := flags % 16
-    kalau (opcode != 0 atau tc != 0 atau rcode != 0) {
+    kalau (opcode != 0 atau tc != 0 atau rcode != 0 atau qd != 1) {
         balik 0
     }
-    kalau (qd != 1) {
+    kalau (an > 64 atau ns > 64 atau ar > 64) {
         balik 0
     }
     kalau (dns_nama_sama_domain(gadai baca pkt, 12, gadai baca domain) == 0) {
@@ -316,26 +344,72 @@ f dns_respons_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) has
         balik 0
     }
     p = p + 4
+    harap := dns_domain_normal(gadai baca domain)
+    terlihat := teks::dari_byte(10) + harap + teks::dari_byte(10)
+    rantai := 0
     total_rr := an + ns + ar
     ri := 0
     selama (ri < total_rr) {
+        owner_pos := p
+        owner := dns_nama_teks(gadai baca pkt, owner_pos)
         p = dns_lewati_nama(gadai baca pkt, p)
         kalau (p < 0 atau p + 10 > n) {
             balik 0
         }
         rtype := dns_baca_u16(gadai baca pkt, p)
         rclass := dns_baca_u16(gadai baca pkt, p + 2)
+        ttl := dns_baca_ttl(gadai baca pkt, p + 4)
         rdlen := dns_baca_u16(gadai baca pkt, p + 8)
-        kalau (ri < an dan rclass != 1) {
+        rdata := p + 10
+        kalau (rdata + rdlen > n) {
             balik 0
         }
-        kalau (rtype == 1 dan rdlen != 4) {
-            balik 0
+        kalau (ri < an) {
+            kalau (rclass != 1 atau ttl <= 0 atau ttl > 604800) {
+                balik 0
+            }
+            kalau (owner != harap) {
+                balik 0
+            }
+            kalau (rtype == 5) {
+                target := dns_nama_teks(gadai baca pkt, rdata)
+                kalau (teks::panjang(gadai baca target) == 0) {
+                    balik 0
+                }
+                kalau (dns_lewati_nama(gadai baca pkt, rdata) != rdata + rdlen) {
+                    balik 0
+                }
+                penanda := teks::dari_byte(10) + target + teks::dari_byte(10)
+                kalau (dns_cari_sub(gadai baca terlihat, gadai baca penanda) >= 0) {
+                    balik 0
+                }
+                terlihat = terlihat + target + teks::dari_byte(10)
+                harap = target
+                rantai = rantai + 1
+                kalau (rantai > 8) {
+                    balik 0
+                }
+            } kalau tidak {
+                kalau (rtype == 1) {
+                    kalau (rdlen != 4) {
+                        balik 0
+                    }
+                    kalau (teks::byte_di(gadai baca pkt, rdata) == 0) {
+                        balik 0
+                    }
+                } kalau tidak {
+                    balik 0
+                }
+            }
+        } kalau tidak {
+            kalau (rtype == 1 atau rtype == 5) {
+                balik 0
+            }
+            kalau (rtype != 41 dan rclass != 1) {
+                balik 0
+            }
         }
-        p = p + 10 + rdlen
-        kalau (p > n) {
-            balik 0
-        }
+        p = rdata + rdlen
         ri = ri + 1
     }
     kalau (p != n) {
@@ -344,79 +418,66 @@ f dns_respons_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) has
     balik 1
 }
 
+f dns_cari_sub(gadai baca hay: teks, gadai baca needle: teks) hasil angka {
+    nh := teks::panjang(gadai baca hay)
+    nn := teks::panjang(gadai baca needle)
+    i := 0
+    selama (i + nn <= nh) {
+        sama := 1
+        k := 0
+        selama (k < nn) {
+            kalau (teks::byte_di(gadai baca hay, i + k) != teks::byte_di(gadai baca needle, k)) {
+                sama = 0
+                k = nn
+            } kalau tidak {
+                k = k + 1
+            }
+        }
+        kalau (sama == 1) {
+            balik i
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f dns_baca_ip_a_aman(gadai baca pkt: teks, id: angka, gadai baca domain: teks) hasil teks {
+    kalau (dns_respons_aman(gadai baca pkt, id, gadai baca domain) == 0) {
+        balik ""
+    }
+    n := teks::panjang(gadai baca pkt)
+    an := dns_baca_u16(gadai baca pkt, 6)
+    p := dns_lewati_nama(gadai baca pkt, 12) + 4
+    harap := dns_domain_normal(gadai baca domain)
+    ai := 0
+    selama (ai < an) {
+        owner := dns_nama_teks(gadai baca pkt, p)
+        p = dns_lewati_nama(gadai baca pkt, p)
+        rtype := dns_baca_u16(gadai baca pkt, p)
+        rdlen := dns_baca_u16(gadai baca pkt, p + 8)
+        rdata := p + 10
+        kalau (owner == harap dan rtype == 5) {
+            harap = dns_nama_teks(gadai baca pkt, rdata)
+        }
+        kalau (owner == harap dan rtype == 1 dan rdlen == 4) {
+            ip := dns_angka_teks(teks::byte_di(gadai baca pkt, rdata)) + "." + dns_angka_teks(teks::byte_di(gadai baca pkt, rdata + 1)) + "." + dns_angka_teks(teks::byte_di(gadai baca pkt, rdata + 2)) + "." + dns_angka_teks(teks::byte_di(gadai baca pkt, rdata + 3))
+            balik ip
+        }
+        p = rdata + rdlen
+        ai = ai + 1
+    }
+    balik ""
+}
+
 f dns_baca_ip_a(gadai baca pkt: teks) hasil teks {
     n := teks::panjang(gadai baca pkt)
     kalau (n < 12) {
         balik ""
     }
-    flags := dns_baca_u16(gadai baca pkt, 2)
-    qd := dns_baca_u16(gadai baca pkt, 4)
-    an := dns_baca_u16(gadai baca pkt, 6)
-    kalau (flags < 32768 atau flags % 16 != 0) {
+    domain := dns_nama_teks(gadai baca pkt, 12)
+    kalau (teks::panjang(gadai baca domain) == 0) {
         balik ""
     }
-    kalau ((flags / 512) % 2 != 0) {
-        balik ""
-    }
-    kalau (qd != 1 atau an <= 0) {
-        balik ""
-    }
-    p := 12
-    qi := 0
-    selama (qi < qd) {
-        p = dns_lewati_nama(gadai baca pkt, p)
-        sisa_q := n - p
-        kalau (sisa_q < 4) {
-            balik ""
-        }
-        p = p + 4
-        qi = qi + 1
-    }
-    ai := 0
-    selama (ai < an dan p < n) {
-        p = dns_lewati_nama(gadai baca pkt, p)
-        sisa_rr := n - p
-        kalau (sisa_rr < 10) {
-            balik ""
-        }
-        rtype := dns_baca_u16(gadai baca pkt, p)
-        rclass := dns_baca_u16(gadai baca pkt, p + 2)
-        kalau (rclass != 1) {
-            balik ""
-        }
-        p8 := p + 8
-        rdlen := dns_baca_u16(gadai baca pkt, p8)
-        kalau (rtype < 0 atau rdlen < 0) {
-            balik ""
-        }
-        rdata := p + 10
-        sisa_rd := n - rdata
-        kalau (rdlen > sisa_rd) {
-            balik ""
-        }
-        rend := rdata + rdlen
-        kalau (rtype == 1 dan rdlen == 4) {
-            r1 := rdata + 1
-            r2 := rdata + 2
-            r3 := rdata + 3
-            a0 := teks::byte_di(gadai baca pkt, rdata)
-            a1 := teks::byte_di(gadai baca pkt, r1)
-            a2 := teks::byte_di(gadai baca pkt, r2)
-            a3 := teks::byte_di(gadai baca pkt, r3)
-            s0 := dns_angka_teks(a0)
-            s1 := dns_angka_teks(a1)
-            s2 := dns_angka_teks(a2)
-            s3 := dns_angka_teks(a3)
-            ip := s0 + "."
-            ip = ip + s1
-            ip = ip + "."
-            ip = ip + s2
-            ip = ip + "."
-            ip = ip + s3
-            balik ip
-        }
-        p = rend
-        ai = ai + 1
-    }
-    balik ""
+    balik dns_baca_ip_a_aman(gadai baca pkt, dns_baca_u16(gadai baca pkt, 0), gadai baca domain)
 }
+

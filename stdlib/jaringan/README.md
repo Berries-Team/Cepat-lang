@@ -34,6 +34,7 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `soket_tcp.vu`
 - `tls_panjang_rekaman.vu`
 - `tls_peringatan.vu`
+- `tls_pencabutan.vu` — CRL/OCSP fail-closed tanpa fetch jaringan; OCSP menerima tanda tangan issuer langsung atau responder delegasi bersertifikat issuer dengan EKU OCSPSigning + OCSP NoCheck wajib
 - `ulang_eksponensial.vu`
 - `url.vu`
 - `x509_verifikasi.vu` — validasi rantai X.509 + CertificateVerify TLS 1.3

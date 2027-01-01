@@ -13,7 +13,7 @@ statusnya.
   lewat jalur resmi. **CLI Berries jangan diganti** bentuknya: lima perintah
   `bangun`, `jalankan`, `daftar`, `warna`, `versi`.
 - Jangan menyalin kode dari proyek lain tanpa lisensi yang kompatibel dan
-  atribusi yang jelas. Lisensi proyek ini GPL-3.0-only (lihat `LICENSE`,
+  atribusi yang jelas. Lisensi proyek ini Apache-2.0 (lihat `LICENSE`,
   `COPYRIGHT.md`).
 
 ## Alur kontribusi

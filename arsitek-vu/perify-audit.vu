@@ -2626,30 +2626,161 @@ f cek_sysv_hash(data: teks) hasil angka {
     balik hilang
 }
 
-f ada_blok_sig_apk_v2(data: teks) hasil angka {
+f apk_eocd(data: teks) hasil angka {
     n := teks::panjang(data)
+    kalau (n < 22) {
+        balik 0 - 1
+    }
     pos := n - 22
-    eocd := 0 - 1
-    selama (pos >= 0 dan eocd < 0) {
-        kalau (teks::byte_di(data, pos) == 80 dan teks::byte_di(data, pos + 1) == 75) {
-            kalau (teks::byte_di(data, pos + 2) == 5 dan teks::byte_di(data, pos + 3) == 6) {
-                eocd = pos
+    batas := n - 22 - 65535
+    kalau (batas < 0) {
+        batas = 0
+    }
+    selama (pos >= batas) {
+        kalau (teks::byte_di(data, pos) == 80 dan teks::byte_di(data, pos + 1) == 75 dan teks::byte_di(data, pos + 2) == 5 dan teks::byte_di(data, pos + 3) == 6) {
+            komen := u16le(data, pos + 20)
+            kalau (pos + 22 + komen == n) {
+                balik pos
             }
         }
         pos = pos - 1
     }
+    balik 0 - 1
+}
+
+f ada_blok_sig_apk_v2(data: teks) hasil angka {
+    n := teks::panjang(data)
+    eocd := apk_eocd(data)
     kalau (eocd < 0) {
         balik 0
     }
     cd_off := u32le(data, eocd + 16)
-    kalau (cd_off < 24 atau cd_off > n) {
+    cd_ukuran := u32le(data, eocd + 12)
+    kalau (cd_off < 24 atau cd_off + cd_ukuran != eocd) {
         balik 0
     }
     tanda := teks::potong(data, cd_off - 16, cd_off)
-    kalau (tanda == "APK Sig Block 42") {
-        balik 1
+    kalau (tanda != "APK Sig Block 42") {
+        balik 0
     }
-    balik 0
+    ukuran_blok := u64le(data, cd_off - 24)
+    kalau (ukuran_blok < 32 atau ukuran_blok + 8 > cd_off) {
+        balik 0
+    }
+    awal_blok := cd_off - ukuran_blok - 8
+    kalau (u64le(data, awal_blok) != ukuran_blok) {
+        balik 0
+    }
+    balik 1
+}
+
+f apk_nama_aman(nama: teks) hasil angka {
+    n := teks::panjang(nama)
+    kalau (n == 0 atau n > 1024) {
+        balik 0
+    }
+    kalau (teks::byte_di(nama, 0) == 47) {
+        balik 0
+    }
+    seg_awal := 0
+    i := 0
+    selama (i <= n) {
+        b := 47
+        kalau (i < n) {
+            b = teks::byte_di(nama, i)
+        }
+        kalau (b < 32 atau b == 92 atau b == 127) {
+            balik 0
+        }
+        kalau (b == 47) {
+            seg := teks::potong(nama, seg_awal, i)
+            kalau (seg == ".." atau seg == ".") {
+                balik 0
+            }
+            kalau (teks::panjang(seg) == 0 dan i != n) {
+                balik 0
+            }
+            seg_awal = i + 1
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f apk_unzip_uji(ars: angka, p: teks) hasil angka {
+    buf := mem::alok(8192)
+    kalau (buf == 0) {
+        balik 0 - 1
+    }
+    prog := buf
+    a1 := buf + 64
+    a2 := buf + 128
+    a3 := buf + 192
+    a4 := buf + 256
+    devnull := buf + 4352
+    argv := buf + 4608
+    envp := buf + 4736
+    status := buf + 4864
+    w0 := tulis_cstr(prog, "/usr/bin/unzip")
+    w1 := tulis_cstr(a1, "unzip")
+    w2 := tulis_cstr(a2, "-t")
+    w3 := tulis_cstr(a3, "-qq")
+    w4 := tulis_cstr(a4, p)
+    w5 := tulis_cstr(devnull, "/dev/null")
+    kalau (w4 < 0) {
+        b := mem::bebas(buf, 8192)
+        balik 0 - 1
+    }
+    wp0 := mem::tulis_u64(argv, 0, a1)
+    wp1 := mem::tulis_u64(argv, 8, a2)
+    wp2 := mem::tulis_u64(argv, 16, a3)
+    wp3 := mem::tulis_u64(argv, 24, a4)
+    wp4 := mem::tulis_u64(argv, 32, 0)
+    we0 := mem::tulis_u64(envp, 0, 0)
+    pid := 0 - 1
+    kalau (ars == 1) {
+        pid = sys::panggil6(220, 17, 0, 0, 0, 0, 0)
+    } kalau tidak {
+        pid = sys::panggil1(57, 0)
+    }
+    kalau (pid < 0) {
+        b2 := mem::bebas(buf, 8192)
+        balik 0 - 1
+    }
+    kalau (pid == 0) {
+        fd := 0 - 1
+        kalau (ars == 1) {
+            fd = sys::panggil6(56, 0 - 100, devnull, 1, 0, 0, 0)
+        } kalau tidak {
+            fd = sys::panggil3(2, devnull, 1, 0)
+        }
+        kalau (fd >= 0) {
+            kalau (ars == 1) {
+                d1 := sys::panggil6(24, fd, 1, 0, 0, 0, 0)
+                d2 := sys::panggil6(24, fd, 2, 0, 0, 0, 0)
+            } kalau tidak {
+                d3 := sys::panggil3(33, fd, 1, 0)
+                d4 := sys::panggil3(33, fd, 2, 0)
+            }
+        }
+        nr_exec := nomor_syscall(ars, 59, 221)
+        r_exec := sys::panggil3(nr_exec, prog, argv, envp)
+        nr_keluar := nomor_syscall(ars, 231, 94)
+        r_keluar := sys::panggil1(nr_keluar, 127)
+        balik 127
+    }
+    nr_tunggu := nomor_syscall(ars, 61, 260)
+    wstat := mem::tulis_u64(status, 0, 0)
+    r_tunggu := sys::panggil6(nr_tunggu, pid, status, 0, 0, 0, 0)
+    kode := mem::baca_u64(status, 0)
+    b3 := mem::bebas(buf, 8192)
+    kalau (r_tunggu != pid) {
+        balik 0 - 1
+    }
+    kalau (bit::and(kode, 127) != 0) {
+        balik 0 - 1
+    }
+    balik bit::and(bit::geser_kanan(kode, 8), 255)
 }
 
 f cek_paritas_biner(ars: angka, eror_awal: teks) hasil teks {
@@ -3007,73 +3138,139 @@ f tambah_baris_unik(daftar: teks, baris: teks) hasil teks {
 f cek_apk(ars: angka, p: teks, data: teks) hasil teks {
     eror := ""
     n := teks::panjang(data)
-    pos := n - 22
-    eocd := 0 - 1
-    selama (pos >= 0 dan eocd < 0) {
-        kalau (teks::byte_di(data, pos) == 80 dan teks::byte_di(data, pos + 1) == 75) {
-            kalau (teks::byte_di(data, pos + 2) == 5 dan teks::byte_di(data, pos + 3) == 6) {
-                eocd = pos
-            }
-        }
-        pos = pos - 1
-    }
+    eocd := apk_eocd(data)
     kalau (eocd < 0) {
-        balik tambah_rekor(eror, p, "gagal baca arsip APK (EOCD tidak ditemukan)")
+        balik tambah_rekor(eror, p, "gagal baca arsip APK (EOCD tidak ditemukan atau komentar ZIP tidak cocok)")
     }
-    cd_off := u32le(data, eocd + 16)
+    disk := u16le(data, eocd + 4)
+    cd_disk := u16le(data, eocd + 6)
+    cd_jml_disk := u16le(data, eocd + 8)
     cd_jml := u16le(data, eocd + 10)
+    cd_ukuran := u32le(data, eocd + 12)
+    cd_off := u32le(data, eocd + 16)
+    kalau (disk != 0 atau cd_disk != 0 atau cd_jml_disk != cd_jml) {
+        balik tambah_rekor(eror, p, "gagal baca arsip APK (multi-disk ZIP ditolak)")
+    }
+    kalau (cd_jml == 0 atau cd_jml > 10000) {
+        balik tambah_rekor(eror, p, "gagal baca arsip APK (jumlah entri tidak wajar)")
+    }
+    kalau (cd_off + cd_ukuran != eocd) {
+        balik tambah_rekor(eror, p, "gagal baca arsip APK (direktori pusat tidak berakhir di EOCD)")
+    }
     off := cd_off
     crc_rusak := ""
     lib_off := 0 - 1
     ada_deflate := 0
+    terlihat := teks::dari_byte(10)
+    total_buka := 0
     i := 0
     selama (i < cd_jml) {
-        kalau (off + 46 > n) {
+        kalau (off + 46 > eocd) {
             balik tambah_rekor(eror, p, "gagal baca arsip APK (direktori pusat terpotong)")
         }
-        kalau (teks::byte_di(data, off) != 80 atau teks::byte_di(data, off + 1) != 75) {
+        kalau (teks::byte_di(data, off) != 80 atau teks::byte_di(data, off + 1) != 75 atau teks::byte_di(data, off + 2) != 1 atau teks::byte_di(data, off + 3) != 2) {
             balik tambah_rekor(eror, p, "gagal baca arsip APK (tanda direktori pusat salah)")
         }
-        kalau (teks::byte_di(data, off + 2) != 1 atau teks::byte_di(data, off + 3) != 2) {
-            balik tambah_rekor(eror, p, "gagal baca arsip APK (tanda direktori pusat salah)")
-        }
+        bendera := u16le(data, off + 8)
         metode := u16le(data, off + 10)
         crc_harap := u32le(data, off + 16)
         ukuran_kompres := u32le(data, off + 20)
+        ukuran_buka := u32le(data, off + 24)
         nama_len := u16le(data, off + 28)
         extra_len := u16le(data, off + 30)
         komen_len := u16le(data, off + 32)
+        disk_awal := u16le(data, off + 34)
         hdr_off := u32le(data, off + 42)
+        kalau (off + 46 + nama_len + extra_len + komen_len > eocd) {
+            balik tambah_rekor(eror, p, "gagal baca arsip APK (entri direktori pusat terpotong)")
+        }
         nama := teks::potong(data, off + 46, off + 46 + nama_len)
-        kalau (hdr_off + 30 <= n) {
-            fn_len := u16le(data, hdr_off + 26)
-            ex_len := u16le(data, hdr_off + 28)
-            data_off := hdr_off + 30 + fn_len + ex_len
-            kalau (nama == "lib/arm64-v8a/libvueapp.so") {
-                lib_off = data_off
+        kalau (apk_nama_aman(nama) == 0) {
+            balik tambah_rekor(eror, p, "nama entri APK tidak aman: " + nama)
+        }
+        penanda := teks::dari_byte(10) + nama + teks::dari_byte(10)
+        kalau (cari_sub(terlihat, penanda) >= 0) {
+            balik tambah_rekor(eror, p, "entri APK duplikat: " + nama)
+        }
+        terlihat = terlihat + nama + teks::dari_byte(10)
+        kalau (disk_awal != 0 atau bit::and(bendera, 1) != 0) {
+            balik tambah_rekor(eror, p, "entri APK terenkripsi atau multi-disk ditolak: " + nama)
+        }
+        kalau (metode != 0 dan metode != 8) {
+            balik tambah_rekor(eror, p, "metode kompresi APK tidak didukung: " + nama)
+        }
+        total_buka = total_buka + ukuran_buka
+        kalau (total_buka > 268435456) {
+            balik tambah_rekor(eror, p, "total ukuran buka APK melebihi batas")
+        }
+        kalau (ukuran_kompres > 0 dan ukuran_buka / ukuran_kompres > 1000) {
+            balik tambah_rekor(eror, p, "rasio kompresi APK tidak wajar: " + nama)
+        }
+        kalau (hdr_off + 30 > cd_off) {
+            balik tambah_rekor(eror, p, "header lokal APK di luar batas: " + nama)
+        }
+        kalau (teks::byte_di(data, hdr_off) != 80 atau teks::byte_di(data, hdr_off + 1) != 75 atau teks::byte_di(data, hdr_off + 2) != 3 atau teks::byte_di(data, hdr_off + 3) != 4) {
+            balik tambah_rekor(eror, p, "tanda header lokal APK salah: " + nama)
+        }
+        fn_len := u16le(data, hdr_off + 26)
+        ex_len := u16le(data, hdr_off + 28)
+        nama_lokal := teks::potong(data, hdr_off + 30, hdr_off + 30 + fn_len)
+        kalau (nama_lokal != nama) {
+            balik tambah_rekor(eror, p, "nama lokal dan pusat APK berbeda: " + nama)
+        }
+        kalau (u16le(data, hdr_off + 8) != metode) {
+            balik tambah_rekor(eror, p, "metode lokal dan pusat APK berbeda: " + nama)
+        }
+        kalau (bit::and(bendera, 8) == 0) {
+            kalau (u32le(data, hdr_off + 14) != crc_harap atau u32le(data, hdr_off + 18) != ukuran_kompres atau u32le(data, hdr_off + 22) != ukuran_buka) {
+                balik tambah_rekor(eror, p, "CRC atau ukuran lokal dan pusat APK berbeda: " + nama)
             }
-            kalau (metode == 0) {
-                kalau (data_off + ukuran_kompres > n) {
-                    crc_rusak = nama
-                } kalau tidak {
-                    crc := crc32_teks(data, data_off, ukuran_kompres)
-                    kalau (crc != crc_harap dan teks::panjang(crc_rusak) == 0) {
-                        crc_rusak = nama
-                    }
-                }
+        }
+        data_off := hdr_off + 30 + fn_len + ex_len
+        kalau (data_off + ukuran_kompres > cd_off) {
+            balik tambah_rekor(eror, p, "data entri APK melewati direktori pusat: " + nama)
+        }
+        kalau (nama == "lib/arm64-v8a/libvueapp.so") {
+            lib_off = data_off
+        }
+        kalau (akhiran(nama, ".so") == 1) {
+            kalau (ukuran_buka < 64 atau metode != 0) {
+                balik tambah_rekor(eror, p, "pustaka native APK wajib ELF tersimpan: " + nama)
+            }
+            kalau (teks::byte_di(data, data_off) != 127 atau teks::potong(data, data_off + 1, data_off + 4) != "ELF") {
+                balik tambah_rekor(eror, p, "pustaka native APK bukan ELF: " + nama)
+            }
+            mesin := u16le(data, data_off + 18)
+            kalau (cari_sub(nama, "arm64-v8a") >= 0 dan mesin != 183) {
+                balik tambah_rekor(eror, p, "mesin ELF pustaka arm64 salah: " + nama)
+            }
+            kalau (cari_sub(nama, "x86_64") >= 0 dan mesin != 62) {
+                balik tambah_rekor(eror, p, "mesin ELF pustaka x86_64 salah: " + nama)
+            }
+        }
+        kalau (metode == 0) {
+            kalau (ukuran_kompres != ukuran_buka) {
+                crc_rusak = nama
             } kalau tidak {
-                ada_deflate = 1
+                crc := crc32_teks(data, data_off, ukuran_kompres)
+                kalau (crc != crc_harap dan teks::panjang(crc_rusak) == 0) {
+                    crc_rusak = nama
+                }
             }
+        } kalau tidak {
+            ada_deflate = 1
         }
         off = off + 46 + nama_len + extra_len + komen_len
         i = i + 1
+    }
+    kalau (off != eocd) {
+        balik tambah_rekor(eror, p, "gagal baca arsip APK (ukuran direktori pusat tidak cocok)")
     }
     kalau (teks::panjang(crc_rusak) > 0) {
         balik tambah_rekor(eror, p, "CRC rusak pada " + crc_rusak)
     }
     kalau (ada_deflate == 1) {
-        perintah := "unzip -t -qq " + p + " >/dev/null 2>&1"
-        rc := sistem::jalankan(perintah)
+        rc := apk_unzip_uji(ars, p)
         kalau (rc != 0) {
             eror = tambah_rekor(eror, p, "CRC APK terkompresi tidak terverifikasi (unzip gagal atau tidak tersedia)")
         }
@@ -3098,6 +3295,7 @@ f cek_apk(ars: angka, p: teks, data: teks) hasil teks {
     }
     balik eror
 }
+
 f saring_jalur(s: teks) hasil teks {
 
 

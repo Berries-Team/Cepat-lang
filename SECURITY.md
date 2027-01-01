@@ -18,21 +18,24 @@ tepercaya. Keamanan difokuskan pada:
   rantai RSA/ECDSA P-256/P-384/Ed25519, masa berlaku, BasicConstraints,
   KeyUsage, EKU serverAuth, SAN/hostname, CertificateVerify, SHA-384,
   HelloRetryRequest, PSK/resumption, KeyUpdate, trust store PEM ter-pin,
-  dan CRL/OCSP issuer-signed fail-closed. CRL/OCSP tidak di-fetch dari
+  dan CRL issuer-signed serta OCSP fail-closed: tanda tangan issuer
+  langsung, atau satu responder delegasi bersertifikat issuer yang masih
+  berlaku, bukan CA, KeyUsage digitalSignature bila KeyUsage ada, dengan
+  EKU OCSPSigning dan OCSP NoCheck wajib. CRL/OCSP tidak di-fetch dari
   jaringan, belum ada AES-256-GCM-SHA384 atau penawaran grup P-384, dan
   belum ada trust store bawaan — jangan sebut "TLS aman" tanpa batas
-  tersebut (`BAGIAN-C-3.0.md`).
+  tersebut.
 - ELF hasil bangun: static PIE, W^X terpisah, GNU_RELRO, NX stack, stack
   canary acak, CET x86_64, BTI/PAC ARM64.
 
 ## Melaporkan kerentanan
 
-Jangan buka isu publik untuk kerentanan yang belum diperbaiki. Hubungi
-pemelihara Viana Studio secara privat dengan: versi/arsitektur, langkah
-reproduksi minimal, dampak, dan apakah Perify/build ikut terpengaruh.
-Kami akan mengonfirmasi penerimaan, menilai, dan mengoordinasikan
-perbaikan serta pengungkapan. (Alamat kontak privat final diisi
-koordinator rilis: `[KONTAK-KEAMANAN: BELUM DIISI]`.)
+Jangan buka isu publik untuk kerentanan yang belum diperbaiki.
+Alamat kontak privat pemelihara belum diterbitkan di repo ini
+(`[KONTAK-KEAMANAN: BELUM DIISI]`); sampai alamat itu diisi
+koordinator rilis, jangan kirim rincian kerentanan ke kanal publik.
+Laporan privat wajib berisi versi/arsitektur, langkah reproduksi
+minimal, dampak, dan apakah Perify/build ikut terpengaruh.
 
 ## Untuk kontributor
 

@@ -1,45 +1,77 @@
-f mp_ambil_boundary(gadai baca content_type: teks) hasil teks {
-    target := "boundary="
-    nt := teks::panjang(gadai baca target)
-    n := teks::panjang(gadai baca content_type)
+f mp_boundary_sah(gadai baca b: teks) hasil angka {
+    n := teks::panjang(gadai baca b)
+    kalau (n < 1 atau n > 70) {
+        balik 0
+    }
     i := 0
-    batas := n - nt
-    selama (i <= batas) {
-        cocok := 1
-        k := 0
-        selama (k < nt) {
-            ik := i + k
-            b1 := teks::byte_di(gadai baca content_type, ik)
-            b1l := http_kecil_byte(b1)
-            b2 := teks::byte_di(gadai baca target, k)
-            kalau (b1l != b2) {
-                cocok = 0
-                k = nt
-            } kalau tidak {
-                k = k + 1
-            }
+    selama (i < n) {
+        c := teks::byte_di(gadai baca b, i)
+        sah := (c >= 65 dan c <= 90) atau (c >= 97 dan c <= 122) atau (c >= 48 dan c <= 57)
+        kalau (c == 39 atau c == 40 atau c == 41 atau c == 43 atau c == 95 atau c == 44 atau c == 45 atau c == 46 atau c == 47 atau c == 58 atau c == 61 atau c == 63 atau c == 32) {
+            sah = 1
         }
-        kalau (cocok == 1) {
-            st := i + nt
-            kalau (st < n) {
-                bq := teks::byte_di(gadai baca content_type, st)
-                kalau (bq == 34) {
-                    st = st + 1
-                }
-            }
-            j := st
-            selama (j < n) {
-                bj := teks::byte_di(gadai baca content_type, j)
-                kalau (bj == 59 atau bj == 34 atau bj == 32 atau bj == 13 atau bj == 10) {
-                    out := teks::potong(gadai baca content_type, st, j)
-                    balik out
-                }
-                j = j + 1
-            }
-            out2 := teks::potong(gadai baca content_type, st, n)
-            balik out2
+        kalau (sah == 0) {
+            balik 0
         }
         i = i + 1
+    }
+    kalau (teks::byte_di(gadai baca b, n - 1) == 32) {
+        balik 0
+    }
+    balik 1
+}
+
+f mp_ambil_boundary(gadai baca content_type: teks) hasil teks {
+    n := teks::panjang(gadai baca content_type)
+    kalau (n == 0 atau n > 1024) {
+        balik ""
+    }
+    i := 0
+    selama (i < n) {
+        seg_awal := i
+        selama (i < n dan teks::byte_di(gadai baca content_type, i) != 59) {
+            i = i + 1
+        }
+        seg_akhir := i
+        i = i + 1
+        a := seg_awal
+        selama (a < seg_akhir dan (teks::byte_di(gadai baca content_type, a) == 32 atau teks::byte_di(gadai baca content_type, a) == 9)) {
+            a = a + 1
+        }
+        sama := 0
+        kalau (seg_akhir - a >= 9) {
+            sama = 1
+            k := 0
+            target := "boundary="
+            selama (k < 9) {
+                kalau (http_kecil_byte(teks::byte_di(gadai baca content_type, a + k)) != teks::byte_di(gadai baca target, k)) {
+                    sama = 0
+                    k = 9
+                } kalau tidak {
+                    k = k + 1
+                }
+            }
+        }
+        kalau (sama == 1) {
+            vs := a + 9
+            ve := seg_akhir
+            selama (ve > vs dan (teks::byte_di(gadai baca content_type, ve - 1) == 32 atau teks::byte_di(gadai baca content_type, ve - 1) == 9)) {
+                ve = ve - 1
+            }
+            kalau (ve - vs >= 2 dan teks::byte_di(gadai baca content_type, vs) == 34 dan teks::byte_di(gadai baca content_type, ve - 1) == 34) {
+                vs = vs + 1
+                ve = ve - 1
+            } kalau tidak {
+                kalau (vs < ve dan teks::byte_di(gadai baca content_type, vs) == 34) {
+                    balik ""
+                }
+            }
+            out := teks::potong(gadai baca content_type, vs, ve)
+            kalau (mp_boundary_sah(gadai baca out) == 0) {
+                balik ""
+            }
+            balik out
+        }
     }
     balik ""
 }
@@ -74,87 +106,170 @@ f mp_cari_sub(gadai baca hay: teks, gadai baca needle: teks, mulai: angka) hasil
     balik 0 - 1
 }
 
+f mp_field_sah(gadai baca field: teks) hasil angka {
+    n := teks::panjang(gadai baca field)
+    kalau (n < 1 atau n > 128) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(gadai baca field, i)
+        kalau (c < 33 atau c > 126 atau c == 34 atau c == 59 atau c == 61) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f mp_nama_bagian(gadai baca body: teks, hs: angka, h_end: angka) hasil teks {
+    pos := hs
+    selama (pos < h_end) {
+        ls := pos
+        le := pos
+        selama (le < h_end dan teks::byte_di(gadai baca body, le) != 13) {
+            le = le + 1
+        }
+        kolon := 0 - 1
+        i := ls
+        selama (i < le) {
+            kalau (teks::byte_di(gadai baca body, i) == 58 dan kolon < 0) {
+                kolon = i
+            }
+            i = i + 1
+        }
+        kalau (kolon > ls dan http_seg_sama_ci(gadai baca body, ls, kolon, "content-disposition") == 1) {
+            p := kolon + 1
+            selama (p < le) {
+                seg_awal := p
+                selama (p < le dan teks::byte_di(gadai baca body, p) != 59) {
+                    p = p + 1
+                }
+                seg_akhir := p
+                p = p + 1
+                a := seg_awal
+                selama (a < seg_akhir dan (teks::byte_di(gadai baca body, a) == 32 atau teks::byte_di(gadai baca body, a) == 9)) {
+                    a = a + 1
+                }
+                kalau (seg_akhir - a >= 6) {
+                    target := "name=\""
+                    sama := 1
+                    k := 0
+                    selama (k < 6) {
+                        kalau (http_kecil_byte(teks::byte_di(gadai baca body, a + k)) != teks::byte_di(gadai baca target, k)) {
+                            sama = 0
+                            k = 6
+                        } kalau tidak {
+                            k = k + 1
+                        }
+                    }
+                    kalau (sama == 1) {
+                        vs := a + 6
+                        ve := vs
+                        selama (ve < seg_akhir dan teks::byte_di(gadai baca body, ve) != 34) {
+                            ve = ve + 1
+                        }
+                        kalau (ve >= seg_akhir) {
+                            balik ""
+                        }
+                        sisa := ve + 1
+                        selama (sisa < seg_akhir dan (teks::byte_di(gadai baca body, sisa) == 32 atau teks::byte_di(gadai baca body, sisa) == 9)) {
+                            sisa = sisa + 1
+                        }
+                        kalau (sisa != seg_akhir) {
+                            balik ""
+                        }
+                        balik teks::potong(gadai baca body, vs, ve)
+                    }
+                }
+            }
+            balik ""
+        }
+        pos = le + 2
+    }
+    balik ""
+}
+
 f mp_ambil_bagian(gadai baca body: teks, gadai baca boundary: teks, gadai baca field: teks) hasil teks {
-    q := teks::dari_byte(34 + 0)
+    kalau (mp_boundary_sah(gadai baca boundary) == 0 atau mp_field_sah(gadai baca field) == 0) {
+        balik ""
+    }
+    nb := teks::panjang(gadai baca body)
+    kalau (nb == 0 atau nb > 16777216) {
+        balik ""
+    }
     sep := "--" + boundary
     nsep := teks::panjang(gadai baca sep)
-    pola := "name=" + q
-    pola = pola + field
-    pola = pola + q
-    nb := teks::panjang(gadai baca body)
     cr := teks::dari_byte(13 + 0)
     lf := teks::dari_byte(10 + 0)
-    crlf2 := cr + lf
-    crlf2 = crlf2 + cr
-    crlf2 = crlf2 + lf
-    lf2 := lf + lf
+    crlf2 := cr + lf + cr + lf
+    hasil := ""
+    ditemukan := 0
     pos := 0
     selama (pos < nb) {
         p_sep := mp_cari_sub(gadai baca body, gadai baca sep, pos)
         kalau (p_sep < 0) {
             balik ""
         }
-        after := p_sep + nsep
-        kalau (after + 2 <= nb) {
-            d0 := teks::byte_di(gadai baca body, after)
-            d1 := teks::byte_di(gadai baca body, after + 1)
-            kalau (d0 == 45 dan d1 == 45) {
+        sah_pos := 0
+        kalau (p_sep == 0) {
+            sah_pos = 1
+        }
+        kalau (p_sep >= 2 dan teks::byte_di(gadai baca body, p_sep - 2) == 13 dan teks::byte_di(gadai baca body, p_sep - 1) == 10) {
+            sah_pos = 1
+        }
+        kalau (sah_pos == 0) {
+            pos = p_sep + 1
+        } kalau tidak {
+            after := p_sep + nsep
+            kalau (after + 2 <= nb dan teks::byte_di(gadai baca body, after) == 45 dan teks::byte_di(gadai baca body, after + 1) == 45) {
+                akhir := after + 2
+                kalau (akhir == nb) {
+                    kalau (ditemukan == 1) {
+                        balik hasil
+                    }
+                    balik ""
+                }
+                kalau (akhir + 2 == nb dan teks::byte_di(gadai baca body, akhir) == 13 dan teks::byte_di(gadai baca body, akhir + 1) == 10) {
+                    kalau (ditemukan == 1) {
+                        balik hasil
+                    }
+                    balik ""
+                }
                 balik ""
             }
-        }
-        hs := after
-        kalau (hs < nb) {
-            b0 := teks::byte_di(gadai baca body, hs)
-            kalau (b0 == 13) {
-                hs = hs + 1
+            kalau (after + 2 > nb atau teks::byte_di(gadai baca body, after) != 13 atau teks::byte_di(gadai baca body, after + 1) != 10) {
+                balik ""
             }
-        }
-        kalau (hs < nb) {
-            b1 := teks::byte_di(gadai baca body, hs)
-            kalau (b1 == 10) {
-                hs = hs + 1
+            hs := after + 2
+            h_end := mp_cari_sub(gadai baca body, gadai baca crlf2, hs)
+            kalau (h_end < 0 atau h_end - hs > 8192) {
+                balik ""
             }
-        }
-        h_end := mp_cari_sub(gadai baca body, gadai baca crlf2, hs)
-        sep_len := 4
-        h_lf := mp_cari_sub(gadai baca body, gadai baca lf2, hs)
-        kalau (h_lf >= 0) {
-            kalau (h_end < 0 atau h_lf < h_end) {
-                h_end = h_lf
-                sep_len = 2
-            }
-        }
-        kalau (h_end < 0) {
-            balik ""
-        }
-        vs := h_end + sep_len
-        p_next := mp_cari_sub(gadai baca body, gadai baca sep, vs)
-        kalau (p_next < 0) {
-            p_next = nb
-        }
-        p_name := mp_cari_sub(gadai baca body, gadai baca pola, hs)
-        kalau (p_name >= hs dan p_name < h_end) {
-            ve := p_next
-            kalau (ve >= 2) {
-                m1 := ve - 1
-                m2 := ve - 2
-                bc1 := teks::byte_di(gadai baca body, m1)
-                bc2 := teks::byte_di(gadai baca body, m2)
-                kalau (bc2 == 13 dan bc1 == 10) {
-                    ve = m2
+            vs := h_end + 4
+            cari := vs
+            p_next := 0 - 1
+            selama (p_next < 0) {
+                calon := mp_cari_sub(gadai baca body, gadai baca sep, cari)
+                kalau (calon < 0) {
+                    balik ""
+                }
+                kalau (calon >= 2 dan teks::byte_di(gadai baca body, calon - 2) == 13 dan teks::byte_di(gadai baca body, calon - 1) == 10) {
+                    p_next = calon
                 } kalau tidak {
-                    kalau (bc1 == 10) {
-                        ve = m1
-                    }
+                    cari = calon + 1
                 }
             }
-            kalau (ve < vs) {
-                balik ""
+            nama := mp_nama_bagian(gadai baca body, hs, h_end)
+            kalau (nama == field) {
+                kalau (ditemukan == 1) {
+                    balik ""
+                }
+                ditemukan = 1
+                hasil = teks::potong(gadai baca body, vs, p_next - 2)
             }
-            out := teks::potong(gadai baca body, vs, ve)
-            balik out
+            pos = p_next
         }
-        pos = p_next
     }
     balik ""
 }

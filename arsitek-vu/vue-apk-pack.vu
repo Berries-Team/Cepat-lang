@@ -153,6 +153,119 @@ f buat_cdh(gadai baca nama: teks, crc: angka, sz: angka, lfh_off: angka) hasil t
     balik h
 }
 
+f baca_u16le(gadai baca data: teks, off: angka) hasil angka {
+    balik teks::byte_di(gadai baca data, off) + teks::byte_di(gadai baca data, off + 1) * 256
+}
+
+f baca_u32le(gadai baca data: teks, off: angka) hasil angka {
+    balik baca_u16le(gadai baca data, off) + baca_u16le(gadai baca data, off + 2) * 65536
+}
+
+f baca_u64le(gadai baca data: teks, off: angka) hasil angka {
+    lo := baca_u32le(gadai baca data, off)
+    hi := baca_u32le(gadai baca data, off + 4)
+    kalau (hi > 1048576) {
+        balik 0 - 1
+    }
+    balik lo + hi * 4294967296
+}
+
+f elf_sah(gadai baca data: teks, mesin_harap: angka) hasil angka {
+    n := teks::panjang(gadai baca data)
+    kalau (n < 64 atau n > 268435456) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, 0) != 127 atau teks::byte_di(gadai baca data, 1) != 69) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, 2) != 76 atau teks::byte_di(gadai baca data, 3) != 70) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, 4) != 2 atau teks::byte_di(gadai baca data, 5) != 1) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, 6) != 1) {
+        balik 0
+    }
+    kalau (baca_u16le(gadai baca data, 16) != 3) {
+        balik 0
+    }
+    kalau (baca_u16le(gadai baca data, 18) != mesin_harap) {
+        balik 0
+    }
+    kalau (baca_u32le(gadai baca data, 20) != 1) {
+        balik 0
+    }
+    phoff := baca_u64le(gadai baca data, 32)
+    ehsize := baca_u16le(gadai baca data, 52)
+    phentsize := baca_u16le(gadai baca data, 54)
+    phnum := baca_u16le(gadai baca data, 56)
+    kalau (ehsize != 64 atau phentsize != 56) {
+        balik 0
+    }
+    kalau (phnum < 1 atau phnum > 128) {
+        balik 0
+    }
+    kalau (phoff < 64 atau phoff > n - phnum * 56) {
+        balik 0
+    }
+    ada_load := 0
+    i := 0
+    selama (i < phnum) {
+        po := phoff + i * 56
+        ptipe := baca_u32le(gadai baca data, po)
+        pbendera := baca_u32le(gadai baca data, po + 4)
+        poff := baca_u64le(gadai baca data, po + 8)
+        pfilesz := baca_u64le(gadai baca data, po + 32)
+        pmemsz := baca_u64le(gadai baca data, po + 40)
+        palign := baca_u64le(gadai baca data, po + 48)
+        kalau (poff < 0 atau pfilesz < 0 atau pmemsz < 0 atau palign < 0) {
+            balik 0
+        }
+        kalau (pfilesz > pmemsz) {
+            balik 0
+        }
+        kalau (pfilesz > 0 dan (poff > n atau pfilesz > n - poff)) {
+            balik 0
+        }
+        kalau (ptipe == 1) {
+            ada_load = 1
+            kalau (bit_dan(pbendera, 3) == 3) {
+                balik 0
+            }
+            kalau (palign > 1) {
+                sisa_align := palign
+                selama (sisa_align > 1) {
+                    kalau (sisa_align % 2 != 0) {
+                        balik 0
+                    }
+                    sisa_align = sisa_align / 2
+                }
+            }
+        }
+        i = i + 1
+    }
+    balik ada_load
+}
+
+f bit_dan(a: angka, b: angka) hasil angka {
+    r := 0
+    p := 1
+    x := a
+    y := b
+    i := 0
+    selama (i < 32) {
+        kalau (x % 2 == 1 dan y % 2 == 1) {
+            r = r + p
+        }
+        x = x / 2
+        y = y / 2
+        p = p * 2
+        i = i + 1
+    }
+    balik r
+}
+
 fu() hasil angka {
     sistem::buat_dir("hasil")
 
@@ -172,16 +285,28 @@ fu() hasil angka {
         balik 1
     }
     m_data := berkas::baca("hasil/AndroidManifest.xml")
+    kalau (teks::panjang(gadai baca m_data) < 8 atau teks::byte_di(gadai baca m_data, 0) != 3 atau teks::byte_di(gadai baca m_data, 1) != 0) {
+        arus::baris("[eror] hasil/AndroidManifest.xml bukan AXML valid")
+        balik 1
+    }
     m_name := "AndroidManifest.xml"
     m_sz := teks::panjang(gadai baca m_data)
     m_crc := crc32(gadai baca m_data)
 
     a_data := berkas::baca("hasil/libvue_arm64.so")
+    kalau (elf_sah(gadai baca a_data, 183) == 0) {
+        arus::baris("[eror] hasil/libvue_arm64.so bukan ELF64 AArch64 ET_DYN valid")
+        balik 1
+    }
     a_name := "lib/arm64-v8a/libvueapp.so"
     a_sz := teks::panjang(gadai baca a_data)
     a_crc := crc32(gadai baca a_data)
 
     x_data := berkas::baca("hasil/libvue_x86_64.so")
+    kalau (elf_sah(gadai baca x_data, 62) == 0) {
+        arus::baris("[eror] hasil/libvue_x86_64.so bukan ELF64 x86_64 ET_DYN valid")
+        balik 1
+    }
     x_name := "lib/x86_64/libvueapp.so"
     x_sz := teks::panjang(gadai baca x_data)
     x_crc := crc32(gadai baca x_data)

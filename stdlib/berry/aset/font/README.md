@@ -1,17 +1,8 @@
-# stdlib/berry/aset/font
+# Font Berry
 
-Pustaka standar Vue Lang untuk memori, teks, berkas, UI, Berry, dan layanan APK.
+Folder ini tidak membundel berkas font. Font Inter tidak disertakan
+dalam repo ini, jadi tidak ada lisensi font pihak ketiga yang perlu
+diikuti dari folder ini.
 
-Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.md`] di root repositori.
-
-## Berkas
-
-- `Inter-Bold.otf`
-- `Inter-ExtraBold.otf`
-- `Inter-Medium.otf`
-- `Inter-Regular.otf`
-- `Inter-SemiBold.otf`
-- `InterDisplay-Bold.otf`
-- `InterDisplay-ExtraBold.otf`
-- `InterDisplay-Medium.otf`
-- `InterDisplay-Regular.otf`
+Tipografi Berry memakai font sistem perangkat sampai Vue Sans
+sendiri selesai dan dibundel beserta lisensinya.

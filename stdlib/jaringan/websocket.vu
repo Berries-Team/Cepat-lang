@@ -463,6 +463,9 @@ f ws_handshake_aman(gadai baca req: teks, gadai baca origin_izin: teks, gadai ba
     kalau (ws_kunci_valid(gadai baca key) == 0) {
         balik 0
     }
+    kalau (teks::panjang(gadai baca origin_izin) > 0 dan org_jml != 1) {
+        balik 0
+    }
     kalau (org_jml == 1) {
         org := http_ambil_header(gadai baca req, "origin")
         norg := teks::panjang(gadai baca org)
@@ -567,8 +570,12 @@ f ws_respons_handshake(gadai baca client_key: teks) hasil teks {
 }
 
 f ws_opcode_byte_valid(opcode_byte: angka, pj: angka) hasil angka {
-    kalau (opcode_byte < 128 atau opcode_byte > 255) {
+    kalau (opcode_byte < 0 atau opcode_byte > 255) {
         balik 0
+    }
+    fin := 0
+    kalau (opcode_byte >= 128) {
+        fin = 1
     }
     opcode := opcode_byte % 16
     rsv := opcode_byte % 128
@@ -576,13 +583,16 @@ f ws_opcode_byte_valid(opcode_byte: angka, pj: angka) hasil angka {
         balik 0
     }
     op_ok := 0
-    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+    kalau (opcode == 0 atau opcode == 1 atau opcode == 2 atau opcode == 8) {
         op_ok = 1
     }
     kalau (opcode == 9 atau opcode == 10) {
         op_ok = 1
     }
     kalau (op_ok == 0 atau pj < 0 atau pj > 1048576) {
+        balik 0
+    }
+    kalau (opcode >= 8 dan fin == 0) {
         balik 0
     }
     kalau (opcode >= 8 dan pj > 125) {
@@ -592,6 +602,60 @@ f ws_opcode_byte_valid(opcode_byte: angka, pj: angka) hasil angka {
         balik 0
     }
     balik 1
+}
+
+f ws_baca_fin(gadai baca frame: teks) hasil angka {
+    kalau (teks::panjang(gadai baca frame) < 1) {
+        balik 0 - 1
+    }
+    kalau (teks::byte_di(gadai baca frame, 0) >= 128) {
+        balik 1
+    }
+    balik 0
+}
+
+f ws_kode_tutup_sah(kode: angka) hasil angka {
+    kalau (kode >= 1000 dan kode <= 1011) {
+        kalau (kode == 1004 atau kode == 1005 atau kode == 1006) {
+            balik 0
+        }
+        balik 1
+    }
+    kalau (kode >= 3000 dan kode <= 4999) {
+        balik 1
+    }
+    balik 0
+}
+
+f ws_frag_keadaan_baru(keadaan: angka, gadai baca frame: teks) hasil angka {
+    pj := ws_frame_panjang_payload(gadai baca frame, 0)
+    kalau (pj < 0) {
+        balik 0 - 1
+    }
+    op := ws_baca_opcode(gadai baca frame)
+    fin := ws_baca_fin(gadai baca frame)
+    kalau (op >= 8) {
+        balik keadaan
+    }
+    kalau (keadaan == 0) {
+        kalau (op == 0) {
+            balik 0 - 1
+        }
+        kalau (fin == 1) {
+            balik 0
+        }
+        balik op
+    }
+    kalau (keadaan == 1 atau keadaan == 2) {
+        kalau (op != 0) {
+            balik 0 - 1
+        }
+        kalau (fin == 1) {
+            balik 0
+        }
+        balik keadaan
+    }
+    balik 0 - 1
 }
 
 f ws_tulis_panjang(pj: angka, mbit: angka) hasil teks {
@@ -772,8 +836,9 @@ f ws_frame_panjang_payload(gadai baca frame: teks, wajib_mask: angka) hasil angk
         balik 0 - 1
     }
     b0 := teks::byte_di(gadai baca frame, 0)
-    kalau (b0 < 128) {
-        balik 0 - 1
+    fin := 0
+    kalau (b0 >= 128) {
+        fin = 1
     }
     rsv := b0 % 128
     opcode := b0 % 16
@@ -781,13 +846,16 @@ f ws_frame_panjang_payload(gadai baca frame: teks, wajib_mask: angka) hasil angk
         balik 0 - 1
     }
     op_ok := 0
-    kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+    kalau (opcode == 0 atau opcode == 1 atau opcode == 2 atau opcode == 8) {
         op_ok = 1
     }
     kalau (opcode == 9 atau opcode == 10) {
         op_ok = 1
     }
     kalau (op_ok == 0) {
+        balik 0 - 1
+    }
+    kalau (opcode >= 8 dan fin == 0) {
         balik 0 - 1
     }
     b1 := teks::byte_di(gadai baca frame, 1)
@@ -924,7 +992,7 @@ f ws_frame_valid_klien(gadai baca frame: teks) hasil angka {
         balik 0
     }
     op := ws_baca_opcode(gadai baca frame)
-    kalau (op == 1) {
+    kalau (op == 1 dan ws_baca_fin(gadai baca frame) == 1) {
         pl := ws_baca_payload(gadai baca frame)
         balik ws_utf8_valid(gadai baca pl)
     }
@@ -933,10 +1001,11 @@ f ws_frame_valid_klien(gadai baca frame: teks) hasil angka {
         c0 := teks::byte_di(gadai baca pl2, 0)
         c1 := teks::byte_di(gadai baca pl2, 1)
         kode := c0 * 256 + c1
-        kalau (kode < 1000 atau kode > 4999) {
+        kalau (ws_kode_tutup_sah(kode) == 0) {
             balik 0
         }
-        kalau (kode == 1005 atau kode == 1006 atau kode == 1015) {
+        sisa_tutup := teks::potong(gadai baca pl2, 2, pj)
+        kalau (ws_utf8_valid(gadai baca sisa_tutup) == 0) {
             balik 0
         }
     }

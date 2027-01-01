@@ -16,7 +16,7 @@ f cli_mode_berries(gadai ubah k: BrKeadaan) hasil teks {
     kalau (sis_jenis(gadai ubah k, "berries.vue") != 1) {
         balik "offline"
     }
-    isi := berkas::baca("berries.vue")
+    isi := sis_baca_berkas(gadai ubah k, "berries.vue")
     jml := sis_jumlah_baris(isi)
     i := 0
     selama (i < jml) {
@@ -206,19 +206,13 @@ f cli_warna(gadai ubah k: BrKeadaan, baru: teks) hasil angka {
         balik 2
     }
     tersimpan := 0
-    kalau (sis_teks_dari(k.rumah) != "") {
+    kalau (sis_teks_dari(k.rumah) != "" dan sis_mulai(sis_teks_dari(k.rumah), "/") == 1) {
         jalur_rumah := sis_teks_dari(k.rumah) + "/.berries_tema"
         kalau (sis_jenis(gadai ubah k, jalur_rumah) != 3) {
             rc_rumah := sis_tulis_berkas(gadai ubah k, jalur_rumah, baru + "\n", 384)
             kalau (rc_rumah == 0) {
                 tersimpan = 1
             }
-        }
-    }
-    kalau (sis_jenis(gadai ubah k, ".berries_tema") != 3) {
-        rc_lokal := sis_tulis_berkas(gadai ubah k, ".berries_tema", baru + "\n", 384)
-        kalau (rc_lokal == 0) {
-            tersimpan = 1
         }
     }
     kalau (tersimpan == 0) {
@@ -295,13 +289,17 @@ f cli_daftar(gadai ubah k: BrKeadaan) hasil angka {
 }
 
 f cli_jalankan(gadai ubah k: BrKeadaan) hasil angka {
+    kalau (sis_jenis(gadai ubah k, "berries.vue") != 1) {
+        rc0 := ui_gagal_saran(gadai ubah k, "berries.vue tidak ditemukan dan artefak bawaan tidak dijalankan", "br bangun di direktori proyek berries.vue, atau jalankan satu berkas langsung: br jalankan halo.vu")
+        balik 1
+    }
     kalau (sis_jenis(gadai ubah k, "sementara/.bangun_selesai") != 1) {
         rc := ui_gagal_saran(gadai ubah k, "belum ada hasil bangun di direktori ini", "br bangun di direktori proyek berries.vue, atau jalankan satu berkas langsung: br jalankan halo.vu")
         balik 1
     }
     target := ""
     kalau (sis_jenis(gadai ubah k, "sementara/.br_jalankan_target") == 1) {
-        isi_target := berkas::baca("sementara/.br_jalankan_target")
+        isi_target := sis_baca_berkas(gadai ubah k, "sementara/.br_jalankan_target")
         calon := sis_pangkas(isi_target)
         kalau (calon == "-") {
             rc_tanda := ui_info(gadai ubah k, "target APK/pustaka/Mach-O macOS tidak dijalankan di terminal host ini; berkas ada di hasil/")
@@ -313,25 +311,27 @@ f cli_jalankan(gadai ubah k: BrKeadaan) hasil angka {
             }
         }
     }
-    kalau (target == "" dan sis_jenis(gadai ubah k, "hasil/app") == 1) {
-        target = "hasil/app"
-    }
-    kalau (target == "" dan sis_jenis(gadai ubah k, "hasil/server") == 1) {
-        target = "hasil/server"
-    }
-    kalau (target == "" dan sis_jenis(gadai ubah k, "hasil/utama") == 1) {
-        target = "hasil/utama"
-    }
-    kalau (target == "" dan sis_jenis(gadai ubah k, "hasil/program") == 1) {
-        target = "hasil/program"
+    kalau (target == "") {
+        calon_daftar := "hasil/app\nhasil/server\nhasil/utama\nhasil/program"
+        jml_calon := sis_daftar_jumlah(calon_daftar)
+        c := 0
+        selama (c < jml_calon dan target == "") {
+            calon2 := sis_daftar_ambil(calon_daftar, c)
+            kalau (sis_jenis(gadai ubah k, calon2) == 1 dan cache_cek_artefak(gadai ubah k, calon2) == 1) {
+                target = calon2
+            }
+            c = c + 1
+        }
     }
     kalau (target == "") {
-        rc2 := ui_info(gadai ubah k, "target APK/pustaka/Mach-O macOS tidak dijalankan di terminal host ini; berkas ada di hasil/")
-        balik 0
+        rc2 := ui_gagal_saran(gadai ubah k, "artefak hasil bangun tidak terverifikasi sidiknya dan tidak dijalankan", "jalankan br bangun lagi di direktori proyek ini")
+        balik 1
     }
-
-
-    isi_target := berkas::baca(target)
+    kalau (cache_cek_artefak(gadai ubah k, target) == 0) {
+        rc_sid := ui_gagal_saran(gadai ubah k, "artefak berubah sejak br bangun dan tidak dijalankan: " + target, "jalankan br bangun lagi di direktori proyek ini")
+        balik 1
+    }
+    isi_target := sis_baca_berkas(gadai ubah k, target)
     kalau (teks::panjang(isi_target) >= 4 dan teks::byte_di(isi_target, 0) == 207 dan teks::byte_di(isi_target, 1) == 250 dan teks::byte_di(isi_target, 2) == 237 dan teks::byte_di(isi_target, 3) == 254) {
         rc_macho := ui_info(gadai ubah k, "target Mach-O macOS tidak dijalankan di host ini; salin " + target + " ke Mac untuk menjalankannya")
         balik 0
@@ -348,7 +348,6 @@ f cli_jalankan(gadai ubah k: BrKeadaan) hasil angka {
     rc3 := ui_gagal(gadai ubah k, "gagal menjalankan " + target)
     balik 127
 }
-
 
 f cli_jalankan_berkas(gadai ubah k: BrKeadaan, berkas: teks) hasil angka {
     rc_sidik := sis_sidik_gerbang_alat(gadai ubah k)
@@ -377,6 +376,11 @@ f cli_jalankan_berkas(gadai ubah k: BrKeadaan, berkas: teks) hasil angka {
         rc5 := ui_gagal(gadai ubah k, "direktori sementara tidak valid")
         balik 1
     }
+    rc_kunci := sis_kunci_folder(gadai ubah k)
+    kalau (rc_kunci != 0) {
+        rc_k := ui_gagal(gadai ubah k, "folder proyek sedang dipakai proses br lain dan kunci tidak didapat")
+        balik 1
+    }
 
 
     rc_perify := bebas_perify_graf(gadai ubah k, berkas)
@@ -403,24 +407,28 @@ f cli_jalankan_berkas(gadai ubah k: BrKeadaan, berkas: teks) hasil angka {
 
 
 f cli_alat(gadai ubah k: BrKeadaan, cmd: teks) hasil angka {
-    alat := ""
-    kalau (cmd == "format") { alat = "bin/br-format-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "lsp") { alat = "bin/br-lsp-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "registry") { alat = "bin/br-registry-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "pkg") { alat = "bin/br-pkg-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "silang") { alat = "bin/br-silang-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "kunci-apk") { alat = "bin/br-kunci-apk-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "tanda-apk") { alat = "bin/br-tanda-apk-" + sis_teks_dari(k.ars_label) }
-    kalau (cmd == "pasang") { alat = "bin/pasang-" + sis_teks_dari(k.ars_label) }
-    kalau (alat == "") {
+    nama := ""
+    kalau (cmd == "format") { nama = "br-format-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "lsp") { nama = "br-lsp-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "registry") { nama = "br-registry-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "pkg") { nama = "br-pkg-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "silang") { nama = "br-silang-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "kunci-apk") { nama = "br-kunci-apk-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "tanda-apk") { nama = "br-tanda-apk-" + sis_teks_dari(k.ars_label) }
+    kalau (cmd == "pasang") { nama = "pasang-" + sis_teks_dari(k.ars_label) }
+    kalau (nama == "") {
         balik 2
     }
-
-    kalau (sis_teks_dari(k.akar) != "." dan sis_teks_dari(k.akar) != "") {
-        alat = sis_teks_dari(k.akar) + "/" + alat
+    alat := sis_alat_jalur(gadai ubah k, nama)
+    kalau (alat == "") {
+        rc0 := ui_gagal_saran(gadai ubah k, "akar toolchain tidak dikenal dari lokasi biner br dan alat proyek tidak dijalankan", "pasang paket Vue-Lang utuh lalu jalankan br dari hasil pasang")
+        balik 1
     }
     kalau (sis_jenis(gadai ubah k, alat) != 1 atau sis_bisa_eksekusi(gadai ubah k, alat) == 0) {
         rc := ui_gagal_saran(gadai ubah k, "alat native tidak tersedia: " + alat, "pasang ulang paket Vue-Lang 3.3.0")
+        balik 1
+    }
+    kalau (sis_sidik_gerbang(gadai ubah k, alat, sis_sha_berkas(gadai ubah k, alat)) != 0) {
         balik 1
     }
     sep := teks::dari_byte(31)
@@ -451,7 +459,7 @@ fu() hasil angka {
         bv_baris_sumber: 0, bv_baris_jenis: 0,
         perify_bin: "", compiler_bin: "", audit_bin: "",
         kasus_vdk: 0, inti_ok: 0, total_uji: 0,
-        memo_perify: "", memo_tabel: 0, memo_kap: 0, memo_jumlah: 0, memo_arena: 0, memo_arena_kap: 0, memo_arena_pakai: 0, graf_tabel: 0, graf_kap: 0, graf_jumlah: 0, graf_arena: 0, graf_arena_kap: 0, graf_arena_pakai: 0, env_daftar_cache: "", sidik_perify: "", sidik_compiler: "", graf_sumber: "", graf_perify_ok: 0, gabung_ok: 0, memo_disk_muat: 0, buf_ptr: 0, buf_kap: 0, buf_pakai: 0, stat_ukuran: 0, sidik_galat: ""
+        memo_perify: "", memo_tabel: 0, memo_kap: 0, memo_jumlah: 0, memo_arena: 0, memo_arena_kap: 0, memo_arena_pakai: 0, graf_tabel: 0, graf_kap: 0, graf_jumlah: 0, graf_arena: 0, graf_arena_kap: 0, graf_arena_pakai: 0, env_daftar_cache: "", sidik_perify: "", sidik_compiler: "", graf_sumber: "", graf_perify_ok: 0, gabung_ok: 0, memo_disk_muat: 0, buf_ptr: 0, buf_kap: 0, buf_pakai: 0, stat_ukuran: 0, sidik_galat: "", fd_kunci: 0 - 1, bv_sidik_awal: "", rahasia_cache: "", peta_tabel: 0, peta_kap: 0, peta_jumlah: 0, peta_arena: 0, peta_arena_kap: 0, peta_arena_pakai: 0
     }
     cmd := sistem::arg_ambil(1)
 
@@ -475,15 +483,31 @@ fu() hasil angka {
     rc_init := sis_inisialisasi(gadai ubah k)
     rc_tema := ui_muat_tema(gadai ubah k)
     kalau (cmd == "" atau cmd == "bantuan" atau cmd == "--help" atau cmd == "-h") {
+        kalau (sistem::arg_jumlah() > 2) {
+            rc_x := ui_gagal(gadai ubah k, "argumen tambahan tidak dikenal untuk bantuan")
+            balik 2
+        }
         balik cli_bantuan(gadai ubah k)
     }
     kalau (cmd == "versi") {
+        kalau (sistem::arg_jumlah() > 2) {
+            rc_x2 := ui_gagal(gadai ubah k, "argumen tambahan tidak dikenal untuk versi")
+            balik 2
+        }
         balik cli_versi(gadai ubah k)
     }
     kalau (cmd == "warna") {
+        kalau (sistem::arg_jumlah() > 3) {
+            rc_x3 := ui_gagal(gadai ubah k, "argumen tambahan tidak dikenal untuk warna")
+            balik 2
+        }
         balik cli_warna(gadai ubah k, sistem::arg_ambil(2))
     }
     kalau (cmd == "daftar") {
+        kalau (sistem::arg_jumlah() > 2) {
+            rc_x4 := ui_gagal(gadai ubah k, "argumen tambahan tidak dikenal untuk daftar")
+            balik 2
+        }
         balik cli_daftar(gadai ubah k)
     }
     kalau (cmd == "jalankan") {
@@ -505,7 +529,11 @@ fu() hasil angka {
         balik cli_alat(gadai ubah k, cmd)
     }
     kalau (cmd == "bangun") {
-
+        rc_kunci := sis_kunci_folder(gadai ubah k)
+        kalau (rc_kunci != 0) {
+            rc_k := ui_gagal(gadai ubah k, "folder proyek sedang dipakai proses br lain dan kunci tidak didapat")
+            balik 1
+        }
         balik pipe_bangun(gadai ubah k)
     }
     saran := ui_saran_mirip(cmd, ui_daftar_perintah())

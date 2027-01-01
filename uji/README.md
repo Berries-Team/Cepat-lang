@@ -60,6 +60,7 @@ Hak cipta kode dan aset dilindungi (C) 2026 Viana Studio — lihat [`COPYRIGHT.m
 - `tes_vue30_sistem_aman.vu`
 - `tes_vue31_checksum.vu`
 - `tes_vue32_ui_vgd.vu`
+- `tes_vgd_luapan.vu`
 - `tes_vue34_final.vu`
 - `tes_vue8_aman.vu`
 - `tes_vue_ai_framework.vu`

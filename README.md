@@ -17,6 +17,8 @@ fu() hasil angka {
 
 ## Mulai
 
+Di Termux Android ARM64:
+
 ```sh
 git clone https://github.com/Berries-Team/Vue-Lang.git
 cd Vue-Lang
@@ -24,6 +26,15 @@ sh install.sh
 br versi
 br jalankan contoh/dasar/helo.vu
 ```
+
+Di Linux x86_64 tanpa pasang, pakai biner berlabel arsitektur:
+
+```sh
+./bin/br-x86_64 versi
+./bin/br-x86_64 jalankan contoh/dasar/helo.vu
+```
+
+`bin/br` tanpa label adalah salinan ARM64; jangan jalankan di x86_64.
 
 Proyek memakai `berries.vue`:
 
@@ -38,10 +49,12 @@ br jalankan
 - `docs/DOCS.md` — dokumentasi fungsi
 - `contoh/` — contoh program
 - `stdlib/` — pustaka standar, termasuk Cherry Engine dan modul `situs`
-- `benchmark/` — hasil benchmark
+- `benchmark/` — benchmark
+- `SECURITY.md` — model keamanan dan batas yang diketahui
+- `CONTRIBUTING.md` — panduan kontribusi
 
 Berries adalah manajer proyeknya. Perify adalah pemeriksa keamanannya.
 
 Versi rilis terbaru: 3.3.0.
 
-Lisensi: Apache-2.0.
+Lisensi: Apache-2.0 (`SPDX-License-Identifier: Apache-2.0`).

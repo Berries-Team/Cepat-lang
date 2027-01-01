@@ -173,12 +173,31 @@ f jc_pindai_teks(doc: angka, src: angka, n: angka, pos: angka) hasil angka {
                 e := mem::baca_u8(src, p + 1)
                 kalau (e == 117) {
                     kalau (p + 5 >= n) { balik 0 - 1 }
+                    cp := 0
                     k := 0
                     selama (k < 4) {
-                        kalau (jc_heks(mem::baca_u8(src, p + 2 + k)) < 0) { balik 0 - 1 }
+                        hv := jc_heks(mem::baca_u8(src, p + 2 + k))
+                        kalau (hv < 0) { balik 0 - 1 }
+                        cp = cp * 16 + hv
                         k = k + 1
                     }
-                    p = p + 6
+                    kalau (cp >= 55296 dan cp <= 56319) {
+                        kalau (p + 11 >= n) { balik 0 - 1 }
+                        kalau (mem::baca_u8(src, p + 6) != 92 atau mem::baca_u8(src, p + 7) != 117) { balik 0 - 1 }
+                        cp2 := 0
+                        k2 := 0
+                        selama (k2 < 4) {
+                            hv2 := jc_heks(mem::baca_u8(src, p + 8 + k2))
+                            kalau (hv2 < 0) { balik 0 - 1 }
+                            cp2 = cp2 * 16 + hv2
+                            k2 = k2 + 1
+                        }
+                        kalau (cp2 < 56320 atau cp2 > 57343) { balik 0 - 1 }
+                        p = p + 12
+                    } kalau tidak {
+                        kalau (cp >= 56320 dan cp <= 57343) { balik 0 - 1 }
+                        p = p + 6
+                    }
                 } kalau tidak {
                     kalau (e != 34 dan e != 92 dan e != 47 dan e != 98 dan e != 102 dan e != 110 dan e != 114 dan e != 116) { balik 0 - 1 }
                     p = p + 2
@@ -885,6 +904,10 @@ f jc_urai_inti(src: angka, n: angka, pool: angka, gadai baca s: teks, mode_teks:
             }
             w12 := mem::tulis_u64(doc, 48, 0)
             w13 := mem::tulis_u64(doc, 40, bit::geser_kanan(bit::and(kemas_akar, 4294967295), 1))
+            kalau (jc_duplikat_ada(doc) == 1) {
+                b4 := jc_arena_lepas(pool, doc, total)
+                balik 0
+            }
             balik doc
         }
     }
@@ -1056,10 +1079,11 @@ f jc_angka_milli(doc: angka, idx: angka) hasil angka {
         p = p + 1
     }
     nilai := 0
+    jenuh_milli := 0
     selama (p < akhir) {
         b := mem::baca_u8(src, p)
         kalau (b >= 48 dan b <= 57) {
-            kalau (nilai < 9000000000000000) { nilai = nilai * 10 + b - 48 }
+            kalau (nilai > 900719925474) { nilai = 9007199254740991 / 1000 jenuh_milli = 1 } kalau tidak { nilai = nilai * 10 + b - 48 }
             p = p + 1
         } kalau tidak {
             p = akhir
@@ -1097,8 +1121,10 @@ f jc_angka_milli(doc: angka, idx: angka) hasil angka {
         p2 = p2 + 1
     }
     nilai = nilai + pecahan
+    kalau (jenuh_milli == 1) { nilai = 9007199254740991 }
+    kalau (nilai > 9007199254740991) { nilai = 9007199254740991 }
     selama (eksponen > 0) {
-        kalau (nilai > 900000000000000000) { eksponen = 0 } kalau tidak {
+        kalau (nilai > 900719925474099) { nilai = 9007199254740991 eksponen = 0 } kalau tidak {
             nilai = nilai * 10
             eksponen = eksponen - 1
         }
@@ -1540,4 +1566,103 @@ f jc_indeks_bebas(indeks: angka) hasil angka {
     w0 := mem::tulis_u64(indeks, 0, 0)
     bt := mem::bebas(tabel, kap * 16)
     balik mem::bebas(indeks, 64)
+}
+
+f jc_buka_kunci(src: angka, ka: angka, kk: angka) hasil teks {
+    out := ""
+    p := ka
+    selama (p < kk) {
+        b := mem::baca_u8(src, p)
+        kalau (b != 92) {
+            out = out + teks::dari_byte(b)
+            p = p + 1
+        } kalau tidak {
+            e := mem::baca_u8(src, p + 1)
+            kalau (e == 117) {
+                cp := 0
+                k := 0
+                selama (k < 4) {
+                    cp = cp * 16 + jc_heks(mem::baca_u8(src, p + 2 + k))
+                    k = k + 1
+                }
+                p = p + 6
+                kalau (cp >= 55296 dan cp <= 56319) {
+                    cp2 := 0
+                    k2 := 0
+                    selama (k2 < 4) {
+                        cp2 = cp2 * 16 + jc_heks(mem::baca_u8(src, p + 2 + k2))
+                        k2 = k2 + 1
+                    }
+                    cp = 65536 + (cp - 55296) * 1024 + (cp2 - 56320)
+                    p = p + 6
+                }
+                kalau (cp < 128) {
+                    out = out + teks::dari_byte(cp)
+                } kalau tidak {
+                    kalau (cp < 2048) {
+                        out = out + teks::dari_byte(192 + cp / 64)
+                        out = out + teks::dari_byte(128 + cp % 64)
+                    } kalau tidak {
+                        kalau (cp < 65536) {
+                            out = out + teks::dari_byte(224 + cp / 4096)
+                            out = out + teks::dari_byte(128 + (cp / 64) % 64)
+                            out = out + teks::dari_byte(128 + cp % 64)
+                        } kalau tidak {
+                            out = out + teks::dari_byte(240 + cp / 262144)
+                            out = out + teks::dari_byte(128 + (cp / 4096) % 64)
+                            out = out + teks::dari_byte(128 + (cp / 64) % 64)
+                            out = out + teks::dari_byte(128 + cp % 64)
+                        }
+                    }
+                }
+            } kalau tidak {
+                nilai := e
+                kalau (e == 110) { nilai = 10 }
+                kalau (e == 116) { nilai = 9 }
+                kalau (e == 114) { nilai = 13 }
+                kalau (e == 98) { nilai = 8 }
+                kalau (e == 102) { nilai = 12 }
+                out = out + teks::dari_byte(nilai)
+                p = p + 2
+            }
+        }
+    }
+    balik out
+}
+
+f jc_kunci_anak_teks(doc: angka, anak: angka) hasil teks {
+    src := mem::baca_u64(doc, 8)
+    a := jc_alamat(doc, anak)
+    kata1 := mem::baca_u64(a, 8)
+    ka := bit::and(kata1, 16777215)
+    kk := bit::and(bit::geser_kanan(kata1, 24), 16777215)
+    balik jc_buka_kunci(src, ka, kk)
+}
+
+f jc_duplikat_ada(doc: angka) hasil angka {
+    jml := mem::baca_u64(doc, 40)
+    i := 0
+    selama (i < jml) {
+        kalau (jc_jenis(doc, i) == 1) {
+            anak := jc_anak_pertama(doc, i)
+            hitung := 0
+            selama (anak >= 0) {
+                hitung = hitung + 1
+                kalau (hitung > 4096) {
+                    balik 1
+                }
+                kunci := jc_kunci_anak_teks(doc, anak)
+                lain := jc_saudara(doc, anak)
+                selama (lain >= 0) {
+                    kalau (jc_kunci_anak_teks(doc, lain) == kunci) {
+                        balik 1
+                    }
+                    lain = jc_saudara(doc, lain)
+                }
+                anak = jc_saudara(doc, anak)
+            }
+        }
+        i = i + 1
+    }
+    balik 0
 }

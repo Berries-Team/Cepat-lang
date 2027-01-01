@@ -14,6 +14,6 @@ curl -c kuki.txt http://127.0.0.1:18090/api/sesi   # ambil csrf dari JSON
 curl -b kuki.txt -X POST -d 'pesan=halo&csrf=<token>' http://127.0.0.1:18090/api/gema
 ```
 
-Argumen: `<port> <rahasia> <maks_layani>`. Tanpa argumen: port 18090,
-rahasia contoh (ganti di produksi), maks 20 request lalu berhenti.
+Argumen wajib persis tiga: `<port> <rahasia> <maks_layani>`. Tidak ada
+rahasia bawaan tertanam; rahasia wajib diberikan pemanggil.
 `br bangun` di folder ini lolos Perify profil ketat (teruji x86_64 host).

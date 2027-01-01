@@ -13,7 +13,7 @@ f pipe_gerbang_berries(gadai ubah k: BrKeadaan) hasil angka {
             rc := ui_gagal_saran(gadai ubah k, "berries.vue kosong, arah Perify dan pembangunan belum ditentukan", "isi berries.vue proyekmu lalu jalankan lagi: br bangun")
             balik 1
         }
-        isi := berkas::baca("berries.vue")
+        isi := sis_baca_berkas(gadai ubah k, "berries.vue")
         kalau (sis_pangkas(isi) == "") {
             rc2 := ui_gagal_saran(gadai ubah k, "berries.vue kosong, arah Perify dan pembangunan belum ditentukan", "isi berries.vue proyekmu lalu jalankan lagi: br bangun")
             balik 1
@@ -147,13 +147,9 @@ f pipe_saring_sumber(p: teks) hasil angka {
     balik 1
 }
 
+
 f pipe_pbin(gadai ubah k: BrKeadaan) hasil teks {
-    pbin := sis_teks_dari(k.perify_bin)
-    pin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin != "") {
-        pbin = pin
-    }
-    balik pbin
+    balik sis_teks_dari(k.perify_bin)
 }
 
 f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
@@ -170,16 +166,9 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         rc3 := ui_eror_blok(gadai ubah k, pbin, "Perify native tidak tersedia dan pembangunan dihentikan fail-closed")
         balik ""
     }
-    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
-    sha_pbin := ""
-    kalau (pin_sha != "") {
-        sha_pbin = sis_sha_berkas(gadai ubah k, pbin)
-        kalau (sha_pbin != pin_sha) {
-            rc4 := ui_eror_blok(gadai ubah k, pbin, "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
-            balik ""
-        }
-    } kalau tidak {
-        sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
+    sha_pbin := sis_sidik_perify(gadai ubah k, pbin)
+    kalau (sis_sidik_gerbang(gadai ubah k, pbin, sha_pbin) != 0) {
+        balik ""
     }
     sha_sebelum := sis_sha_berkas(gadai ubah k, jalur)
     rc_muat_disk := cache_memo_disk_muat(gadai ubah k, sha_pbin)
@@ -491,20 +480,48 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, "berries.vue") != 1) {
         balik bebas_galat(gadai ubah k, 0, "berries.vue tidak ditemukan", "cd ke direktori proyek yang punya berries.vue lalu br bangun")
     }
-    isi := berkas::baca("berries.vue")
+    kalau (sis_ukuran(gadai ubah k, "berries.vue") > 4194304) {
+        balik bebas_galat(gadai ubah k, 0, "berries.vue melewati batas 4 MiB", "pecah manifest proyek menjadi lebih kecil")
+    }
+    isi := sis_baca_berkas(gadai ubah k, "berries.vue")
+    k.bv_sidik_awal = sis_sha_teks(isi)
+    rc_kosong_peta := sis_tabel_kosong(gadai ubah k, 2)
     seksi := ""
     seksi_nama := ""
     seksi_baris := 0
     terlihat := ""
+    rec_aktif := ""
+    idx_aktif := 0 - 1
+    jenis_aktif := ""
+    jumlah_target := 0
+    jumlah_perintah := 0
     baris_remote := 0
     jml := sis_jumlah_baris(isi)
     i := 0
+    posisi_baris := 0
     selama (i < jml) {
         baris := i + 1
-        mentah := sis_baris_ke(isi, i)
+        akhir_baris := sis_pos_sub(isi, "\n", posisi_baris)
+        mentah := ""
+        kalau (akhir_baris < 0) {
+            mentah = teks::potong(isi, posisi_baris, teks::panjang(isi))
+            posisi_baris = teks::panjang(isi)
+        } kalau tidak {
+            mentah = teks::potong(isi, posisi_baris, akhir_baris)
+            posisi_baris = akhir_baris + 1
+        }
         bersih := sis_pangkas(bebas_bersih_komentar(mentah))
         kalau (bersih != "") {
             kalau (sis_mulai(bersih, "#") == 1) {
+                kalau (jenis_aktif == "target") {
+                    k.bv_target = bebas_rec_ganti(sis_teks_dari(k.bv_target), idx_aktif, rec_aktif)
+                }
+                kalau (jenis_aktif == "perintah") {
+                    k.bv_perintah = bebas_rec_ganti(sis_teks_dari(k.bv_perintah), idx_aktif, rec_aktif)
+                }
+                jenis_aktif = ""
+                idx_aktif = 0 - 1
+                rec_aktif = ""
                 sisa := sis_pangkas(teks::potong(bersih, 1, teks::panjang(bersih)))
                 pos_sp := sis_pos_sub(sisa, " ", 0)
                 pos_tab := sis_pos_sub(sisa, "\t", 0)
@@ -537,17 +554,27 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                     }
                     seksi_nama = arg
                     kalau (seksi == "target") {
-                        kalau (bebas_rec_cari(sis_teks_dari(k.bv_target), arg) >= 0) {
+                        kalau (jumlah_target >= 256) {
+                            balik bebas_galat(gadai ubah k, baris, "jumlah target melewati batas 256", "pecah proyek atau gabungkan target sejenis")
+                        }
+                        kalau (sis_tabel_ada(gadai ubah k, 2, "target|" + arg) == 1) {
                             balik bebas_galat(gadai ubah k, baris, "target ganda " + arg, "ganti nama salah satu target atau gabungkan isinya")
                         }
                         rec_t := arg + "||||||" + sis_teks_angka(baris) + "|||0|"
+                        rc_peta_t := sis_tabel_catat_nilai(gadai ubah k, 2, "target|" + arg, jumlah_target)
+                        jumlah_target = jumlah_target + 1
                         k.bv_target = sis_daftar_tambah(sis_teks_dari(k.bv_target), rec_t)
                     }
                     kalau (seksi == "perintah") {
-                        kalau (bebas_rec_cari(sis_teks_dari(k.bv_perintah), arg) >= 0) {
+                        kalau (jumlah_perintah >= 256) {
+                            balik bebas_galat(gadai ubah k, baris, "jumlah perintah melewati batas 256", "kurangi perintah kustom di berries.vue")
+                        }
+                        kalau (sis_tabel_ada(gadai ubah k, 2, "perintah|" + arg) == 1) {
                             balik bebas_galat(gadai ubah k, baris, "perintah ganda " + arg, "ganti nama salah satu perintah kustom")
                         }
                         rec_p := arg + "||sesudah||" + sis_teks_angka(baris) + "|0||||||"
+                        rc_peta_p := sis_tabel_catat_nilai(gadai ubah k, 2, "perintah|" + arg, jumlah_perintah)
+                        jumlah_perintah = jumlah_perintah + 1
                         k.bv_perintah = sis_daftar_tambah(sis_teks_dari(k.bv_perintah), rec_p)
                     }
                 } kalau tidak {
@@ -605,10 +632,10 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                 ulang_boleh := 0
                 kalau (kunci == "bergantung" atau kunci == "blueprint" atau kunci == "modul") { ulang_boleh = 1 }
                 tanda_lihat := seksi + "/" + seksi_nama + "/" + kunci
-                kalau (ulang_boleh == 0 dan sis_daftar_ada(terlihat, tanda_lihat) == 1) {
+                kalau (ulang_boleh == 0 dan sis_tabel_ada(gadai ubah k, 2, "lihat|" + tanda_lihat) == 1) {
                     balik bebas_galat(gadai ubah k, baris, "kunci ganda " + kunci + " di #" + seksi, "hapus salah satu baris " + kunci + " dan sisakan nilai yang benar")
                 }
-                terlihat = sis_daftar_tambah(terlihat, tanda_lihat)
+                rc_lihat := sis_tabel_catat(gadai ubah k, 2, "lihat|" + tanda_lihat)
                 skema_http := "ht" + "tp://"
                 skema_https := "ht" + "tps://"
                 kalau (seksi == "ketergantungan") {
@@ -744,8 +771,11 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                 kalau (seksi == "perify" dan kunci == "profil") { k.bv_profil = nilai }
                 kalau (seksi == "tema" dan kunci == "nama") { k.bv_tema = nilai }
                 kalau (seksi == "target") {
-                    idx_t := bebas_rec_cari(sis_teks_dari(k.bv_target), seksi_nama)
-                    rec := sis_daftar_ambil(sis_teks_dari(k.bv_target), idx_t)
+                    idx_t := sis_tabel_ambil_nilai(gadai ubah k, 2, "target|" + seksi_nama)
+                    rec := rec_aktif
+                    kalau (jenis_aktif != "target" atau idx_aktif != idx_t) {
+                        rec = sis_daftar_ambil(sis_teks_dari(k.bv_target), idx_t)
+                    }
                     kalau (kunci == "jenis") { rec = bebas_rec_isi(rec, 1, nilai) }
                     kalau (kunci == "sumber") {
                         rec = bebas_rec_isi(rec, 2, nilai)
@@ -766,11 +796,16 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                     kalau (kunci == "tema") { k.bv_tema = nilai }
                     kalau (kunci == "perify") { k.bv_profil = nilai }
                     kalau (kunci == "grafis") { k.bv_grafis = nilai }
-                    k.bv_target = bebas_rec_ganti(sis_teks_dari(k.bv_target), idx_t, rec)
+                    rec_aktif = rec
+                    idx_aktif = idx_t
+                    jenis_aktif = "target"
                 }
                 kalau (seksi == "perintah") {
-                    idx_p := bebas_rec_cari(sis_teks_dari(k.bv_perintah), seksi_nama)
-                    rec2 := sis_daftar_ambil(sis_teks_dari(k.bv_perintah), idx_p)
+                    idx_p := sis_tabel_ambil_nilai(gadai ubah k, 2, "perintah|" + seksi_nama)
+                    rec2 := rec_aktif
+                    kalau (jenis_aktif != "perintah" atau idx_aktif != idx_p) {
+                        rec2 = sis_daftar_ambil(sis_teks_dari(k.bv_perintah), idx_p)
+                    }
                     kalau (kunci == "sumber") {
                         rec2 = bebas_rec_isi(rec2, 1, nilai)
                         rec2 = bebas_rec_isi(rec2, 5, sis_teks_angka(baris))
@@ -785,11 +820,19 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
                         rec2 = bebas_rec_isi(rec2, 3, bebas_tambah_koma(diag_urai(rec2, 3), nilai))
                     }
                     kalau (kunci == "argumen") { rec2 = bebas_rec_isi(rec2, 6, nilai) }
-                    k.bv_perintah = bebas_rec_ganti(sis_teks_dari(k.bv_perintah), idx_p, rec2)
+                    rec_aktif = rec2
+                    idx_aktif = idx_p
+                    jenis_aktif = "perintah"
                 }
             }
         }
         i = i + 1
+    }
+    kalau (jenis_aktif == "target") {
+        k.bv_target = bebas_rec_ganti(sis_teks_dari(k.bv_target), idx_aktif, rec_aktif)
+    }
+    kalau (jenis_aktif == "perintah") {
+        k.bv_perintah = bebas_rec_ganti(sis_teks_dari(k.bv_perintah), idx_aktif, rec_aktif)
     }
     kalau (sis_teks_dari(k.bv_mode) == "") { k.bv_mode = "offline" }
     kalau (sis_teks_dari(k.bv_mode) == "offline" dan k.bv_remote > 0) {
@@ -828,6 +871,7 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
     }
 
     jml_t := sis_daftar_jumlah(sis_teks_dari(k.bv_target))
+    hasil_target := ""
     t := 0
     selama (t < jml_t) {
         rec3 := sis_daftar_ambil(sis_teks_dari(k.bv_target), t)
@@ -840,8 +884,11 @@ f pipe_urai_berries(gadai ubah k: BrKeadaan) hasil angka {
         kalau (diag_urai(rec3, 4) == "") { rec3 = bebas_rec_isi(rec3, 4, sis_teks_dari(k.bv_arch)) }
         kalau (diag_urai(rec3, 7) == "") { rec3 = bebas_rec_isi(rec3, 7, sis_teks_dari(k.bv_paket)) }
         kalau (diag_urai(rec3, 9) == "") { rec3 = bebas_rec_isi(rec3, 9, sis_teks_dari(k.bv_backend)) }
-        k.bv_target = bebas_rec_ganti(sis_teks_dari(k.bv_target), t, rec3)
+        hasil_target = sis_daftar_tambah(hasil_target, rec3)
         t = t + 1
+    }
+    kalau (jml_t > 0) {
+        k.bv_target = hasil_target
     }
 
     t2 := 0
@@ -943,17 +990,17 @@ f pipe_ada_kata(s: teks, kata: teks) hasil angka {
 
 f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
     sumber_efektif := sumber
-    isi_sumber := berkas::baca(sumber)
+    isi_sumber := sis_baca_berkas(gadai ubah k, sumber)
     kalau (pipe_ada_kata(isi_sumber, "masukan <berry>") == 1) {
-        awalan_desugar := "bin/"
-        kalau (sis_teks_dari(k.akar) != "." dan sis_teks_dari(k.akar) != "") {
-            awalan_desugar = sis_teks_dari(k.akar) + "/bin/"
-        }
-        bin_desugar := awalan_desugar + "berry-desugar-" + sis_teks_dari(k.ars_label)
-        kalau (sis_bisa_eksekusi(gadai ubah k, bin_desugar) == 0) {
+        bin_desugar := sis_alat_jalur(gadai ubah k, "berry-desugar-" + sis_teks_dari(k.ars_label))
+        kalau (bin_desugar == "" atau sis_bisa_eksekusi(gadai ubah k, bin_desugar) == 0) {
             rc_ds0 := ui_eror_blok(gadai ubah k, bin_desugar, "berry-desugar Berry Cair tidak tersedia dan pembangunan dihentikan fail-closed")
             balik 1
         }
+        kalau (sis_sidik_gerbang(gadai ubah k, bin_desugar, sis_sha_berkas(gadai ubah k, bin_desugar)) != 0) {
+            balik 1
+        }
+        rc_hapus_berry := sis_hapus(gadai ubah k, "sementara/berry_out.vu")
         sep_ds := teks::dari_byte(31)
         rc_ds := sis_jalan_tangkap(gadai ubah k, bin_desugar + sep_ds + sumber, "")
         log_ds := sis_teks_dari(k.tangkap_out)
@@ -1058,6 +1105,9 @@ f pipe_kompilasi_cache(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
 }
 
 f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
+    kalau (sis_di_akar_toolchain(gadai ubah k) == 0) {
+        balik 0
+    }
     sumber := "arsitek-vu/perify-v4.vu"
     manifest := sis_teks_dari(k.perify_bin) + ".source.sha256"
     sha_sumber := ""
@@ -1066,7 +1116,7 @@ f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
     }
     sha_manifest := ""
     kalau (sis_jenis(gadai ubah k, manifest) == 1) {
-        isi_manifest := berkas::baca(manifest)
+        isi_manifest := sis_baca_berkas(gadai ubah k, manifest)
         sha_manifest = sis_pangkas(isi_manifest)
     }
     perlu := 0
@@ -1085,12 +1135,13 @@ f pipe_bangun_ulang_perify(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, sumber) != 1) {
         balik 0
     }
-    isi := berkas::baca(sumber)
+    isi := sis_baca_berkas(gadai ubah k, sumber)
     rc_tulis := sis_tulis_berkas_cepat(gadai ubah k, "sementara/v5_masukan.vu", isi, 384)
     kalau (sis_sha_berkas(gadai ubah k, "sementara/v5_masukan.vu") != sha_sumber) {
         balik ui_eror_blok(gadai ubah k, sumber, "isi sumber Perify berubah saat disalin")
     }
     rc_hapus := sis_hapus(gadai ubah k, "sementara/v5_keluaran.elf")
+    rc_hapus_perm := sis_hapus(gadai ubah k, "sementara/backend-permintaan.txt")
     rc_cmp := sis_jalan_tangkap(gadai ubah k, sis_teks_dari(k.compiler_bin), "")
     log := sis_teks_dari(k.tangkap_out)
     kalau (rc_cmp != 0 atau sis_jenis(gadai ubah k, "sementara/v5_keluaran.elf") != 1) {
@@ -1139,12 +1190,6 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
     kalau (sis_jenis(gadai ubah k, sis_teks_dari(k.perify_bin)) == 3 atau sis_jenis(gadai ubah k, sis_teks_dari(k.compiler_bin)) == 3) {
         balik ui_eror_blok(gadai ubah k, sis_teks_dari(k.perify_bin), "biner Perify atau kompilator tidak boleh symlink")
     }
-    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
-    kalau (pin_sha != "" dan sis_bisa_eksekusi(gadai ubah k, sis_teks_dari(k.perify_bin)) == 1) {
-        kalau (sis_sha_berkas(gadai ubah k, sis_teks_dari(k.perify_bin)) != pin_sha) {
-            balik ui_eror_blok(gadai ubah k, sis_teks_dari(k.perify_bin), "sidik jari Perify native tidak cocok dengan BR_PERIFY_SHA256")
-        }
-    }
     rc_bangun := pipe_bangun_ulang_perify(gadai ubah k)
     kalau (rc_bangun != 0) {
         balik rc_bangun
@@ -1180,7 +1225,7 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
     selama (i < jml_target) {
         jalur := sis_daftar_ambil(target, i)
         kalau (sis_jenis(gadai ubah k, jalur) == 1) {
-            isi := berkas::baca(jalur)
+            isi := sis_baca_berkas(gadai ubah k, jalur)
 
 
             n_isi := teks::panjang(isi)
@@ -1385,7 +1430,7 @@ f pipe_cek_kunci_signing(gadai ubah k: BrKeadaan) hasil angka {
     kalau (izin_kunci != 384 dan izin_kunci != 256) {
         balik ui_eror_blok(gadai ubah k, "sementara/vdk_rsa_key.hex", "izin kunci signing wajib 0600")
     }
-    isi_der := berkas::baca("sementara/vdk_cert_der.hex")
+    isi_der := sis_baca_berkas(gadai ubah k, "sementara/vdk_cert_der.hex")
     der := pipe_hex_ke_byte(isi_der)
     kalau (der == "") {
         balik ui_eror_blok(gadai ubah k, "sementara/vdk_cert_der.hex", "hex sertifikat signing tidak valid")
@@ -1409,11 +1454,11 @@ f pipe_bangun_apk(gadai ubah k: BrKeadaan) hasil angka {
     }
 
 
-    kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") != 1) {
-        rc_so := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-so-dinamis.vu"), "VDK_SO_OK")
-        kalau (rc_so != 0) {
-            balik 1
-        }
+    rc_hapus_so1 := sis_hapus(gadai ubah k, "hasil/libvue_arm64.so")
+    rc_hapus_so2 := sis_hapus(gadai ubah k, "hasil/libvue_x86_64.so")
+    rc_so := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-so-dinamis.vu"), "VDK_SO_OK")
+    kalau (rc_so != 0) {
+        balik 1
     }
     kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") != 1) {
         balik ui_eror_blok(gadai ubah k, "hasil/libvue_arm64.so", "pustaka native ARM64 dan x86_64 belum dihasilkan")
@@ -1436,10 +1481,14 @@ f pipe_bangun_apk(gadai ubah k: BrKeadaan) hasil angka {
             balik 1
         }
         rc_p3 := ui_progres(gadai ubah k, "bangun", nomor, 4, nama)
+        rc_hapus_keluaran := sis_hapus(gadai ubah k, "hasil/" + nama)
         rc_jalan := sis_jalan_tangkap(gadai ubah k, "./sementara/v5_keluaran.elf", "")
         kalau (rc_jalan != 0) {
             rc_inti := ui_cetak_eror_inti(gadai ubah k, "Bangun", vu, rc_jalan, sis_teks_dari(k.tangkap_out))
             balik 1
+        }
+        kalau (sis_jenis(gadai ubah k, "hasil/" + nama) != 1 atau sis_ukuran(gadai ubah k, "hasil/" + nama) <= 0) {
+            balik ui_eror_blok(gadai ubah k, "hasil/" + nama, "tahap APK tidak menghasilkan keluaran baru dan vonis lama ditolak")
         }
         i = i + 1
     }
@@ -1706,22 +1755,31 @@ f bebas_jalankan_perintah(gadai ubah k: BrKeadaan, rec: teks) hasil angka {
     }
     rc_jalan := sis_jalan_tangkap(gadai ubah k, argv_enc, "")
     keluaran := sis_teks_dari(k.tangkap_out)
+    rc_rotasi := cache_rahasia_rotasi(gadai ubah k)
+    k.memo_disk_muat = 0
     kalau (keluaran != "") {
         rc_cetak := sis_cetak(gadai ubah k, keluaran)
     }
     kalau (rc_jalan != 0) {
         balik ui_eror_blok(gadai ubah k, sumber, "perintah kustom " + nama + " gagal dengan kode " + sis_teks_angka(rc_jalan) + ". Saran: perbaiki " + sumber + " lalu br bangun lagi")
     }
+    kalau (rc_rotasi != 0) {
+        balik ui_eror_blok(gadai ubah k, sumber, "gagal merotasi rahasia cache sesudah perintah kustom dan pembangunan dihentikan fail-closed")
+    }
     rc_p2 := ui_progres(gadai ubah k, "perintah", 2, 2, nama)
     balik 0
 }
 
+
 f bebas_alat_toolchain(gadai ubah k: BrKeadaan, nama_vu: teks) hasil teks {
     akar := sis_teks_dari(k.akar)
-    kalau (akar != "." dan akar != "") {
-        balik akar + "/arsitek-vu/" + nama_vu
+    kalau (akar == "" atau akar == "." atau sis_mulai(akar, "/") == 0) {
+        balik ""
     }
-    balik "arsitek-vu/" + nama_vu
+    kalau (nama_vu == "" atau sis_ada_sub(nama_vu, "/") == 1) {
+        balik ""
+    }
+    balik akar + "/arsitek-vu/" + nama_vu
 }
 
 f bebas_kompilasi_jalankan_alat(gadai ubah k: BrKeadaan, jalur_vu: teks, penanda: teks) hasil angka {
@@ -1752,8 +1810,8 @@ f bebas_siapkan_app_conf(gadai ubah k: BrKeadaan, rec: teks) hasil angka {
         balik ui_eror_blok(gadai ubah k, jalur, "app.conf tidak boleh symlink")
     }
     kalau (sis_jenis(gadai ubah k, jalur) == 1) {
-        isi := berkas::baca(jalur)
-        kunci_sah := "package\nlabel\nversion_code\nversion_name\nmin_sdk\ntarget_sdk\nhas_code\nextract_native_libs"
+        isi := sis_baca_berkas(gadai ubah k, jalur)
+        kunci_sah := "package\nlabel\nversion_code\nversion_name\nmin_sdk\ntarget_sdk\nhas_code\nextract_native_libs\npermissions"
         paket_conf := ""
         jml := sis_jumlah_baris(isi)
         i := 0
@@ -1773,6 +1831,31 @@ f bebas_siapkan_app_conf(gadai ubah k: BrKeadaan, rec: teks) hasil angka {
                     balik ui_eror_blok(gadai ubah k, jalur + ":" + sis_teks_angka(i + 1), "kunci app.conf tidak dikenal " + kunci + ". Saran: " + saran)
                 }
                 kalau (kunci == "package") { paket_conf = nilai }
+                kalau (kunci == "permissions") {
+                    izin_sah := "kamera\ninternet\nmikrofon\nlokasi\ngetar\nnotifikasi\nfoto\nbluetooth\nsimpan"
+                    terlihat_izin := ""
+                    awal_izin := 0
+                    pi := 0
+                    pn := teks::panjang(nilai)
+                    kalau (pn > 512) {
+                        balik ui_eror_blok(gadai ubah k, jalur + ":" + sis_teks_angka(i + 1), "permissions app.conf terlalu panjang")
+                    }
+                    selama (pi <= pn dan pn > 0) {
+                        kalau (pi == pn atau teks::byte_di(nilai, pi) == 44) {
+                            tok_izin := sis_pangkas(teks::potong(nilai, awal_izin, pi))
+                            kalau (sis_daftar_ada(izin_sah, tok_izin) == 0) {
+                                balik ui_eror_blok(gadai ubah k, jalur + ":" + sis_teks_angka(i + 1), "permissions app.conf tidak dikenal " + tok_izin + ". Saran: kamera internet mikrofon lokasi getar notifikasi foto bluetooth simpan")
+                            }
+                            kalau (sis_daftar_ada(terlihat_izin, tok_izin) == 1) {
+                                balik ui_eror_blok(gadai ubah k, jalur + ":" + sis_teks_angka(i + 1), "permissions app.conf duplikat " + tok_izin)
+                            }
+                            kalau (terlihat_izin != "") { terlihat_izin = terlihat_izin + "\n" }
+                            terlihat_izin = terlihat_izin + tok_izin
+                            awal_izin = pi + 1
+                        }
+                        pi = pi + 1
+                    }
+                }
                 kalau (kunci == "version_code" atau kunci == "min_sdk" atau kunci == "target_sdk") {
                     kalau (sis_angka_teks(nilai) <= 0) {
                         balik ui_eror_blok(gadai ubah k, jalur + ":" + sis_teks_angka(i + 1), kunci + " wajib angka positif. Saran: contoh " + kunci + "=26")
@@ -1836,13 +1919,12 @@ f bebas_pastikan_kunci_apk(gadai ubah k: BrKeadaan, nama: teks) hasil angka {
     kalau (ada != 0) {
         balik ui_eror_blok(gadai ubah k, "sementara/vdk_rsa_key.hex", "set kunci signing tidak lengkap fail-closed dan tidak diam-diam unsigned. Saran: lengkapi tiga berkas kunci atau pindahkan set lama lalu br bangun untuk kunci debug lokal baru")
     }
-    akar := sis_teks_dari(k.akar)
-    alat := "bin/br-kunci-apk-" + sis_teks_dari(k.ars_label)
-    kalau (akar != "." dan akar != "") {
-        alat = akar + "/" + alat
-    }
-    kalau (sis_jenis(gadai ubah k, alat) != 1 atau sis_bisa_eksekusi(gadai ubah k, alat) == 0) {
+    alat := sis_alat_jalur(gadai ubah k, "br-kunci-apk-" + sis_teks_dari(k.ars_label))
+    kalau (alat == "" atau sis_jenis(gadai ubah k, alat) != 1 atau sis_bisa_eksekusi(gadai ubah k, alat) == 0) {
         balik ui_eror_blok(gadai ubah k, alat, "pembuat kunci APK toolchain tidak tersedia fail-closed. Saran: pasang ulang paket Vue-Lang 3.3.0")
+    }
+    kalau (sis_sidik_gerbang(gadai ubah k, alat, sis_sha_berkas(gadai ubah k, alat)) != 0) {
+        balik 1
     }
     rc_info := ui_info(gadai ubah k, "kunci debug lokal belum ada dan dibuat otomatis")
     sep := teks::dari_byte(31)
@@ -1859,7 +1941,7 @@ f bebas_pastikan_kunci_apk(gadai ubah k: BrKeadaan, nama: teks) hasil angka {
 
 
 f bebas_validasi_so(gadai ubah k: BrKeadaan, jalur: teks, mesin: angka) hasil angka {
-    isi := berkas::baca(jalur)
+    isi := sis_baca_berkas(gadai ubah k, jalur)
     n := teks::panjang(isi)
     kalau (n < 4096) {
         balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak libvueapp.so terlalu kecil untuk renderer native")
@@ -1944,7 +2026,7 @@ f bebas_validasi_macho(gadai ubah k: BrKeadaan, jalur: teks, arch: teks) hasil a
     kalau (sis_jenis(gadai ubah k, jalur) != 1 atau sis_ukuran(gadai ubah k, jalur) <= 0) {
         balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O kosong atau bukan berkas reguler untuk macOS " + arch)
     }
-    isi := berkas::baca(jalur)
+    isi := sis_baca_berkas(gadai ubah k, jalur)
     n := teks::panjang(isi)
     kalau (n < 32) {
         balik ui_eror_blok(gadai ubah k, jalur, "Perify menolak Mach-O terlalu kecil untuk macOS " + arch)
@@ -2207,8 +2289,7 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
         meta_cache = dir_cache + "/apk-" + nama + ".meta"
     }
     kalau (meta_cache != "" dan sis_jenis(gadai ubah k, meta_cache) == 1 dan sis_jenis(gadai ubah k, keluaran) == 1) {
-        isi_meta_mentah := berkas::baca(meta_cache)
-        isi_meta := sis_pangkas(isi_meta_mentah)
+        isi_meta := sis_pangkas(cache_meta_baca(gadai ubah k, meta_cache))
         pos_sp := sis_pos_sub(isi_meta, " ", 0)
         kalau (pos_sp > 0) {
             kunci_meta := teks::potong(isi_meta, 0, pos_sp)
@@ -2235,6 +2316,8 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
         }
     }
     rc_p2 := ui_progres(gadai ubah k, "apk", 2, 5, "libvueapp.so")
+    rc_hapus_so1 := sis_hapus(gadai ubah k, "hasil/libvue_arm64.so")
+    rc_hapus_so2 := sis_hapus(gadai ubah k, "hasil/libvue_x86_64.so")
     rc_so := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-so-dinamis.vu"), "VDK_SO_OK")
     kalau (rc_so != 0) { balik 1 }
     kalau (sis_jenis(gadai ubah k, "hasil/libvue_arm64.so") != 1 atau sis_jenis(gadai ubah k, "hasil/libvue_x86_64.so") != 1) {
@@ -2246,15 +2329,21 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
     kalau (rc_valid_x86 != 0) { balik 1 }
     rc_info_so := ui_info(gadai ubah k, "Perify semantik libvueapp.so lolos paritas ARM64 dan x86_64 backend CPU")
     rc_p3 := ui_progres(gadai ubah k, "apk", 3, 5, "AndroidManifest.xml")
+    rc_hapus_axml := sis_hapus(gadai ubah k, "hasil/AndroidManifest.xml")
     rc_axml := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-axml-dyn.vu"), "")
     kalau (rc_axml != 0) { balik 1 }
     kalau (sis_jenis(gadai ubah k, "hasil/AndroidManifest.xml") != 1) {
         balik ui_eror_blok(gadai ubah k, "hasil/AndroidManifest.xml", "manifest biner Android belum dihasilkan")
     }
     rc_p4 := ui_progres(gadai ubah k, "apk", 4, 5, nama + "-unsigned.apk")
+    rc_hapus_unsigned := sis_hapus(gadai ubah k, "hasil/vueapp-unsigned.apk")
     rc_pack := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-apk-pack.vu"), "VUE_APK_PACK_OK")
     kalau (rc_pack != 0) { balik 1 }
+    kalau (sis_jenis(gadai ubah k, "hasil/vueapp-unsigned.apk") != 1 atau sis_ukuran(gadai ubah k, "hasil/vueapp-unsigned.apk") <= 0) {
+        balik ui_eror_blok(gadai ubah k, "hasil/vueapp-unsigned.apk", "APK unsigned tidak dihasilkan tahap pack")
+    }
     rc_p5 := ui_progres(gadai ubah k, "apk", 5, 5, nama + "-signed.apk")
+    rc_hapus_signed := sis_hapus(gadai ubah k, "hasil/vueapp-signed-dyn.apk")
     rc_sign := bebas_kompilasi_jalankan_alat(gadai ubah k, bebas_alat_toolchain(gadai ubah k, "vue-apk-sign-dyn.vu"), "VUE_DYN_SIGN_OK")
     kalau (rc_sign != 0) { balik 1 }
     kalau (sis_jenis(gadai ubah k, "hasil/vueapp-signed-dyn.apk") != 1 atau sis_ukuran(gadai ubah k, "hasil/vueapp-signed-dyn.apk") <= 0) {
@@ -2270,58 +2359,63 @@ f bebas_bangun_apk_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) ha
     }
     sha_apk := sis_sha_berkas(gadai ubah k, keluaran)
     kalau (meta_cache != "") {
-        rc_meta := sis_tulis_berkas(gadai ubah k, meta_cache, kunci_cache_apk + " " + sha_apk + "\n", 384)
+        rc_meta := cache_meta_tulis(gadai ubah k, meta_cache, kunci_cache_apk + " " + sha_apk + "\n")
     }
     rc_info2 := ui_info(gadai ubah k, "APK bertanda tangan sha256 " + sha_apk)
     balik 0
 }
 
+
 f bebas_urut_target(gadai ubah k: BrKeadaan) hasil teks {
-    selesai := ""
-    urutan := ""
     jml := sis_daftar_jumlah(sis_teks_dari(k.bv_target))
-
-
-    daftar_nama := ""
-    t0 := 0
-    selama (t0 < jml) {
-        daftar_nama = sis_daftar_tambah(daftar_nama, diag_urai(sis_daftar_ambil(sis_teks_dari(k.bv_target), t0), 0))
-        t0 = t0 + 1
+    kalau (jml > 256) {
+        k.galat = 1
+        rc_galat_cap := bebas_galat(gadai ubah k, 0, "jumlah target melewati batas 256", "pecah proyek atau gabungkan target sejenis")
+        balik ""
     }
-    t1 := 0
-    selama (t1 < jml) {
-        rec0 := sis_daftar_ambil(sis_teks_dari(k.bv_target), t1)
-        dep0 := diag_urai(rec0, 5)
-        kalau (dep0 != "") {
-            n0 := teks::panjang(dep0)
-            awal0 := 0
-            d0 := 0
-            selama (d0 <= n0) {
-                akhir0 := 0
-                kalau (d0 == n0) { akhir0 = 1 }
-                kalau (d0 < n0 dan teks::byte_di(dep0, d0) == 44) { akhir0 = 1 }
-                kalau (akhir0 == 1) {
-                    nama_dep := teks::potong(dep0, awal0, d0)
-                    kalau (nama_dep != "" dan sis_daftar_ada(daftar_nama, nama_dep) == 0) {
+    rc_kosong := sis_tabel_kosong(gadai ubah k, 2)
+    i0 := 0
+    selama (i0 < jml) {
+        nama0 := diag_urai(sis_daftar_ambil(sis_teks_dari(k.bv_target), i0), 0)
+        rc_catat := sis_tabel_catat_nilai(gadai ubah k, 2, "target|" + nama0, i0)
+        i0 = i0 + 1
+    }
+    i1 := 0
+    selama (i1 < jml) {
+        rec1 := sis_daftar_ambil(sis_teks_dari(k.bv_target), i1)
+        dep1 := diag_urai(rec1, 5)
+        kalau (dep1 != "") {
+            n1 := teks::panjang(dep1)
+            awal1 := 0
+            d1 := 0
+            selama (d1 <= n1) {
+                akhir1 := 0
+                kalau (d1 == n1) { akhir1 = 1 }
+                kalau (d1 < n1 dan teks::byte_di(dep1, d1) == 44) { akhir1 = 1 }
+                kalau (akhir1 == 1) {
+                    nama_dep := teks::potong(dep1, awal1, d1)
+                    kalau (nama_dep != "" dan sis_tabel_ada(gadai ubah k, 2, "target|" + nama_dep) == 0) {
                         k.galat = 1
-                        rc_galat0 := bebas_galat(gadai ubah k, 0, "target " + diag_urai(rec0, 0) + " bergantung pada target yang tidak dikenal " + nama_dep, "periksa ejaan bergantung di berries.vue atau tambahkan target " + nama_dep)
+                        rc_galat1 := bebas_galat(gadai ubah k, 0, "target " + diag_urai(rec1, 0) + " bergantung pada target yang tidak dikenal " + nama_dep, "periksa ejaan bergantung di berries.vue atau tambahkan target " + nama_dep)
                         balik ""
                     }
-                    awal0 = d0 + 1
+                    awal1 = d1 + 1
                 }
-                d0 = d0 + 1
+                d1 = d1 + 1
             }
         }
-        t1 = t1 + 1
+        i1 = i1 + 1
     }
+    urutan := ""
+    selesai_jml := 0
     putaran := 0
-    selama (sis_daftar_jumlah(urutan) < jml) {
+    selama (selesai_jml < jml) {
         maju := 0
         i := 0
         selama (i < jml) {
             rec := sis_daftar_ambil(sis_teks_dari(k.bv_target), i)
             nama := diag_urai(rec, 0)
-            kalau (sis_daftar_ada(selesai, nama) == 0) {
+            kalau (sis_tabel_ada(gadai ubah k, 2, "selesai|" + nama) == 0) {
                 siap := 1
                 dep := diag_urai(rec, 5)
                 kalau (dep != "") {
@@ -2333,7 +2427,7 @@ f bebas_urut_target(gadai ubah k: BrKeadaan) hasil teks {
                         kalau (d == n) { akhir_b = 1 }
                         kalau (d < n dan teks::byte_di(dep, d) == 44) { akhir_b = 1 }
                         kalau (akhir_b == 1) {
-                            kalau (sis_daftar_ada(selesai, teks::potong(dep, awal, d)) == 0) {
+                            kalau (sis_tabel_ada(gadai ubah k, 2, "selesai|" + teks::potong(dep, awal, d)) == 0) {
                                 siap = 0
                             }
                             awal = d + 1
@@ -2342,26 +2436,17 @@ f bebas_urut_target(gadai ubah k: BrKeadaan) hasil teks {
                     }
                 }
                 kalau (siap == 1) {
-                    selesai = sis_daftar_tambah(selesai, nama)
+                    rc_selesai := sis_tabel_catat(gadai ubah k, 2, "selesai|" + nama)
                     urutan = sis_daftar_tambah(urutan, nama)
+                    selesai_jml = selesai_jml + 1
                     maju = 1
                 }
             }
             i = i + 1
         }
         kalau (maju == 0) {
-            sisa := ""
-            j := 0
-            selama (j < jml) {
-                nama2 := diag_urai(sis_daftar_ambil(sis_teks_dari(k.bv_target), j), 0)
-                kalau (sis_daftar_ada(selesai, nama2) == 0) {
-                    kalau (sisa != "") { sisa = sisa + " " }
-                    sisa = sisa + nama2
-                }
-                j = j + 1
-            }
             k.galat = 1
-            rc_galat := bebas_galat(gadai ubah k, 0, "graf target melingkar dan tidak bisa diurutkan " + sisa, "putus salah satu bergantung pada target tersebut")
+            rc_galat := bebas_galat(gadai ubah k, 0, "graf target melingkar dan tidak bisa diurutkan", "putus salah satu bergantung pada target tersebut")
             balik ""
         }
         putaran = putaran + 1
@@ -2419,8 +2504,20 @@ f bebas_tulis_kunci(gadai ubah k: BrKeadaan, keluaran_daftar: teks) hasil angka 
     kalau (sis_jenis(gadai ubah k, "berries.kunci") == 3) {
         balik ui_eror_blok(gadai ubah k, "berries.kunci", "berkas kunci tidak boleh symlink")
     }
+    sha_bv_kini := sis_sha_berkas(gadai ubah k, "berries.vue")
+    kalau (sis_teks_dari(k.bv_sidik_awal) != "" dan sha_bv_kini != sis_teks_dari(k.bv_sidik_awal)) {
+        balik ui_eror_blok(gadai ubah k, "berries.vue", "berries.vue berubah selama pembangunan dan kunci snapshot campuran ditolak")
+    }
+    rc_kosong_peta := sis_tabel_kosong(gadai ubah k, 2)
+    jml_k0 := sis_daftar_jumlah(keluaran_daftar)
+    k0 := 0
+    selama (k0 < jml_k0) {
+        satu0 := sis_daftar_ambil(keluaran_daftar, k0)
+        rc_peta := sis_tabel_catat_nilai(gadai ubah k, 2, "keluaran|" + diag_urai(satu0, 0), k0)
+        k0 = k0 + 1
+    }
     isi := "#berries.kunci v3\n"
-    isi = isi + "manifest_sha256 \"" + sis_sha_berkas(gadai ubah k, "berries.vue") + "\"\n"
+    isi = isi + "manifest_sha256 \"" + sha_bv_kini + "\"\n"
     isi = isi + "profil_perify \"" + sis_teks_dari(k.bv_profil) + "\"\n"
     tema_kunci := sis_teks_dari(k.bv_tema)
     kalau (tema_kunci == "") { tema_kunci = sis_teks_dari(k.tema) }
@@ -2434,18 +2531,17 @@ f bebas_tulis_kunci(gadai ubah k: BrKeadaan, keluaran_daftar: teks) hasil angka 
             sha_sumber = sis_sha_berkas(gadai ubah k, diag_urai(rec, 2))
         }
         keluaran := ""
-        jml_k := sis_daftar_jumlah(keluaran_daftar)
-        j := 0
-        selama (j < jml_k) {
-            satu := sis_daftar_ambil(keluaran_daftar, j)
-            kalau (diag_urai(satu, 0) == diag_urai(rec, 0)) {
-                keluaran = diag_urai(satu, 1)
-            }
-            j = j + 1
+        idx_k := sis_tabel_ambil_nilai(gadai ubah k, 2, "keluaran|" + diag_urai(rec, 0))
+        kalau (idx_k >= 0) {
+            keluaran = diag_urai(sis_daftar_ambil(keluaran_daftar, idx_k), 1)
         }
         isi = isi + "target \"" + diag_urai(rec, 0) + "\" jenis \"" + diag_urai(rec, 1) + "\""
         isi = isi + " sumber \"" + diag_urai(rec, 2) + "\" sha256 \"" + sha_sumber + "\""
-        isi = isi + " hasil \"" + keluaran + "\" bergantung \"" + diag_urai(rec, 5) + "\"\n"
+        sha_artefak := "-"
+        kalau (keluaran != "" dan sis_ada_sub(keluaran, ",") == 0 dan sis_jenis(gadai ubah k, keluaran) == 1) {
+            sha_artefak = sis_sha_berkas(gadai ubah k, keluaran)
+        }
+        isi = isi + " hasil \"" + keluaran + "\" artefak_sha256 \"" + sha_artefak + "\" bergantung \"" + diag_urai(rec, 5) + "\"\n"
         i = i + 1
     }
     jml_d := sis_daftar_jumlah(sis_teks_dari(k.bv_ketergantungan))
@@ -2557,21 +2653,21 @@ f pipe_sidik_pohon(gadai ubah k: BrKeadaan) hasil teks {
     balik kunci
 }
 
+
 f pipe_runner_cache_cek(gadai ubah k: BrKeadaan, kunci: teks) hasil teks {
     kalau (kunci == "") {
         balik ""
     }
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries") == 3) {
+    dir_cache := cache_dir(gadai ubah k)
+    kalau (dir_cache == "") {
         balik ""
     }
-    kalau (sis_jenis(gadai ubah k, "sementara/cache_berries/runner") == 3) {
+    dir := dir_cache + "/runner"
+    kalau (sis_dir_aman(gadai ubah k, dir, 448) != 0) {
         balik ""
     }
-    meta := "sementara/cache_berries/runner/" + kunci + ".meta"
-    kalau (sis_jenis(gadai ubah k, meta) != 1) {
-        balik ""
-    }
-    isi := sis_pangkas(berkas::baca(meta))
+    meta := dir + "/" + kunci + ".meta"
+    isi := sis_pangkas(cache_meta_baca(gadai ubah k, meta))
     pos := sis_pos_sub(isi, " ", 0)
     kalau (pos <= 0) {
         balik ""
@@ -2600,12 +2696,8 @@ f pipe_runner_cache_simpan(gadai ubah k: BrKeadaan, kunci: teks, ok: angka, berk
     kalau (sis_jenis(gadai ubah k, meta) == 3) {
         balik 0 - 1
     }
-    tmp := meta + ".tmp"
     isi := sis_teks_angka(ok) + " " + sis_teks_angka(berkas) + "\n"
-    kalau (sis_tulis_berkas(gadai ubah k, tmp, isi, 384) != 0) {
-        balik 0 - 1
-    }
-    balik sis_ganti_nama(gadai ubah k, tmp, meta)
+    balik cache_meta_tulis(gadai ubah k, meta, isi)
 }
 
 f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
@@ -2633,7 +2725,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
         }
         i = i + 1
     }
-    runner := "bin/uji-jalankan-" + sis_teks_dari(k.ars_label)
+    runner := sis_alat_jalur(gadai ubah k, "uji-jalankan-" + sis_teks_dari(k.ars_label))
     ada_runner := 0
     kalau (sis_jenis(gadai ubah k, runner) == 1 dan sis_bisa_eksekusi(gadai ubah k, runner) == 1) {
         ada_runner = 1
@@ -2666,7 +2758,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
             }
             rc_info_runner := ui_info(gadai ubah k, "cache uji VDK dipakai, pohon masukan tidak berubah sejak lolos penuh")
         } kalau tidak {
-            rc_runner := sis_jalan_tangkap(gadai ubah k, "./" + runner, "")
+            rc_runner := sis_jalan_tangkap(gadai ubah k, runner, "")
             log_runner := sis_teks_dari(k.tangkap_out)
             gagal_runner := sis_hitung_sub(log_runner, "\nFAIL:")
             kalau (sis_mulai(log_runner, "FAIL:") == 1) {
@@ -2730,7 +2822,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
         sha_uji := ""
         kunci_uji := ""
         kalau (cache_uji_ok == 1) {
-            isi_vu := berkas::baca(vu)
+            isi_vu := sis_baca_berkas(gadai ubah k, vu)
             punya_impor := 0
 
 
@@ -2815,14 +2907,17 @@ f pipe_blueprint_online(gadai ubah k: BrKeadaan) hasil angka {
     selama (i < jml) {
         bp := sis_daftar_ambil(sis_teks_dari(k.bv_blueprints), i)
         kalau (sis_jenis(gadai ubah k, "blueprint/" + bp) != 2) {
-            registry := "bin/br-registry-" + sis_teks_dari(k.ars_label)
+            registry := sis_alat_jalur(gadai ubah k, "br-registry-" + sis_teks_dari(k.ars_label))
             kalau (sis_jenis(gadai ubah k, registry) != 1 atau sis_bisa_eksekusi(gadai ubah k, registry) == 0) {
                 pesan := "registry Berries native belum tersedia: " + registry
                 pesan = pesan + " dan blueprint jarak jauh tidak diambil fail-closed"
                 balik ui_eror_blok(gadai ubah k, registry, pesan)
             }
             sep := teks::dari_byte(31)
-            rc_reg := sis_jalan_tangkap(gadai ubah k, "./" + registry + sep + bp, "")
+            kalau (sis_sidik_gerbang(gadai ubah k, registry, sis_sha_berkas(gadai ubah k, registry)) != 0) {
+                balik 1
+            }
+            rc_reg := sis_jalan_tangkap(gadai ubah k, registry + sep + bp, "")
             kalau (rc_reg != 0) {
                 rc_c := sis_cetak_err(gadai ubah k, sis_teks_dari(k.tangkap_out))
                 balik ui_eror_blok(gadai ubah k, "registry Berries", "gagal mengambil blueprint " + bp)
@@ -2880,6 +2975,9 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
         }
         p = p + 1
     }
+    kalau (sis_teks_dari(k.bv_sidik_awal) != "" dan sis_sha_berkas(gadai ubah k, "berries.vue") != sis_teks_dari(k.bv_sidik_awal)) {
+        balik ui_eror_blok(gadai ubah k, "berries.vue", "berries.vue berubah oleh perintah sebelum dan snapshot campuran ditolak")
+    }
     keluaran_daftar := ""
     keluaran_semua := ""
     jalankan_target := ""
@@ -2888,7 +2986,10 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
     u := 0
     selama (u < jml_u) {
         nama := sis_daftar_ambil(urutan, u)
-        idx := bebas_rec_cari(sis_teks_dari(k.bv_target), nama)
+        idx := sis_tabel_ambil_nilai(gadai ubah k, 2, "target|" + nama)
+        kalau (idx < 0) {
+            idx = bebas_rec_cari(sis_teks_dari(k.bv_target), nama)
+        }
         rec := sis_daftar_ambil(sis_teks_dari(k.bv_target), idx)
         jenis := diag_urai(rec, 1)
         sumber := diag_urai(rec, 2)
@@ -2973,6 +3074,12 @@ f pipe_bangun_proyek(gadai ubah k: BrKeadaan) hasil angka {
 
     target_catat := jalankan_target
     kalau (target_catat == "") { target_catat = "-" }
+    kalau (target_catat != "-") {
+        rc_catat_artefak := cache_catat_artefak(gadai ubah k, target_catat)
+        kalau (rc_catat_artefak != 0) {
+            balik ui_eror_blok(gadai ubah k, target_catat, "gagal mencatat sidik artefak untuk br jalankan")
+        }
+    }
     rc_target := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.br_jalankan_target", target_catat + "\n", 384)
     rc_bersih := ui_progres_bersih(gadai ubah k)
     kalau (sis_jenis(gadai ubah k, "sementara/.bangun_selesai") == 3) {
@@ -3101,6 +3208,9 @@ f pipe_bangun(gadai ubah k: BrKeadaan) hasil angka {
         balik ui_eror_blok(gadai ubah k, "sementara/.bangun_selesai", "berkas sementara tidak boleh symlink")
     }
     rc_selesai := sis_tulis_berkas_cepat(gadai ubah k, "sementara/.bangun_selesai", sis_teks_angka(sis_waktu(gadai ubah k, 0)) + "\n", 384)
+    kalau (sis_teks_dari(k.bv_jalankan) != "") {
+        rc_catat_artefak := cache_catat_artefak(gadai ubah k, sis_teks_dari(k.bv_jalankan))
+    }
     ringkas := "hasil bangun · " + sis_teks_angka(k.total_uji) + " berkas"
     kalau (k.dirapikan > 0) {
         ringkas = ringkas + " · " + sis_teks_angka(k.dirapikan) + " dirapikan"
