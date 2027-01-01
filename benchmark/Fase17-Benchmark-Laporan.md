@@ -222,3 +222,12 @@ taskset -c 2 ./bin/br-x86_64 jalankan uji/tes_fase16_cherry_dunia.vu
   `uji/compiler/tes_bit_dan_atau_lokal_banyak.vu` masih gagal
   di HP (balik 1); perbaikan compiler wajib masuk rilis
   berikutnya sebelum alias Indo itu aman dipakai lagi.
+
+## Catatan penutup fase 17 (2027-01-01 WIB)
+
+- Push isi main `e5bbd875c03e5e258f2f52b08ed1f520a17663e8e3115409d61a0aa2fcb583e1` (16 berkas, token classic).
+- GitHub Actions `macos-fase17` run 53063206444 hijau (success) di macos-latest native ARM64; x86_64 Rosetta hanya bukti jalan. Subset macho hanya arus, jaringan/situs asli macOS belum ada.
+- Termux ARM64 asli via MCP: FASE17_LULUS 47 cek rc0 (2,920 dtk sesudah perbaikan alias bit), bangun tanpa berries.vue rc1, halo langsung rc0, RAM avail 1.547.172 kB.
+- Unduhan segar codeload main: br versi 3.3.0 rc0, FASE17_LULUS, bangun tanpa berries.vue rc1, halo rc0.
+- Zip uji kecil: Fase17-Uji-Kecil.zip di goal files.
+- Celah compiler ARM64 terpasang 3.3.0: alias bit::dan/bit::atau salah jadi boolean di konteks nilai; stdlib fase17 sudah dialihkan ke bit::and/or, tetapi program pemakai alias Indo itu masih salah sampai compiler diperbaiki di rilis berikutnya.
