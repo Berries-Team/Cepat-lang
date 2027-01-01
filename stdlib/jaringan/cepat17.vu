@@ -1,0 +1,2044 @@
+// Vue Lang - Copyright C 2026 Viana Studio Apache-2.0
+// Fase 17 situs dan jaringan jalur cepat full vu full Indo
+// Pemanggil wajib masukan arus teks mem bit jaringan kripto lalu
+// stdlib web http.vu sebelum berkas ini urutan sama uji fase 17
+// Modul situs tetap sintaks biasa Vue bukan markup lancip dan
+// backend native tetap di atas modul jaringan berkas ini hanya
+// mempercepat urai dan pencarian di sisi native
+//
+// Lima hal baru fase 17
+// 1 j17_sha1 dan j17_ws_accept SHA1 bit native kata mem untuk
+//   jabat tangan WebSocket hasil sama persis ws_sha1_raw dan
+//   ws_accept_key lama yang xor per byte dengan pembagian
+// 2 j17_kepala indeks kepala HTTP sekali urai validasi framing
+//   sama persis http_framing_aman lalu ambil kepala lewat hash
+//   bukan pindai ulang seluruh request per nama plus
+//   j17_chunked_urai dekode chunked satu lintasan mem ke mem
+// 3 j17_rute tabel hash rute persis kapasitas sampai 8192 rute
+//   pola parameter dan bintang tetap urutan daftar pertama
+//   menang sama persis situs_rute_cocok
+// 4 j17_ws_batch urai banyak bingkai klien termask sekaligus di
+//   penyangga mem buka mask kata u64 indeks nol salin validasi
+//   sama ketat ws_frame_valid_klien plus alasan tutup UTF8
+// 5 j17_klien tabel hash sesi dan batas laju per klien ribuan
+//   entri kedaluwarsa sesi dan ember token per kunci
+//
+// Perify fail closed semua batas ukuran diperiksa masukan rusak
+// atau kebesaran ditolak negatif satu nol atau teks kosong
+// sesuai fungsi tidak ada validasi lama yang dilonggarkan
+// Fungsi bebas hanya boleh dipanggil sekali per objek
+// TLS tidak disentuh berkas ini dan tidak ada klaim aman baru
+
+f j17_kecil(b: angka) hasil angka {
+    kalau (b >= 65 dan b <= 90) {
+        balik b + 32
+    }
+    balik b
+}
+
+f j17_hash_campur(h: angka) hasil angka {
+    x := bit::xor(h, bit::geser_kanan(h, 33))
+    x = x * 1099511628211
+    x = bit::xor(x, bit::geser_kanan(x, 29))
+    balik x
+}
+
+// Hash FNV satu a 64 bit atas segmen teks ci satu huruf kecil
+f j17_hash_teks(gadai baca s: teks, awal: angka, pj: angka, ci: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i < pj) {
+        b := teks::byte_di(gadai baca s, awal + i)
+        kalau (ci == 1) {
+            b = j17_kecil(b)
+        }
+        h = bit::xor(h, b)
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik j17_hash_campur(h)
+}
+
+f j17_hash_mem(ptr: angka, awal: angka, pj: angka, ci: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i < pj) {
+        b := mem::baca_u8(ptr, awal + i)
+        kalau (ci == 1) {
+            b = j17_kecil(b)
+        }
+        h = bit::xor(h, b)
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik j17_hash_campur(h)
+}
+
+f j17_nolkan(ptr: angka, pj: angka) hasil angka {
+    i := 0
+    selama (i + 32 <= pj) {
+        w0 := mem::tulis_u64(ptr, i, 0)
+        w1 := mem::tulis_u64(ptr, i + 8, 0)
+        w2 := mem::tulis_u64(ptr, i + 16, 0)
+        w3 := mem::tulis_u64(ptr, i + 24, 0)
+        i = i + 32
+    }
+    selama (i < pj) {
+        w4 := mem::tulis_u8(ptr, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+// Salin mem ke mem kata u64 pemanggil memastikan tidak tumpang
+// tindih merusak atau geser tujuan tidak di depan sumber
+f j17_salin_mem(dst: angka, d_awal: angka, src: angka, s_awal: angka, pj: angka) hasil angka {
+    i := 0
+    selama (i + 32 <= pj) {
+        w0 := mem::tulis_u64(dst, d_awal + i, mem::baca_u64(src, s_awal + i))
+        w1 := mem::tulis_u64(dst, d_awal + i + 8, mem::baca_u64(src, s_awal + i + 8))
+        w2 := mem::tulis_u64(dst, d_awal + i + 16, mem::baca_u64(src, s_awal + i + 16))
+        w3 := mem::tulis_u64(dst, d_awal + i + 24, mem::baca_u64(src, s_awal + i + 24))
+        i = i + 32
+    }
+    selama (i + 8 <= pj) {
+        w4 := mem::tulis_u64(dst, d_awal + i, mem::baca_u64(src, s_awal + i))
+        i = i + 8
+    }
+    selama (i < pj) {
+        w5 := mem::tulis_u8(dst, d_awal + i, mem::baca_u8(src, s_awal + i))
+        i = i + 1
+    }
+    balik pj
+}
+
+// 1 SHA1 bit native dan kunci terima WebSocket
+// Batas pesan 16 MiB di atas itu ditolak teks kosong jalur lama
+// tidak punya batas eksplisit jadi ini lebih ketat fail closed
+
+f j17_rotl32(x: angka, s: angka) hasil angka {
+    kiri := bit::geser_kiri(x, s)
+    kanan := bit::geser_kanan(x, 32 - s)
+    balik bit::and(bit::or(kiri, kanan), 4294967295)
+}
+
+f j17_sha1_byte(gadai baca pesan: teks, n: angka, total: angka, pos: angka) hasil angka {
+    kalau (pos < n) {
+        balik teks::byte_di(gadai baca pesan, pos)
+    }
+    kalau (pos == n) {
+        balik 128
+    }
+    sisa := total - pos
+    kalau (sisa <= 8) {
+        bit_len := n * 8
+        geser := (sisa - 1) * 8
+        balik bit::and(bit::geser_kanan(bit_len, geser), 255)
+    }
+    balik 0
+}
+
+f j17_sha1_raw(gadai baca pesan: teks) hasil teks {
+    n := teks::panjang(gadai baca pesan)
+    kalau (n > 16777216) {
+        balik ""
+    }
+    total := (n + 72) / 64 * 64
+    w := mem::alok(320)
+    kalau (w == 0) {
+        balik ""
+    }
+    h0 := 1732584193
+    h1 := 4023233417
+    h2 := 2562383102
+    h3 := 271733878
+    h4 := 3285377520
+    off := 0
+    selama (off < total) {
+        t := 0
+        selama (t < 16) {
+            p := off + t * 4
+            kata := j17_sha1_byte(gadai baca pesan, n, total, p) * 16777216
+            kata = kata + j17_sha1_byte(gadai baca pesan, n, total, p + 1) * 65536
+            kata = kata + j17_sha1_byte(gadai baca pesan, n, total, p + 2) * 256
+            kata = kata + j17_sha1_byte(gadai baca pesan, n, total, p + 3)
+            wt := mem::tulis_u32(w, t * 4, kata)
+            t = t + 1
+        }
+        selama (t < 80) {
+            w3 := mem::baca_u32(w, (t - 3) * 4)
+            w8 := mem::baca_u32(w, (t - 8) * 4)
+            w14 := mem::baca_u32(w, (t - 14) * 4)
+            w16 := mem::baca_u32(w, (t - 16) * 4)
+            x := bit::xor(bit::xor(w3, w8), bit::xor(w14, w16))
+            wt2 := mem::tulis_u32(w, t * 4, j17_rotl32(x, 1))
+            t = t + 1
+        }
+        a := h0
+        b := h1
+        c := h2
+        d := h3
+        e := h4
+        r := 0
+        selama (r < 80) {
+            fval := 0
+            kval := 0
+            kalau (r < 20) {
+                fval = bit::or(bit::and(b, c), bit::and(bit::xor(b, 4294967295), d))
+                kval = 1518500249
+            } kalau tidak {
+                kalau (r < 40) {
+                    fval = bit::xor(bit::xor(b, c), d)
+                    kval = 1859775393
+                } kalau tidak {
+                    kalau (r < 60) {
+                        fval = bit::or(bit::or(bit::and(b, c), bit::and(b, d)), bit::and(c, d))
+                        kval = 2400959708
+                    } kalau tidak {
+                        fval = bit::xor(bit::xor(b, c), d)
+                        kval = 3395469782
+                    }
+                }
+            }
+            wr := mem::baca_u32(w, r * 4)
+            tmp := j17_rotl32(a, 5) + fval + e + kval + wr
+            tmp = bit::and(tmp, 4294967295)
+            e = d
+            d = c
+            c = j17_rotl32(b, 30)
+            b = a
+            a = tmp
+            r = r + 1
+        }
+        h0 = bit::and(h0 + a, 4294967295)
+        h1 = bit::and(h1 + b, 4294967295)
+        h2 = bit::and(h2 + c, 4294967295)
+        h3 = bit::and(h3 + d, 4294967295)
+        h4 = bit::and(h4 + e, 4294967295)
+        off = off + 64
+    }
+    keluar := mem::alok(20)
+    kalau (keluar == 0) {
+        bw := mem::bebas(w, 320)
+        balik ""
+    }
+    kata_h := h0
+    idx_h := 0
+    selama (idx_h < 5) {
+        kalau (idx_h == 1) { kata_h = h1 }
+        kalau (idx_h == 2) { kata_h = h2 }
+        kalau (idx_h == 3) { kata_h = h3 }
+        kalau (idx_h == 4) { kata_h = h4 }
+        p_h := idx_h * 4
+        w_h0 := mem::tulis_u8(keluar, p_h, bit::and(bit::geser_kanan(kata_h, 24), 255))
+        w_h1 := mem::tulis_u8(keluar, p_h + 1, bit::and(bit::geser_kanan(kata_h, 16), 255))
+        w_h2 := mem::tulis_u8(keluar, p_h + 2, bit::and(bit::geser_kanan(kata_h, 8), 255))
+        w_h3 := mem::tulis_u8(keluar, p_h + 3, bit::and(kata_h, 255))
+        idx_h = idx_h + 1
+    }
+    hasil := teks::dari_mem(keluar, 20)
+    b_keluar := mem::bebas(keluar, 20)
+    b_w := mem::bebas(w, 320)
+    kalau (teks::panjang(gadai baca hasil) != 20) {
+        balik ""
+    }
+    balik hasil
+}
+
+f j17_base64(gadai baca s: teks) hasil teks {
+    tbl := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    n := teks::panjang(gadai baca s)
+    kalau (n > 1048576) {
+        balik ""
+    }
+    kap := (n + 2) / 3 * 4
+    kalau (kap == 0) {
+        balik ""
+    }
+    buf := mem::alok(kap)
+    kalau (buf == 0) {
+        balik ""
+    }
+    i := 0
+    o := 0
+    selama (i < n) {
+        b0 := teks::byte_di(gadai baca s, i)
+        b1 := 0
+        b2 := 0
+        ada1 := 0
+        ada2 := 0
+        kalau (i + 1 < n) {
+            b1 = teks::byte_di(gadai baca s, i + 1)
+            ada1 = 1
+        }
+        kalau (i + 2 < n) {
+            b2 = teks::byte_di(gadai baca s, i + 2)
+            ada2 = 1
+        }
+        tri := b0 * 65536 + b1 * 256 + b2
+        c0 := tri / 262144 % 64
+        c1 := tri / 4096 % 64
+        c2 := tri / 64 % 64
+        c3 := tri % 64
+        w0 := mem::tulis_u8(buf, o, teks::byte_di(gadai baca tbl, c0))
+        w1 := mem::tulis_u8(buf, o + 1, teks::byte_di(gadai baca tbl, c1))
+        kalau (ada1 == 1) {
+            w2 := mem::tulis_u8(buf, o + 2, teks::byte_di(gadai baca tbl, c2))
+        } kalau tidak {
+            w2b := mem::tulis_u8(buf, o + 2, 61)
+        }
+        kalau (ada2 == 1) {
+            w3 := mem::tulis_u8(buf, o + 3, teks::byte_di(gadai baca tbl, c3))
+        } kalau tidak {
+            w3b := mem::tulis_u8(buf, o + 3, 61)
+        }
+        i = i + 3
+        o = o + 4
+    }
+    hasil := teks::dari_mem(buf, kap)
+    b_buf := mem::bebas(buf, kap)
+    kalau (teks::panjang(gadai baca hasil) != kap) {
+        balik ""
+    }
+    balik hasil
+}
+
+// Sama persis ws_kunci_valid lama base64 16 byte 24 char
+f j17_ws_kunci_sah(gadai baca kunci: teks) hasil angka {
+    n := teks::panjang(gadai baca kunci)
+    kalau (n != 24) {
+        balik 0
+    }
+    i := 0
+    selama (i < 22) {
+        b := teks::byte_di(gadai baca kunci, i)
+        ok := 0
+        kalau (b >= 65 dan b <= 90) { ok = 1 }
+        kalau (b >= 97 dan b <= 122) { ok = 1 }
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b == 43 atau b == 47) { ok = 1 }
+        kalau (ok == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    kalau (teks::byte_di(gadai baca kunci, 22) != 61) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca kunci, 23) != 61) {
+        balik 0
+    }
+    balik 1
+}
+
+f j17_ws_accept(gadai baca kunci_klien: teks) hasil teks {
+    kalau (j17_ws_kunci_sah(gadai baca kunci_klien) == 0) {
+        balik ""
+    }
+    gab := kunci_klien + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    dig := j17_sha1_raw(gadai baca gab)
+    kalau (teks::panjang(gadai baca dig) != 20) {
+        balik ""
+    }
+    balik j17_base64(gadai baca dig)
+}
+
+f j17_ws_respons_handshake(gadai baca kunci_klien: teks) hasil teks {
+    acc := j17_ws_accept(gadai baca kunci_klien)
+    kalau (teks::panjang(gadai baca acc) == 0) {
+        balik ""
+    }
+    nl := http_crlf()
+    r := "HTTP/1.1 101 Switching Protocols" + nl
+    r = r + "Upgrade: websocket" + nl
+    r = r + "Connection: Upgrade" + nl
+    r = r + "Sec-WebSocket-Accept: " + acc
+    r = r + nl
+    r = r + nl
+    balik r
+}
+
+// 2 Indeks kepala HTTP sekali urai dan chunked satu lintasan
+// Tata letak indeks 8352 byte kepala 256 entri 100 kali 40
+// tabel hash 256 slot kali 16 indeks meminjam teks request
+// pemanggil wajib menjaga request hidup selama indeks dipakai
+// dan panjang request sama persis saat ambil atau hitung
+
+f j17_kepala_ajaib() hasil angka {
+    balik 2027011702
+}
+
+f j17_kepala_sah(idx: angka) hasil angka {
+    kalau (idx == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(idx, 0) != j17_kepala_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f j17_seg_sama_ci(gadai baca s: teks, awal1: angka, awal2: angka, pj: angka) hasil angka {
+    i := 0
+    selama (i < pj) {
+        b1 := j17_kecil(teks::byte_di(gadai baca s, awal1 + i))
+        b2 := j17_kecil(teks::byte_di(gadai baca s, awal2 + i))
+        kalau (b1 != b2) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f j17_parse_cl_seg(gadai baca s: teks, awal: angka, akhir: angka) hasil angka {
+    pj := akhir - awal
+    kalau (pj <= 0 atau pj > 10) {
+        balik 0 - 1
+    }
+    val := 0
+    i := awal
+    selama (i < akhir) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0 - 1
+        }
+        kalau (val > 6710886) {
+            balik 0 - 1
+        }
+        val = val * 10 + (b - 48)
+        kalau (val > 67108864) {
+            balik 0 - 1
+        }
+        i = i + 1
+    }
+    balik val
+}
+
+// Urai dan validasi persis http_framing_aman baris pertama
+// kepala kritis ganda TE CL chunked badan semua sama tolaknya
+// Bedanya hasil indeks hash agar ambil berikutnya tidak pindai
+// ulang request yang framingnya rusak ditolak di sini walau
+// http_ambil_header lama masih bisa membaca sebagian isinya
+f j17_kepala_urai(gadai baca req: teks) hasil angka {
+    n := teks::panjang(gadai baca req)
+    kalau (n <= 0) {
+        balik 0
+    }
+    hdr_akhir := 0 - 1
+    idx := mem::alok(8352)
+    kalau (idx == 0) {
+        balik 0
+    }
+    z0 := j17_nolkan(idx, 256)
+    z1 := j17_nolkan(idx + 4256, 4096)
+    le0 := 0 - 1
+    sp_pertama := 0 - 1
+    sp_terakhir := 0 - 1
+    sp_jml := 0
+    i0 := 0
+    selama (i0 + 1 < n dan le0 < 0) {
+        bb0 := teks::byte_di(gadai baca req, i0)
+        kalau (bb0 == 13) {
+            kalau (teks::byte_di(gadai baca req, i0 + 1) == 10) {
+                le0 = i0
+            } kalau tidak {
+                bg := mem::bebas(idx, 8352)
+                balik 0
+            }
+        } kalau tidak {
+            kalau (bb0 < 32 atau bb0 == 127) {
+                bg1 := mem::bebas(idx, 8352)
+                balik 0
+            }
+            kalau (bb0 == 32) {
+                kalau (sp_pertama < 0) {
+                    sp_pertama = i0
+                }
+                sp_terakhir = i0
+                sp_jml = sp_jml + 1
+            }
+            i0 = i0 + 1
+        }
+    }
+    kalau (le0 <= 0 atau le0 > 8192 atau sp_jml < 2 atau sp_pertama <= 0) {
+        bg2 := mem::bebas(idx, 8352)
+        balik 0
+    }
+    status := http_seg_sama_ci(gadai baca req, 0, 5, "http/")
+    kalau (status == 1) {
+        kalau (sp_pertama != 8) {
+            bg3 := mem::bebas(idx, 8352)
+            balik 0
+        }
+        v_ok := 0
+        kalau (http_seg_sama_ci(gadai baca req, 0, 8, "http/1.1") == 1) { v_ok = 1 }
+        kalau (http_seg_sama_ci(gadai baca req, 0, 8, "http/1.0") == 1) { v_ok = 1 }
+        kalau (v_ok == 0 atau 12 > le0) {
+            bg4 := mem::bebas(idx, 8352)
+            balik 0
+        }
+        ki := 9
+        selama (ki < 12) {
+            kb := teks::byte_di(gadai baca req, ki)
+            kalau (kb < 48 atau kb > 57) {
+                bg5 := mem::bebas(idx, 8352)
+                balik 0
+            }
+            ki = ki + 1
+        }
+    } kalau tidak {
+        mi := 0
+        selama (mi < sp_pertama) {
+            mb := teks::byte_di(gadai baca req, mi)
+            kalau (http_token_byte(mb) == 0) {
+                bg6 := mem::bebas(idx, 8352)
+                balik 0
+            }
+            mi = mi + 1
+        }
+        kalau (sp_jml != 2) {
+            bg7 := mem::bebas(idx, 8352)
+            balik 0
+        }
+        path_awal := sp_pertama + 1
+        kalau (path_awal >= sp_terakhir) {
+            bg8 := mem::bebas(idx, 8352)
+            balik 0
+        }
+        pb := teks::byte_di(gadai baca req, path_awal)
+        kalau (pb != 47 dan pb != 42) {
+            bg9 := mem::bebas(idx, 8352)
+            balik 0
+        }
+        ver_awal := sp_terakhir + 1
+        v2_ok := 0
+        kalau (http_seg_sama_ci(gadai baca req, ver_awal, le0, "http/1.1") == 1) { v2_ok = 1 }
+        kalau (http_seg_sama_ci(gadai baca req, ver_awal, le0, "http/1.0") == 1) { v2_ok = 1 }
+        kalau (v2_ok == 0) {
+            bg10 := mem::bebas(idx, 8352)
+            balik 0
+        }
+    }
+    jml_cl := 0
+    jml_te := 0
+    jml_host := 0
+    jml_auth := 0
+    jml_ctype := 0
+    nilai_cl := 0 - 1
+    jml_header := 0
+    pos := le0 + 2
+    selama (pos < n dan hdr_akhir < 0) {
+        ls := pos
+        colon := 0 - 1
+        vs_mulai := 0 - 1
+        ve := 0 - 1
+        le := 0 - 1
+        selama (le < 0) {
+            kalau (pos + 1 >= n) {
+                bg11 := mem::bebas(idx, 8352)
+                balik 0
+            }
+            cb := teks::byte_di(gadai baca req, pos)
+            kalau (cb == 13 dan teks::byte_di(gadai baca req, pos + 1) == 10) {
+                le = pos
+                pos = pos + 2
+            } kalau tidak {
+                kalau (colon < 0) {
+                    kalau (cb == 58) {
+                        colon = pos
+                    } kalau tidak {
+                        kalau (http_token_byte(cb) == 0) {
+                            bg12 := mem::bebas(idx, 8352)
+                            balik 0
+                        }
+                    }
+                } kalau tidak {
+                    kalau (cb == 127 atau (cb < 32 dan cb != 9)) {
+                        bg13 := mem::bebas(idx, 8352)
+                        balik 0
+                    }
+                    kalau (cb != 32 dan cb != 9) {
+                        kalau (vs_mulai < 0) {
+                            vs_mulai = pos
+                        }
+                        ve = pos + 1
+                    }
+                }
+                pos = pos + 1
+                kalau (pos - ls > 8192) {
+                    bg14 := mem::bebas(idx, 8352)
+                    balik 0
+                }
+            }
+        }
+        kalau (le == ls) {
+            hdr_akhir = pos
+            kalau (hdr_akhir > 16387) {
+                bg15 := mem::bebas(idx, 8352)
+                balik 0
+            }
+        } kalau tidak {
+            jml_header = jml_header + 1
+            kalau (jml_header > 100 atau colon <= ls) {
+                bg16 := mem::bebas(idx, 8352)
+                balik 0
+            }
+            kalau (vs_mulai < 0) {
+                vs_mulai = le
+                ve = le
+            }
+            nama_pj := colon - ls
+            kalau (nama_pj == 14 dan http_seg_sama_ci(gadai baca req, ls, colon, "content-length") == 1) {
+                jml_cl = jml_cl + 1
+                nilai_cl = j17_parse_cl_seg(gadai baca req, vs_mulai, ve)
+                kalau (nilai_cl < 0) {
+                    bg17 := mem::bebas(idx, 8352)
+                    balik 0
+                }
+            }
+            kalau (nama_pj == 17 dan http_seg_sama_ci(gadai baca req, ls, colon, "transfer-encoding") == 1) {
+                jml_te = jml_te + 1
+                kalau (http_seg_sama_ci(gadai baca req, vs_mulai, ve, "chunked") == 0) {
+                    bg18 := mem::bebas(idx, 8352)
+                    balik 0
+                }
+            }
+            kalau (nama_pj == 4 dan http_seg_sama_ci(gadai baca req, ls, colon, "host") == 1) {
+                jml_host = jml_host + 1
+                kalau (ve <= vs_mulai) {
+                    bg19 := mem::bebas(idx, 8352)
+                    balik 0
+                }
+            }
+            kalau (nama_pj == 13 dan http_seg_sama_ci(gadai baca req, ls, colon, "authorization") == 1) {
+                jml_auth = jml_auth + 1
+            }
+            kalau (nama_pj == 12 dan http_seg_sama_ci(gadai baca req, ls, colon, "content-type") == 1) {
+                jml_ctype = jml_ctype + 1
+            }
+            entri := jml_header - 1
+            epos := 256 + entri * 40
+            hash_nama := j17_hash_teks(gadai baca req, ls, nama_pj, 1)
+            we0 := mem::tulis_u64(idx, epos, ls)
+            we1 := mem::tulis_u64(idx, epos + 8, nama_pj)
+            we2 := mem::tulis_u64(idx, epos + 16, vs_mulai)
+            we3 := mem::tulis_u64(idx, epos + 24, ve - vs_mulai)
+            we4 := mem::tulis_u64(idx, epos + 32, hash_nama)
+            slot := bit::and(hash_nama, 255)
+            coba := 0
+            selesai_slot := 0
+            selama (coba < 256 dan selesai_slot == 0) {
+                spos := 4256 + slot * 16
+                isi_slot := mem::baca_u64(idx, spos)
+                kalau (isi_slot == 0) {
+                    ws0 := mem::tulis_u64(idx, spos, entri + 1)
+                    ws1 := mem::tulis_u64(idx, spos + 8, 1)
+                    selesai_slot = 1
+                } kalau tidak {
+                    lain := isi_slot - 1
+                    lpos := 256 + lain * 40
+                    lain_awal := mem::baca_u64(idx, lpos)
+                    lain_pj := mem::baca_u64(idx, lpos + 8)
+                    sama := 0
+                    kalau (lain_pj == nama_pj) {
+                        sama = j17_seg_sama_ci(gadai baca req, lain_awal, ls, nama_pj)
+                    }
+                    kalau (sama == 1) {
+                        hitung_lama := mem::baca_u64(idx, spos + 8)
+                        ws2 := mem::tulis_u64(idx, spos + 8, hitung_lama + 1)
+                        selesai_slot = 1
+                    } kalau tidak {
+                        slot = bit::and(slot + 1, 255)
+                        coba = coba + 1
+                    }
+                }
+            }
+            kalau (selesai_slot == 0) {
+                bg20 := mem::bebas(idx, 8352)
+                balik 0
+            }
+        }
+    }
+    kalau (hdr_akhir < 0) {
+        bg26 := mem::bebas(idx, 8352)
+        balik 0
+    }
+    kalau (jml_cl > 1 atau jml_te > 1 atau jml_host > 1 atau jml_auth > 1 atau jml_ctype > 1) {
+        bg21 := mem::bebas(idx, 8352)
+        balik 0
+    }
+    kalau (jml_cl > 0 dan jml_te > 0) {
+        bg22 := mem::bebas(idx, 8352)
+        balik 0
+    }
+    sisa := n - hdr_akhir
+    kalau (jml_cl > 0) {
+        kalau (sisa != nilai_cl) {
+            bg23 := mem::bebas(idx, 8352)
+            balik 0
+        }
+    } kalau tidak {
+        kalau (jml_te > 0) {
+            badan_teks := teks::potong(gadai baca req, hdr_akhir, n)
+            kalau (http_chunked_valid(gadai baca badan_teks) == 0) {
+                bg24 := mem::bebas(idx, 8352)
+                balik 0
+            }
+        } kalau tidak {
+            kalau (sisa != 0) {
+                bg25 := mem::bebas(idx, 8352)
+                balik 0
+            }
+        }
+    }
+    token2_awal := sp_pertama + 1
+    token2_pj := sp_terakhir - token2_awal
+    jalur_pj := token2_pj
+    query_awal := 0
+    query_pj := 0
+    ada_query := 0
+    qi := 0
+    selama (qi < token2_pj) {
+        qb := teks::byte_di(gadai baca req, token2_awal + qi)
+        kalau (qb == 63 dan ada_query == 0) {
+            jalur_pj = qi
+            query_awal = token2_awal + qi + 1
+            query_pj = token2_pj - qi - 1
+            ada_query = 1
+        }
+        qi = qi + 1
+    }
+    w0 := mem::tulis_u64(idx, 0, j17_kepala_ajaib())
+    w1 := mem::tulis_u64(idx, 8, jml_header)
+    w2 := mem::tulis_u64(idx, 16, hdr_akhir)
+    w3 := mem::tulis_u64(idx, 24, n)
+    w4 := mem::tulis_u64(idx, 32, 0)
+    w5 := mem::tulis_u64(idx, 40, sp_pertama)
+    w6 := mem::tulis_u64(idx, 48, token2_awal)
+    w7 := mem::tulis_u64(idx, 56, token2_pj)
+    w8 := mem::tulis_u64(idx, 64, query_awal)
+    w9 := mem::tulis_u64(idx, 72, query_pj)
+    w10 := mem::tulis_u64(idx, 80, ada_query)
+    w11 := mem::tulis_u64(idx, 88, sp_terakhir + 1)
+    w12 := mem::tulis_u64(idx, 96, le0 - sp_terakhir - 1)
+    w13 := mem::tulis_u64(idx, 104, nilai_cl)
+    w14 := mem::tulis_u64(idx, 112, jml_te)
+    w15 := mem::tulis_u64(idx, 120, hdr_akhir)
+    w16 := mem::tulis_u64(idx, 128, jalur_pj)
+    balik idx
+}
+
+f j17_kepala_bebas(idx: angka) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(idx, 0, 0)
+    balik mem::bebas(idx, 8352)
+}
+
+f j17_nama_kepala_sah(gadai baca nama: teks) hasil angka {
+    nn := teks::panjang(gadai baca nama)
+    kalau (nn < 1 atau nn > 8192) {
+        balik 0
+    }
+    i := 0
+    selama (i < nn) {
+        kalau (http_token_byte(teks::byte_di(gadai baca nama, i)) == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+// Cari slot nama balik posisi slot atau negatif satu
+f j17_kepala_slot(idx: angka, gadai baca req: teks, gadai baca nama: teks) hasil angka {
+    nn := teks::panjang(gadai baca nama)
+    hash_nama := j17_hash_teks(gadai baca nama, 0, nn, 1)
+    slot := bit::and(hash_nama, 255)
+    coba := 0
+    selama (coba < 256) {
+        spos := 4256 + slot * 16
+        isi_slot := mem::baca_u64(idx, spos)
+        kalau (isi_slot == 0) {
+            balik 0 - 1
+        }
+        entri := isi_slot - 1
+        epos := 256 + entri * 40
+        nama_awal := mem::baca_u64(idx, epos)
+        nama_pj := mem::baca_u64(idx, epos + 8)
+        kalau (nama_pj == nn) {
+            sama := 1
+            i := 0
+            selama (i < nn) {
+                b1 := j17_kecil(teks::byte_di(gadai baca req, nama_awal + i))
+                b2 := j17_kecil(teks::byte_di(gadai baca nama, i))
+                kalau (b1 != b2) {
+                    sama = 0
+                    i = nn
+                } kalau tidak {
+                    i = i + 1
+                }
+            }
+            kalau (sama == 1) {
+                balik spos
+            }
+        }
+        slot = bit::and(slot + 1, 255)
+        coba = coba + 1
+    }
+    balik 0 - 1
+}
+
+f j17_kepala_ambil(idx: angka, gadai baca req: teks, gadai baca nama: teks) hasil teks {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca req) != mem::baca_u64(idx, 24)) {
+        balik ""
+    }
+    kalau (j17_nama_kepala_sah(gadai baca nama) == 0) {
+        balik ""
+    }
+    spos := j17_kepala_slot(idx, gadai baca req, gadai baca nama)
+    kalau (spos < 0) {
+        balik ""
+    }
+    entri := mem::baca_u64(idx, spos) - 1
+    epos := 256 + entri * 40
+    nilai_awal := mem::baca_u64(idx, epos + 16)
+    nilai_pj := mem::baca_u64(idx, epos + 24)
+    balik teks::potong(gadai baca req, nilai_awal, nilai_awal + nilai_pj)
+}
+
+f j17_kepala_hitung(idx: angka, gadai baca req: teks, gadai baca nama: teks) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    kalau (teks::panjang(gadai baca req) != mem::baca_u64(idx, 24)) {
+        balik 0 - 1
+    }
+    kalau (j17_nama_kepala_sah(gadai baca nama) == 0) {
+        balik 0 - 1
+    }
+    spos := j17_kepala_slot(idx, gadai baca req, gadai baca nama)
+    kalau (spos < 0) {
+        balik 0
+    }
+    balik mem::baca_u64(idx, spos + 8)
+}
+
+f j17_kepala_jumlah(idx: angka) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(idx, 8)
+}
+
+f j17_kepala_metode(idx: angka, gadai baca req: teks) hasil teks {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca req) != mem::baca_u64(idx, 24)) {
+        balik ""
+    }
+    balik teks::potong(gadai baca req, 0, mem::baca_u64(idx, 40))
+}
+
+f j17_kepala_jalur(idx: angka, gadai baca req: teks) hasil teks {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca req) != mem::baca_u64(idx, 24)) {
+        balik ""
+    }
+    awal := mem::baca_u64(idx, 48)
+    balik teks::potong(gadai baca req, awal, awal + mem::baca_u64(idx, 128))
+}
+
+f j17_kepala_query(idx: angka, gadai baca req: teks) hasil teks {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik ""
+    }
+    kalau (teks::panjang(gadai baca req) != mem::baca_u64(idx, 24)) {
+        balik ""
+    }
+    kalau (mem::baca_u64(idx, 80) == 0) {
+        balik ""
+    }
+    awal := mem::baca_u64(idx, 64)
+    balik teks::potong(gadai baca req, awal, awal + mem::baca_u64(idx, 72))
+}
+
+f j17_kepala_badan_awal(idx: angka) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(idx, 120)
+}
+
+f j17_kepala_nilai_cl(idx: angka) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(idx, 104)
+}
+
+f j17_kepala_ada_te(idx: angka) hasil angka {
+    kalau (j17_kepala_sah(idx) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(idx, 112)
+}
+
+// Dekode chunked mem ke mem validasi persis http_chunked_panjang
+// ukuran hex 1 sampai 8 digit nilai maks 16 MiB total maks
+// 64 MiB ekstensi dan trailer ketat tanpa sisa byte hasil data
+// disalin kata u64 saat yang sama dst kurang ditolak dan isi
+// yang sudah tertulis dinolkan buf dan dst tidak boleh tumpang
+f j17_hex_nilai(b: angka) hasil angka {
+    kalau (b >= 48 dan b <= 57) {
+        balik b - 48
+    }
+    kalau (b >= 97 dan b <= 102) {
+        balik b - 87
+    }
+    kalau (b >= 65 dan b <= 70) {
+        balik b - 55
+    }
+    balik 0 - 1
+}
+
+f j17_mem_seg_sama_ci(buf: angka, awal: angka, pj: angka, gadai baca target: teks) hasil angka {
+    kalau (pj != teks::panjang(gadai baca target)) {
+        balik 0
+    }
+    i := 0
+    selama (i < pj) {
+        b1 := j17_kecil(mem::baca_u8(buf, awal + i))
+        b2 := j17_kecil(teks::byte_di(gadai baca target, i))
+        kalau (b1 != b2) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f j17_chunked_urai(buf: angka, len: angka, dst: angka, dst_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0 atau dst == 0 atau len <= 0 atau dst_kap < 0) {
+        balik neg
+    }
+    kalau (dst >= buf dan dst < buf + len) {
+        balik neg
+    }
+    kalau (buf >= dst dan buf < dst + dst_kap) {
+        balik neg
+    }
+    pos := 0
+    total := 0
+    selesai := 0
+    selama (selesai == 0) {
+        sz := 0
+        digit := 0
+        baca_sz := 1
+        selama (baca_sz == 1) {
+            kalau (pos >= len) {
+                z := j17_nolkan(dst, total)
+                balik neg
+            }
+            hv := j17_hex_nilai(mem::baca_u8(buf, pos))
+            kalau (hv >= 0) {
+                digit = digit + 1
+                kalau (digit > 8) {
+                    z2 := j17_nolkan(dst, total)
+                    balik neg
+                }
+                sz = sz * 16 + hv
+                kalau (sz > 16777216) {
+                    z3 := j17_nolkan(dst, total)
+                    balik neg
+                }
+                pos = pos + 1
+            } kalau tidak {
+                baca_sz = 0
+            }
+        }
+        kalau (digit == 0) {
+            z4 := j17_nolkan(dst, total)
+            balik neg
+        }
+        kalau (pos < len) {
+            kalau (mem::baca_u8(buf, pos) == 59) {
+                pos = pos + 1
+                ext := 1
+                selama (ext == 1) {
+                    kalau (pos >= len) {
+                        z5 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    bx := mem::baca_u8(buf, pos)
+                    kalau (bx == 13) {
+                        ext = 0
+                    } kalau tidak {
+                        kalau (bx < 32 atau bx == 127) {
+                            z6 := j17_nolkan(dst, total)
+                            balik neg
+                        }
+                        pos = pos + 1
+                    }
+                }
+            }
+        }
+        kalau (pos + 1 >= len) {
+            z7 := j17_nolkan(dst, total)
+            balik neg
+        }
+        kalau (mem::baca_u8(buf, pos) != 13 atau mem::baca_u8(buf, pos + 1) != 10) {
+            z8 := j17_nolkan(dst, total)
+            balik neg
+        }
+        pos = pos + 2
+        kalau (sz == 0) {
+            trailer_selesai := 0
+            selama (trailer_selesai == 0) {
+                kalau (pos + 1 >= len) {
+                    z9 := j17_nolkan(dst, total)
+                    balik neg
+                }
+                tc0 := mem::baca_u8(buf, pos)
+                tc1 := mem::baca_u8(buf, pos + 1)
+                kalau (tc0 == 13 dan tc1 == 10) {
+                    pos = pos + 2
+                    trailer_selesai = 1
+                } kalau tidak {
+                    tls := pos
+                    tcolon := 0 - 1
+                    tcari := 1
+                    selama (tcari == 1) {
+                        kalau (pos >= len) {
+                            z10 := j17_nolkan(dst, total)
+                            balik neg
+                        }
+                        tb := mem::baca_u8(buf, pos)
+                        kalau (tb == 13) {
+                            tcari = 0
+                        } kalau tidak {
+                            kalau (tb == 10 atau tb == 127) {
+                                z11 := j17_nolkan(dst, total)
+                                balik neg
+                            }
+                            kalau (tb < 32 dan tb != 9) {
+                                z12 := j17_nolkan(dst, total)
+                                balik neg
+                            }
+                            kalau (tb == 58 dan tcolon < 0) {
+                                tcolon = pos
+                            }
+                            pos = pos + 1
+                            kalau (pos - tls > 8192) {
+                                z13 := j17_nolkan(dst, total)
+                                balik neg
+                            }
+                        }
+                    }
+                    kalau (tcolon <= tls) {
+                        z14 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    tn_i := tls
+                    selama (tn_i < tcolon) {
+                        kalau (http_token_byte(mem::baca_u8(buf, tn_i)) == 0) {
+                            z15 := j17_nolkan(dst, total)
+                            balik neg
+                        }
+                        tn_i = tn_i + 1
+                    }
+                    nama_tr_pj := tcolon - tls
+                    kalau (j17_mem_seg_sama_ci(buf, tls, nama_tr_pj, "content-length") == 1) {
+                        z16 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    kalau (j17_mem_seg_sama_ci(buf, tls, nama_tr_pj, "transfer-encoding") == 1) {
+                        z17 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    kalau (j17_mem_seg_sama_ci(buf, tls, nama_tr_pj, "host") == 1) {
+                        z18 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    kalau (j17_mem_seg_sama_ci(buf, tls, nama_tr_pj, "trailer") == 1) {
+                        z19 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    kalau (pos + 1 >= len) {
+                        z20 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    kalau (mem::baca_u8(buf, pos + 1) != 10) {
+                        z21 := j17_nolkan(dst, total)
+                        balik neg
+                    }
+                    pos = pos + 2
+                }
+            }
+            selesai = 1
+        } kalau tidak {
+            kalau (total + sz > 67108864 atau total + sz > dst_kap) {
+                z22 := j17_nolkan(dst, total)
+                balik neg
+            }
+            data_akhir := pos + sz
+            kalau (data_akhir + 1 >= len) {
+                z23 := j17_nolkan(dst, total)
+                balik neg
+            }
+            kalau (mem::baca_u8(buf, data_akhir) != 13 atau mem::baca_u8(buf, data_akhir + 1) != 10) {
+                z24 := j17_nolkan(dst, total)
+                balik neg
+            }
+            salin := j17_salin_mem(dst, total, buf, pos, sz)
+            total = total + sz
+            pos = data_akhir + 2
+        }
+    }
+    kalau (pos != len) {
+        z25 := j17_nolkan(dst, total)
+        balik neg
+    }
+    balik total
+}
+
+// 3 Rute hash persis plus pola urutan daftar
+// Kepala 256 entri maks kali 160 tabel hash slot kali 16
+// daftar pola maks kali 8 entri metode 16 byte pola 104 byte
+// batas daftar sama situs metode 1 sampai 15 pola 1 sampai 103
+// dan wajib mulai garis miring kapasitas 1 sampai 8192 rute
+
+f j17_rute_ajaib() hasil angka {
+    balik 2027011703
+}
+
+f j17_rute_sah(r: angka) hasil angka {
+    kalau (r == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(r, 0) != j17_rute_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f j17_rute_buat(maks_rute: angka) hasil angka {
+    kalau (maks_rute < 1 atau maks_rute > 8192) {
+        balik 0
+    }
+    slot := 16
+    selama (slot < maks_rute * 2) {
+        slot = slot * 2
+    }
+    ukuran := 256 + maks_rute * 160 + slot * 16 + maks_rute * 8
+    r := mem::alok(ukuran)
+    kalau (r == 0) {
+        balik 0
+    }
+    z := j17_nolkan(r, ukuran)
+    w0 := mem::tulis_u64(r, 0, j17_rute_ajaib())
+    w1 := mem::tulis_u64(r, 8, maks_rute)
+    w2 := mem::tulis_u64(r, 16, 0)
+    w3 := mem::tulis_u64(r, 24, slot)
+    w4 := mem::tulis_u64(r, 32, ukuran)
+    w5 := mem::tulis_u64(r, 40, 0)
+    balik r
+}
+
+f j17_rute_bebas(r: angka) hasil angka {
+    kalau (j17_rute_sah(r) == 0) {
+        balik 0 - 1
+    }
+    ukuran := mem::baca_u64(r, 32)
+    w := mem::tulis_u64(r, 0, 0)
+    balik mem::bebas(r, ukuran)
+}
+
+f j17_rute_jumlah(r: angka) hasil angka {
+    kalau (j17_rute_sah(r) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(r, 16)
+}
+
+f j17_rute_entri(r: angka, id: angka) hasil angka {
+    balik 256 + id * 160
+}
+
+f j17_rute_hash_alamat(r: angka) hasil angka {
+    maks_rute := mem::baca_u64(r, 8)
+    balik 256 + maks_rute * 160
+}
+
+f j17_rute_pola_alamat(r: angka) hasil angka {
+    maks_rute := mem::baca_u64(r, 8)
+    slot := mem::baca_u64(r, 24)
+    balik 256 + maks_rute * 160 + slot * 16
+}
+
+// Hash metode dan jalur dipisah byte nol agar batas tidak kabur
+f j17_rute_hash(gadai baca metode: teks, gadai baca jalur: teks) hasil angka {
+    h := 1469598103934665603
+    nm := teks::panjang(gadai baca metode)
+    nj := teks::panjang(gadai baca jalur)
+    i := 0
+    selama (i < nm) {
+        h = bit::xor(h, teks::byte_di(gadai baca metode, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    h = bit::xor(h, 0)
+    h = h * 1099511628211
+    j := 0
+    selama (j < nj) {
+        h = bit::xor(h, teks::byte_di(gadai baca jalur, j))
+        h = h * 1099511628211
+        j = j + 1
+    }
+    balik j17_hash_campur(h)
+}
+
+f j17_rute_daftar(r: angka, gadai baca metode: teks, gadai baca pola: teks) hasil angka {
+    kalau (j17_rute_sah(r) == 0) {
+        balik 0 - 1
+    }
+    nm := teks::panjang(gadai baca metode)
+    np := teks::panjang(gadai baca pola)
+    kalau (nm < 1 atau nm > 15 atau np < 1 atau np > 103) {
+        balik 0 - 1
+    }
+    kalau (teks::byte_di(gadai baca pola, 0) != 47) {
+        balik 0 - 1
+    }
+    jml := mem::baca_u64(r, 16)
+    maks_rute := mem::baca_u64(r, 8)
+    kalau (jml >= maks_rute) {
+        balik 0 - 1
+    }
+    id := jml
+    epos := j17_rute_entri(r, id)
+    jenis := 0
+    i := 0
+    selama (i < nm) {
+        w := mem::tulis_u8(r, epos + 32 + i, teks::byte_di(gadai baca metode, i))
+        i = i + 1
+    }
+    j := 0
+    selama (j < np) {
+        bp := teks::byte_di(gadai baca pola, j)
+        w2 := mem::tulis_u8(r, epos + 48 + j, bp)
+        kalau (bp == 42 atau bp == 58) {
+            jenis = 1
+        }
+        j = j + 1
+    }
+    w3 := mem::tulis_u64(r, epos, jenis)
+    w4 := mem::tulis_u64(r, epos + 8, nm)
+    w5 := mem::tulis_u64(r, epos + 16, np)
+    w6 := mem::tulis_u64(r, 16, jml + 1)
+    kalau (jenis == 1) {
+        pola_jml := mem::baca_u64(r, 40)
+        ppos := j17_rute_pola_alamat(r) + pola_jml * 8
+        wp := mem::tulis_u64(r, ppos, id)
+        w7 := mem::tulis_u64(r, 40, pola_jml + 1)
+        balik id
+    }
+    hash_rute := j17_rute_hash(gadai baca metode, gadai baca pola)
+    wh := mem::tulis_u64(r, epos + 24, hash_rute)
+    slot_jml := mem::baca_u64(r, 24)
+    slot := bit::and(hash_rute, slot_jml - 1)
+    coba := 0
+    selama (coba < slot_jml) {
+        spos := j17_rute_hash_alamat(r) + slot * 16
+        isi_slot := mem::baca_u64(r, spos)
+        kalau (isi_slot == 0) {
+            ws0 := mem::tulis_u64(r, spos, id + 1)
+            ws1 := mem::tulis_u64(r, spos + 8, hash_rute)
+            balik id
+        }
+        lain := isi_slot - 1
+        lpos := j17_rute_entri(r, lain)
+        sama := 0
+        kalau (mem::baca_u64(r, spos + 8) == hash_rute) {
+            lnm := mem::baca_u64(r, lpos + 8)
+            lnp := mem::baca_u64(r, lpos + 16)
+            kalau (lnm == nm dan lnp == np) {
+                sama = 1
+                k := 0
+                selama (k < nm) {
+                    kalau (mem::baca_u8(r, lpos + 32 + k) != teks::byte_di(gadai baca metode, k)) {
+                        sama = 0
+                        k = nm
+                    } kalau tidak {
+                        k = k + 1
+                    }
+                }
+                k2 := 0
+                selama (k2 < np dan sama == 1) {
+                    kalau (mem::baca_u8(r, lpos + 48 + k2) != teks::byte_di(gadai baca pola, k2)) {
+                        sama = 0
+                    }
+                    k2 = k2 + 1
+                }
+            }
+        }
+        kalau (sama == 1) {
+            balik id
+        }
+        slot = bit::and(slot + 1, slot_jml - 1)
+        coba = coba + 1
+    }
+    balik id
+}
+
+f j17_rute_ambil(r: angka, gadai baca pola: teks) hasil angka {
+    balik j17_rute_daftar(r, "GET", gadai baca pola)
+}
+
+f j17_rute_kirim(r: angka, gadai baca pola: teks) hasil angka {
+    balik j17_rute_daftar(r, "POST", gadai baca pola)
+}
+
+// Cocok pola tersimpan lawan jalur persis situs_pola_cocok
+f j17_pola_cocok_mem(r: angka, epos: angka, gadai baca jalur: teks) hasil angka {
+    np := mem::baca_u64(r, epos + 16)
+    nj := teks::panjang(gadai baca jalur)
+    ip := 0
+    ij := 0
+    selama (ip < np) {
+        bp := mem::baca_u8(r, epos + 48 + ip)
+        kalau (bp == 42) {
+            balik 1
+        }
+        kalau (bp == 58) {
+            selama (ip < np dan mem::baca_u8(r, epos + 48 + ip) != 47) {
+                ip = ip + 1
+            }
+            kalau (ij >= nj) {
+                balik 0
+            }
+            mulai := ij
+            selama (ij < nj dan teks::byte_di(gadai baca jalur, ij) != 47) {
+                ij = ij + 1
+            }
+            kalau (ij == mulai) {
+                balik 0
+            }
+        } kalau tidak {
+            kalau (ij >= nj) {
+                balik 0
+            }
+            kalau (teks::byte_di(gadai baca jalur, ij) != bp) {
+                balik 0
+            }
+            ip = ip + 1
+            ij = ij + 1
+        }
+    }
+    kalau (ij == nj) {
+        balik 1
+    }
+    balik 0
+}
+
+f j17_rute_cocok(r: angka, gadai baca metode: teks, gadai baca jalur: teks) hasil angka {
+    kalau (j17_rute_sah(r) == 0) {
+        balik 0 - 1
+    }
+    nm := teks::panjang(gadai baca metode)
+    nj := teks::panjang(gadai baca jalur)
+    kalau (nm < 1 atau nm > 15 atau nj > 65536) {
+        balik 0 - 1
+    }
+    calon := 0 - 1
+    hash_rute := j17_rute_hash(gadai baca metode, gadai baca jalur)
+    slot_jml := mem::baca_u64(r, 24)
+    slot := bit::and(hash_rute, slot_jml - 1)
+    coba := 0
+    cari := 1
+    selama (coba < slot_jml dan cari == 1) {
+        spos := j17_rute_hash_alamat(r) + slot * 16
+        isi_slot := mem::baca_u64(r, spos)
+        kalau (isi_slot == 0) {
+            cari = 0
+        } kalau tidak {
+            lain := isi_slot - 1
+            lpos := j17_rute_entri(r, lain)
+            sama := 0
+            kalau (mem::baca_u64(r, spos + 8) == hash_rute) {
+                lnm2 := mem::baca_u64(r, lpos + 8)
+                lnp2 := mem::baca_u64(r, lpos + 16)
+                kalau (lnm2 == nm dan lnp2 == nj) {
+                    sama = 1
+                    k := 0
+                    selama (k < nm) {
+                        kalau (mem::baca_u8(r, lpos + 32 + k) != teks::byte_di(gadai baca metode, k)) {
+                            sama = 0
+                            k = nm
+                        } kalau tidak {
+                            k = k + 1
+                        }
+                    }
+                    k2 := 0
+                    selama (k2 < nj dan sama == 1) {
+                        kalau (mem::baca_u8(r, lpos + 48 + k2) != teks::byte_di(gadai baca jalur, k2)) {
+                            sama = 0
+                        }
+                        k2 = k2 + 1
+                    }
+                }
+            }
+            kalau (sama == 1) {
+                calon = lain
+                cari = 0
+            } kalau tidak {
+                slot = bit::and(slot + 1, slot_jml - 1)
+                coba = coba + 1
+            }
+        }
+    }
+    pola_jml := mem::baca_u64(r, 40)
+    pi := 0
+    selama (pi < pola_jml) {
+        pid := mem::baca_u64(r, j17_rute_pola_alamat(r) + pi * 8)
+        kalau (calon >= 0 dan pid >= calon) {
+            balik calon
+        }
+        epos := j17_rute_entri(r, pid)
+        enm := mem::baca_u64(r, epos + 8)
+        metode_sama := 0
+        kalau (enm == nm) {
+            metode_sama = 1
+            k3 := 0
+            selama (k3 < nm) {
+                kalau (mem::baca_u8(r, epos + 32 + k3) != teks::byte_di(gadai baca metode, k3)) {
+                    metode_sama = 0
+                    k3 = nm
+                } kalau tidak {
+                    k3 = k3 + 1
+                }
+            }
+        }
+        kalau (metode_sama == 1 dan j17_pola_cocok_mem(r, epos, gadai baca jalur) == 1) {
+            balik pid
+        }
+        pi = pi + 1
+    }
+    balik calon
+}
+
+f j17_rute_pola(r: angka, id: angka) hasil teks {
+    kalau (j17_rute_sah(r) == 0) {
+        balik ""
+    }
+    kalau (id < 0 atau id >= mem::baca_u64(r, 16)) {
+        balik ""
+    }
+    epos := j17_rute_entri(r, id)
+    np := mem::baca_u64(r, epos + 16)
+    hasil := teks::dari_mem(r + epos + 48, np)
+    kalau (teks::panjang(gadai baca hasil) != np) {
+        balik ""
+    }
+    balik hasil
+}
+
+// Param pola tersimpan persis situs_rute_param sesudah cocok
+f j17_rute_param(r: angka, id: angka, gadai baca jalur: teks, gadai baca nama: teks) hasil teks {
+    kalau (j17_rute_sah(r) == 0) {
+        balik ""
+    }
+    kalau (id < 0 atau id >= mem::baca_u64(r, 16)) {
+        balik ""
+    }
+    epos := j17_rute_entri(r, id)
+    np := mem::baca_u64(r, epos + 16)
+    nj := teks::panjang(gadai baca jalur)
+    nn := teks::panjang(gadai baca nama)
+    ip := 0
+    ij := 0
+    selama (ip < np) {
+        bp := mem::baca_u8(r, epos + 48 + ip)
+        kalau (bp == 58) {
+            awal_nama := ip + 1
+            ip = awal_nama
+            selama (ip < np dan mem::baca_u8(r, epos + 48 + ip) != 47) {
+                ip = ip + 1
+            }
+            awal_nilai := ij
+            selama (ij < nj dan teks::byte_di(gadai baca jalur, ij) != 47) {
+                ij = ij + 1
+            }
+            kalau (ip - awal_nama == nn) {
+                sama := 1
+                k := 0
+                selama (k < nn) {
+                    kalau (mem::baca_u8(r, epos + 48 + awal_nama + k) != teks::byte_di(gadai baca nama, k)) {
+                        sama = 0
+                        k = nn
+                    } kalau tidak {
+                        k = k + 1
+                    }
+                }
+                kalau (sama == 1) {
+                    balik teks::potong(gadai baca jalur, awal_nilai, ij)
+                }
+            }
+        } kalau tidak {
+            ip = ip + 1
+            ij = ij + 1
+        }
+    }
+    balik ""
+}
+
+// 4 Batch bingkai WebSocket klien di penyangga mem
+// Seluruh penyangga wajib bingkai utuh berurutan sisa terpotong
+// ditolak pemanggil menyimpan sisa untuk baca berikutnya indeks
+// per bingkai 32 byte opcode geser payload panjang payload
+// total bingkai payload dibuka mask di tempat nol salin bila
+// bingkai rusak hasil negatif satu dan penyangga jangan dipakai
+// lagi koneksi wajib ditutup fail closed
+
+// UTF8 mem persis ws_utf8_valid termasuk tolak overlong
+// surogat dan di atas U10FFFF
+f j17_utf8_mem_sah(buf: angka, awal: angka, pj: angka) hasil angka {
+    i := 0
+    selama (i < pj) {
+        b := mem::baca_u8(buf, awal + i)
+        kalau (b < 128) {
+            i = i + 1
+        } kalau tidak {
+            perlu := 0
+            min_cp := 0
+            cp := 0
+            kalau (b >= 194 dan b <= 223) {
+                perlu = 1
+                cp = b - 192
+                min_cp = 128
+            }
+            kalau (b >= 224 dan b <= 239) {
+                perlu = 2
+                cp = b - 224
+                min_cp = 2048
+            }
+            kalau (b >= 240 dan b <= 244) {
+                perlu = 3
+                cp = b - 240
+                min_cp = 65536
+            }
+            kalau (perlu == 0) {
+                balik 0
+            }
+            kalau (i + perlu >= pj) {
+                balik 0
+            }
+            j := 1
+            selama (j <= perlu) {
+                cb := mem::baca_u8(buf, awal + i + j)
+                kalau (cb < 128 atau cb > 191) {
+                    balik 0
+                }
+                cp = cp * 64 + (cb - 128)
+                j = j + 1
+            }
+            kalau (cp < min_cp atau cp > 1114111) {
+                balik 0
+            }
+            kalau (cp >= 55296 dan cp <= 57343) {
+                balik 0
+            }
+            i = i + perlu + 1
+        }
+    }
+    balik 1
+}
+
+f j17_ws_batch_urai(buf: angka, len: angka, maks_payload: angka, indeks: angka, indeks_kap: angka) hasil angka {
+    neg := 0 - 1
+    kalau (buf == 0 atau len < 0 atau indeks_kap < 0) {
+        balik neg
+    }
+    kalau (maks_payload < 0 atau maks_payload > 1048576) {
+        balik neg
+    }
+    kalau (len == 0) {
+        balik 0
+    }
+    kalau (indeks == 0 atau indeks_kap == 0) {
+        balik neg
+    }
+    pos := 0
+    jumlah := 0
+    selama (pos < len) {
+        kalau (jumlah >= indeks_kap) {
+            balik neg
+        }
+        sisa := len - pos
+        kalau (sisa < 2) {
+            balik neg
+        }
+        b0 := mem::baca_u8(buf, pos)
+        kalau (b0 < 128) {
+            balik neg
+        }
+        opcode := bit::and(b0, 15)
+        rsv := bit::and(b0, 112)
+        kalau (rsv != 0) {
+            balik neg
+        }
+        op_ok := 0
+        kalau (opcode == 1 atau opcode == 2 atau opcode == 8) {
+            op_ok = 1
+        }
+        kalau (opcode == 9 atau opcode == 10) {
+            op_ok = 1
+        }
+        kalau (op_ok == 0) {
+            balik neg
+        }
+        b1 := mem::baca_u8(buf, pos + 1)
+        kalau (b1 < 128) {
+            balik neg
+        }
+        pj := b1 - 128
+        kepala := 2
+        kalau (pj == 126) {
+            kalau (sisa < 4) {
+                balik neg
+            }
+            pj = mem::baca_u8(buf, pos + 2) * 256 + mem::baca_u8(buf, pos + 3)
+            kalau (pj < 126) {
+                balik neg
+            }
+            kepala = 4
+        } kalau tidak {
+            kalau (pj == 127) {
+                kalau (sisa < 10) {
+                    balik neg
+                }
+                z2 := mem::baca_u8(buf, pos + 2)
+                z3 := mem::baca_u8(buf, pos + 3)
+                z4 := mem::baca_u8(buf, pos + 4)
+                z5 := mem::baca_u8(buf, pos + 5)
+                kalau (z2 != 0 atau z3 != 0 atau z4 != 0 atau z5 != 0) {
+                    balik neg
+                }
+                pj = mem::baca_u8(buf, pos + 6) * 16777216
+                pj = pj + mem::baca_u8(buf, pos + 7) * 65536
+                pj = pj + mem::baca_u8(buf, pos + 8) * 256
+                pj = pj + mem::baca_u8(buf, pos + 9)
+                kalau (pj < 65536) {
+                    balik neg
+                }
+                kepala = 10
+            }
+        }
+        kalau (pj > maks_payload) {
+            balik neg
+        }
+        kalau (opcode >= 8 dan pj > 125) {
+            balik neg
+        }
+        kalau (opcode == 8 dan pj == 1) {
+            balik neg
+        }
+        total := kepala + 4 + pj
+        kalau (total > sisa) {
+            balik neg
+        }
+        mask_pos := pos + kepala
+        data_pos := mask_pos + 4
+        kunci32 := mem::baca_u32(buf, mask_pos)
+        pola := bit::or(kunci32, bit::geser_kiri(kunci32, 32))
+        kumpul := 0
+        i := 0
+        selama (i + 32 <= pj) {
+            v0 := bit::xor(mem::baca_u64(buf, data_pos + i), pola)
+            v1 := bit::xor(mem::baca_u64(buf, data_pos + i + 8), pola)
+            v2 := bit::xor(mem::baca_u64(buf, data_pos + i + 16), pola)
+            v3 := bit::xor(mem::baca_u64(buf, data_pos + i + 24), pola)
+            w0 := mem::tulis_u64(buf, data_pos + i, v0)
+            w1 := mem::tulis_u64(buf, data_pos + i + 8, v1)
+            w2 := mem::tulis_u64(buf, data_pos + i + 16, v2)
+            w3 := mem::tulis_u64(buf, data_pos + i + 24, v3)
+            kumpul = bit::or(kumpul, bit::or(bit::or(v0, v1), bit::or(v2, v3)))
+            i = i + 32
+        }
+        selama (i + 8 <= pj) {
+            v4 := bit::xor(mem::baca_u64(buf, data_pos + i), pola)
+            w4 := mem::tulis_u64(buf, data_pos + i, v4)
+            kumpul = bit::or(kumpul, v4)
+            i = i + 8
+        }
+        selama (i < pj) {
+            mk := mem::baca_u8(buf, mask_pos + i % 4)
+            vb := bit::xor(mem::baca_u8(buf, data_pos + i), mk)
+            w5 := mem::tulis_u8(buf, data_pos + i, vb)
+            kumpul = bit::or(kumpul, vb)
+            i = i + 1
+        }
+        kalau (opcode == 1) {
+            ada_tinggi := bit::and(kumpul, 0 - 9187201950435737472)
+            kalau (ada_tinggi != 0) {
+                kalau (j17_utf8_mem_sah(buf, data_pos, pj) == 0) {
+                    balik neg
+                }
+            }
+        }
+        kalau (opcode == 8 dan pj >= 2) {
+            kode := mem::baca_u8(buf, data_pos) * 256 + mem::baca_u8(buf, data_pos + 1)
+            kalau (kode < 1000 atau kode > 4999) {
+                balik neg
+            }
+            kalau (kode == 1005 atau kode == 1006 atau kode == 1015) {
+                balik neg
+            }
+            kalau (pj > 2 dan j17_utf8_mem_sah(buf, data_pos + 2, pj - 2) == 0) {
+                balik neg
+            }
+        }
+        ipos := jumlah * 32
+        wi0 := mem::tulis_u64(indeks, ipos, opcode)
+        wi1 := mem::tulis_u64(indeks, ipos + 8, data_pos)
+        wi2 := mem::tulis_u64(indeks, ipos + 16, pj)
+        wi3 := mem::tulis_u64(indeks, ipos + 24, total)
+        jumlah = jumlah + 1
+        pos = pos + total
+    }
+    balik jumlah
+}
+
+// Salin payload bingkai ke i dari indeks menjadi teks
+f j17_ws_payload_teks(buf: angka, indeks: angka, i: angka) hasil teks {
+    kalau (buf == 0 atau indeks == 0 atau i < 0) {
+        balik ""
+    }
+    awal := mem::baca_u64(indeks, i * 32 + 8)
+    pj := mem::baca_u64(indeks, i * 32 + 16)
+    kalau (awal < 0 atau pj < 0 atau pj > 1048576) {
+        balik ""
+    }
+    kalau (pj == 0) {
+        balik ""
+    }
+    hasil := teks::dari_mem(buf + awal, pj)
+    kalau (teks::panjang(gadai baca hasil) != pj) {
+        balik ""
+    }
+    balik hasil
+}
+
+// 5 Tabel hash sesi dan batas laju per klien
+// Kepala 256 slot kali 128 kunci maks 48 byte sesi dan ember
+// token berbagi entri per kunci muatan maks tiga per empat slot
+// slot diminta 16 sampai 65536 dibulatkan pangkat dua ke atas
+// perbandingan kunci kandidat memeriksa semua byte tanpa keluar
+// awal urutan probe tetap bisa bocor lewat waktu tabrakan hash
+
+f j17_klien_ajaib() hasil angka {
+    balik 2027011705
+}
+
+f j17_klien_sah(t: angka) hasil angka {
+    kalau (t == 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(t, 0) != j17_klien_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f j17_klien_buat(slot_diminta: angka) hasil angka {
+    kalau (slot_diminta < 16 atau slot_diminta > 65536) {
+        balik 0
+    }
+    slot := 16
+    selama (slot < slot_diminta) {
+        slot = slot * 2
+    }
+    ukuran := 256 + slot * 128
+    t := mem::alok(ukuran)
+    kalau (t == 0) {
+        balik 0
+    }
+    z := j17_nolkan(t, ukuran)
+    w0 := mem::tulis_u64(t, 0, j17_klien_ajaib())
+    w1 := mem::tulis_u64(t, 8, slot)
+    w2 := mem::tulis_u64(t, 16, 0)
+    w3 := mem::tulis_u64(t, 24, ukuran)
+    w4 := mem::tulis_u64(t, 32, slot * 3 / 4)
+    balik t
+}
+
+f j17_klien_bebas(t: angka) hasil angka {
+    kalau (j17_klien_sah(t) == 0) {
+        balik 0 - 1
+    }
+    ukuran := mem::baca_u64(t, 24)
+    z := j17_nolkan(t, ukuran)
+    balik mem::bebas(t, ukuran)
+}
+
+f j17_klien_jumlah(t: angka) hasil angka {
+    kalau (j17_klien_sah(t) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(t, 16)
+}
+
+f j17_kunci_sah(gadai baca kunci: teks) hasil angka {
+    n := teks::panjang(gadai baca kunci)
+    kalau (n < 1 atau n > 48) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca kunci, i)
+        kalau (b < 33 atau b > 126) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+// Balik geser slot bila kunci ada negatif geser tambah dua bila
+// tidak ada dan bisa disisipkan negatif satu bila penuh rusak
+f j17_klien_cari(t: angka, gadai baca kunci: teks) hasil angka {
+    n := teks::panjang(gadai baca kunci)
+    hash_kunci := j17_hash_teks(gadai baca kunci, 0, n, 0)
+    slot_jml := mem::baca_u64(t, 8)
+    slot := bit::and(hash_kunci, slot_jml - 1)
+    kuburan := 0 - 1
+    coba := 0
+    selama (coba < slot_jml) {
+        spos := 256 + slot * 128
+        keadaan := mem::baca_u64(t, spos)
+        kalau (keadaan == 0) {
+            kalau (kuburan >= 0) {
+                balik 0 - kuburan - 2
+            }
+            balik 0 - spos - 2
+        }
+        kalau (keadaan == 2) {
+            kalau (kuburan < 0) {
+                kuburan = spos
+            }
+        } kalau tidak {
+            hash_slot := mem::baca_u64(t, spos + 8)
+            pj_slot := mem::baca_u64(t, spos + 16)
+            kalau (hash_slot == hash_kunci dan pj_slot == n) {
+                beda := 0
+                i := 0
+                selama (i < n) {
+                    ba := mem::baca_u8(t, spos + 72 + i)
+                    bb := teks::byte_di(gadai baca kunci, i)
+                    beda = bit::or(beda, bit::xor(ba, bb))
+                    i = i + 1
+                }
+                kalau (beda == 0) {
+                    balik spos
+                }
+            }
+        }
+        slot = bit::and(slot + 1, slot_jml - 1)
+        coba = coba + 1
+    }
+    kalau (kuburan >= 0) {
+        balik 0 - kuburan - 2
+    }
+    balik 0 - 1
+}
+
+// Sisipkan kunci baru pada geser hasil cari negatif balik geser
+// slot atau negatif satu bila muatan penuh
+f j17_klien_sisip(t: angka, gadai baca kunci: teks, hasil_cari: angka) hasil angka {
+    jumlah := mem::baca_u64(t, 16)
+    maks_entri := mem::baca_u64(t, 32)
+    kalau (jumlah >= maks_entri) {
+        balik 0 - 1
+    }
+    spos := 0 - hasil_cari - 2
+    n := teks::panjang(gadai baca kunci)
+    hash_kunci := j17_hash_teks(gadai baca kunci, 0, n, 0)
+    z := j17_nolkan(t + spos, 128)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(t, spos + 72 + i, teks::byte_di(gadai baca kunci, i))
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(t, spos, 1)
+    w1 := mem::tulis_u64(t, spos + 8, hash_kunci)
+    w2 := mem::tulis_u64(t, spos + 16, n)
+    w3 := mem::tulis_u64(t, 16, jumlah + 1)
+    balik spos
+}
+
+f j17_klien_sesi_tambah(t: angka, gadai baca id: teks, sekarang_ms: angka, umur_ms: angka) hasil angka {
+    kalau (j17_klien_sah(t) == 0 atau j17_kunci_sah(gadai baca id) == 0) {
+        balik 0 - 1
+    }
+    kalau (sekarang_ms < 0 atau umur_ms < 0 atau sekarang_ms > 4611686018427387903) {
+        balik 0 - 1
+    }
+    kalau (umur_ms > 4611686018427387903 - sekarang_ms) {
+        balik 0 - 1
+    }
+    hasil_cari := j17_klien_cari(t, gadai baca id)
+    spos := hasil_cari
+    kalau (hasil_cari < 0) {
+        kalau (hasil_cari == 0 - 1) {
+            balik 0 - 1
+        }
+        spos = j17_klien_sisip(t, gadai baca id, hasil_cari)
+        kalau (spos < 0) {
+            balik 0 - 1
+        }
+    }
+    bendera := mem::baca_u64(t, spos + 64)
+    w0 := mem::tulis_u64(t, spos + 64, bit::or(bendera, 1))
+    kedaluwarsa := 0
+    kalau (umur_ms > 0) {
+        kedaluwarsa = sekarang_ms + umur_ms
+    }
+    w1 := mem::tulis_u64(t, spos + 56, kedaluwarsa)
+    balik 0
+}
+
+f j17_klien_sesi_sah(t: angka, gadai baca id: teks, sekarang_ms: angka) hasil angka {
+    kalau (j17_klien_sah(t) == 0 atau j17_kunci_sah(gadai baca id) == 0) {
+        balik 0
+    }
+    kalau (sekarang_ms < 0) {
+        balik 0
+    }
+    spos := j17_klien_cari(t, gadai baca id)
+    kalau (spos < 0) {
+        balik 0
+    }
+    bendera := mem::baca_u64(t, spos + 64)
+    kalau (bit::and(bendera, 1) == 0) {
+        balik 0
+    }
+    kedaluwarsa := mem::baca_u64(t, spos + 56)
+    kalau (kedaluwarsa > 0 dan sekarang_ms >= kedaluwarsa) {
+        w0 := mem::tulis_u64(t, spos + 64, bit::and(bendera, 0 - 2))
+        w1 := mem::tulis_u64(t, spos + 56, 0)
+        balik 0
+    }
+    balik 1
+}
+
+f j17_klien_sesi_hapus(t: angka, gadai baca id: teks) hasil angka {
+    kalau (j17_klien_sah(t) == 0 atau j17_kunci_sah(gadai baca id) == 0) {
+        balik 0 - 1
+    }
+    spos := j17_klien_cari(t, gadai baca id)
+    kalau (spos < 0) {
+        balik 0 - 1
+    }
+    bendera := mem::baca_u64(t, spos + 64)
+    kalau (bit::and(bendera, 1) == 0) {
+        balik 0 - 1
+    }
+    bendera_baru := bit::and(bendera, 0 - 2)
+    w0 := mem::tulis_u64(t, spos + 64, bendera_baru)
+    w1 := mem::tulis_u64(t, spos + 56, 0)
+    kalau (bendera_baru == 0) {
+        jumlah := mem::baca_u64(t, 16)
+        z := j17_nolkan(t + spos, 128)
+        w2 := mem::tulis_u64(t, spos, 2)
+        w3 := mem::tulis_u64(t, 16, jumlah - 1)
+    }
+    balik 0
+}
+
+// Ember token per kunci isi ulang dari waktu yang lewat token
+// disimpan milli agar isi per detik tidak hilang pembulatan
+// parameter kapasitas dan isi terbaru menggantikan yang lama
+f j17_klien_izin(t: angka, gadai baca kunci: teks, kapasitas: angka, isi_per_detik: angka, biaya: angka, sekarang_ms: angka) hasil angka {
+    kalau (j17_klien_sah(t) == 0 atau j17_kunci_sah(gadai baca kunci) == 0) {
+        balik 0
+    }
+    kalau (kapasitas < 1 atau kapasitas > 1000000 atau isi_per_detik < 0 atau isi_per_detik > 1000000) {
+        balik 0
+    }
+    kalau (biaya < 1 atau biaya > kapasitas atau sekarang_ms < 0) {
+        balik 0
+    }
+    hasil_cari := j17_klien_cari(t, gadai baca kunci)
+    spos := hasil_cari
+    baru := 0
+    kalau (hasil_cari < 0) {
+        kalau (hasil_cari == 0 - 1) {
+            balik 0
+        }
+        spos = j17_klien_sisip(t, gadai baca kunci, hasil_cari)
+        kalau (spos < 0) {
+            balik 0
+        }
+        baru = 1
+    }
+    kap_milli := kapasitas * 1000
+    bendera := mem::baca_u64(t, spos + 64)
+    kalau (baru == 1 atau bit::and(bendera, 2) == 0) {
+        w0 := mem::tulis_u64(t, spos + 24, kap_milli)
+        w1 := mem::tulis_u64(t, spos + 48, sekarang_ms)
+    } kalau tidak {
+        terakhir := mem::baca_u64(t, spos + 48)
+        token := mem::baca_u64(t, spos + 24)
+        kalau (sekarang_ms > terakhir) {
+            lewat := sekarang_ms - terakhir
+            kalau (isi_per_detik > 0) {
+                kalau (lewat >= kap_milli / isi_per_detik + 1) {
+                    token = kap_milli
+                } kalau tidak {
+                    token = token + lewat * isi_per_detik
+                    kalau (token > kap_milli) {
+                        token = kap_milli
+                    }
+                }
+            }
+            w2 := mem::tulis_u64(t, spos + 48, sekarang_ms)
+        }
+        kalau (token > kap_milli) {
+            token = kap_milli
+        }
+        w3 := mem::tulis_u64(t, spos + 24, token)
+    }
+    w4 := mem::tulis_u64(t, spos + 64, bit::or(bendera, 2))
+    w5 := mem::tulis_u64(t, spos + 32, kapasitas)
+    w6 := mem::tulis_u64(t, spos + 40, isi_per_detik)
+    token_kini := mem::baca_u64(t, spos + 24)
+    biaya_milli := biaya * 1000
+    kalau (token_kini < biaya_milli) {
+        balik 0
+    }
+    w7 := mem::tulis_u64(t, spos + 24, token_kini - biaya_milli)
+    balik 1
+}
+
+f j17_klien_token_milli(t: angka, gadai baca kunci: teks) hasil angka {
+    kalau (j17_klien_sah(t) == 0 atau j17_kunci_sah(gadai baca kunci) == 0) {
+        balik 0 - 1
+    }
+    spos := j17_klien_cari(t, gadai baca kunci)
+    kalau (spos < 0) {
+        balik 0 - 1
+    }
+    kalau (bit::and(mem::baca_u64(t, spos + 64), 2) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(t, spos + 24)
+}

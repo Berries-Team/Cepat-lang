@@ -1,0 +1,975 @@
+// Uji kebenaran fase 17 situs jaringan SHA1 kepala rute
+// bingkai batch chunked sesi batas laju semua lawan jalur lama
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan "../stdlib/web/http.vu"
+masukan "../stdlib/web/http_lanjut.vu"
+masukan "../stdlib/situs/situs.vu"
+masukan "../stdlib/situs/websocket.vu"
+masukan "../stdlib/jaringan/cepat17.vu"
+f cek(gadai baca nama: teks, lulus: angka, gagal: angka) hasil angka {
+    kalau (lulus == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+f pola_teks(n: angka, benih: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < n) {
+        out = out + teks::dari_byte(33 + (i * 7 + benih) % 90)
+        i = i + 1
+    }
+    balik out
+}
+f teks_ke_mem(gadai baca s: teks, buf: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        w := mem::tulis_u8(buf, i, teks::byte_di(gadai baca s, i))
+        i = i + 1
+    }
+    balik n
+}
+f hash_teks(gadai baca s: teks) hasil angka {
+    h := 1469598103934665603
+    n := teks::panjang(gadai baca s)
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, teks::byte_di(gadai baca s, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik h
+}
+f hash_mem(ptr: angka, n: angka) hasil angka {
+    h := 1469598103934665603
+    i := 0
+    selama (i < n) {
+        h = bit::xor(h, mem::baca_u8(ptr, i))
+        h = h * 1099511628211
+        i = i + 1
+    }
+    balik h
+}
+fu() hasil angka {
+    gagal := 0
+    total := 0
+    nl := http_crlf()
+    // SHA1 lawan lama banyak panjang tepi bantalan
+    sama_sha := 1
+    pj_uji := 0
+    selama (pj_uji <= 130) {
+        pesan := pola_teks(pj_uji, 3)
+        baru := j17_sha1_raw(gadai baca pesan)
+        lama := ws_sha1_raw(gadai baca pesan)
+        kalau (baru != lama) {
+            sama_sha = 0
+        }
+        pj_uji = pj_uji + 1
+    }
+    total = total + 1
+    gagal = cek("sha1 sama lama 0 sampai 130", sama_sha, gagal)
+    pesan_besar := pola_teks(100000, 9)
+    total = total + 1
+    gagal = cek("sha1 besar sama lama", j17_sha1_raw(gadai baca pesan_besar) == ws_sha1_raw(gadai baca pesan_besar), gagal)
+    total = total + 1
+    gagal = cek("ws accept dikenal", j17_ws_accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", gagal)
+    total = total + 1
+    gagal = cek("ws respons sama lama", j17_ws_respons_handshake("dGhlIHNhbXBsZSBub25jZQ==") == ws_respons_handshake("dGhlIHNhbXBsZSBub25jZQ=="), gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_ws_accept("pendek") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_accept("dGhlIHNhbXBsZSBub25jZQ") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_respons_handshake("!!!!!!!!!!!!!!!!!!!!!!==") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("ws kunci rusak ditolak", cek_tmp, gagal)
+    sama_b64 := 1
+    pj_b64 := 0
+    selama (pj_b64 <= 40) {
+        bahan := pola_teks(pj_b64, 5)
+        kalau (j17_base64(gadai baca bahan) != ws_base64_encode(gadai baca bahan)) {
+            sama_b64 = 0
+        }
+        pj_b64 = pj_b64 + 1
+    }
+    total = total + 1
+    gagal = cek("base64 sama lama", sama_b64, gagal)
+    // Kepala indeks request sah banyak kepala
+    req := "POST /api/kirim?x=1&y=2 HTTP/1.1" + nl
+    req = req + "Host: contoh.id" + nl
+    req = req + "Content-Type: application/json" + nl
+    req = req + "Content-Length: 7" + nl
+    req = req + "X-Uji: satu" + nl
+    req = req + "x-uji: dua" + nl
+    req = req + "Cookie: sesi_vue=abc" + nl
+    req = req + "Authorization: Bearer token" + nl
+    req = req + "Connection: keep-alive" + nl
+    req = req + nl + "{\"a\":1}"
+    idx := j17_kepala_urai(gadai baca req)
+    total = total + 1
+    cek_tmp := 1
+    kalau (idx != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (http_framing_aman(gadai baca req) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala urai sah", cek_tmp, gagal)
+    total = total + 1
+    gagal = cek("kepala jumlah", j17_kepala_jumlah(idx) == 8, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_kepala_ambil(idx, gadai baca req, "host") == http_ambil_header(gadai baca req, "host")) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ambil(idx, gadai baca req, "CONTENT-TYPE") == http_ambil_header(gadai baca req, "content-type")) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ambil(idx, gadai baca req, "cookie") == http_ambil_header(gadai baca req, "cookie")) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ambil(idx, gadai baca req, "tidak-ada") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala ambil sama lama", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_kepala_ambil(idx, gadai baca req, "x-uji") == "satu") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_hitung(idx, gadai baca req, "X-UJI") == 2) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_hitung(idx, gadai baca req, "host") == http_hitung_header(gadai baca req, "host")) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala ganda pertama dan hitung", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_kepala_metode(idx, gadai baca req) == http_ambil_metode(gadai baca req)) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_jalur(idx, gadai baca req) == http_ambil_path(gadai baca req)) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_query(idx, gadai baca req) == http_ambil_query(gadai baca req)) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_nilai_cl(idx) == 7) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ada_te(idx) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala metode jalur query cl", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_kepala_ambil(idx, gadai baca req, "") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ambil(idx, gadai baca req, "a b") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_hitung(idx, gadai baca req, "a:b") == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ambil(idx, "GET / HTTP/1.1", "host") == "") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala nama rusak dan req beda", cek_tmp, gagal)
+    b_idx := j17_kepala_bebas(idx)
+    total = total + 1
+    cek_tmp := 1
+    kalau (b_idx == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_bebas(0) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala bebas", cek_tmp, gagal)
+    // Kepala chunked dan baris status
+    req_te := "POST /unggah HTTP/1.1" + nl + "Host: a.id" + nl + "Transfer-Encoding: chunked" + nl + nl + "3" + nl + "abc" + nl + "0" + nl + nl
+    idx_te := j17_kepala_urai(gadai baca req_te)
+    total = total + 1
+    cek_tmp := 1
+    kalau (idx_te != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_ada_te(idx_te) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_nilai_cl(idx_te) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala chunked sah", cek_tmp, gagal)
+    b_te := j17_kepala_bebas(idx_te)
+    resp := "HTTP/1.1 200 OK" + nl + "Content-Length: 2" + nl + nl + "ok"
+    idx_resp := j17_kepala_urai(gadai baca resp)
+    total = total + 1
+    cek_tmp := 1
+    kalau (idx_resp != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_metode(idx_resp, gadai baca resp) == "HTTP/1.1") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_kepala_jalur(idx_resp, gadai baca resp) == "200") {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala baris status", cek_tmp, gagal)
+    b_resp := j17_kepala_bebas(idx_resp)
+    // Kepala rusak semua ditolak sama framing lama
+    rusak1 := "GET / HTTP/1.1\nHost: a.id\n\n"
+    rusak2 := "POST / HTTP/1.1" + nl + "Host: a.id" + nl + "Content-Length: 1" + nl + "Content-Length: 1" + nl + nl + "x"
+    rusak3 := "POST / HTTP/1.1" + nl + "Host: a.id" + nl + "Content-Length: 1" + nl + "Transfer-Encoding: chunked" + nl + nl + "x"
+    rusak4 := "POST / HTTP/1.1" + nl + "Host: a.id" + nl + "Transfer-Encoding: gzip" + nl + nl
+    rusak5 := "GET / HTTP/1.1" + nl + "Host:" + nl + nl
+    rusak6 := "GET / HTTP/1.1" + nl + "Host : a.id" + nl + nl
+    rusak7 := "GET / HTTP/9.9" + nl + "Host: a.id" + nl + nl
+    rusak8 := "POST / HTTP/1.1" + nl + "Host: a.id" + nl + "Content-Length: 5" + nl + nl + "xy"
+    rusak9 := "POST / HTTP/1.1" + nl + "Host: a.id" + nl + "Content-Length: abc" + nl + nl
+    rusak10 := "GET / HTTP/1.1" + nl + "Host: a.id" + nl + " lipat: nilai" + nl + nl
+    rusak11 := "GET  / HTTP/1.1" + nl + "Host: a.id" + nl + nl
+    rusak12 := "GET / HTTP/1.1" + nl + "TanpaColon" + nl + nl
+    tolak_kepala := 1
+    kalau (j17_kepala_urai(gadai baca rusak1) != 0 atau http_framing_aman(gadai baca rusak1) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak2) != 0 atau http_framing_aman(gadai baca rusak2) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak3) != 0 atau http_framing_aman(gadai baca rusak3) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak4) != 0 atau http_framing_aman(gadai baca rusak4) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak5) != 0 atau http_framing_aman(gadai baca rusak5) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak6) != 0 atau http_framing_aman(gadai baca rusak6) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak7) != 0 atau http_framing_aman(gadai baca rusak7) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak8) != 0 atau http_framing_aman(gadai baca rusak8) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak9) != 0 atau http_framing_aman(gadai baca rusak9) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak10) != 0 atau http_framing_aman(gadai baca rusak10) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak11) != 0 atau http_framing_aman(gadai baca rusak11) != 0) { tolak_kepala = 0 }
+    kalau (j17_kepala_urai(gadai baca rusak12) != 0 atau http_framing_aman(gadai baca rusak12) != 0) { tolak_kepala = 0 }
+    total = total + 1
+    gagal = cek("kepala rusak ditolak sama lama", tolak_kepala, gagal)
+    req_banyak := "GET / HTTP/1.1" + nl + "Host: a.id" + nl
+    hb := 0
+    selama (hb < 100) {
+        req_banyak = req_banyak + "X-H" + http_angka_teks(hb) + ": v" + nl
+        hb = hb + 1
+    }
+    req_banyak = req_banyak + nl
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_kepala_urai(gadai baca req_banyak) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (http_framing_aman(gadai baca req_banyak) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("kepala lebih 100 ditolak", cek_tmp, gagal)
+    // Mutasi potong dan ganti byte setara framing lama
+    dasar_mut := "POST /api?x=1 HTTP/1.1" + nl + "Host: a.id" + nl + "Content-Length: 2" + nl + nl + "ok"
+    beda_mut := 0
+    n_mut := teks::panjang(gadai baca dasar_mut)
+    mi := 0
+    selama (mi <= n_mut) {
+        pot_mut := teks::potong(gadai baca dasar_mut, 0, mi)
+        idx_mut := j17_kepala_urai(gadai baca pot_mut)
+        baru_mut := 0
+        kalau (idx_mut != 0) {
+            baru_mut = 1
+            b_mut := j17_kepala_bebas(idx_mut)
+        }
+        kalau (baru_mut != http_framing_aman(gadai baca pot_mut)) {
+            beda_mut = beda_mut + 1
+        }
+        mi = mi + 1
+    }
+    gi := 0
+    selama (gi < 4) {
+        gb_mut := 10
+        kalau (gi == 1) { gb_mut = 13 }
+        kalau (gi == 2) { gb_mut = 58 }
+        kalau (gi == 3) { gb_mut = 32 }
+        mi = 0
+        selama (mi < n_mut) {
+            mut := teks::potong(gadai baca dasar_mut, 0, mi) + teks::dari_byte(gb_mut) + teks::potong(gadai baca dasar_mut, mi + 1, n_mut)
+            idx_mut2 := j17_kepala_urai(gadai baca mut)
+            baru_mut2 := 0
+            kalau (idx_mut2 != 0) {
+                baru_mut2 = 1
+                b_mut2 := j17_kepala_bebas(idx_mut2)
+            }
+            kalau (baru_mut2 != http_framing_aman(gadai baca mut)) {
+                beda_mut = beda_mut + 1
+            }
+            mi = mi + 1
+        }
+        gi = gi + 1
+    }
+    total = total + 1
+    gagal = cek("kepala mutasi setara framing", beda_mut == 0, gagal)
+    // Chunked mem lawan decode lama
+    mentah := "5;ext=1" + nl + "hello" + nl + "6" + nl + " world" + nl + "0" + nl + "X-Trailer: ok" + nl + nl
+    buf := mem::alok(4096)
+    dst := mem::alok(4096)
+    kalau (buf == 0 atau dst == 0) {
+        balik 1
+    }
+    pj_mentah := teks_ke_mem(gadai baca mentah, buf)
+    total_chunk := j17_chunked_urai(buf, pj_mentah, dst, 4096)
+    hasil_chunk := teks::dari_mem(dst, total_chunk)
+    total = total + 1
+    cek_tmp := 1
+    kalau (total_chunk == 11) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (hasil_chunk == http_decode_chunked(gadai baca mentah)) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("chunked sama lama", cek_tmp, gagal)
+    kosong_chunk := "0" + nl + nl
+    pj_kosong := teks_ke_mem(gadai baca kosong_chunk, buf)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_chunked_urai(buf, pj_kosong, dst, 4096) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (http_chunked_valid(gadai baca kosong_chunk) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("chunked kosong sah", cek_tmp, gagal)
+    besar_data := pola_teks(70000, 11)
+    mentah_besar := "11170" + nl + besar_data + nl + "0" + nl + nl
+    buf_besar := mem::alok(80000)
+    dst_besar := mem::alok(80000)
+    kalau (buf_besar == 0 atau dst_besar == 0) {
+        balik 1
+    }
+    pj_besar := teks_ke_mem(gadai baca mentah_besar, buf_besar)
+    total_besar := j17_chunked_urai(buf_besar, pj_besar, dst_besar, 80000)
+    total = total + 1
+    cek_tmp := 1
+    kalau (total_besar == 70000) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (hash_mem(dst_besar, total_besar) == hash_teks(http_decode_chunked(gadai baca mentah_besar))) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("chunked besar hash sama lama", cek_tmp, gagal)
+    b_buf_besar := mem::bebas(buf_besar, 80000)
+    b_dst_besar := mem::bebas(dst_besar, 80000)
+    tolak_chunk := 1
+    cr1 := "zz" + nl + "abc" + nl + "0" + nl + nl
+    cr2 := "123456789" + nl + "x" + nl
+    cr3 := "3" + nl + "abcXX0" + nl + nl
+    cr4 := "3" + nl + "abc" + nl + "0" + nl + "Content-Length: 3" + nl + nl
+    cr5 := "3" + nl + "abc" + nl + "0" + nl + nl + "sisa"
+    cr6 := "3" + nl + "ab" + nl + "0" + nl + nl
+    pj_cr := teks_ke_mem(gadai baca cr1, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr1) != 0) { tolak_chunk = 0 }
+    pj_cr = teks_ke_mem(gadai baca cr2, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr2) != 0) { tolak_chunk = 0 }
+    pj_cr = teks_ke_mem(gadai baca cr3, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr3) != 0) { tolak_chunk = 0 }
+    pj_cr = teks_ke_mem(gadai baca cr4, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr4) != 0) { tolak_chunk = 0 }
+    pj_cr = teks_ke_mem(gadai baca cr5, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr5) != 0) { tolak_chunk = 0 }
+    pj_cr = teks_ke_mem(gadai baca cr6, buf)
+    kalau (j17_chunked_urai(buf, pj_cr, dst, 4096) != 0 - 1 atau http_chunked_valid(gadai baca cr6) != 0) { tolak_chunk = 0 }
+    total = total + 1
+    gagal = cek("chunked rusak ditolak sama lama", tolak_chunk, gagal)
+    pj_mentah2 := teks_ke_mem(gadai baca mentah, buf)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_chunked_urai(buf, pj_mentah2, dst, 5) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (mem::baca_u8(dst, 0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("chunked dst kurang dinolkan", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_chunked_urai(buf, pj_mentah2, buf + 2, 4096) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_chunked_urai(0, 10, dst, 4096) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_chunked_urai(buf, 0, dst, 4096) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("chunked tumpang dan liar", cek_tmp, gagal)
+    // Rute lawan situs urutan pertama menang
+    s_lama := situs_buat()
+    r_baru := j17_rute_buat(8192)
+    total = total + 1
+    cek_tmp := 1
+    kalau (s_lama != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (r_baru != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("rute buat", cek_tmp, gagal)
+    daftar_rute := 1
+    pola1 := "/api/sehat"
+    pola2 := "/api/pengguna/:id"
+    pola3 := "/api/pengguna/42"
+    pola4 := "/statis/*"
+    pola5 := "/api/kirim"
+    kalau (situs_rute_ambil(s_lama, gadai baca pola1) != j17_rute_ambil(r_baru, gadai baca pola1)) { daftar_rute = 0 }
+    kalau (situs_rute_ambil(s_lama, gadai baca pola2) != j17_rute_ambil(r_baru, gadai baca pola2)) { daftar_rute = 0 }
+    kalau (situs_rute_ambil(s_lama, gadai baca pola3) != j17_rute_ambil(r_baru, gadai baca pola3)) { daftar_rute = 0 }
+    kalau (situs_rute_ambil(s_lama, gadai baca pola4) != j17_rute_ambil(r_baru, gadai baca pola4)) { daftar_rute = 0 }
+    kalau (situs_rute_kirim(s_lama, gadai baca pola5) != j17_rute_kirim(r_baru, gadai baca pola5)) { daftar_rute = 0 }
+    total = total + 1
+    gagal = cek("rute daftar id sama", daftar_rute, gagal)
+    cocok_rute := 1
+    kalau (j17_rute_cocok(r_baru, "GET", "/api/sehat") != situs_rute_cocok(s_lama, "GET", "/api/sehat")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/api/pengguna/42") != situs_rute_cocok(s_lama, "GET", "/api/pengguna/42")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/api/pengguna/77") != situs_rute_cocok(s_lama, "GET", "/api/pengguna/77")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/statis/css/app.css") != situs_rute_cocok(s_lama, "GET", "/statis/css/app.css")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "POST", "/api/kirim") != situs_rute_cocok(s_lama, "POST", "/api/kirim")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/api/kirim") != situs_rute_cocok(s_lama, "GET", "/api/kirim")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/tidak/ada") != situs_rute_cocok(s_lama, "GET", "/tidak/ada")) { cocok_rute = 0 }
+    kalau (j17_rute_cocok(r_baru, "GET", "/api/pengguna/") != situs_rute_cocok(s_lama, "GET", "/api/pengguna/")) { cocok_rute = 0 }
+    total = total + 1
+    gagal = cek("rute cocok sama situs param dulu", cocok_rute, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_rute_param(r_baru, 1, "/api/pengguna/77", "id") == situs_rute_param(gadai baca pola2, "/api/pengguna/77", "id")) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_pola(r_baru, 1) == pola2) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("rute param dan pola", cek_tmp, gagal)
+    r_persis := j17_rute_buat(64)
+    e1 := j17_rute_ambil(r_persis, "/a/42")
+    e2 := j17_rute_ambil(r_persis, "/a/:id")
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_rute_cocok(r_persis, "GET", "/a/42") == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_cocok(r_persis, "GET", "/a/43") == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("rute persis dulu menang", cek_tmp, gagal)
+    b_r_persis := j17_rute_bebas(r_persis)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_rute_daftar(r_baru, "", "/x") == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_daftar(r_baru, "GET", "tanpa-miring") == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_buat(0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_buat(8193) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("rute daftar rusak", cek_tmp, gagal)
+    r_besar := j17_rute_buat(8192)
+    daftar_besar := 1
+    ri := 0
+    selama (ri < 4096) {
+        pola_besar := "/api/sumber" + http_angka_teks(ri) + "/detail"
+        rid := j17_rute_ambil(r_besar, gadai baca pola_besar)
+        kalau (rid != ri) {
+            daftar_besar = 0
+        }
+        ri = ri + 1
+    }
+    total = total + 1
+    cek_tmp := 1
+    kalau (daftar_besar == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_cocok(r_besar, "GET", "/api/sumber4095/detail") == 4095) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_cocok(r_besar, "GET", "/api/sumber0/detail") == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_rute_cocok(r_besar, "GET", "/api/tidakada/detail") == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("rute 4096 daftar cocok", cek_tmp, gagal)
+    b_r_besar := j17_rute_bebas(r_besar)
+    b_r_baru := j17_rute_bebas(r_baru)
+    b_s_lama := situs_bebas(s_lama)
+    // Batch bingkai WebSocket
+    muatan_kecil := "halo"
+    muatan_125 := pola_teks(125, 2)
+    muatan_126 := pola_teks(126, 4)
+    muatan_1000 := pola_teks(1000, 6)
+    utf8_teks := "caf" + teks::dari_byte(195) + teks::dari_byte(169)
+    aliran := ws_frame_teks_mask(gadai baca muatan_kecil, 17, 34, 51, 68)
+    aliran = aliran + ws_frame_teks_mask(gadai baca muatan_125, 1, 2, 3, 4)
+    aliran = aliran + ws_frame_teks_mask(gadai baca muatan_126, 5, 6, 7, 8)
+    aliran = aliran + ws_frame_teks_mask(gadai baca muatan_1000, 9, 10, 11, 12)
+    aliran = aliran + ws_frame_teks_mask(gadai baca utf8_teks, 13, 14, 15, 16)
+    aliran = aliran + ws_frame_ping_mask("ping", 21, 22, 23, 24)
+    tutup_payload := teks::dari_byte(3) + teks::dari_byte(232) + "bye"
+    aliran = aliran + ws_frame_mask_bangun(136, gadai baca tutup_payload, 25, 26, 27, 28)
+    pj_aliran := teks::panjang(gadai baca aliran)
+    buf_ws := mem::alok(8192)
+    indeks_ws := mem::alok(4096)
+    kalau (buf_ws == 0 atau indeks_ws == 0) {
+        balik 1
+    }
+    salin_ws := teks_ke_mem(gadai baca aliran, buf_ws)
+    jml_bingkai := j17_ws_batch_urai(buf_ws, pj_aliran, 1048576, indeks_ws, 128)
+    total = total + 1
+    gagal = cek("ws batch jumlah", jml_bingkai == 7, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_ws_payload_teks(buf_ws, indeks_ws, 0) == muatan_kecil) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_payload_teks(buf_ws, indeks_ws, 1) == muatan_125) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_payload_teks(buf_ws, indeks_ws, 2) == muatan_126) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_payload_teks(buf_ws, indeks_ws, 3) == muatan_1000) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_ws_payload_teks(buf_ws, indeks_ws, 4) == utf8_teks) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("ws batch payload sama", cek_tmp, gagal)
+    total = total + 1
+    op0 := mem::baca_u64(indeks_ws, 0)
+    op5 := mem::baca_u64(indeks_ws, 5 * 32)
+    op6 := mem::baca_u64(indeks_ws, 6 * 32)
+    pj6 := mem::baca_u64(indeks_ws, 6 * 32 + 16)
+    cek_tmp := 1
+    kalau (op0 == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (op5 == 9) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (op6 == 8) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (pj6 == 5) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("ws batch indeks opcode", cek_tmp, gagal)
+    total = total + 1
+    gagal = cek("ws batch kosong", j17_ws_batch_urai(buf_ws, 0, 1048576, indeks_ws, 128) == 0, gagal)
+    tolak_ws := 1
+    tanpa_mask := ws_frame_teks("halo")
+    pj_tolak := teks_ke_mem(gadai baca tanpa_mask, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    rsv := teks::dari_byte(193) + teks::dari_byte(128 + 2) + teks::dari_byte(1) + teks::dari_byte(2) + teks::dari_byte(3) + teks::dari_byte(4) + "ab"
+    pj_tolak = teks_ke_mem(gadai baca rsv, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    opcode_rusak := teks::dari_byte(131) + teks::dari_byte(130) + teks::dari_byte(1) + teks::dari_byte(2) + teks::dari_byte(3) + teks::dari_byte(4) + "ab"
+    pj_tolak = teks_ke_mem(gadai baca opcode_rusak, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    fin0 := teks::dari_byte(1) + teks::dari_byte(128 + 2) + teks::dari_byte(1) + teks::dari_byte(2) + teks::dari_byte(3) + teks::dari_byte(4) + "ab"
+    pj_tolak = teks_ke_mem(gadai baca fin0, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    tidak_minimal := teks::dari_byte(129) + teks::dari_byte(254) + teks::dari_byte(0) + teks::dari_byte(5) + teks::dari_byte(0) + teks::dari_byte(0) + teks::dari_byte(0) + teks::dari_byte(1) + "hello"
+    pj_tolak = teks_ke_mem(gadai baca tidak_minimal, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    utf8_rusak := teks::dari_byte(192) + teks::dari_byte(128)
+    bingkai_utf8_rusak := ws_frame_teks_mask(gadai baca utf8_rusak, 7, 7, 7, 7)
+    pj_tolak = teks_ke_mem(gadai baca bingkai_utf8_rusak, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    tutup_rusak := teks::dari_byte(3) + teks::dari_byte(237)
+    bingkai_tutup_rusak := ws_frame_mask_bangun(136, gadai baca tutup_rusak, 7, 7, 7, 7)
+    pj_tolak = teks_ke_mem(gadai baca bingkai_tutup_rusak, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    pj_tolak = teks_ke_mem(gadai baca aliran, buf_ws)
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak - 1, 1048576, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 10, indeks_ws, 128) != 0 - 1) { tolak_ws = 0 }
+    kalau (j17_ws_batch_urai(buf_ws, pj_tolak, 1048576, indeks_ws, 3) != 0 - 1) { tolak_ws = 0 }
+    total = total + 1
+    gagal = cek("ws batch rusak ditolak", tolak_ws, gagal)
+    b_buf_ws := mem::bebas(buf_ws, 8192)
+    b_indeks_ws := mem::bebas(indeks_ws, 4096)
+    b_buf := mem::bebas(buf, 4096)
+    b_dst := mem::bebas(dst, 4096)
+    // Sesi dan batas laju per klien
+    t_klien := j17_klien_buat(8192)
+    total = total + 1
+    cek_tmp := 1
+    kalau (t_klien != 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_buat(15) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_buat(65537) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("klien buat", cek_tmp, gagal)
+    id_sesi := "abcdef0123456789abcdef0123456789"
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_sesi_tambah(t_klien, gadai baca id_sesi, 1000, 5000) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, gadai baca id_sesi, 2000) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, "00000000000000000000000000000000", 2000) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("sesi tambah sah", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_sesi_sah(t_klien, gadai baca id_sesi, 6000) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, gadai baca id_sesi, 7000) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("sesi kedaluwarsa", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_sesi_tambah(t_klien, gadai baca id_sesi, 7000, 0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, gadai baca id_sesi, 999999) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_hapus(t_klien, gadai baca id_sesi) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, gadai baca id_sesi, 999999) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("sesi tambah lagi hapus", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_sesi_tambah(t_klien, "ada spasi", 0, 0) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_tambah(t_klien, "", 0, 0) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, "ada spasi", 0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("sesi id rusak", cek_tmp, gagal)
+    tambah_banyak := 1
+    si := 0
+    selama (si < 4096) {
+        id_banyak := "sesi-" + http_angka_teks(si) + "-abcdef0123456789"
+        kalau (j17_klien_sesi_tambah(t_klien, gadai baca id_banyak, 1000, 60000) != 0) {
+            tambah_banyak = 0
+        }
+        si = si + 1
+    }
+    total = total + 1
+    cek_tmp := 1
+    kalau (tambah_banyak == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, "sesi-4095-abcdef0123456789", 2000) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_sesi_sah(t_klien, "sesi-9999-abcdef0123456789", 2000) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_jumlah(t_klien) == 4096) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("sesi 4096 sah", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_izin(t_klien, "1.2.3.4", 3, 10, 1, 0) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "1.2.3.4", 3, 10, 2, 0) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "1.2.3.4", 3, 10, 1, 0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "1.2.3.4", 3, 10, 1, 100) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("izin ember habis isi ulang", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_izin(t_klien, "5.6.7.8", 3, 10, 3, 0) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "5.6.7.8", 3, 10, 4, 0) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "ada spasi", 3, 10, 1, 0) == 0 and j17_klien_token_milli(t_klien, "5.6.7.8") == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("izin kunci pisah dan rusak", cek_tmp, gagal)
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_izin(t_klien, "9.9.9.9", 2, 100, 2, 1000) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "9.9.9.9", 2, 100, 1, 500) == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_izin(t_klien, "9.9.9.9", 2, 100, 1, 1010) == 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("izin jam mundur tidak isi", cek_tmp, gagal)
+    t_kecil := j17_klien_buat(16)
+    ki := 0
+    selama (ki < 12) {
+        id_kecil := "kecil-" + http_angka_teks(ki)
+        tambah_kecil := j17_klien_sesi_tambah(t_kecil, gadai baca id_kecil, 0, 0)
+        ki = ki + 1
+    }
+    total = total + 1
+    cek_tmp := 1
+    kalau (j17_klien_sesi_tambah(t_kecil, "kecil-lebih", 0, 0) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_jumlah(t_kecil) == 12) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("klien penuh fail closed", cek_tmp, gagal)
+    b_t_kecil := j17_klien_bebas(t_kecil)
+    b_t_klien := j17_klien_bebas(t_klien)
+    total = total + 1
+    cek_tmp := 1
+    kalau (b_t_kecil == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (b_t_klien == 0) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    kalau (j17_klien_bebas(0) == 0 - 1) {
+        cek_tmp = cek_tmp
+    } kalau tidak {
+        cek_tmp = 0
+    }
+    gagal = cek("klien bebas", cek_tmp, gagal)
+    arus::baris("cek_total")
+    arus::baris(total)
+    arus::baris("cek_gagal")
+    arus::baris(gagal)
+    kalau (gagal > 0) {
+        arus::baris("FASE17_GAGAL")
+        balik 1
+    }
+    arus::baris("FASE17_LULUS")
+    balik 0
+}
