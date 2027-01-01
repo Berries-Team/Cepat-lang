@@ -1,5 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    --help|-h)
+      echo "Penggunaan: sh ./install.sh"
+      echo "Memasang tanpa argumen."
+      echo "Opsi: --help atau -h menampilkan bantuan ini."
+      exit 0
+      ;;
+  esac
+fi
+if [ "$#" -ne 0 ]; then
+  echo "x gagal argumen tidak dikenal" >&2
+  echo "Penggunaan: sh ./install.sh" >&2
+  echo "Opsi: --help atau -h menampilkan bantuan." >&2
+  exit 1
+fi
 PATH="/data/data/com.termux/files/usr/bin:/usr/local/bin:/usr/bin:/bin"
 export PATH
 umask 022
