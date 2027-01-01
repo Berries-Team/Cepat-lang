@@ -482,6 +482,21 @@ f saring_jalur(s: teks) hasil teks {
     balik out + sq
 }
 
+f saring_jalur_paket(s: teks) hasil teks {
+    out := ""
+    n := teks::panjang(s)
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(s, i)
+        kalau (c < 32 atau c == 127 atau c == 59 atau c == 38 atau c == 124 atau c == 36 atau c == 96) {
+            balik ""
+        }
+        out = out + teks::dari_byte(c)
+        i = i + 1
+    }
+    balik out
+}
+
 f validasi(s: teks) hasil angka {
     n := teks::panjang(s)
     kalau (n == 0) {
@@ -2127,8 +2142,8 @@ f manifest_ambil(manifest: teks, kunci: teks) hasil teks {
 
 f tar_daftar(ars: angka, path: teks) hasil teks {
     daftar_path := nama_tmp(ars, ".vue31c-tarlist-")
-    cmd := "tar -tzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null"
-    rc := sistem::jalankan(cmd)
+    cmd := "(ulimit -f 32768; tar --no-wildcards -tzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null)"
+    rc := jalankan_senyap(cmd)
     kalau (rc != 0) {
         u := unlink_jalur(ars, daftar_path, 0)
         balik gagal_teks("arsip tar tidak dapat dibaca " + path)
@@ -2140,8 +2155,8 @@ f tar_daftar(ars: angka, path: teks) hasil teks {
 
 f tar_daftar_tipe(ars: angka, path: teks) hasil teks {
     daftar_path := nama_tmp(ars, ".vue31c-tartipe-")
-    cmd := "tar -tvzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null"
-    rc := sistem::jalankan(cmd)
+    cmd := "(ulimit -f 32768; tar --no-wildcards -tvzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null)"
+    rc := jalankan_senyap(cmd)
     kalau (rc != 0) {
         u := unlink_jalur(ars, daftar_path, 0)
         balik gagal_teks("arsip tar tidak dapat dibaca " + path)
@@ -2249,6 +2264,20 @@ f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka
         kalau (jenis != 45 dan jenis != 100) {
             balik 0
         }
+        kalau (teks::panjang(baris_t) < 10) {
+            balik 0
+        }
+        mi := 1
+        selama (mi < 10) {
+            mb := teks::byte_di(baris_t, mi)
+            kalau (mb != 114 dan mb != 119 dan mb != 120 dan mb != 45) {
+                balik 0
+            }
+            kalau (mi == 8 dan mb == 119) {
+                balik 0
+            }
+            mi = mi + 1
+        }
         kalau (jenis == 100 dan berakhir_dengan(entri, "/") == 0 dan entri != "./") {
             balik 0
         }
@@ -2256,10 +2285,10 @@ f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka
         kalau (ukuran < 0 atau ukuran > maks_bytes) {
             balik 0
         }
-        total = total + ukuran
-        kalau (total > maks_bytes) {
+        kalau (total > maks_bytes - ukuran) {
             balik 0
         }
+        total = total + ukuran
         norm := tar_nama_norm(entri)
         kalau (norm != "") {
             penanda := nl_teks() + norm + nl_teks()
@@ -2287,8 +2316,8 @@ f tar_aman(ars: angka, path: teks, maks_entri: angka, maks_bytes: angka) hasil a
 
 f tar_ekstrak_member(ars: angka, path: teks, member: teks) hasil teks {
     out_path := nama_tmp(ars, ".vue31c-member-")
-    cmd := "tar -xzOf " + saring_jalur(path) + " " + saring_jalur(member) + " > " + saring_jalur(out_path) + " 2>/dev/null"
-    rc := sistem::jalankan(cmd)
+    cmd := "(ulimit -f 131072; tar --no-wildcards -xzOf " + saring_jalur(path) + " -- " + saring_jalur(member) + " > " + saring_jalur(out_path) + " 2>/dev/null)"
+    rc := jalankan_senyap(cmd)
     kalau (rc != 0) {
         u := unlink_jalur(ars, out_path, 0)
         balik gagal_teks("member tar tidak ditemukan " + member)
@@ -2319,6 +2348,101 @@ f verifikasi_tanda_tangan(ars: angka, pubkey_path: teks, data: teks, sig: teks) 
     u1 := unlink_jalur(ars, data_path, 0)
     u2 := unlink_jalur(ars, sig_path, 0)
     balik hasil
+}
+
+f manifest_struktur_sah(manifest: teks) hasil angka {
+    kalau (teks::panjang(manifest) == 0 atau berakhir_dengan(manifest, nl_teks()) == 0) {
+        balik 0
+    }
+    kalau (ada_sub(manifest, cr_teks()) == 1) {
+        balik 0
+    }
+    terlihat := nl_teks()
+    jumlah := jumlah_baris(manifest)
+    idx := 0
+    selama (idx < jumlah) {
+        baris := ambil_baris(manifest, idx)
+        kalau (baris == "") {
+            balik 0
+        }
+        sama := cari_sub(baris, "=", 0)
+        kalau (sama <= 0) {
+            balik 0
+        }
+        kunci := potong_aman(baris, 0, sama)
+        nilai := potong_aman(baris, sama + 1, teks::panjang(baris))
+        kalau (nilai == "") {
+            balik 0
+        }
+        dikenal := 0
+        kalau (kunci == "nama") { dikenal = 1 }
+        kalau (kunci == "versi") { dikenal = 1 }
+        kalau (kunci == "entry_cmd") { dikenal = 1 }
+        kalau (kunci == "entry_script") { dikenal = 1 }
+        kalau (kunci == "sha256") { dikenal = 1 }
+        kalau (kunci == "dibuat") { dikenal = 1 }
+        kalau (kunci == "kedaluwarsa") { dikenal = 1 }
+        kalau (dikenal == 0) {
+            balik 0
+        }
+        kalau (ada_sub(terlihat, nl_teks() + kunci + nl_teks()) == 1) {
+            balik 0
+        }
+        terlihat = terlihat + kunci + nl_teks()
+        vi := 0
+        selama (vi < teks::panjang(nilai)) {
+            vb := teks::byte_di(nilai, vi)
+            kalau (vb < 33 atau vb == 127) {
+                balik 0
+            }
+            vi = vi + 1
+        }
+        idx = idx + 1
+    }
+    balik 1
+}
+
+f manifest_masa_sah(ars: angka, manifest: teks) hasil angka {
+    dibuat_s := manifest_ambil(manifest, "dibuat")
+    kedaluwarsa_s := manifest_ambil(manifest, "kedaluwarsa")
+    kalau (dibuat_s == "" atau kedaluwarsa_s == "") {
+        kalau (env_ambil(ars, "BERRIES_ALLOW_LEGACY_MANIFEST") == "1") {
+            balik 1
+        }
+        balik 0
+    }
+    kalau (sah_angka(dibuat_s, 0) == 0 atau sah_angka(kedaluwarsa_s, 0) == 0) {
+        balik 0
+    }
+    kalau (teks::panjang(dibuat_s) > 12 atau teks::panjang(kedaluwarsa_s) > 12) {
+        balik 0
+    }
+    sekarang := waktu_detik(ars)
+    dibuat := urai_angka(dibuat_s)
+    kedaluwarsa := urai_angka(kedaluwarsa_s)
+    kalau (dibuat > sekarang + 300) {
+        balik 0
+    }
+    kalau (kedaluwarsa <= sekarang atau kedaluwarsa <= dibuat) {
+        balik 0
+    }
+    kalau (kedaluwarsa - dibuat > 31622400) {
+        balik 0
+    }
+    balik 1
+}
+
+f entry_script_sah(s: teks) hasil angka {
+    kalau (jalur_rel_aman(s) == 0) {
+        balik 0
+    }
+    kalau (berakhir_dengan(s, ".sh") == 0) {
+        balik 0
+    }
+    kalau (teks::panjang(s) <= 3) {
+        balik 0
+    }
+    balik 1
 }
 
 f muat_manifest_terverifikasi(ars: angka, vpkg: teks, pubkey_path: teks) hasil teks {
@@ -2356,6 +2480,9 @@ f muat_manifest_terverifikasi(ars: angka, vpkg: teks, pubkey_path: teks) hasil t
     kalau (ada_payload == 0) {
         balik gagal_teks("paket vpkg tidak lengkap")
     }
+    kalau (jumlah != 3) {
+        balik gagal_teks("paket vpkg memuat entri tambahan ditolak")
+    }
     manifest := tar_ekstrak_member(ars, vpkg, "manifest.br")
     kalau (adalah_gagal(manifest) == 1) {
         balik manifest
@@ -2369,6 +2496,9 @@ f muat_manifest_terverifikasi(ars: angka, vpkg: teks, pubkey_path: teks) hasil t
     }
     kalau (verifikasi_tanda_tangan(ars, pubkey_path, manifest, sig) == 0) {
         balik gagal_teks("tanda tangan Ed25519 manifest tidak valid ditolak")
+    }
+    kalau (manifest_struktur_sah(manifest) == 0) {
+        balik gagal_teks("struktur manifest paket tidak sah")
     }
     nama := manifest_ambil(manifest, "nama")
     versi := manifest_ambil(manifest, "versi")
@@ -2387,8 +2517,8 @@ f muat_manifest_terverifikasi(ars: angka, vpkg: teks, pubkey_path: teks) hasil t
     kalau (sah_hex64(sha_payload) == 0) {
         balik gagal_teks("manifest paket tidak sah")
     }
-    kalau (jalur_rel_aman(entry_script) == 0) {
-        balik gagal_teks("manifest paket tidak sah")
+    kalau (entry_script_sah(entry_script) == 0) {
+        balik gagal_teks("manifest paket tidak sah entry wajib skrip sh")
     }
     balik manifest
 }
@@ -2519,24 +2649,52 @@ f tree_hash(ars: angka, dir: teks) hasil teks {
     balik kripto::sha256(gabungan)
 }
 
+f pola_kata_berbahaya(isi: teks, kata: teks) hasil angka {
+    mulai := 0
+    selama (mulai < teks::panjang(isi)) {
+        pos := cari_sub(isi, kata, mulai)
+        kalau (pos < 0) {
+            balik 0
+        }
+        sebelum_ok := 1
+        kalau (pos > 0) {
+            sb := teks::byte_di(isi, pos - 1)
+            kalau (adalah_alfanum(sb) == 1 atau sb == 95) {
+                sebelum_ok = 0
+            }
+        }
+        sesudah := pos + teks::panjang(kata)
+        sesudah_ok := 1
+        kalau (sesudah < teks::panjang(isi)) {
+            ab := teks::byte_di(isi, sesudah)
+            kalau (adalah_alfanum(ab) == 1 atau ab == 95) {
+                sesudah_ok = 0
+            }
+        }
+        kalau (sebelum_ok == 1 dan sesudah_ok == 1) {
+            balik 1
+        }
+        mulai = pos + 1
+    }
+    balik 0
+}
+
 f pola_sh_berbahaya(isi: teks) hasil angka {
-    kalau (ada_sub(isi, "curl ") == 1) {
-        kalau (ada_sub(isi, "| sh") == 1) {
+    kalau (pola_kata_berbahaya(isi, "eval") == 1) {
+        balik 1
+    }
+    kalau (pola_kata_berbahaya(isi, "source") == 1) {
+        balik 1
+    }
+    kalau (ada_sub(isi, "curl") == 1 atau ada_sub(isi, "wget") == 1) {
+        kalau (ada_sub(isi, "| sh") == 1 atau ada_sub(isi, "|sh") == 1) {
             balik 1
         }
-        kalau (ada_sub(isi, "| bash") == 1) {
+        kalau (ada_sub(isi, "| bash") == 1 atau ada_sub(isi, "|bash") == 1) {
             balik 1
         }
     }
-    kalau (ada_sub(isi, "wget ") == 1) {
-        kalau (ada_sub(isi, "| sh") == 1) {
-            balik 1
-        }
-        kalau (ada_sub(isi, "| bash") == 1) {
-            balik 1
-        }
-    }
-    kalau (ada_sub(isi, "eval ") == 1) {
+    kalau (ada_sub(isi, "sh -c") == 1 atau ada_sub(isi, "bash -c") == 1) {
         balik 1
     }
     balik 0
@@ -2598,6 +2756,23 @@ f perify_stage(ars: angka, dir: teks) hasil teks {
         }
         kalau (berakhir_dengan(rel, ".vu") == 0) {
             kalau (berakhir_dengan(rel, ".sh") == 0) {
+                biner_dikenal := 0
+                kalau (berakhir_dengan(rel, ".png") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".jpg") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".jpeg") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".gif") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".webp") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".ico") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".woff") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".woff2") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".ttf") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".otf") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".mp3") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".mp4") == 1) { biner_dikenal = 1 }
+                kalau (berakhir_dengan(rel, ".wasm") == 1) { biner_dikenal = 1 }
+                kalau (biner_dikenal == 0 dan pola_sh_berbahaya(data) == 1) {
+                    balik gagal_teks("berkas paket memuat pola shell berbahaya " + rel)
+                }
                 kalau (elf == 1) {
                     kalau (izinkan_bin == 0) {
                         balik gagal_teks("biner asing di paket ditolak " + rel)
@@ -2719,6 +2894,9 @@ f gen_keys(ars: angka, dir: teks) hasil angka {
 }
 
 f pack(ars: angka, src: teks, nama: teks, versi: teks, entry_cmd: teks, entry_script: teks, privkey: teks, out: teks) hasil angka {
+    kalau (validasi(src) == 0 atau validasi(out) == 0 atau validasi(privkey) == 0) {
+        balik galat("jalur paket tidak sah")
+    }
     kalau (sah_id(nama) == 0) {
         balik galat("nama paket tidak sah")
     }
@@ -2728,8 +2906,8 @@ f pack(ars: angka, src: teks, nama: teks, versi: teks, entry_cmd: teks, entry_sc
     kalau (sah_id(entry_cmd) == 0) {
         balik galat("entry_cmd tidak sah")
     }
-    kalau (jalur_rel_aman(entry_script) == 0) {
-        balik galat("entry_script tidak sah")
+    kalau (entry_script_sah(entry_script) == 0) {
+        balik galat("entry_script tidak sah wajib skrip sh")
     }
     kalau (adalah_dir(ars, src) == 0) {
         balik galat("direktori sumber tidak sah atau symlink")
@@ -2745,6 +2923,10 @@ f pack(ars: angka, src: teks, nama: teks, versi: teks, entry_cmd: teks, entry_sc
     kalau (adalah_gagal(daftar) == 1) {
         balik galat(pesan_gagal(daftar))
     }
+    hasil_perify := perify_stage(ars, src)
+    kalau (adalah_gagal(hasil_perify) == 1) {
+        balik galat(pesan_gagal(hasil_perify))
+    }
     kalau (ada_path(ars, out) == 1) {
         balik galat("berkas keluaran sudah ada menolak menimpa " + out)
     }
@@ -2754,7 +2936,9 @@ f pack(ars: angka, src: teks, nama: teks, versi: teks, entry_cmd: teks, entry_sc
         balik galat("gagal membuat direktori sementara pack")
     }
     payload := gabung_jalur(tmpdir, "payload.tar.gz")
-    cmd_tar := "tar -czf " + saring_jalur(jalur_absolut(ars, payload)) + " -C " + saring_jalur(jalur_absolut(ars, src)) + " ."
+    payload_aman := saring_jalur(jalur_absolut(ars, payload))
+    src_aman := saring_jalur(jalur_absolut(ars, src))
+    cmd_tar := "tar -czf " + payload_aman + " -C " + src_aman + " ."
     rc_tar := jalankan_senyap(cmd_tar)
     kalau (rc_tar != 0) {
         h := hapus_pohon(ars, tmpdir)
@@ -2781,13 +2965,18 @@ f pack(ars: angka, src: teks, nama: teks, versi: teks, entry_cmd: teks, entry_sc
     manifest_path := gabung_jalur(tmpdir, "manifest.br")
     w1 := tulis_baru_aman(ars, manifest_path, manifest, 420)
     sig_path := gabung_jalur(tmpdir, "manifest.br.sig")
-    cmd_sign := "openssl pkeyutl -sign -inkey " + saring_jalur(jalur_absolut(ars, privkey)) + " -rawin -in " + saring_jalur(manifest_path) + " -out " + saring_jalur(sig_path)
+    privkey_aman := saring_jalur(jalur_absolut(ars, privkey))
+    manifest_aman := saring_jalur(manifest_path)
+    sig_aman := saring_jalur(sig_path)
+    cmd_sign := "openssl pkeyutl -sign -inkey " + privkey_aman + " -rawin -in " + manifest_aman + " -out " + sig_aman
     rc_sign := jalankan_senyap(cmd_sign)
     kalau (rc_sign != 0) {
         h2 := hapus_pohon(ars, tmpdir)
         balik galat("openssl gagal menandatangani manifest")
     }
-    cmd_outer := "tar -czf " + saring_jalur(jalur_absolut(ars, out)) + " -C " + saring_jalur(jalur_absolut(ars, tmpdir)) + " manifest.br manifest.br.sig payload.tar.gz"
+    out_aman := saring_jalur(jalur_absolut(ars, out))
+    tmpdir_aman := saring_jalur(jalur_absolut(ars, tmpdir))
+    cmd_outer := "tar -czf " + out_aman + " -C " + tmpdir_aman + " manifest.br manifest.br.sig payload.tar.gz"
     rc_outer := jalankan_senyap(cmd_outer)
     h3 := hapus_pohon(ars, tmpdir)
     kalau (rc_outer != 0) {
@@ -2803,12 +2992,50 @@ f verify_cmd(ars: angka, vpkg: teks, pubkey_path: teks) hasil angka {
     kalau (adalah_gagal(manifest) == 1) {
         balik galat(pesan_gagal(manifest))
     }
+    kalau (manifest_masa_sah(ars, manifest) == 0) {
+        balik galat("manifest kedaluwarsa atau masa berlaku tidak sah ditolak")
+    }
     payload := tar_ekstrak_member(ars, vpkg, "payload.tar.gz")
     kalau (adalah_gagal(payload) == 1) {
         balik galat(pesan_gagal(payload))
     }
     kalau (kripto::sha256(payload) != manifest_ambil(manifest, "sha256")) {
         balik galat("hash payload tidak cocok manifest ditolak")
+    }
+    kalau (teks::panjang(payload) < 18 atau teks::byte_di(payload, 0) != 31 atau teks::byte_di(payload, 1) != 139 atau teks::byte_di(payload, 2) != 8) {
+        balik galat("payload bukan gzip ditolak")
+    }
+    payload_path := nama_tmp(ars, ".vue31c-verify-")
+    w_payload := tulis_baru_aman(ars, payload_path, payload, 384)
+    kalau (w_payload != 0) {
+        balik galat("payload tidak dapat ditulis untuk verifikasi")
+    }
+    aman := tar_aman(ars, payload_path, 10000, 268435456)
+    daftar := tar_daftar(ars, payload_path)
+    entry_script := manifest_ambil(manifest, "entry_script")
+    entry_entri := ""
+    jumlah := jumlah_baris(daftar)
+    idx := 0
+    selama (idx < jumlah) {
+        entri := ambil_baris(daftar, idx)
+        kalau (tar_nama_norm(entri) == entry_script) {
+            entry_entri = entri
+        }
+        idx = idx + 1
+    }
+    entry_isi := ""
+    kalau (entry_entri != "") {
+        entry_isi = tar_ekstrak_member(ars, payload_path, entry_entri)
+    }
+    u := unlink_jalur(ars, payload_path, 0)
+    kalau (aman == 0) {
+        balik galat("payload memuat entri tar tidak aman")
+    }
+    kalau (entry_entri == "" atau adalah_gagal(entry_isi) == 1) {
+        balik galat("entry_script tidak ada di payload")
+    }
+    kalau (pola_sh_berbahaya(entry_isi) == 1) {
+        balik galat("entry_script memuat pola shell berbahaya")
     }
     arus::baris("OK tanda tangan manifest sah " + manifest_ambil(manifest, "nama") + " " + manifest_ambil(manifest, "versi"))
     balik 0
@@ -2833,34 +3060,8 @@ f install_isi(ars: angka, vpkg: teks, pubkey_path: teks, nama_harap: teks, versi
     kalau (versi_harap != "" dan versi != versi_harap) {
         balik galat("versi paket tidak cocok pin " + versi_harap)
     }
-    dibuat_s := manifest_ambil(manifest, "dibuat")
-    kedaluwarsa_s := manifest_ambil(manifest, "kedaluwarsa")
-    sekarang := waktu_detik(ars)
-    kalau (dibuat_s == "") {
-        kalau (env_ambil(ars, "BERRIES_ALLOW_LEGACY_MANIFEST") != "1") {
-            balik galat("manifest tanpa masa berlaku ditolak anti replay")
-        }
-    }
-    kalau (kedaluwarsa_s == "") {
-        kalau (env_ambil(ars, "BERRIES_ALLOW_LEGACY_MANIFEST") != "1") {
-            balik galat("manifest tanpa masa berlaku ditolak anti replay")
-        }
-    }
-    kalau (dibuat_s != "") {
-        kalau (sah_angka(dibuat_s, 0) == 0) {
-            balik galat("manifest masa berlaku tidak sah")
-        }
-        kalau (urai_angka(dibuat_s) > sekarang + 300) {
-            balik galat("manifest dari masa depan ditolak")
-        }
-    }
-    kalau (kedaluwarsa_s != "") {
-        kalau (sah_angka(kedaluwarsa_s, 0) == 0) {
-            balik galat("manifest masa berlaku tidak sah")
-        }
-        kalau (urai_angka(kedaluwarsa_s) <= sekarang) {
-            balik galat("manifest kedaluwarsa kemungkinan replay ditolak")
-        }
+    kalau (manifest_masa_sah(ars, manifest) == 0) {
+        balik galat("manifest kedaluwarsa atau masa berlaku tidak sah ditolak anti replay")
     }
     payload := tar_ekstrak_member(ars, vpkg, "payload.tar.gz")
     kalau (adalah_gagal(payload) == 1) {
@@ -2868,6 +3069,9 @@ f install_isi(ars: angka, vpkg: teks, pubkey_path: teks, nama_harap: teks, versi
     }
     kalau (kripto::sha256(payload) != sha_payload) {
         balik galat("hash payload tidak cocok manifest ditolak")
+    }
+    kalau (teks::panjang(payload) < 18 atau teks::byte_di(payload, 0) != 31 atau teks::byte_di(payload, 1) != 139 atau teks::byte_di(payload, 2) != 8) {
+        balik galat("payload bukan gzip ditolak")
     }
     pemilik_cmd := registry_cari_cmd(ars, entry_cmd)
     kalau (pemilik_cmd != "") {
@@ -2920,7 +3124,7 @@ f install_isi(ars: angka, vpkg: teks, pubkey_path: teks, nama_harap: teks, versi
         h := hapus_pohon(ars, stage)
         balik galat("payload memuat entri tar tidak aman")
     }
-    cmd_ext := "(ulimit -f " + angka_teks(maks_bytes / 512) + "; tar -xzf " + saring_jalur(payload_path) + " -C " + saring_jalur(stage) + ")"
+    cmd_ext := "(ulimit -f " + angka_teks(maks_bytes / 512) + "; tar --no-wildcards --no-same-permissions --no-same-owner -xzf " + saring_jalur(payload_path) + " -C " + saring_jalur(stage) + ")"
     rc_ext := jalankan_senyap(cmd_ext)
     u2 := unlink_jalur(ars, payload_path, 0)
     kalau (rc_ext != 0) {
@@ -3059,8 +3263,8 @@ f dispatch(ars: angka, cmd: teks) hasil angka {
     kalau (dest != dest_harap atau adalah_dir(ars, dest) == 0 atau adalah_symlink(ars, dest) == 1) {
         balik galat("destinasi registry paket tidak sah ditolak")
     }
-    kalau (jalur_rel_aman(entry_script) == 0) {
-        balik galat("entry paket tidak sah ditolak")
+    kalau (entry_script_sah(entry_script) == 0) {
+        balik galat("entry paket tidak sah ditolak wajib skrip sh")
     }
     manifest_path := gabung_jalur(dest, "manifest.br")
     manifest := baca_berkas_aman(ars, manifest_path, 65536)
@@ -3159,8 +3363,16 @@ f fetch(ars: angka, nama: teks, versi_pin: teks, sha_pin: teks, pubkey_path: tek
         }
         proto = "file"
     }
-    kalau (proto == "" atau ada_sub(repo, " ") == 1) {
+    kalau (proto == "" atau ada_sub(repo, " ") == 1 atau ada_sub(repo, "@") == 1 atau ada_sub(repo, "#") == 1 atau ada_sub(repo, "[") == 1 atau ada_sub(repo, "]") == 1) {
         balik galat("skema repo tidak didukung")
+    }
+    repo_i := 0
+    selama (repo_i < teks::panjang(repo)) {
+        repo_b := teks::byte_di(repo, repo_i)
+        kalau (repo_b < 33 atau repo_b == 127 atau repo_b == 92) {
+            balik galat("skema repo tidak didukung")
+        }
+        repo_i = repo_i + 1
     }
     kalau (perintah_ada("curl") == 0) {
         balik galat("curl tidak tersedia fail-closed")
@@ -3173,7 +3385,7 @@ f fetch(ars: angka, nama: teks, versi_pin: teks, sha_pin: teks, pubkey_path: tek
     }
     cache := gabung_jalur(gabung_jalur(berries_home(ars), "cache"), nama_berkas)
     tmp_unduh := cache + ".tmp-" + kripto::hex_encode(kripto::acak_byte(6))
-    cmd := "curl -fsSL --proto =" + proto + " --proto-redir =" + proto + " --max-redirs 3 --max-time 60 --max-filesize 67108864 -o " + saring_jalur(tmp_unduh) + " " + saring_jalur(url)
+    cmd := "curl -fsSL --globoff --proto =" + proto + " --proto-redir =" + proto + " --max-redirs 3 --max-time 60 --max-filesize 67108864 -o " + saring_jalur(tmp_unduh) + " " + saring_jalur(url)
     rc := sistem::jalankan(cmd)
     kalau (rc != 0 atau adalah_reguler(ars, tmp_unduh) == 0) {
         u := unlink_jalur(ars, tmp_unduh, 0)
@@ -3280,6 +3492,10 @@ f auto_resolve(ars: angka, berkas_vu: teks, stdlib_dir: teks, pubkey_path: teks)
 }
 
 fu() hasil angka {
+    kalau (sistem::arg_jumlah() > 4096) {
+        arus::salah("argumen terlalu banyak dan ditolak fail-closed")
+        balik 2
+    }
     ars := kode_ars()
     kalau (ars == 0) {
         balik 1
@@ -3293,7 +3509,7 @@ fu() hasil angka {
         balik gen_keys(ars, arg_ke(2))
     }
     kalau (perintah == "pack" dan jumlah == 9) {
-        balik pack(ars, arg_ke(2), arg_ke(3), arg_ke(4), arg_ke(5), arg_ke(6), arg_ke(7), arg_ke(8))
+        balik pack(ars, saring_jalur_paket(arg_ke(2)), arg_ke(3), arg_ke(4), arg_ke(5), arg_ke(6), saring_jalur_paket(arg_ke(7)), saring_jalur_paket(arg_ke(8)))
     }
     kalau (perintah == "verify" dan (jumlah == 3 atau jumlah == 4)) {
         pub := arg_ke(3)

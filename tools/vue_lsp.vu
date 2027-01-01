@@ -2056,6 +2056,7 @@ f pindai_sumber(sumber: teks) hasil teks {
     dalam_cmt := 0
     kurawal := 0
     kurung := 0
+    siku := 0
     str_mulai := 0
     tumpuk := larik::baru(256)
     tumpuk_n := 0
@@ -2143,6 +2144,24 @@ f pindai_sumber(sumber: teks) hasil teks {
                     balik buat_diag(sumber, "VUE006", i, 1)
                 }
             }
+            kalau (c == 91) {
+                siku = siku + 1
+                kalau (siku > 256) {
+                    balik buat_diag(sumber, "VUE014", i, 1)
+                }
+            }
+            kalau (c == 93) {
+                siku = siku - 1
+                kalau (siku < 0) {
+                    balik buat_diag(sumber, "VUE014", i, 1)
+                }
+            }
+            kalau (c < 32 dan c != 9 dan c != 13) {
+                balik buat_diag(sumber, "VUE012", i, 1)
+            }
+            kalau (c == 92) {
+                balik buat_diag(sumber, "VUE012", i, 1)
+            }
             kalau (c == 46) {
                 kalau (i > 0) {
                     kalau (i + 1 < n) {
@@ -2169,6 +2188,9 @@ f pindai_sumber(sumber: teks) hasil teks {
     }
     kalau (kurung != 0) {
         balik buat_diag(sumber, "VUE010", n, 1)
+    }
+    kalau (siku != 0) {
+        balik buat_diag(sumber, "VUE014", n, 1)
     }
     balik pindai_balik_teks(sumber)
 }
@@ -2926,7 +2948,7 @@ f kurawal_tutup_spasi(s: teks) hasil teks {
         }
         kalau (sudah_t == 0) {
             pasangan := 0
-            kalau (c != 32) {
+            kalau (c != 32 dan c != 34) {
                 kalau (i + 1 < n) {
                     kalau (teks::byte_di(s, i + 1) == 125) {
                         pasangan = 1
@@ -2980,6 +3002,65 @@ f delta_kurawal(kode: teks) hasil angka {
     balik delta
 }
 
+f keadaan_teks_akhir(baris: teks, masuk: angka) hasil angka {
+    n := teks::panjang(baris)
+    dalam := masuk
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(baris, i)
+        kalau (dalam == 1) {
+            kalau (c == 92) {
+                i = i + 1
+            }
+            kalau (c == 34) {
+                dalam = 0
+            }
+        } kalau tidak {
+            kalau (c == 34) {
+                dalam = 1
+            }
+            kalau (c == 47 dan i + 1 < n dan teks::byte_di(baris, i + 1) == 47) {
+                balik dalam
+            }
+        }
+        i = i + 1
+    }
+    balik dalam
+}
+
+f delta_kurawal_baris(baris: teks, masuk: angka) hasil angka {
+    n := teks::panjang(baris)
+    dalam := masuk
+    delta := 0
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(baris, i)
+        kalau (dalam == 1) {
+            kalau (c == 92) {
+                i = i + 1
+            }
+            kalau (c == 34) {
+                dalam = 0
+            }
+        } kalau tidak {
+            kalau (c == 34) {
+                dalam = 1
+            }
+            kalau (c == 47 dan i + 1 < n dan teks::byte_di(baris, i + 1) == 47) {
+                balik delta
+            }
+            kalau (c == 123) {
+                delta = delta + 1
+            }
+            kalau (c == 125) {
+                delta = delta - 1
+            }
+        }
+        i = i + 1
+    }
+    balik delta
+}
+
 f format_sumber(sumber: teks) hasil teks {
     kalau (teks::panjang(sumber) > 262144) {
         balik sumber
@@ -2988,6 +3069,7 @@ f format_sumber(sumber: teks) hasil teks {
     batch := ""
     kedalaman := 0
     kosong_beruntun := 0
+    dalam_teks := 0
     n := teks::panjang(sumber)
     pos := 0
     selama (pos <= n) {
@@ -3002,6 +3084,24 @@ f format_sumber(sumber: teks) hasil teks {
         kalau (teks::panjang(mentah) > 8192) {
             balik sumber
         }
+        masuk_teks := dalam_teks
+        dalam_teks = keadaan_teks_akhir(mentah, masuk_teks)
+        kalau (masuk_teks == 1 atau dalam_teks == 1) {
+            batch = batch + mentah + nl_teks()
+            kalau (teks::panjang(batch) >= 65536) {
+                keluar = keluar + batch
+                batch = ""
+            }
+            kedalaman = kedalaman + delta_kurawal_baris(mentah, masuk_teks)
+            kalau (kedalaman < 0) {
+                kedalaman = 0
+            }
+            kalau (kedalaman > 128) {
+                kedalaman = 128
+            }
+            kosong_beruntun = 0
+        }
+        kalau (masuk_teks == 0 dan dalam_teks == 0) {
         kode_mentah := pisah_komentar(mentah, 0)
         komentar := pisah_komentar(mentah, 1)
         kode := rapikan_kode(kode_mentah)
@@ -3045,6 +3145,7 @@ f format_sumber(sumber: teks) hasil teks {
             kalau (kedalaman > 128) {
                 kedalaman = 128
             }
+        }
         }
         kalau (akhir >= n) {
             pos = n + 1

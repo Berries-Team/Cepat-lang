@@ -9,23 +9,31 @@ f cfg3_buat() hasil angka {
 f cfg3_bebas(p: angka) hasil angka {
     balik pd3_bebas(p)
 }
+
 f cfg3_tulis_escape(p: angka, gadai baca s: teks) hasil angka {
+    kalau (pd3_sah(p) == 0) {
+        balik 0 - 1
+    }
     n := teks::panjang(gadai baca s)
     i := 0
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
+        r := 0
         kalau (b == 92) {
-            r := pd3_tambah_teks(p, "\\\\")
+            r = pd3_tambah_teks(p, "\\\\")
         } kalau tidak {
         kalau (b == 10) {
-            r2 := pd3_tambah_teks(p, "\\n")
+            r = pd3_tambah_teks(p, "\\n")
         } kalau tidak {
         kalau (b == 1) {
-            r3 := pd3_tambah_teks(p, "\\a")
+            r = pd3_tambah_teks(p, "\\a")
         } kalau tidak {
-            r4 := pd3_tambah_byte(p, b)
+            r = pd3_tambah_byte(p, b)
         }
         }
+        }
+        kalau (r != 0) {
+            balik 0 - 1
         }
         i = i + 1
     }
@@ -41,8 +49,21 @@ f cfg3_ada(p: angka, gadai baca jalur: teks) hasil angka {
     }
     balik 0
 }
+
 f cfg3_simpan(p: angka, gadai baca jalur: teks, jenis: angka, gadai baca nilai: teks) hasil angka {
+    kalau (pd3_sah(p) == 0 atau jenis < 1 atau jenis > 4) {
+        balik 0 - 1
+    }
+    nj := teks::panjang(gadai baca jalur)
+    nn := teks::panjang(gadai baca nilai)
+    kalau (nj == 0 atau nj > 4096 atau nn > 1048576) {
+        balik 0 - 1
+    }
     kalau (cfg3_jenis(p, gadai baca jalur) > 0) {
+        balik 0 - 1
+    }
+    perlu := pd3_panjang(p) + nj * 2 + nn * 2 + 4
+    kalau (pd3_pastikan(p, perlu) != 0) {
         balik 0 - 1
     }
     r := cfg3_tulis_escape(p, gadai baca jalur)
@@ -51,50 +72,97 @@ f cfg3_simpan(p: angka, gadai baca jalur: teks, jenis: angka, gadai baca nilai: 
     r4 := pd3_tambah_byte(p, 1)
     r5 := cfg3_tulis_escape(p, gadai baca nilai)
     r6 := pd3_tambah_byte(p, 10)
+    kalau (r != 0 atau r2 != 0 atau r3 != 0 atau r4 != 0 atau r5 != 0 atau r6 != 0) {
+        balik 0 - 1
+    }
     balik 0
 }
+
 f cfg3_buka_escape(gadai baca s: teks) hasil teks {
-    out := ""
     n := teks::panjang(gadai baca s)
+    kalau (n > 4194304) {
+        balik ""
+    }
+    buf := pd3_buat(n + 1)
+    kalau (buf == 0) {
+        balik ""
+    }
     i := 0
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
         kalau (b == 92 dan i + 1 < n) {
             e := teks::byte_di(gadai baca s, i + 1)
+            nilai := e
             kalau (e == 110) {
-                out = out + teks::dari_byte(10)
-            } kalau tidak {
+                nilai = 10
+            }
             kalau (e == 97) {
-                out = out + teks::dari_byte(1)
-            } kalau tidak {
-                out = out + teks::dari_byte(e)
+                nilai = 1
             }
-            }
+            r := pd3_tambah_byte(buf, nilai)
             i = i + 2
         } kalau tidak {
-            out = out + teks::dari_byte(b)
+            r2 := pd3_tambah_byte(buf, b)
             i = i + 1
         }
     }
+    out := pd3_jadi_teks(buf)
+    b2 := pd3_bebas(buf)
     balik out
 }
+
 f cfg3_cari(p: angka, gadai baca jalur: teks, kotak: angka) hasil angka {
-    isi := pd3_jadi_teks(p)
-    n := teks::panjang(gadai baca isi)
+    kalau (pd3_sah(p) == 0 atau kotak == 0) {
+        balik 0 - 1
+    }
+    data := pd3_data(p)
+    n := pd3_panjang(p)
+    kalau (data == 0 atau n < 0) {
+        balik 0 - 1
+    }
+    jn := teks::panjang(gadai baca jalur)
     pos := 0
     selama (pos < n) {
         akhir := pos
-        selama (akhir < n dan teks::byte_di(gadai baca isi, akhir) != 10) {
+        s1 := 0 - 1
+        selama (akhir < n dan mem::baca_u8(data, akhir) != 10) {
+            kalau (s1 < 0 dan mem::baca_u8(data, akhir) == 1) {
+                s1 = akhir
+            }
             akhir = akhir + 1
         }
-        baris := teks::potong(gadai baca isi, pos, akhir)
-        s1 := cfg3_cari_byte(gadai baca baris, 1, 0)
-        kalau (s1 > 0) {
-            k := cfg3_buka_escape(teks::potong(gadai baca baris, 0, s1))
-            kalau (k == jalur) {
-                jenis := teks::byte_di(gadai baca baris, s1 + 1) - 48
-                s2 := cfg3_cari_byte(gadai baca baris, 1, s1 + 2)
-                nilai := cfg3_buka_escape(teks::potong(gadai baca baris, s2 + 1, teks::panjang(gadai baca baris)))
+        kalau (s1 > pos dan s1 + 2 < akhir dan mem::baca_u8(data, s1 + 2) == 1) {
+            ki := pos
+            ji := 0
+            cocok := 1
+            selama (ki < s1) {
+                b := mem::baca_u8(data, ki)
+                ki = ki + 1
+                kalau (b == 92 dan ki < s1) {
+                    e := mem::baca_u8(data, ki)
+                    ki = ki + 1
+                    b = e
+                    kalau (e == 110) {
+                        b = 10
+                    }
+                    kalau (e == 97) {
+                        b = 1
+                    }
+                }
+                kalau (ji >= jn atau teks::byte_di(gadai baca jalur, ji) != b) {
+                    cocok = 0
+                    ki = s1
+                } kalau tidak {
+                    ji = ji + 1
+                }
+            }
+            kalau (cocok == 1 dan ji == jn) {
+                jenis := mem::baca_u8(data, s1 + 1) - 48
+                mentah := ""
+                kalau (akhir > s1 + 3) {
+                    mentah = teks::dari_mem(data + s1 + 3, akhir - s1 - 3)
+                }
+                nilai := cfg3_buka_escape(gadai baca mentah)
                 w0 := mem::tulis_u64(kotak, 0, jenis)
                 w1 := mem::tulis_u64(kotak, 8, teks::panjang(gadai baca nilai))
                 balik cfg3_simpan_kotak_teks(kotak, gadai baca nilai)
@@ -106,6 +174,9 @@ f cfg3_cari(p: angka, gadai baca jalur: teks, kotak: angka) hasil angka {
 }
 f cfg3_cari_byte(gadai baca s: teks, b: angka, mulai: angka) hasil angka {
     n := teks::panjang(gadai baca s)
+    kalau (mulai < 0) {
+        balik 0 - 1
+    }
     i := mulai
     selama (i < n) {
         kalau (teks::byte_di(gadai baca s, i) == b) {
@@ -116,7 +187,13 @@ f cfg3_cari_byte(gadai baca s: teks, b: angka, mulai: angka) hasil angka {
     balik 0 - 1
 }
 f cfg3_simpan_kotak_teks(kotak: angka, gadai baca nilai: teks) hasil angka {
+    kalau (kotak == 0) {
+        balik 0 - 1
+    }
     n := teks::panjang(gadai baca nilai)
+    kalau (n > 4194304) {
+        balik 0 - 1
+    }
     buf := mem::alok(n + 1)
     kalau (buf == 0) {
         balik 0 - 1
@@ -149,7 +226,9 @@ f cfg3_kotak_bebas(k: angka) hasil angka {
     buf := mem::baca_u64(k, 16)
     kalau (buf != 0) {
         kap := mem::baca_u64(k, 24)
-        b := mem::bebas(buf, kap)
+        kalau (kap > 0 dan kap <= 4194305) {
+            b := mem::bebas(buf, kap)
+        }
     }
     b2 := mem::bebas(k, 32)
     balik 0
@@ -219,7 +298,11 @@ f cfg3_teks_angka(gadai baca s: teks) hasil angka {
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
         kalau (b >= 48 dan b <= 57) {
-            v = v * 10 + b - 48
+            kalau (v > 922337203685477580) {
+                v = 9223372036854775807
+            } kalau tidak {
+                v = v * 10 + b - 48
+            }
         }
         i = i + 1
     }

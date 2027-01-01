@@ -314,6 +314,7 @@ bentuk VlKeadaan {
     pop_hash: angka,
     pop_slot: angka,
     pop_jml: angka,
+    masukan_berkas: angka,
     galat: teks
 }
 
@@ -1070,11 +1071,33 @@ f vl_ret_bawaan(gadai baca k: VlKeadaan, mod_tok: angka, fn_tok: angka) hasil an
     }
     kalau (vl_adalah(gadai baca k, mod_tok + 0, "kripto")) {
         kalau (vl_adalah(gadai baca k, fn_tok + 0, "sha256")) { balik 2 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "sandi_heksa")) { balik 2 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "hex_encode")) { balik 2 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "acak_byte")) { balik 2 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "banding_aman")) { balik 3 }
+    }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "desimal")) {
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "ke_angka")) { balik 1 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "banding")) { balik 1 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "ke_bit")) { balik 1 }
+        balik 4
+    }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "bit")) { balik 1 }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "matematika")) { balik 1 }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "mem")) { balik 1 }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "sistem")) { balik 1 }
+    kalau (vl_adalah(gadai baca k, mod_tok + 0, "berkas")) {
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "baca")) { balik 2 }
+        kalau (vl_adalah(gadai baca k, fn_tok + 0, "baca_teks")) { balik 2 }
+        balik 1
     }
     balik 0
 }
 
 f vl_op_grup(gadai baca k: VlKeadaan, tok: angka, grup: angka) hasil logika {
+    kalau (tok >= 1 dan vl_sim(gadai baca k, tok - 1) == 58 * 256 + 58) {
+        balik salah
+    }
     s := vl_sim(gadai baca k, tok + 0)
     kalau (grup == 0) {
         kalau (vl_panjang_tok(gadai baca k, tok + 0) != 4) {
@@ -1264,78 +1287,342 @@ f vl_tipe_expr(gadai ubah k: VlKeadaan, a0: angka, b: angka, kedalaman: angka) h
     balik 0
 }
 
+f vl_kata_inti(gadai baca k: VlKeadaan, tok: angka) hasil logika {
+    kalau (vl_adalah(gadai baca k, tok + 0, "kalau")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "selama")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "balik")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "henti")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "dan")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "atau")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "tidak")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "bukan")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "benar")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "salah")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "masukan")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "fu")) { balik benar }
+    balik salah
+}
+
+f vl_tipe_dikenal(gadai baca k: VlKeadaan, tok: angka) hasil logika {
+    kalau (tok < 0 atau tok >= k.ntok) {
+        balik salah
+    }
+    kalau (larik::ambil(k.tok_jenis, tok) != 0) {
+        balik salah
+    }
+    kalau (vl_adalah(gadai baca k, tok + 0, "angka")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "teks")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "logika")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "desimal")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "pecahan")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "nol")) { balik benar }
+    kalau (vl_adalah(gadai baca k, tok + 0, "larik")) { balik benar }
+    kalau (vl_cari_bentuk(gadai baca k, tok + 0) >= 0) { balik benar }
+    balik k.masukan_berkas == 1
+}
+
+f vl_cek_tipe(gadai ubah k: VlKeadaan, tok: angka) hasil angka {
+    kalau (vl_tipe_dikenal(gadai baca k, tok + 0) == salah) {
+        pesan := "tipe tidak dikenal: " + vl_tok_teks(gadai baca k, tok)
+        vl_gagal(gadai ubah k, "VUE011", tok + 0, gadai baca pesan, "pakai angka, teks, logika, desimal, nol, larik, atau nama bentuk yang dideklarasikan.")
+        balik 0 - 1
+    }
+    berikut := tok + 1
+    kalau (vl_adalah(gadai baca k, tok + 0, "larik") dan berikut < k.ntok dan larik::ambil(k.tok_jenis, berikut) == 0 dan vl_tipe_dikenal(gadai baca k, berikut + 0)) {
+        berikut = berikut + 1
+    }
+    kalau (berikut < k.ntok) {
+        sb := vl_sim(gadai baca k, berikut + 0)
+        kalau (sb == 60 atau sb == 42 atau sb == 124 atau sb == 58 * 256 + 58 atau sb == 91) {
+            vl_gagal(gadai ubah k, "VUE011", berikut + 0, "tipe generik, pointer, atau union tidak didukung", "tulis tipe tunggal, atau larik diikuti tipe isi.")
+            balik 0 - 1
+        }
+    }
+    balik berikut
+}
+
+f vl_cek_param(gadai ubah k: VlKeadaan, a: angka, b: angka) hasil nol {
+    i := a
+    kalau (i < b dan vl_adalah(gadai baca k, i + 0, "gadai")) {
+        i = i + 1
+        kalau (i < b dan (vl_adalah(gadai baca k, i + 0, "baca") atau vl_adalah(gadai baca k, i + 0, "ubah") atau vl_adalah(gadai baca k, i + 0, "kurir"))) {
+            i = i + 1
+        } kalau tidak {
+            vl_gagal(gadai ubah k, "VUE013", a + 0, "gadai wajib diikuti baca, ubah, atau kurir", "tulis gadai baca nama: tipe.")
+            balik
+        }
+    }
+    kalau (i >= b atau larik::ambil(k.tok_jenis, i) != 0 atau vl_kata_inti(gadai baca k, i + 0)) {
+        vl_gagal(gadai ubah k, "VUE013", a + 0, "nama parameter tidak sah", "tulis nama parameter bukan kata kunci diikuti titik dua dan tipe.")
+        balik
+    }
+    kalau (i + 1 >= b atau vl_sim(gadai baca k, i + 1) != 58) {
+        vl_gagal(gadai ubah k, "VUE013", i + 0, "parameter wajib bertipe", "tulis nama: tipe pada setiap parameter.")
+        balik
+    }
+    akhir_tipe := vl_cek_tipe(gadai ubah k, i + 2)
+    kalau (akhir_tipe < 0) {
+        balik
+    }
+    kalau (akhir_tipe != b) {
+        vl_gagal(gadai ubah k, "VUE013", akhir_tipe + 0, "sisa token pada parameter tidak sah", "parameter hanya boleh nama: tipe tanpa nilai bawaan.")
+        balik
+    }
+}
+
+f vl_cek_bentuk_decl(gadai ubah k: VlKeadaan, tok: angka) hasil nol {
+    nama_tok := tok + 1
+    kalau (nama_tok >= k.ntok atau larik::ambil(k.tok_jenis, nama_tok) != 0 atau vl_kata_inti(gadai baca k, nama_tok + 0) atau vl_adalah(gadai baca k, nama_tok + 0, "bentuk") atau vl_adalah(gadai baca k, nama_tok + 0, "pilihan") atau vl_adalah(gadai baca k, nama_tok + 0, "f")) {
+        vl_gagal(gadai ubah k, "VUE013", tok + 0, "nama bentuk tidak sah", "tulis bentuk NamaBentuk diikuti kurung kurawal.")
+        balik
+    }
+    j := nama_tok + 1
+    kalau (j >= k.ntok atau vl_sim(gadai baca k, j + 0) != 123) {
+        vl_gagal(gadai ubah k, "VUE013", nama_tok + 0, "deklarasi bentuk wajib langsung kurung kurawal", "tipe generik bentuk tidak didukung; tulis bentuk NamaBentuk { field: tipe }.")
+        balik
+    }
+    terlihat := larik::baru(1024)
+    jml_terlihat := 0
+    i := j + 1
+    kalau (i < k.ntok dan vl_sim(gadai baca k, i + 0) == 125) {
+        balik
+    }
+    selama (i < k.ntok) {
+        kalau (vl_sim(gadai baca k, i + 0) == 44) {
+            vl_gagal(gadai ubah k, "VUE013", i + 0, "koma ganda atau koma awal pada deklarasi bentuk", "pisahkan field dengan satu koma atau baris baru.")
+            balik
+        }
+        kalau (larik::ambil(k.tok_jenis, i) != 0 atau vl_kata_inti(gadai baca k, i + 0)) {
+            vl_gagal(gadai ubah k, "VUE013", i + 0, "nama field bentuk tidak sah", "tulis nama field bukan kata kunci diikuti titik dua dan tipe.")
+            balik
+        }
+        q := 0
+        selama (q < jml_terlihat) {
+            kalau (vl_nama_sama_tok(gadai baca k, larik::ambil(terlihat, q), i + 0)) {
+                pesan := "field ganda pada deklarasi bentuk: " + vl_tok_teks(gadai baca k, i)
+                vl_gagal(gadai ubah k, "VUE016", i + 0, gadai baca pesan, "tulis setiap field satu kali.")
+                balik
+            }
+            q = q + 1
+        }
+        kalau (jml_terlihat < 1024) {
+            larik::ubah(terlihat, jml_terlihat, i)
+            jml_terlihat = jml_terlihat + 1
+        }
+        kalau (i + 1 >= k.ntok atau vl_sim(gadai baca k, i + 1) != 58) {
+            vl_gagal(gadai ubah k, "VUE013", i + 0, "field bentuk wajib bertipe", "tulis nama_field: tipe pada deklarasi bentuk.")
+            balik
+        }
+        akhir_tipe := vl_cek_tipe(gadai ubah k, i + 2)
+        kalau (akhir_tipe < 0) {
+            balik
+        }
+        i = akhir_tipe
+        kalau (i < k.ntok dan vl_sim(gadai baca k, i + 0) == 61) {
+            vl_gagal(gadai ubah k, "VUE013", i + 0, "nilai bawaan field bentuk tidak didukung", "isi semua field pada literal bentuk.")
+            balik
+        }
+        kalau (i < k.ntok dan vl_sim(gadai baca k, i + 0) == 44) {
+            i = i + 1
+            kalau (i < k.ntok dan vl_sim(gadai baca k, i + 0) == 125) {
+                balik
+            }
+            lanjut
+        }
+        kalau (i < k.ntok dan vl_sim(gadai baca k, i + 0) == 125) {
+            balik
+        }
+        kalau (i < k.ntok dan larik::ambil(k.tok_jenis, i) == 0) {
+            lanjut
+        }
+        vl_gagal(gadai ubah k, "VUE013", i + 0, "sisa token pada deklarasi bentuk tidak sah", "field hanya boleh nama: tipe dipisah koma atau baris baru.")
+        balik
+    }
+    vl_gagal(gadai ubah k, "VUE013", tok + 0, "deklarasi bentuk tidak tertutup", "tutup deklarasi bentuk dengan kurung kurawal.")
+}
+
+f vl_cek_tanda_tangan(gadai ubah k: VlKeadaan, tok: angka) hasil nol {
+    adalah_fu := vl_adalah(gadai baca k, tok + 0, "fu")
+    nama_tok := tok
+    buka := 0 - 1
+    kalau (adalah_fu dan tok + 1 < k.ntok dan vl_sim(gadai baca k, tok + 1) == 40) {
+        buka = tok + 1
+    }
+    kalau (adalah_fu == salah dan tok + 2 < k.ntok) {
+        nama_tok = tok + 1
+        kalau (larik::ambil(k.tok_jenis, nama_tok) != 0 atau vl_kata_inti(gadai baca k, nama_tok + 0) atau vl_adalah(gadai baca k, nama_tok + 0, "f") atau vl_adalah(gadai baca k, nama_tok + 0, "bentuk") atau vl_adalah(gadai baca k, nama_tok + 0, "pilihan")) {
+            vl_gagal(gadai ubah k, "VUE013", nama_tok + 0, "nama fungsi tidak sah", "tulis f nama_fungsi bukan kata kunci diikuti kurung parameter.")
+            balik
+        }
+        kalau (vl_sim(gadai baca k, tok + 2) == 40) {
+            buka = tok + 2
+        }
+    }
+    kalau (buka < 0) {
+        balik
+    }
+    tutup := vl_akhir_kurung(gadai baca k, buka + 0)
+    kalau (tutup > buka + 1) {
+        dalam := 0
+        awal := buka + 1
+        m := buka + 1
+        selama (m <= tutup) {
+            sm := vl_sim(gadai baca k, m + 0)
+            kalau (sm == 40 atau sm == 91 atau sm == 123) { dalam = dalam + 1 }
+            kalau (sm == 41 atau sm == 93 atau sm == 125) { dalam = dalam - 1 }
+            kalau (m == tutup atau (dalam == 0 dan sm == 44)) {
+                kalau (awal >= m) {
+                    vl_gagal(gadai ubah k, "VUE013", m + 0, "koma ganda atau parameter kosong", "pisahkan parameter dengan satu koma.")
+                    balik
+                }
+                vl_cek_param(gadai ubah k, awal + 0, m + 0)
+                kalau (k.galat != "") {
+                    balik
+                }
+                awal = m + 1
+            }
+            m = m + 1
+        }
+    }
+    j := tutup + 1
+    kalau (j < k.ntok dan vl_adalah(gadai baca k, j + 0, "hasil")) {
+        akhir_tipe := vl_cek_tipe(gadai ubah k, j + 1)
+        kalau (akhir_tipe < 0) {
+            balik
+        }
+        kalau (akhir_tipe < k.ntok dan vl_sim(gadai baca k, akhir_tipe + 0) != 123) {
+            vl_gagal(gadai ubah k, "VUE013", akhir_tipe + 0, "sisa token sesudah tipe hasil tidak sah", "tulis hasil tipe langsung diikuti kurung kurawal badan fungsi.")
+            balik
+        }
+    }
+}
+
+f vl_literal_angka_sah(gadai baca k: VlKeadaan, tok: angka) hasil logika {
+    a := larik::ambil(k.tok_mulai, tok)
+    b := larik::ambil(k.tok_akhir, tok)
+    selama (a + 1 < b dan teks::byte_di(gadai baca k.sumber, a) == 48) {
+        a = a + 1
+    }
+    panjang := b - a
+    kalau (panjang < 20) {
+        balik benar
+    }
+    kalau (panjang > 20) {
+        balik salah
+    }
+    batas := "18446744073709551615"
+    i := 0
+    selama (i < 20) {
+        c := teks::byte_di(gadai baca k.sumber, a + i)
+        d := teks::byte_di(gadai baca batas, i)
+        kalau (c < d) {
+            balik benar
+        }
+        kalau (c > d) {
+            balik salah
+        }
+        i = i + 1
+    }
+    balik benar
+}
+
 f vl_cek_bentuk_literal(gadai ubah k: VlKeadaan, tok: angka, bk: angka) hasil nol {
     off := larik::ambil(k.bk_field_off, bk)
     jml := larik::ambil(k.bk_field_jml, bk)
     terlihat := larik::baru(1024)
+    buka := tok + 1
     dalam := 0
-    i := tok + 1
+    tutup := buka
+    i := buka
     selama (i < k.ntok) {
         s := vl_sim(gadai baca k, i + 0)
-        kalau (s == 123) {
+        kalau (s == 123 atau s == 40 atau s == 91) {
             dalam = dalam + 1
         }
-        kalau (s == 125) {
+        kalau (s == 125 atau s == 41 atau s == 93) {
             dalam = dalam - 1
             kalau (dalam == 0) {
+                tutup = i
                 i = k.ntok
             }
         }
-        kalau (dalam == 1 dan i < k.ntok dan larik::ambil(k.tok_jenis, i) == 0 dan i + 1 < k.ntok dan vl_sim(gadai baca k, i + 1) == 58) {
+        i = i + 1
+    }
+    kalau (tutup == buka + 1) {
+        q0 := 0
+        selama (q0 < jml) {
+            pesan0 := "field kurang: " + vl_tok_teks(gadai baca k, tok) + "." + vl_tok_teks(gadai baca k, larik::ambil(k.field_nama, off + q0))
+            vl_gagal(gadai ubah k, "VUE016", tok + 0, gadai baca pesan0, "isi semua field bentuk pada literalnya.")
+            balik
+        }
+        balik
+    }
+    dalam2 := 0
+    awal := buka + 1
+    m := buka + 1
+    entri := 0
+    selama (m <= tutup) {
+        sm := vl_sim(gadai baca k, m + 0)
+        kalau (m < tutup dan (sm == 123 atau sm == 40 atau sm == 91)) { dalam2 = dalam2 + 1 }
+        kalau (m < tutup dan (sm == 125 atau sm == 41 atau sm == 93)) { dalam2 = dalam2 - 1 }
+        kalau (m == tutup atau (dalam2 == 0 dan sm == 44)) {
+            kalau (awal >= m) {
+                kalau (m == tutup dan entri > 0) {
+                    m = tutup + 1
+                    lanjut
+                }
+                vl_gagal(gadai ubah k, "VUE013", m + 0, "koma ganda atau koma awal pada literal bentuk", "pisahkan field dengan satu koma.")
+                balik
+            }
+            kalau (larik::ambil(k.tok_jenis, awal) != 0 atau vl_kata_inti(gadai baca k, awal + 0)) {
+                vl_gagal(gadai ubah k, "VUE013", awal + 0, "field bentuk posisional tidak didukung", "tulis setiap field sebagai nama: nilai.")
+                balik
+            }
+            kalau (awal + 1 >= m) {
+                pesan_s := "field shorthand tidak didukung: " + vl_tok_teks(gadai baca k, awal)
+                vl_gagal(gadai ubah k, "VUE013", awal + 0, gadai baca pesan_s, "tulis field sebagai nama: nilai secara eksplisit.")
+                balik
+            }
+            kalau (vl_sim(gadai baca k, awal + 1) != 58) {
+                vl_gagal(gadai ubah k, "VUE013", awal + 0, "field bentuk campuran posisional tidak didukung", "tulis setiap field sebagai nama: nilai.")
+                balik
+            }
+            kalau (awal + 2 >= m) {
+                vl_gagal(gadai ubah k, "VUE013", awal + 0, "nilai field bentuk kosong", "beri nilai sesudah titik dua field.")
+                balik
+            }
             fi := 0 - 1
             q := 0
             selama (q < jml) {
-                kalau (vl_nama_sama_tok(gadai baca k, larik::ambil(k.field_nama, off + q), i + 0)) {
+                kalau (vl_nama_sama_tok(gadai baca k, larik::ambil(k.field_nama, off + q), awal + 0)) {
                     fi = q
                 }
                 q = q + 1
             }
             kalau (fi < 0) {
-                pesan := "field tidak dikenal: " + vl_tok_teks(gadai baca k, tok) + "." + vl_tok_teks(gadai baca k, i)
-                vl_gagal(gadai ubah k, "VUE015", i + 0, gadai baca pesan, "periksa nama field bentuk ini.")
+                pesan := "field tidak dikenal: " + vl_tok_teks(gadai baca k, tok) + "." + vl_tok_teks(gadai baca k, awal)
+                vl_gagal(gadai ubah k, "VUE015", awal + 0, gadai baca pesan, "periksa nama field bentuk ini.")
                 balik
             }
             kalau (fi < 1024 dan larik::ambil(terlihat, fi) == 1) {
-                pesan2 := "field ganda: " + vl_tok_teks(gadai baca k, tok) + "." + vl_tok_teks(gadai baca k, i)
-                vl_gagal(gadai ubah k, "VUE016", i + 0, gadai baca pesan2, "tulis setiap field satu kali.")
+                pesan2 := "field ganda: " + vl_tok_teks(gadai baca k, tok) + "." + vl_tok_teks(gadai baca k, awal)
+                vl_gagal(gadai ubah k, "VUE016", awal + 0, gadai baca pesan2, "tulis setiap field satu kali.")
                 balik
             }
             kalau (fi < 1024) {
                 larik::ubah(terlihat, fi, 1)
             }
-            va := i + 2
-            vb := va
-            dalam2 := 0
-            selesai_nilai := 0
-            selama (vb < k.ntok dan selesai_nilai == 0) {
-                sv := vl_sim(gadai baca k, vb + 0)
-                kalau (sv == 40 atau sv == 91 atau sv == 123) {
-                    dalam2 = dalam2 + 1
-                }
-                kalau (sv == 41 atau sv == 93 atau sv == 125) {
-                    kalau (dalam2 == 0) {
-                        selesai_nilai = 1
-                    } kalau tidak {
-                        dalam2 = dalam2 - 1
-                    }
-                }
-                kalau (selesai_nilai == 0 dan dalam2 == 0 dan sv == 44) {
-                    selesai_nilai = 1
-                }
-                kalau (selesai_nilai == 0) {
-                    vb = vb + 1
-                }
-            }
-            akhir_nilai := vb
-            vt := vl_tipe_expr(gadai ubah k, va + 0, akhir_nilai + 0, 0)
+            vt := vl_tipe_expr(gadai ubah k, awal + 2, m + 0, 0)
             ft := larik::ambil(k.field_tipe, off + fi)
             kalau (vl_tipe_cocok(ft + 0, vt + 0) == salah) {
-                pesan3 := "field " + vl_tok_teks(gadai baca k, i) + " bertipe " + vl_nama_tipe(ft) + " diisi " + vl_nama_tipe(vt)
-                vl_gagal(gadai ubah k, "VUE011", i + 0, gadai baca pesan3, "samakan tipe nilai field dengan deklarasi bentuk.")
+                pesan3 := "field " + vl_tok_teks(gadai baca k, awal) + " bertipe " + vl_nama_tipe(ft) + " diisi " + vl_nama_tipe(vt)
+                vl_gagal(gadai ubah k, "VUE011", awal + 0, gadai baca pesan3, "samakan tipe nilai field dengan deklarasi bentuk.")
                 balik
             }
+            entri = entri + 1
+            awal = m + 1
         }
-        i = i + 1
+        m = m + 1
     }
     q2 := 0
     selama (q2 < jml) {
@@ -1345,6 +1632,276 @@ f vl_cek_bentuk_literal(gadai ubah k: VlKeadaan, tok: angka, bk: angka) hasil no
             balik
         }
         q2 = q2 + 1
+    }
+}
+
+f vl_pass_b(gadai ubah k: VlKeadaan) hasil nol {
+    i := 0
+    selama (i < k.ntok) {
+        s := vl_sim(gadai baca k, i + 0)
+        jenis := larik::ambil(k.tok_jenis, i)
+        kalau (s == 58 * 256 + 58) {
+            sah := benar
+            kalau (i == 0 atau i + 1 >= k.ntok) {
+                sah = salah
+            }
+            kalau (sah dan (larik::ambil(k.tok_jenis, i - 1) != 0 atau vl_kata_inti(gadai baca k, i - 1))) {
+                sah = salah
+            }
+            kalau (sah dan larik::ambil(k.tok_jenis, i + 1) != 0) {
+                sah = salah
+            }
+            kalau (sah dan i >= 2 dan (vl_sim(gadai baca k, i - 2) == 46 atau vl_sim(gadai baca k, i - 2) == 58 * 256 + 58)) {
+                sah = salah
+            }
+            kalau (sah == salah) {
+                vl_gagal(gadai ubah k, "VUE013", i + 0, "tanda :: liar tidak sah", "tulis modul::fungsi dengan nama modul dan nama fungsi.")
+                balik
+            }
+        }
+        kalau (s == 42 dan i + 1 < k.ntok dan vl_sim(gadai baca k, i + 1) == 42) {
+            vl_gagal(gadai ubah k, "VUE013", i + 0, "operator ** tidak didukung", "pakai matematika::pangkat untuk pangkat angka bulat.")
+            balik
+        }
+        kalau (jenis == 1 dan vl_literal_angka_sah(gadai baca k, i + 0) == salah) {
+            vl_gagal(gadai ubah k, "VUE007", i + 0, "literal angka melebihi batas angka 64 bit", "tulis nilai paling besar 18446744073709551615 sebagai pola bit 64.")
+            balik
+        }
+        kalau (jenis == 3) {
+            a3 := larik::ambil(k.tok_mulai, i)
+            b3 := larik::ambil(k.tok_akhir, i)
+            digit := 0
+            q3 := a3
+            selama (q3 < b3) {
+                c3 := teks::byte_di(gadai baca k.sumber, q3)
+                kalau (c3 >= 48 dan c3 <= 57) {
+                    digit = digit + 1
+                }
+                q3 = q3 + 1
+            }
+            kalau (digit > 15) {
+                vl_gagal(gadai ubah k, "VUE007", i + 0, "literal desimal melebihi 15 digit", "tulis literal desimal dengan paling banyak 15 digit berarti.")
+                balik
+            }
+        }
+        kalau ((s == 58 * 256 + 61 atau s == 61) dan i >= 1 dan vl_kata_inti(gadai baca k, i - 1)) {
+            prev2 := 0 - 1
+            kalau (i >= 2) {
+                prev2 = vl_sim(gadai baca k, i - 2)
+            }
+            kalau (prev2 != 46 dan prev2 != 58 * 256 + 58) {
+                vl_gagal(gadai ubah k, "VUE013", i - 1, "kata kunci tidak boleh menjadi nama variabel", "ganti nama variabel bukan kata kunci.")
+                balik
+            }
+        }
+        kalau (vl_adalah(gadai baca k, i + 0, "bentuk") dan i + 1 < k.ntok dan larik::ambil(k.tok_jenis, i + 1) == 0) {
+            vl_cek_bentuk_decl(gadai ubah k, i + 0)
+            kalau (k.galat != "") {
+                balik
+            }
+        }
+        kalau ((vl_adalah(gadai baca k, i + 0, "f") dan i + 2 < k.ntok dan larik::ambil(k.tok_jenis, i + 1) == 0 dan vl_sim(gadai baca k, i + 2) == 40) atau (vl_adalah(gadai baca k, i + 0, "fu") dan i + 1 < k.ntok dan vl_sim(gadai baca k, i + 1) == 40)) {
+            prev_f := 0 - 1
+            kalau (i >= 1) {
+                prev_f = vl_sim(gadai baca k, i - 1)
+            }
+            kalau (prev_f != 46 dan prev_f != 58 * 256 + 58) {
+                vl_cek_tanda_tangan(gadai ubah k, i + 0)
+                kalau (k.galat != "") {
+                    balik
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+f vl_aritas_bawaan(gadai baca k: VlKeadaan, mod_tok: angka, fn_tok: angka) hasil angka {
+    nama := vl_tok_teks(gadai baca k, mod_tok) + "::" + vl_tok_teks(gadai baca k, fn_tok)
+    kalau (nama == "teks::panjang") { balik 1 }
+    kalau (nama == "teks::byte_di") { balik 2 }
+    kalau (nama == "teks::potong") { balik 3 }
+    kalau (nama == "teks::dari_byte") { balik 1 }
+    kalau (nama == "teks::dari_mem") { balik 2 }
+    kalau (nama == "kripto::sha256") { balik 1 }
+    kalau (nama == "kripto::sandi_heksa") { balik 1 }
+    kalau (nama == "kripto::hex_encode") { balik 1 }
+    kalau (nama == "kripto::acak_byte") { balik 1 }
+    kalau (nama == "kripto::banding_aman") { balik 2 }
+    kalau (nama == "sistem::buat_dir") { balik 1 }
+    kalau (nama == "sistem::ada_berkas") { balik 1 }
+    kalau (nama == "sistem::ukuran_berkas") { balik 1 }
+    kalau (nama == "sistem::jalankan") { balik 1 }
+    kalau (nama == "sistem::waktu_ms") { balik 0 }
+    kalau (nama == "sistem::arg_jumlah") { balik 0 }
+    kalau (nama == "sistem::arg_ambil") { balik 1 }
+    kalau (nama == "sistem::env") { balik 1 }
+    kalau (nama == "berkas::tulis") { balik 2 }
+    kalau (nama == "berkas::hapus") { balik 1 }
+    kalau (nama == "berkas::ganti_nama") { balik 2 }
+    kalau (nama == "berkas::baca") { balik 1 }
+    kalau (nama == "berkas::baca_teks") { balik 1 }
+    kalau (nama == "mem::alok") { balik 1 }
+    kalau (nama == "mem::bebas") { balik 2 }
+    kalau (nama == "mem::baca_u8") { balik 2 }
+    kalau (nama == "mem::baca_u32") { balik 2 }
+    kalau (nama == "mem::baca_u64") { balik 2 }
+    kalau (nama == "mem::tulis_u8") { balik 3 }
+    kalau (nama == "mem::tulis_u32") { balik 3 }
+    kalau (nama == "mem::tulis_u64") { balik 3 }
+    kalau (nama == "bit::dan") { balik 2 }
+    kalau (nama == "bit::and") { balik 2 }
+    kalau (nama == "bit::atau") { balik 2 }
+    kalau (nama == "bit::or") { balik 2 }
+    kalau (nama == "bit::xatau") { balik 2 }
+    kalau (nama == "bit::xor") { balik 2 }
+    kalau (nama == "bit::bukan") { balik 1 }
+    kalau (nama == "bit::not") { balik 1 }
+    kalau (nama == "bit::geser_kiri") { balik 2 }
+    kalau (nama == "bit::geser_kanan") { balik 2 }
+    kalau (nama == "bit::kali_bungkus") { balik 2 }
+    kalau (nama == "bit::tambah_bungkus") { balik 2 }
+    kalau (nama == "bit::kurang_bungkus") { balik 2 }
+    kalau (nama == "matematika::abs") { balik 1 }
+    kalau (nama == "matematika::min") { balik 2 }
+    kalau (nama == "matematika::max") { balik 2 }
+    kalau (nama == "matematika::maks") { balik 2 }
+    kalau (nama == "matematika::klem") { balik 3 }
+    kalau (nama == "matematika::pangkat") { balik 2 }
+    kalau (nama == "matematika::akar") { balik 1 }
+    kalau (nama == "desimal::dari_angka") { balik 1 }
+    kalau (nama == "desimal::ke_angka") { balik 1 }
+    kalau (nama == "desimal::bit") { balik 1 }
+    kalau (nama == "desimal::ke_bit") { balik 1 }
+    kalau (nama == "desimal::abs") { balik 1 }
+    kalau (nama == "desimal::neg") { balik 1 }
+    kalau (nama == "desimal::akar") { balik 1 }
+    kalau (nama == "desimal::tambah") { balik 2 }
+    kalau (nama == "desimal::kurang") { balik 2 }
+    kalau (nama == "desimal::kali") { balik 2 }
+    kalau (nama == "desimal::bagi") { balik 2 }
+    kalau (nama == "desimal::min") { balik 2 }
+    kalau (nama == "desimal::maks") { balik 2 }
+    kalau (nama == "desimal::banding") { balik 2 }
+    kalau (nama == "desimal::dari_rasio") { balik 2 }
+    kalau (nama == "arus::baris") { balik 1 }
+    kalau (nama == "arus::kuras") { balik 0 }
+    kalau (nama == "arus::baca") { balik 0 }
+    kalau (nama == "arus::baca_byte") { balik 0 }
+    kalau (nama == "arus::ambil_baris") { balik 0 }
+    kalau (nama == "larik::baru") { balik 1 }
+    kalau (nama == "larik::ambil") { balik 2 }
+    kalau (nama == "larik::ubah") { balik 3 }
+    kalau (nama == "larik::panjang") { balik 1 }
+    kalau (nama == "waktu::sekarang_ms") { balik 0 }
+    kalau (nama == "waktu::sekarang_ns") { balik 0 }
+    kalau (nama == "waktu::tidur_ms") { balik 1 }
+    balik 0 - 1
+}
+
+f vl_tipe_arg_bawaan(gadai baca k: VlKeadaan, mod_tok: angka, fn_tok: angka, idx: angka) hasil angka {
+    nama := vl_tok_teks(gadai baca k, mod_tok) + "::" + vl_tok_teks(gadai baca k, fn_tok)
+    kalau (nama == "teks::panjang" atau nama == "teks::byte_di" atau nama == "teks::potong") {
+        kalau (idx == 0) { balik 2 }
+        balik 1
+    }
+    kalau (nama == "kripto::sha256" atau nama == "kripto::sandi_heksa" atau nama == "kripto::hex_encode" atau nama == "kripto::banding_aman") { balik 2 }
+    kalau (nama == "sistem::buat_dir" atau nama == "sistem::ada_berkas" atau nama == "sistem::ukuran_berkas" atau nama == "sistem::jalankan" atau nama == "sistem::env") { balik 2 }
+    kalau (nama == "berkas::tulis" atau nama == "berkas::hapus" atau nama == "berkas::ganti_nama" atau nama == "berkas::baca" atau nama == "berkas::baca_teks") { balik 2 }
+    kalau (nama == "desimal::ke_angka" atau nama == "desimal::ke_bit" atau nama == "desimal::abs" atau nama == "desimal::neg" atau nama == "desimal::akar") { balik 4 }
+    kalau (nama == "desimal::tambah" atau nama == "desimal::kurang" atau nama == "desimal::kali" atau nama == "desimal::bagi" atau nama == "desimal::min" atau nama == "desimal::maks" atau nama == "desimal::banding") { balik 4 }
+    kalau (nama == "arus::baris") { balik 0 }
+    kalau (teks::potong(gadai baca nama, 0, 5) == "mem::" dan idx == 0) { balik 0 }
+    kalau (nama == "larik::ambil" atau nama == "larik::ubah") {
+        kalau (idx == 0) { balik 0 }
+        balik 1
+    }
+    kalau (nama == "larik::panjang") { balik 0 }
+    balik 1
+}
+
+f vl_cek_panggilan_bawaan(gadai ubah k: VlKeadaan, i: angka) hasil nol {
+    mod_tok := i
+    fn_tok := i + 2
+    buka := i + 3
+    tutup := vl_akhir_kurung(gadai baca k, buka + 0)
+    aritas := vl_aritas_bawaan(gadai baca k, mod_tok + 0, fn_tok + 0)
+    nama := vl_tok_teks(gadai baca k, mod_tok) + "::" + vl_tok_teks(gadai baca k, fn_tok)
+    arg_jml := 0
+    kalau (tutup > buka + 1) {
+        dalam := 0
+        awal := buka + 1
+        m := buka + 1
+        selama (m <= tutup) {
+            sm := vl_sim(gadai baca k, m + 0)
+            kalau (sm == 40 atau sm == 91 atau sm == 123) { dalam = dalam + 1 }
+            kalau (sm == 41 atau sm == 93 atau sm == 125) { dalam = dalam - 1 }
+            kalau (m == tutup atau (dalam == 0 dan sm == 44)) {
+                kalau (awal >= m) {
+                    vl_gagal(gadai ubah k, "VUE016", m + 0, "argumen kosong atau koma ganda pada panggilan", "pisahkan argumen dengan satu koma.")
+                    balik
+                }
+                bernama := 0
+                dalam2 := 0
+                q := awal
+                selama (q < m) {
+                    sq := vl_sim(gadai baca k, q + 0)
+                    kalau (sq == 40 atau sq == 91 atau sq == 123) { dalam2 = dalam2 + 1 }
+                    kalau (sq == 41 atau sq == 93 atau sq == 125) { dalam2 = dalam2 - 1 }
+                    kalau (dalam2 == 0 dan (sq == 58 atau sq == 64)) { bernama = 1 }
+                    q = q + 1
+                }
+                kalau (bernama == 0) {
+                    at := vl_tipe_expr(gadai ubah k, awal + 0, m + 0, 0)
+                    kalau (k.galat != "") {
+                        balik
+                    }
+                    kalau (aritas >= 0) {
+                        harap := vl_tipe_arg_bawaan(gadai baca k, mod_tok + 0, fn_tok + 0, arg_jml + 0)
+                        cocok := vl_tipe_cocok(harap + 0, at + 0)
+                        kalau (harap == 1 dan at == 3) { cocok = salah }
+                        kalau (harap == 2 dan at != 2 dan at != 0) { cocok = salah }
+                        kalau (harap == 4 dan at != 4 dan at != 0) { cocok = salah }
+                        kalau (nama == "arus::baris" dan (at == 4 atau at >= 10)) { cocok = salah }
+                        kalau (cocok == salah) {
+                            pesan := "argumen " + nama + " bertipe " + vl_nama_tipe(harap) + " diisi " + vl_nama_tipe(at)
+                            kalau (nama == "arus::baris") {
+                                pesan = "argumen arus::baris bertipe angka atau teks diisi " + vl_nama_tipe(at)
+                            }
+                            vl_gagal(gadai ubah k, "VUE011", i + 0, gadai baca pesan, "samakan tipe argumen dengan katalog fungsi modul.")
+                            balik
+                        }
+                    }
+                    kalau ((nama == "bit::geser_kiri" atau nama == "bit::geser_kanan") dan arg_jml == 1) {
+                        kalau (m == awal + 1 dan larik::ambil(k.tok_jenis, awal) == 1) {
+                            nilai := vl_bagian_angka(gadai baca vl_tok_teks(gadai baca k, awal), 0)
+                            kalau (nilai >= 64) {
+                                vl_gagal(gadai ubah k, "VUE016", awal + 0, "jumlah geser bit di luar 0 sampai 63", "pakai jumlah geser antara 0 dan 63.")
+                                balik
+                            }
+                        }
+                        kalau (m == awal + 2 dan vl_sim(gadai baca k, awal + 0) == 45 dan larik::ambil(k.tok_jenis, awal + 1) == 1) {
+                            vl_gagal(gadai ubah k, "VUE016", awal + 0, "jumlah geser bit negatif", "pakai jumlah geser antara 0 dan 63.")
+                            balik
+                        }
+                    }
+                    kalau (teks::potong(gadai baca nama, 0, 5) == "mem::" dan arg_jml == 1) {
+                        kalau (m == awal + 2 dan vl_sim(gadai baca k, awal + 0) == 45 dan larik::ambil(k.tok_jenis, awal + 1) == 1) {
+                            vl_gagal(gadai ubah k, "VUE016", awal + 0, "offset memori negatif", "pakai offset memori nol atau positif.")
+                            balik
+                        }
+                    }
+                }
+                arg_jml = arg_jml + 1
+                awal = m + 1
+            }
+            m = m + 1
+        }
+    }
+    kalau (aritas >= 0 dan arg_jml != aritas) {
+        pesan2 := nama + " butuh " + vl_angka_teks(aritas) + " argumen, diberi " + vl_angka_teks(arg_jml)
+        vl_gagal(gadai ubah k, "VUE016", i + 0, gadai baca pesan2, "sesuaikan jumlah argumen dengan katalog fungsi modul.")
+        balik
     }
 }
 
@@ -1498,6 +2055,12 @@ f vl_pass2(gadai ubah k: VlKeadaan) hasil nol {
 }
 
 f vl_pass2_token(gadai ubah k: VlKeadaan, i: angka, dalam: angka, dalam_fn: angka, fn_ret: angka) hasil angka {
+    kalau (larik::ambil(k.tok_jenis, i) == 0 dan i + 3 < k.ntok dan vl_sim(gadai baca k, i + 1) == 58 * 256 + 58 dan larik::ambil(k.tok_jenis, i + 2) == 0 dan vl_sim(gadai baca k, i + 3) == 40) {
+        vl_cek_panggilan_bawaan(gadai ubah k, i + 0)
+        kalau (k.galat != "") {
+            balik i + 1
+        }
+    }
     bk := 0 - 1
     kalau (larik::ambil(k.tok_jenis, i) == 0) {
         bk = vl_cari_bentuk(gadai baca k, i + 0)
@@ -1694,7 +2257,25 @@ f vl_pass2_token(gadai ubah k: VlKeadaan, i: angka, dalam: angka, dalam_fn: angk
 }
 
 f validasi_lanjut(gadai baca sumber: teks) hasil teks {
-    k := VlKeadaan { sumber: sumber, n: 0, ntok: 0, tok_jenis: 0, tok_mulai: 0, tok_akhir: 0, tok_baris: 0, fn_hash: 0, fn_nama: 0, fn_aritas: 0, fn_ret: 0, fn_param_off: 0, fn_jml: 0, param_tipe: 0, param_jml: 0, bk_hash: 0, bk_nama: 0, bk_field_off: 0, bk_field_jml: 0, bk_jml: 0, field_nama: 0, field_tipe: 0, field_jml: 0, var_nama: 0, var_tipe: 0, var_dalam: 0, var_hash: 0, var_jml: 0, pop_hash: 0, pop_slot: 0, pop_jml: 0, galat: "" }
+    balik validasi_lanjut_inti(gadai baca sumber, 0)
+}
+
+f validasi_lanjut_berkas(gadai baca sumber: teks) hasil teks {
+    longgar := 0
+    n_s := teks::panjang(gadai baca sumber)
+    i_s := 0
+    selama (i_s + 9 <= n_s) {
+        awal_s := 0
+        kalau (i_s == 0) { awal_s = 1 }
+        kalau (i_s > 0 dan teks::byte_di(gadai baca sumber, i_s - 1) == 10) { awal_s = 1 }
+        kalau (awal_s == 1 dan teks::potong(gadai baca sumber, i_s, i_s + 9) == "masukan \"") { longgar = 1 }
+        i_s = i_s + 1
+    }
+    balik validasi_lanjut_inti(gadai baca sumber, longgar + 0)
+}
+
+f validasi_lanjut_inti(gadai baca sumber: teks, longgar: angka) hasil teks {
+    k := VlKeadaan { sumber: sumber, n: 0, ntok: 0, tok_jenis: 0, tok_mulai: 0, tok_akhir: 0, tok_baris: 0, fn_hash: 0, fn_nama: 0, fn_aritas: 0, fn_ret: 0, fn_param_off: 0, fn_jml: 0, param_tipe: 0, param_jml: 0, bk_hash: 0, bk_nama: 0, bk_field_off: 0, bk_field_jml: 0, bk_jml: 0, field_nama: 0, field_tipe: 0, field_jml: 0, var_nama: 0, var_tipe: 0, var_dalam: 0, var_hash: 0, var_jml: 0, pop_hash: 0, pop_slot: 0, pop_jml: 0, masukan_berkas: longgar, galat: "" }
     tmp_n := teks::panjang(gadai baca sumber)
     k.n = tmp_n
     tmp_tok_jenis := larik::baru(2097152)
@@ -1746,6 +2327,10 @@ f validasi_lanjut(gadai baca sumber: teks) hasil teks {
         balik k.galat
     }
     vl_pass1(gadai ubah k)
+    kalau (k.galat != "") {
+        balik k.galat
+    }
+    vl_pass_b(gadai ubah k)
     kalau (k.galat != "") {
         balik k.galat
     }

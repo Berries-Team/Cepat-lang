@@ -739,7 +739,7 @@ f hapus_rekursif(ars: angka, path: teks) hasil angka {
     balik rc2
 }
 
-f kutip_shell(s: teks) hasil teks {
+f saring_kutip_shell(s: teks) hasil teks {
     out := "'"
     n := teks::panjang(s)
     i := 0
@@ -756,7 +756,7 @@ f kutip_shell(s: teks) hasil teks {
 }
 
 f jalankan_tangkap(perintah: teks, berkas_keluaran: teks) hasil angka {
-    penuh := perintah + " > " + kutip_shell(berkas_keluaran) + " 2>&1"
+    penuh := perintah + " > " + saring_kutip_shell(berkas_keluaran) + " 2>&1"
     rc := sistem::jalankan(penuh)
     balik rc
 }
@@ -1053,17 +1053,17 @@ f hasil_dari(lolos: angka, gagal: angka, lewati: angka) hasil teks {
 }
 
 f perify_satu(path: teks) hasil angka {
-    perintah := kutip_shell("bin/perify-v4-" + akhiran_ars()) + " " + kutip_shell(path) + " > sementara/uji-perify.log 2>&1"
+    perintah := saring_kutip_shell("bin/perify-v4-" + akhiran_ars()) + " " + saring_kutip_shell(path) + " > sementara/uji-perify.log 2>&1"
     balik sistem::jalankan(perintah)
 }
 
 f audit_satu(path: teks) hasil angka {
-    perintah := kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + kutip_shell(path) + " > sementara/uji-audit.log 2>&1"
+    perintah := saring_kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + saring_kutip_shell(path) + " > sementara/uji-audit.log 2>&1"
     balik sistem::jalankan(perintah)
 }
 
 f guard_penuh() hasil angka {
-    balik sistem::jalankan(kutip_shell("bin/perify-audit-" + akhiran_ars()) + " penuh --saran > sementara/uji-guard.log 2>&1")
+    balik sistem::jalankan(saring_kutip_shell("bin/perify-audit-" + akhiran_ars()) + " penuh --saran > sementara/uji-guard.log 2>&1")
 }
 
 
@@ -1073,21 +1073,21 @@ f kompilasi_dalam(nama: teks, sumber: teks, dir_kerja: teks, perify_gabungan: an
     prefix := ""
     kalau (teks::panjang(dir_kerja) > 0) {
         dir_sementara = dir_kerja + "/sementara"
-        prefix = "cd " + kutip_shell(dir_kerja) + " && "
+        prefix = "cd " + saring_kutip_shell(dir_kerja) + " && "
     }
     buat_dir_rekursif(kode_arsitektur(), dir_sementara)
     jalur_masukan := dir_sementara + "/v5_masukan.vu"
     w_tulis := berkas::tulis(jalur_masukan, sumber)
     kalau (perify_gabungan != 0) {
         perify := akar + "/bin/perify-v4-" + akhiran_ars()
-        rc_p := sistem::jalankan(kutip_shell(perify) + " " + kutip_shell(jalur_masukan) + " > sementara/uji-perify.log 2>&1")
+        rc_p := sistem::jalankan(saring_kutip_shell(perify) + " " + saring_kutip_shell(jalur_masukan) + " > sementara/uji-perify.log 2>&1")
         kalau (rc_p != 0) {
             arus::baris("  perify menolak " + nama)
             balik ""
         }
     }
     compiler := akar + "/bin/vue-elf64-" + akhiran_ars()
-    rc_c := sistem::jalankan(prefix + kutip_shell(compiler) + " > sementara/uji-compiler.log 2>&1")
+    rc_c := sistem::jalankan(prefix + saring_kutip_shell(compiler) + " > sementara/uji-compiler.log 2>&1")
     kalau (rc_c != 0) {
         arus::baris("  compiler menolak " + nama)
         balik ""
@@ -1113,11 +1113,11 @@ f kompilasi_rakitan(nama: teks, sumber: teks, dir_kerja: teks) hasil teks {
 }
 
 f jalankan_elf(path: teks, argumen: teks, batas_detik: angka, out_path: teks) hasil angka {
-    perintah := "timeout " + angka_ke_teks(batas_detik) + " " + kutip_shell("./" + path)
+    perintah := "timeout " + angka_ke_teks(batas_detik) + " " + saring_kutip_shell("./" + path)
     kalau (teks::panjang(argumen) > 0) {
         perintah = perintah + " " + argumen
     }
-    perintah = perintah + " > " + kutip_shell(out_path) + " 2>&1"
+    perintah = perintah + " > " + saring_kutip_shell(out_path) + " 2>&1"
     balik sistem::jalankan(perintah)
 }
 
@@ -1225,6 +1225,42 @@ f dalam_daftar(daftar: teks, item: teks) hasil angka {
 }
 
 
+f saring_jalur_runner(x: teks) hasil teks {
+    n := teks::panjang(x)
+    kalau (n < 1 atau n > 4096) {
+        balik ""
+    }
+    kalau (teks::byte_di(x, 0) == 47) {
+        balik ""
+    }
+    seg_panjang := 0
+    seg_titik := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(x, i)
+        kalau (b < 32 atau b == 127 atau b == 92 atau b == 34 atau b == 39) {
+            balik ""
+        }
+        kalau (b == 47) {
+            kalau (seg_panjang == 2 dan seg_titik == 2) {
+                balik ""
+            }
+            seg_panjang = 0
+            seg_titik = 0
+        } kalau tidak {
+            seg_panjang = seg_panjang + 1
+            kalau (b == 46) {
+                seg_titik = seg_titik + 1
+            }
+        }
+        i = i + 1
+    }
+    kalau (seg_panjang == 2 dan seg_titik == 2) {
+        balik ""
+    }
+    balik x
+}
+
 f resolver_inline_berkas(path: teks, keadaan: teks) hasil teks {
     selesai := potong_kolom(keadaan, 0, teks::dari_byte(1))
     proses := potong_kolom(keadaan, 1, teks::dari_byte(1))
@@ -1240,7 +1276,8 @@ f resolver_inline_berkas(path: teks, keadaan: teks) hasil teks {
         balik ""
     }
     proses = proses + path + "\n"
-    isi := berkas::baca(path)
+    path_aman := saring_jalur_runner(path)
+    isi := berkas::baca(path_aman)
     dir := dir_dari(path)
     hasil := ""
     n := teks::panjang(isi)
@@ -1268,7 +1305,8 @@ f resolver_inline_berkas(path: teks, keadaan: teks) hasil teks {
                     norm = target
                 }
                 keadaan2 := selesai + teks::dari_byte(1) + proses
-                sub := resolver_inline_berkas(norm, keadaan2)
+                norm_aman := saring_jalur_runner(norm)
+                sub := resolver_inline_berkas(norm_aman, keadaan2)
                 kalau (teks::panjang(sub) == 0) {
                     balik ""
                 }
@@ -1325,7 +1363,8 @@ f resolver_post_berkas(path: teks, keadaan: teks) hasil teks {
         balik ""
     }
     proses = proses + path + "\n"
-    isi := berkas::baca(path)
+    path_aman := saring_jalur_runner(path)
+    isi := berkas::baca(path_aman)
     dir := dir_dari(path)
     hasil := ""
     n := teks::panjang(isi)
@@ -1353,7 +1392,8 @@ f resolver_post_berkas(path: teks, keadaan: teks) hasil teks {
                     norm = target
                 }
                 keadaan2 := selesai + teks::dari_byte(1) + proses
-                sub := resolver_post_berkas(norm, keadaan2)
+                norm_aman := saring_jalur_runner(norm)
+                sub := resolver_post_berkas(norm_aman, keadaan2)
                 kalau (teks::panjang(sub) == 0) {
                     balik ""
                 }
@@ -1466,9 +1506,6 @@ f rakit_marker(path_uji: teks, marker: teks, includes: teks) hasil teks {
             awal = i + 1
         }
         i = i + 1
-    }
-    kalau (ketemu == 0) {
-        balik ""
     }
     hasil := kepala
     m := teks::panjang(includes)
@@ -1632,7 +1669,7 @@ f suite_vdk(filter: teks) hasil teks {
                             out := "sementara/uji-" + nama + ".log"
                             rc := 1
                             kalau (teks::panjang(dir_kerja) > 0) {
-                                perintah := "cd " + kutip_shell(dir_kerja) + " && timeout 60 " + kutip_shell(akar_abs() + "/" + elf)
+                                perintah := "cd " + saring_kutip_shell(dir_kerja) + " && timeout 60 " + saring_kutip_shell(akar_abs() + "/" + elf)
                                 rc = jalankan_tangkap(perintah, out)
                             } kalau tidak {
                                 rc = jalankan_elf(elf, "", 60, out)
@@ -1752,7 +1789,7 @@ f suite_escape() hasil teks {
 
     w2 := berkas::tulis("sementara/v5_masukan.vu", buruk)
     hapus1 := hapus_jalur(kode_arsitektur(), "sementara/v5_keluaran.elf")
-    rc_c := sistem::jalankan(kutip_shell("bin/vue-elf64-" + akhiran_ars()) + " > sementara/uji-compiler.log 2>&1")
+    rc_c := sistem::jalankan(saring_kutip_shell("bin/vue-elf64-" + akhiran_ars()) + " > sementara/uji-compiler.log 2>&1")
     ok3 := 0
     kalau (rc_c != 0 dan adalah_berkas_biasa(kode_arsitektur(), "sementara/v5_keluaran.elf") == 0) {
         ok3 = 1
@@ -1919,7 +1956,7 @@ f suite_batch_ui() hasil teks {
     kalau (teks::panjang(sumber) > 0) {
         elf := kompilasi_rakitan("batch_ui", sumber, dir_kerja)
         kalau (teks::panjang(elf) > 0) {
-            perintah := "cd " + kutip_shell(dir_kerja) + " && timeout 60 " + kutip_shell(akar_abs() + "/" + elf)
+            perintah := "cd " + saring_kutip_shell(dir_kerja) + " && timeout 60 " + saring_kutip_shell(akar_abs() + "/" + elf)
             rc := jalankan_tangkap(perintah, "sementara/uji-batch-ui.log")
             isi_out := berkas::baca("sementara/uji-batch-ui.log")
             kalau (rc == 0 dan berisi(isi_out, "FAIL") == 0) {
@@ -1977,7 +2014,7 @@ f fnv1a_teks(s: teks) hasil angka {
     i := 0
     selama (i < n) {
         h = bit::xor(h, teks::byte_di(s, i))
-        h = h * 1099511628211
+        h = bit::kali_bungkus(h, 1099511628211)
         i = i + 1
     }
     balik h
@@ -2023,7 +2060,7 @@ f arm_kompilasi_saja(path: teks) hasil angka {
     w := berkas::tulis("sementara/v5_masukan.vu", sumber)
     hapus1 := hapus_jalur(kode_arsitektur(), "sementara/v5_keluaran.elf")
     arm_python := env_ambil("VUE_ARM_PYTHON")
-    perintah := kutip_shell(arm_python) + " " + kutip_shell(env_ambil("VUE_ARMRUN")) + " bin/vue-elf64-arm64 " + kutip_shell(akar_abs()) + " vue-elf64-arm64"
+    perintah := saring_kutip_shell(arm_python) + " " + saring_kutip_shell(env_ambil("VUE_ARMRUN")) + " bin/vue-elf64-arm64 " + saring_kutip_shell(akar_abs()) + " vue-elf64-arm64"
     rc := jalankan_tangkap(perintah, "sementara/uji-arm.log")
     kalau (rc != 0 atau adalah_berkas_biasa(kode_arsitektur(), "sementara/v5_keluaran.elf") == 0) {
         balik 0
@@ -2036,7 +2073,7 @@ f arm_kompilasi_jalankan(path: teks, marker: teks) hasil angka {
         balik 0
     }
     arm_python := env_ambil("VUE_ARM_PYTHON")
-    perintah := kutip_shell(arm_python) + " " + kutip_shell(env_ambil("VUE_ARMRUN")) + " sementara/v5_keluaran.elf " + kutip_shell(akar_abs()) + " prog"
+    perintah := saring_kutip_shell(arm_python) + " " + saring_kutip_shell(env_ambil("VUE_ARMRUN")) + " sementara/v5_keluaran.elf " + saring_kutip_shell(akar_abs()) + " prog"
     rc := jalankan_tangkap(perintah, "sementara/uji-arm-run.log")
     isi := berkas::baca("sementara/uji-arm-run.log")
     kalau (rc != 0 atau berisi(isi, marker) == 0) {
@@ -2098,7 +2135,7 @@ f suite_bagian_b() hasil teks {
     lolos = lolos + cek_cetak("bagian-b interop gzip dua arah", ok_gz)
     kalau (ok_gz == 0) { gagal = gagal + 1 }
 
-    rc_q := jalankan_tangkap("sqlite3 sementara/uji_vue.db " + kutip_shell("SELECT count(*) FROM pengguna; SELECT nama, umur, kota FROM pengguna WHERE nama LIKE 'Budi%'; SELECT length(nama) FROM pengguna WHERE umur = 999; PRAGMA integrity_check;"), "sementara/uji-sqlite.log")
+    rc_q := jalankan_tangkap("sqlite3 sementara/uji_vue.db " + saring_kutip_shell("SELECT count(*) FROM pengguna; SELECT nama, umur, kota FROM pengguna WHERE nama LIKE 'Budi%'; SELECT length(nama) FROM pengguna WHERE umur = 999; PRAGMA integrity_check;"), "sementara/uji-sqlite.log")
     isi_q := berkas::baca("sementara/uji-sqlite.log")
     ok_db := 0
     kalau (rc_q == 0 dan berisi(isi_q, "302") != 0 dan berisi(isi_q, "Budi O'Brien|21|") != 0 dan berisi(isi_q, "6000") != 0 dan berisi(isi_q, "ok") != 0) {
@@ -2129,19 +2166,19 @@ f suite_bagian_b() hasil teks {
             rc_start := sistem::jalankan("timeout 60 ./" + elf_web + " 18081 > sementara/uji-web.log 2>&1 & echo $! > sementara/uji-web.pid")
             tidur_ms(kode_arsitektur(), 700)
             base := "http://127.0.0.1:18081"
-            r1 := jalankan_tangkap("curl -s --max-time 5 " + kutip_shell(base + "/?nama=%3Cscript%3Ealert(1)%3C/script%3E"), "sementara/uji-web1.log")
+            r1 := jalankan_tangkap("curl -s --max-time 5 " + saring_kutip_shell(base + "/?nama=%3Cscript%3Ealert(1)%3C/script%3E"), "sementara/uji-web1.log")
             b1 := berkas::baca("sementara/uji-web1.log")
-            r2 := jalankan_tangkap("curl -s -i --max-time 5 " + kutip_shell(base + "/_vue3/runtime.js"), "sementara/uji-web2.log")
+            r2 := jalankan_tangkap("curl -s -i --max-time 5 " + saring_kutip_shell(base + "/_vue3/runtime.js"), "sementara/uji-web2.log")
             b2 := berkas::baca("sementara/uji-web2.log")
-            r3 := jalankan_tangkap("curl -s --max-time 5 " + kutip_shell(base + "/pengguna/42"), "sementara/uji-web3.log")
+            r3 := jalankan_tangkap("curl -s --max-time 5 " + saring_kutip_shell(base + "/pengguna/42"), "sementara/uji-web3.log")
             b3 := berkas::baca("sementara/uji-web3.log")
-            r4 := jalankan_tangkap("curl -s --max-time 5 " + kutip_shell(base + "/formulir"), "sementara/uji-web4.log")
+            r4 := jalankan_tangkap("curl -s --max-time 5 " + saring_kutip_shell(base + "/formulir"), "sementara/uji-web4.log")
             b4 := berkas::baca("sementara/uji-web4.log")
-            r5 := jalankan_tangkap("curl -s --max-time 5 -X POST --data " + kutip_shell("nama=Budi+%3Cb%3E&email=budi%40contoh.id&_csrf=contoh-token-csrf") + " " + kutip_shell(base + "/formulir"), "sementara/uji-web5.log")
+            r5 := jalankan_tangkap("curl -s --max-time 5 -X POST --data " + saring_kutip_shell("nama=Budi+%3Cb%3E&email=budi%40contoh.id&_csrf=contoh-token-csrf") + " " + saring_kutip_shell(base + "/formulir"), "sementara/uji-web5.log")
             b5 := berkas::baca("sementara/uji-web5.log")
-            r6 := jalankan_tangkap("curl -s -i --max-time 5 -X POST --data " + kutip_shell("nama=X&email=bukan&_csrf=salah") + " " + kutip_shell(base + "/formulir"), "sementara/uji-web6.log")
+            r6 := jalankan_tangkap("curl -s -i --max-time 5 -X POST --data " + saring_kutip_shell("nama=X&email=bukan&_csrf=salah") + " " + saring_kutip_shell(base + "/formulir"), "sementara/uji-web6.log")
             b6 := berkas::baca("sementara/uji-web6.log")
-            r7 := jalankan_tangkap("curl -s -i --max-time 5 " + kutip_shell(base + "/tidak-ada"), "sementara/uji-web7.log")
+            r7 := jalankan_tangkap("curl -s -i --max-time 5 " + saring_kutip_shell(base + "/tidak-ada"), "sementara/uji-web7.log")
             b7 := berkas::baca("sementara/uji-web7.log")
             rc_kill := sistem::jalankan("kill $(cat sementara/uji-web.pid) 2>/dev/null; true")
             ok_web = 1
@@ -2913,20 +2950,21 @@ f suite_registry() hasil teks {
     akar := akar_abs()
     td_abs := akar + "/" + td
     log := "sementara/uji-registry.log"
-    rc1 := perintah_rc("openssl genpkey -algorithm ED25519 -out " + td + "/kunci.pem && openssl pkey -in " + td + "/kunci.pem -pubout -out " + td + "/kunci.pub && chmod 600 " + td + "/kunci.pem", log)
+    rc1 := perintah_rc("openssl genpkey -algorithm ED25519 -out " + td + "/kunci.pem && openssl pkey -in " + td + "/kunci.pem -pubout -out " + td + "/kunci.pub", log)
+    c_kunci := chmod_jalur(kode_arsitektur(), td + "/kunci.pem", 384)
     rc_pin := jalankan_tangkap("openssl pkey -pubin -in " + td + "/kunci.pub -outform DER | sha256sum | cut -d' ' -f1", "sementara/uji-pin.log")
     isi_pin := berkas::baca("sementara/uji-pin.log")
     pin := pangkas(isi_pin)
     w_sh := berkas::tulis(td + "/sumber-paket/utama.sh", "#!/bin/sh\necho HALO_PAKET\n")
     q := teks::dari_byte(34)
     w_vu := berkas::tulis(td + "/sumber-paket/utama.vu", "masukan <arus>\nfu() hasil angka {\n    arus::baris(" + q + "HALO_PAKET" + q + ")\n    balik 0\n}\n")
-    env := "BERRIES_HOME=" + kutip_shell(td_abs + "/berries-home") + " BR_PKG_DIR=" + kutip_shell(akar + "/tools/berries_pkg") + " "
-    rc_pack := perintah_rc(env + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + kutip_shell(td_abs + "/sumber-paket") + " halo 1.2.3 halo utama.sh " + kutip_shell(td_abs + "/kunci.pem") + " " + kutip_shell(td_abs + "/halo-1.2.3.vpkg"), log)
+    env := "BERRIES_HOME=" + saring_kutip_shell(td_abs + "/berries-home") + " BR_PKG_DIR=" + saring_kutip_shell(akar + "/tools/berries_pkg") + " "
+    rc_pack := perintah_rc(env + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + saring_kutip_shell(td_abs + "/sumber-paket") + " halo 1.2.3 halo utama.sh " + saring_kutip_shell(td_abs + "/kunci.pem") + " " + saring_kutip_shell(td_abs + "/halo-1.2.3.vpkg"), log)
     rc_copy := sistem::jalankan("cp " + td + "/halo-1.2.3.vpkg " + td + "/registry/halo-1.2.3.vpkg")
     w_pass := berkas::tulis(td + "/passphrase.txt", "frasa-sandi-uji-panjang\n")
     c_pass := chmod_jalur(kode_arsitektur(), td + "/passphrase.txt", 384)
     w_salah := berkas::tulis(td + "/salah.txt", "frasa-sandi-yang-salah\n")
-    reg := kutip_shell("bin/br-registry-" + akhiran_ars())
+    reg := saring_kutip_shell("bin/br-registry-" + akhiran_ars())
     rc_ks := perintah_rc(reg + " buat-keystore --kunci " + td + "/kunci.pem --keluar " + td + "/kunci.keystore --passphrase-file " + td + "/passphrase.txt", log)
     mode_ks := stat_mode(kode_arsitektur(), td + "/kunci.keystore", 1)
     ok_ks := 0
@@ -2941,11 +2979,11 @@ f suite_registry() hasil teks {
     lolos = lolos + cek_cetak("registry passphrase salah ditolak", ok_salah)
     kalau (ok_salah == 0) { gagal = gagal + 1 }
     rc_idx := perintah_rc(reg + " buat-indeks --direktori " + td + "/registry --nama-registry uji-lokal --urutan 1 --keluar " + td + "/registry/indeks.txt --keystore " + td + "/kunci.keystore --passphrase-file " + td + "/passphrase.txt", log)
-    verif := " --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin " + pin
+    verif := " --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin " + saring_kutip_shell(pin)
     rc_ver := perintah_rc(reg + " verifikasi-indeks" + verif + " --direktori " + td + "/registry --state " + td + "/state.txt", log)
     rc_pin_salah := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin 0000000000000000000000000000000000000000000000000000000000000000", log)
     rc_idx2 := perintah_rc(reg + " buat-indeks --direktori " + td + "/registry --nama-registry uji-lokal --urutan 2 --keluar " + td + "/indeks2.txt --keystore " + td + "/kunci.keystore --passphrase-file " + td + "/passphrase.txt", log)
-    rc_ver2 := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/indeks2.txt --pubkey " + td + "/kunci.pub --pin " + pin + " --state " + td + "/state.txt", log)
+    rc_ver2 := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin " + saring_kutip_shell(pin) + " --state " + td + "/state.txt", log)
     rc_rollback := perintah_rc(reg + " verifikasi-indeks" + verif + " --state " + td + "/state.txt", log)
     indeks_asli := berkas::baca(td + "/registry/indeks.txt")
     indeks_ubah := ganti_teks(indeks_asli, "1.2.3", "9.9.9")
@@ -2975,8 +3013,8 @@ f suite_registry() hasil teks {
     w_paket_pulih := berkas::tulis(td + "/registry/halo-1.2.3.vpkg", paket_asli)
     rc_pasang := perintah_rc(env + reg + " pasang-lokal" + verif + " --direktori " + td + "/registry --lock " + td + "/berries.lock --nama halo", "sementara/uji-pasang.log")
     isi_pasang := berkas::baca("sementara/uji-pasang.log")
-    env2 := env + "BERRIES_PUBKEY=" + kutip_shell(td_abs + "/kunci.pub") + " BERRIES_PUBKEY_SHA256=" + pin + " "
-    rc_dispatch := perintah_rc(env2 + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch halo", "sementara/uji-dispatch.log")
+    env2 := env + "BERRIES_PUBKEY=" + saring_kutip_shell(td_abs + "/kunci.pub") + " BERRIES_PUBKEY_SHA256=" + saring_kutip_shell(pin) + " "
+    rc_dispatch := perintah_rc(env2 + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch halo", "sementara/uji-dispatch.log")
     isi_dispatch := berkas::baca("sementara/uji-dispatch.log")
     ok_pasang := 0
     kalau (rc_pasang_rusak != 0 dan rc_pasang == 0 dan berisi(isi_pasang, "terpasang") != 0 dan rc_dispatch == 0 dan berisi(isi_dispatch, "HALO_PAKET") != 0) {
@@ -2996,7 +3034,7 @@ f suite_silang() hasil teks {
     buat_dir_rekursif(kode_arsitektur(), td)
     q := teks::dari_byte(34)
     w_halo := berkas::tulis(td + "/halo.vu", "masukan <arus>\nfu() hasil angka {\n    arus::baris(" + q + "HALO_SILANG" + q + ")\n    balik 7\n}\n")
-    rc_silang := perintah_rc(kutip_shell("bin/br-silang-" + akhiran_ars()) + " bangun --target x86_64 --debug --keluar " + td + "/halo.elf --sumber " + td + "/halo.vu", "sementara/uji-silang.log")
+    rc_silang := perintah_rc(saring_kutip_shell("bin/br-silang-" + akhiran_ars()) + " bangun --target x86_64 --debug --keluar " + td + "/halo.elf --sumber " + td + "/halo.vu", "sementara/uji-silang.log")
     isi_silang := berkas::baca("sementara/uji-silang.log")
     rc_jalan := jalankan_tangkap("./" + td + "/halo.elf", "sementara/uji-silang-run.log")
     isi_jalan := berkas::baca("sementara/uji-silang-run.log")
@@ -3022,11 +3060,11 @@ f suite_silang() hasil teks {
         kalau (ok2 == 0) { gagal = gagal + 1 }
     }
     w_header := berkas::tulis(td + "/ffi.h", "long vue_ffi_tambah(long a, long b);\nint vue_ffi_cek(const char *nama, unsigned long panjang);\nvoid vue_ffi_selesai(void);\n")
-    rc_bind := perintah_rc(kutip_shell("bin/br-silang-" + akhiran_ars()) + " ffi-binding --header " + td + "/ffi.h --keluar " + td + "/binding.vu", "sementara/uji-binding.log")
+    rc_bind := perintah_rc(saring_kutip_shell("bin/br-silang-" + akhiran_ars()) + " ffi-binding --header " + td + "/ffi.h --keluar " + td + "/binding.vu", "sementara/uji-binding.log")
     isi_bind := berkas::baca(td + "/binding.vu")
     rc_perify_bind := perify_satu(td + "/binding.vu")
     w_rusak := berkas::tulis(td + "/rusak.h", "int f(const char *fmt, ...);\n")
-    rc_variadic := perintah_rc(kutip_shell("bin/br-silang-" + akhiran_ars()) + " ffi-binding --header " + td + "/rusak.h --keluar " + td + "/rusak.vu", "sementara/uji-binding-rusak.log")
+    rc_variadic := perintah_rc(saring_kutip_shell("bin/br-silang-" + akhiran_ars()) + " ffi-binding --header " + td + "/rusak.h --keluar " + td + "/rusak.vu", "sementara/uji-binding-rusak.log")
     ok3 := 0
     kalau (rc_bind == 0 dan rc_perify_bind == 0 dan berisi(isi_bind, "ffi_vue_ffi_tambah") != 0 dan berisi(isi_bind, "ffi_vue_ffi_cek") != 0 dan berisi(isi_bind, "ffi_vue_ffi_selesai") != 0 dan rc_variadic != 0) {
         ok3 = 1
@@ -3042,7 +3080,7 @@ f suite_silang() hasil teks {
         arus::baris("LEWATI bagian-c smoke arm64 emulator host VUE_ARMRUN tidak tersedia")
         lewati = lewati + 1
     } kalau tidak {
-        rc_arm := perintah_rc("timeout 900 " + kutip_shell("bin/br-silang-" + akhiran_ars()) + " bangun --target arm64 --emulasi --keluar sementara/tes_smoke_arm-arm64.elf --sumber uji/bagian_c/tes_smoke_arm.vu", "sementara/uji-smoke-arm.log")
+        rc_arm := perintah_rc("timeout 900 " + saring_kutip_shell("bin/br-silang-" + akhiran_ars()) + " bangun --target arm64 --emulasi --keluar sementara/tes_smoke_arm-arm64.elf --sumber uji/bagian_c/tes_smoke_arm.vu", "sementara/uji-smoke-arm.log")
         isi_arm := berkas::baca("sementara/uji-smoke-arm.log")
         ok4 := 0
         kalau (rc_arm == 0 dan berisi(isi_arm, "OK silang") != 0 dan berisi(isi_arm, "SMOKE_ARM_OK") != 0) {
@@ -3162,7 +3200,7 @@ f suite_lsp(td: teks) hasil teks {
     masuk = masuk + lsp_bingkai("{" + q + "jsonrpc" + q + ": " + q + "2.0" + q + ", " + q + "id" + q + ": 6, " + q + "method" + q + ": " + q + "shutdown" + q + ", " + q + "params" + q + ": null}")
     masuk = masuk + lsp_bingkai("{" + q + "jsonrpc" + q + ": " + q + "2.0" + q + ", " + q + "method" + q + ": " + q + "exit" + q + ", " + q + "params" + q + ": null}")
     w_masuk := berkas::tulis(td + "/lsp-masuk.bin", masuk)
-    rc := perintah_rc("timeout 60 " + kutip_shell("bin/br-lsp-" + akhiran_ars()) + " < " + td + "/lsp-masuk.bin", "sementara/uji-lsp.log")
+    rc := perintah_rc("timeout 60 " + saring_kutip_shell("bin/br-lsp-" + akhiran_ars()) + " < " + td + "/lsp-masuk.bin", "sementara/uji-lsp.log")
     keluar := berkas::baca("sementara/uji-lsp.log")
     ok := 0
     kalau (rc == 0) { ok = 1 }
@@ -3206,7 +3244,7 @@ f suite_cache(td: teks) hasil teks {
     w_utama := berkas::tulis(utama, "masukan <arus>\nmasukan " + q + "modul.vu" + q + "\nfu() hasil angka {\n    arus::baris(tambah_satu(41))\n    balik 0\n}\n")
     compiler := "bin/vue-elf64-" + akhiran_ars()
     ars := akhiran_ars()
-    cache_cli := kutip_shell("bin/br-cache-" + akhiran_ars())
+    cache_cli := saring_kutip_shell("bin/br-cache-" + akhiran_ars())
     rc1 := perintah_rc(cache_cli + " cek " + utama + " " + compiler + " " + ars, "sementara/uji-cache.log")
     isi1 := berkas::baca("sementara/uji-cache.log")
     ok := 0
@@ -3232,7 +3270,7 @@ f suite_cache(td: teks) hasil teks {
     rc_simpan2 := perintah_rc(cache_cli + " simpan " + utama + " " + compiler + " " + ars + " " + elf + " --uji-lolos", "sementara/uji-cache.log")
     rc4 := perintah_rc(cache_cli + " cek " + utama + " " + compiler + " " + ars, "sementara/uji-cache4.log")
     isi4 := berkas::baca("sementara/uji-cache4.log")
-    elf_cache := potong_kolom(potong_kolom(isi4, 0, "\n"), 1, " ")
+    elf_cache := saring_jalur(potong_kolom(potong_kolom(isi4, 0, "\n"), 1, " "))
     ok = 0
     kalau (teks::panjang(elf_cache) > 0) {
         isi_elf := berkas::baca(elf_cache)
@@ -3281,7 +3319,7 @@ f suite_bagian_a() hasil teks {
         kode := potong_kolom(kode_list, idx, " ")
         baris_harap := potong_kolom(baris_list, idx, " ")
         w := berkas::tulis(td + "/diag.vu", sumber)
-        rc := perintah_rc(kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu", "sementara/uji-diag.log")
+        rc := perintah_rc(saring_kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu", "sementara/uji-diag.log")
         isi := berkas::baca("sementara/uji-diag.log")
         ok := 0
         kalau (rc != 0 dan berisi(isi, "[" + kode + "]") != 0 dan berisi(isi, "diag.vu:" + baris_harap + ":") != 0 dan berisi(isi, "saran:") != 0) {
@@ -3294,7 +3332,7 @@ f suite_bagian_a() hasil teks {
 
     w_sumber := berkas::tulis(td + "/diag.vu", "x := 1\n")
     w_log := berkas::tulis(td + "/backend.log", "[VUE002] sementara/v5_masukan.vu:3:12: galat: escape teks tidak dikenal\nsaran: x\n")
-    rc_log := perintah_rc(kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu --log " + td + "/backend.log", "sementara/uji-diag.log")
+    rc_log := perintah_rc(saring_kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu --log " + td + "/backend.log", "sementara/uji-diag.log")
     isi_log := berkas::baca("sementara/uji-diag.log")
     ok_log := 0
     kalau (berisi(isi_log, "VUE002") != 0 dan berisi(isi_log, ":3:12") != 0) {
@@ -3303,7 +3341,7 @@ f suite_bagian_a() hasil teks {
     lolos = lolos + cek_cetak("bagian-a urai log backend", ok_log)
     kalau (ok_log == 0) { gagal = gagal + 1 }
     w_log2 := berkas::tulis(td + "/backend2.log", "GALAT_SINTAKS: literal desimal belum didukung\n")
-    rc_log2 := perintah_rc(kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu --log " + td + "/backend2.log", "sementara/uji-diag2.log")
+    rc_log2 := perintah_rc(saring_kutip_shell("bin/br-diagnostik-" + akhiran_ars()) + " " + td + "/diag.vu --log " + td + "/backend2.log", "sementara/uji-diag2.log")
     isi_log2 := berkas::baca("sementara/uji-diag2.log")
     ok_log2 := 0
     kalau (berisi(isi_log2, "VUE007") != 0) {
@@ -3326,10 +3364,10 @@ f suite_bagian_a() hasil teks {
                 nama = teks::potong(baris_dir, spasi + 1, teks::panjang(baris_dir))
             }
             kalau (akhiran(nama, ".vu") != 0) {
-                rc_f1 := perintah_rc(kutip_shell("bin/br-format-" + akhiran_ars()) + " contoh/dasar/" + nama, "sementara/uji-fmt1.log")
+                rc_f1 := perintah_rc(saring_kutip_shell("bin/br-format-" + akhiran_ars()) + " contoh/dasar/" + nama, "sementara/uji-fmt1.log")
                 fmt1 := berkas::baca("sementara/uji-fmt1.log")
                 w_fmt := berkas::tulis(td + "/fmt.vu", fmt1)
-                rc_f2 := perintah_rc(kutip_shell("bin/br-format-" + akhiran_ars()) + " " + td + "/fmt.vu", "sementara/uji-fmt2.log")
+                rc_f2 := perintah_rc(saring_kutip_shell("bin/br-format-" + akhiran_ars()) + " " + td + "/fmt.vu", "sementara/uji-fmt2.log")
                 fmt2 := berkas::baca("sementara/uji-fmt2.log")
                 ok := 0
                 kalau (rc_f1 == 0 dan rc_f2 == 0 dan fmt1 == fmt2 dan teks::panjang(fmt1) > 0) {
@@ -3344,7 +3382,7 @@ f suite_bagian_a() hasil teks {
     }
     mentah := "masukan <arus>\nfu() hasil angka {\nx:=1\nkalau(x==1){arus::baris( " + q + "a" + q + " )}\nbalik 0\n}\n"
     w_mentah := berkas::tulis(td + "/mentah.vu", mentah)
-    rc_fmt := perintah_rc(kutip_shell("bin/br-format-" + akhiran_ars()) + " " + td + "/mentah.vu", "sementara/uji-fmt.log")
+    rc_fmt := perintah_rc(saring_kutip_shell("bin/br-format-" + akhiran_ars()) + " " + td + "/mentah.vu", "sementara/uji-fmt.log")
     hasil_fmt := berkas::baca("sementara/uji-fmt.log")
     ok_fmt := 0
     kalau (berisi(hasil_fmt, "    x := 1\n") != 0 dan berisi(hasil_fmt, "kalau (x == 1) { arus::baris(" + q + "a" + q + ") }") != 0) {
@@ -3398,11 +3436,11 @@ f suite_br_pkg() hasil teks {
     td_abs := akar + "/" + td
     log := "sementara/uji-br-pkg.log"
     q := teks::dari_byte(34)
-    env := "BR_PKG_DIR=" + kutip_shell(akar + "/tools/berries_pkg") + " BERRIES_HOME=" + kutip_shell(td_abs + "/berries") + " "
-    awalan := env + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " "
+    env := "BR_PKG_DIR=" + saring_kutip_shell(akar + "/tools/berries_pkg") + " BERRIES_HOME=" + saring_kutip_shell(td_abs + "/berries") + " "
+    awalan := env + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " "
 
-        rc_gen := perintah_rc(env + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " gen-keys " + kutip_shell(td_abs + "/keys"), log)
-        rc_gen2 := perintah_rc(env + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " gen-keys " + kutip_shell(td_abs + "/keys"), log)
+        rc_gen := perintah_rc(env + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " gen-keys " + saring_kutip_shell(td_abs + "/keys"), log)
+        rc_gen2 := perintah_rc(env + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " gen-keys " + saring_kutip_shell(td_abs + "/keys"), log)
     ok := 0
     kalau (rc_gen == 0 dan rc_gen2 != 0) { ok = 1 }
     lolos = lolos + cek_cetak("br-pkg gen keys timpa ditolak", ok)
@@ -3410,14 +3448,14 @@ f suite_br_pkg() hasil teks {
     rc_pin := jalankan_tangkap("openssl pkey -pubin -in " + td + "/keys/ed25519-pub.pem -outform DER | sha256sum | cut -d' ' -f1", "sementara/uji-pkg-pin.log")
     isi_pin := berkas::baca("sementara/uji-pkg-pin.log")
     pin := pangkas(isi_pin)
-    env_pin := env + "BERRIES_PUBKEY=" + kutip_shell(td_abs + "/keys/ed25519-pub.pem") + " BERRIES_PUBKEY_SHA256=" + pin + " "
+    env_pin := env + "BERRIES_PUBKEY=" + saring_kutip_shell(td_abs + "/keys/ed25519-pub.pem") + " BERRIES_PUBKEY_SHA256=" + saring_kutip_shell(pin) + " "
     w_sh := berkas::tulis(td + "/src-uji/jalan.sh", "echo halo-paket\n")
     w_vu := berkas::tulis(td + "/src-uji/modul.vu", "fu() hasil angka {\n    balik 0\n}\n")
-        rc_pack := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + kutip_shell(td_abs + "/src-uji") + " uji 1.0 uji jalan.sh " + kutip_shell(td_abs + "/keys/ed25519-priv.pem") + " " + kutip_shell(td_abs + "/uji.vpkg"), log)
-    env_nopin := env + "BERRIES_PUBKEY=" + kutip_shell(td_abs + "/keys/ed25519-pub.pem") + " "
-        rc_nopin := perintah_rc(env_nopin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + kutip_shell(td_abs + "/uji.vpkg"), log)
-        rc_install := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + kutip_shell(td_abs + "/uji.vpkg"), log)
-        rc_dispatch := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch " + "uji", "sementara/uji-pkg-dispatch.log")
+        rc_pack := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + saring_kutip_shell(td_abs + "/src-uji") + " uji 1.0 uji jalan.sh " + saring_kutip_shell(td_abs + "/keys/ed25519-priv.pem") + " " + saring_kutip_shell(td_abs + "/uji.vpkg"), log)
+    env_nopin := env + "BERRIES_PUBKEY=" + saring_kutip_shell(td_abs + "/keys/ed25519-pub.pem") + " "
+        rc_nopin := perintah_rc(env_nopin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/uji.vpkg"), log)
+        rc_install := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/uji.vpkg"), log)
+        rc_dispatch := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch " + "uji", "sementara/uji-pkg-dispatch.log")
     isi_dispatch := berkas::baca("sementara/uji-pkg-dispatch.log")
     ok = 0
     kalau (rc_pack == 0 dan rc_nopin != 0 dan rc_install == 0 dan rc_dispatch == 0 dan berisi(isi_dispatch, "halo-paket") != 0) { ok = 1 }
@@ -3425,14 +3463,14 @@ f suite_br_pkg() hasil teks {
     kalau (ok == 0) { gagal = gagal + 1 }
     entry := td + "/berries/paket/uji/jalan.sh"
     w_jahat := berkas::tulis(entry, "echo jahat\n")
-        rc_tamper := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch " + "uji", "sementara/uji-pkg-tamper.log")
+        rc_tamper := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch " + "uji", "sementara/uji-pkg-tamper.log")
     isi_tamper := berkas::baca("sementara/uji-pkg-tamper.log")
     ok = 0
     kalau (rc_tamper != 0 dan berisi(isi_tamper, "jahat") == 0) { ok = 1 }
     lolos = lolos + cek_cetak("br-pkg tamper dispatch ditolak", ok)
     kalau (ok == 0) { gagal = gagal + 1 }
     env_http := env_pin + "BERRIES_REPO_URL=http://127.0.0.1:9/paket "
-        rc_http := perintah_rc(env_http + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " fetch " + "uji", "sementara/uji-pkg-http.log")
+        rc_http := perintah_rc(env_http + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " fetch " + "uji", "sementara/uji-pkg-http.log")
     isi_http := berkas::baca("sementara/uji-pkg-http.log")
     ok = 0
     kalau (rc_http != 0 dan berisi(isi_http, "HTTP") != 0) { ok = 1 }
@@ -3449,8 +3487,8 @@ f suite_br_pkg() hasil teks {
     }
     w_bin := berkas::tulis(td + "/src-binpkg/jahat", elf_jahat)
     c_bin := chmod_jalur(kode_arsitektur(), td + "/src-binpkg/jahat", 493)
-        rc_pack2 := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + kutip_shell(td_abs + "/src-binpkg") + " binpkg 1.0 binpkg jalan.sh " + kutip_shell(td_abs + "/keys/ed25519-priv.pem") + " " + kutip_shell(td_abs + "/binpkg.vpkg"), log)
-        rc_install2 := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + kutip_shell(td_abs + "/binpkg.vpkg"), log)
+        rc_pack2 := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + saring_kutip_shell(td_abs + "/src-binpkg") + " binpkg 1.0 binpkg jalan.sh " + saring_kutip_shell(td_abs + "/keys/ed25519-priv.pem") + " " + saring_kutip_shell(td_abs + "/binpkg.vpkg"), log)
+        rc_install2 := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/binpkg.vpkg"), log)
     ok = 0
     kalau (rc_pack2 == 0 dan rc_install2 != 0) { ok = 1 }
     lolos = lolos + cek_cetak("br-pkg biner asing ditolak", ok)
@@ -3479,7 +3517,7 @@ f suite_br_pkg() hasil teks {
     w_manifest := berkas::tulis(td + "/replay/manifest.br", manifest_baru)
     rc_sign := perintah_rc("openssl pkeyutl -sign -inkey " + td + "/keys/ed25519-priv.pem -rawin -in " + td + "/replay/manifest.br -out " + td + "/replay/manifest.br.sig", log)
     rc_tar2 := perintah_rc("tar -czf " + td_abs + "/replay.vpkg -C " + td + "/replay manifest.br manifest.br.sig payload.tar.gz", log)
-        rc_replay := perintah_rc(env_pin + kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + kutip_shell(td_abs + "/replay.vpkg"), log)
+        rc_replay := perintah_rc(env_pin + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/replay.vpkg"), log)
     ok = 0
     kalau (rc_replay != 0) { ok = 1 }
     lolos = lolos + cek_cetak("br-pkg manifest kedaluwarsa ditolak", ok)
@@ -3501,7 +3539,7 @@ f suite_signing() hasil teks {
     td_abs := akar + "/" + td
     log := "sementara/uji-signing.log"
 
-    rc_kunci := perintah_rc("cd " + kutip_shell(td_abs) + " && " + kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/sementara/uji-kunci.log")
+    rc_kunci := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && " + saring_kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/sementara/uji-kunci.log")
     isi_kunci_log := berkas::baca(akar + "/sementara/uji-kunci.log")
     mode_kunci := stat_mode(kode_arsitektur(), td + "/sementara/vdk_rsa_key.hex", 1)
     kunci_teks := berkas::baca(td + "/sementara/vdk_rsa_key.hex")
@@ -3523,17 +3561,17 @@ f suite_signing() hasil teks {
     }
     lolos = lolos + cek_cetak("signing buat kunci 0600 sidik cert", ok)
     kalau (ok == 0) { gagal = gagal + 1 }
-    rc_timpa := perintah_rc("cd " + kutip_shell(td_abs) + " && " + kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/" + log)
+    rc_timpa := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && " + saring_kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/" + log)
     kunci_sesudah := berkas::baca(td + "/sementara/vdk_rsa_key.hex")
     ok = 0
     kalau (rc_timpa != 0 dan kunci_sesudah == kunci_teks) { ok = 1 }
     lolos = lolos + cek_cetak("signing timpa kunci ditolak utuh", ok)
     kalau (ok == 0) { gagal = gagal + 1 }
     td2 := "sementara/uji-signing-symlink"
-    hapus2 := sistem::jalankan("rm " + "-rf sementara/uji-signing-symlink")
+    hapus2 := hapus_rekursif(kode_arsitektur(), "sementara/uji-signing-symlink")
     buat_dir_rekursif(kode_arsitektur(), td2 + "/target")
-    rc_link := sistem::jalankan("ln -s " + kutip_shell(akar + "/" + td2 + "/target") + " " + td2 + "/sementara")
-    rc_sym := perintah_rc("cd " + kutip_shell(akar + "/" + td2) + " && " + kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/" + log)
+    rc_link := sistem::jalankan("ln -s " + saring_kutip_shell(akar + "/" + td2 + "/target") + " " + td2 + "/sementara")
+    rc_sym := perintah_rc("cd " + saring_kutip_shell(akar + "/" + td2) + " && " + saring_kutip_shell(akar + "/bin/br-kunci-apk-" + akhiran_ars()), akar + "/" + log)
     isi_target := daftar_dir(kode_arsitektur(), td2 + "/target")
     ok = 0
     target_pangkas := pangkas(isi_target)
@@ -3544,7 +3582,7 @@ f suite_signing() hasil teks {
     w_manifest := berkas::tulis(td + "/AndroidManifest.xml", "<manifest/>")
     dex := "dex\n035" + teks::dari_byte(0)
     w_dex := berkas::tulis(td + "/classes.dex", dex)
-    rc_zip := perintah_rc("cd " + kutip_shell(td_abs) + " && zip -q hasil/vueapp-unsigned.apk AndroidManifest.xml classes.dex", akar + "/" + log)
+    rc_zip := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && zip -q hasil/vueapp-unsigned.apk AndroidManifest.xml classes.dex", akar + "/" + log)
     ok_perify_signer := 0
     kalau (perify_satu("arsitek-vu/vue-apk-sign-dyn.vu") == 0) {
         ok_perify_signer = 1
@@ -3556,7 +3594,7 @@ f suite_signing() hasil teks {
     elf_signer := kompilasi_teks("signer", sumber_signer, td)
     ok_sign := 0
     kalau (teks::panjang(elf_signer) > 0) {
-        rc_sign := perintah_rc("cd " + kutip_shell(td_abs) + " && timeout 120 " + kutip_shell(akar + "/" + elf_signer), akar + "/sementara/uji-signer.log")
+        rc_sign := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && timeout 120 " + saring_kutip_shell(akar + "/" + elf_signer), akar + "/sementara/uji-signer.log")
         isi_sign := berkas::baca(akar + "/sementara/uji-signer.log")
         signed := berkas::baca(td + "/hasil/vueapp-signed-dyn.apk")
         kalau (rc_sign == 0 dan berisi(isi_sign, "VUE_DYN_SIGN_OK") != 0 dan berisi(signed, "APK Sig Block 42") != 0) {
@@ -3569,7 +3607,7 @@ f suite_signing() hasil teks {
     kunci_rusak := "z" + teks::potong(kunci_teks, 1, teks::panjang(kunci_teks))
     w_rusak := berkas::tulis(td + "/sementara/vdk_rsa_key.hex", kunci_rusak)
     hapus_signed := hapus_jalur(kode_arsitektur(), td + "/hasil/vueapp-signed-dyn.apk")
-    rc_rusak := perintah_rc("cd " + kutip_shell(td_abs) + " && timeout 120 " + kutip_shell(akar + "/" + elf_signer), akar + "/" + log)
+    rc_rusak := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && timeout 120 " + saring_kutip_shell(akar + "/" + elf_signer), akar + "/" + log)
     ok = 0
     kalau (rc_rusak != 0 dan adalah_berkas_biasa(kode_arsitektur(), td + "/hasil/vueapp-signed-dyn.apk") == 0) { ok = 1 }
     lolos = lolos + cek_cetak("signing hex invalid ditolak", ok)
@@ -3589,7 +3627,7 @@ f suite_signing() hasil teks {
         sisa_baris = sisa_baris + 1
     }
     w_dp := berkas::tulis(td + "/sementara/vdk_rsa_key.hex", kunci_dp)
-    rc_dp := perintah_rc("cd " + kutip_shell(td_abs) + " && timeout 120 " + kutip_shell(akar + "/" + elf_signer), akar + "/sementara/uji-signer-dp.log")
+    rc_dp := perintah_rc("cd " + saring_kutip_shell(td_abs) + " && timeout 120 " + saring_kutip_shell(akar + "/" + elf_signer), akar + "/sementara/uji-signer-dp.log")
     isi_dp := berkas::baca(akar + "/sementara/uji-signer-dp.log")
     ok = 0
     kalau (rc_dp != 0 dan berisi(isi_dp, "self-verify") != 0 dan adalah_berkas_biasa(kode_arsitektur(), td + "/hasil/vueapp-signed-dyn.apk") == 0) { ok = 1 }
@@ -3606,14 +3644,14 @@ f suite_signing() hasil teks {
     buat_dir_rekursif(kode_arsitektur(), td3 + "/sementara/bp_cache/bp")
     q := teks::dari_byte(34)
     w_a := berkas::tulis(td3 + "/a.vu", "fu() hasil angka {\n    cmd := sistem::env(" + q + "X" + q + ")\n    x := " + q + "a//b" + q + "\n    sistem::jalankan(\n        cmd)\n    balik 0\n}\n")
-    rc_a := perintah_rc(kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + td3 + "/a.vu", "sementara/uji-audit-a.log")
+    rc_a := perintah_rc(saring_kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + td3 + "/a.vu", "sementara/uji-audit-a.log")
     isi_a := berkas::baca("sementara/uji-audit-a.log")
     ok = 0
     kalau (rc_a != 0 dan berisi(isi_a, "taint") != 0) { ok = 1 }
     lolos = lolos + cek_cetak("signing audit multiline taint", ok)
     kalau (ok == 0) { gagal = gagal + 1 }
     w_b := berkas::tulis(td3 + "/sementara/bp_cache/bp/b.vu", "fu() hasil angka {\n    k := sistem::env(" + q + "X" + q + ")\n    balik 0\n}\n")
-    rc_b := perintah_rc(kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + td3 + "/sementara/bp_cache/bp/b.vu", "sementara/uji-audit-b.log")
+    rc_b := perintah_rc(saring_kutip_shell("bin/perify-audit-" + akhiran_ars()) + " " + td3 + "/sementara/bp_cache/bp/b.vu", "sementara/uji-audit-b.log")
     isi_b := berkas::baca("sementara/uji-audit-b.log")
     ok = 0
     kalau (rc_b != 0 dan berisi(isi_b, "blueprint") != 0) { ok = 1 }
@@ -3937,7 +3975,7 @@ f suite_x509() hasil teks {
     lolos = lolos + cek_cetak("x509 invariant statis", ok_inv)
     kalau (ok_inv == 0) { gagal = gagal + 1 }
     td := "sementara/uji-x509"
-    hapus_lama := sistem::jalankan("rm " + "-rf sementara/uji-x509")
+    hapus_lama := hapus_rekursif(kode_arsitektur(), "sementara/uji-x509")
     buat_dir_rekursif(kode_arsitektur(), td)
     rc_pki := buat_pki_x509(td)
     ok_pki := 0

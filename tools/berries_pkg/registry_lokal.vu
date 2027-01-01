@@ -3586,6 +3586,20 @@ f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka
         kalau (jenis != 45 dan jenis != 100) {
             balik 0
         }
+        kalau (teks::panjang(baris_t) < 10) {
+            balik 0
+        }
+        mi := 1
+        selama (mi < 10) {
+            mb := teks::byte_di(baris_t, mi)
+            kalau (mb != 114 dan mb != 119 dan mb != 120 dan mb != 45) {
+                balik 0
+            }
+            kalau (mi == 8 dan mb == 119) {
+                balik 0
+            }
+            mi = mi + 1
+        }
         kalau (jenis == 100 dan berakhir_dengan(entri, "/") == 0 dan entri != "./") {
             balik 0
         }
@@ -3593,10 +3607,10 @@ f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka
         kalau (ukuran < 0 atau ukuran > maks_bytes) {
             balik 0
         }
-        total = total + ukuran
-        kalau (total > maks_bytes) {
+        kalau (total > maks_bytes - ukuran) {
             balik 0
         }
+        total = total + ukuran
         norm := tar_nama_norm(entri)
         kalau (norm != "") {
             penanda := nl_teks() + norm + nl_teks()
@@ -3612,8 +3626,8 @@ f tar_daftar_aman(daftar: teks, tipe: teks, maks_entri: angka, maks_bytes: angka
 
 f tar_daftar_tipe_reg(ars: angka, path: teks) hasil teks {
     daftar_path := nama_tmp(ars, ".vue31c-tartipe-")
-    cmd := "tar -tvzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null"
-    rc := sistem::jalankan(cmd)
+    cmd := "(ulimit -f 32768; tar --no-wildcards -tvzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null)"
+    rc := jalankan_senyap(cmd)
     kalau (rc != 0) {
         u := unlink_jalur(ars, daftar_path, 0)
         balik gagal_teks("arsip tar tidak dapat dibaca " + path)
@@ -3631,8 +3645,8 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         balik gagal_teks("tar tidak tersedia fail-closed")
     }
     daftar_path := nama_tmp(ars, ".vue31c-tarlist-")
-    cmd_list := "tar -tzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null"
-    rc_list := sistem::jalankan(cmd_list)
+    cmd_list := "(ulimit -f 32768; tar --no-wildcards -tzf " + saring_jalur(path) + " > " + saring_jalur(daftar_path) + " 2>/dev/null)"
+    rc_list := jalankan_senyap(cmd_list)
     kalau (rc_list != 0) {
         u := unlink_jalur(ars, daftar_path, 0)
         balik gagal_teks("vpkg tidak dapat dibaca " + path)
@@ -3647,6 +3661,8 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         balik gagal_teks("vpkg memuat entri tidak aman")
     }
     ada_manifest := 0
+    ada_sig := 0
+    ada_payload := 0
     jumlah := jumlah_baris(daftar)
     idx := 0
     selama (idx < jumlah) {
@@ -3654,14 +3670,20 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
         kalau (entri == "manifest.br") {
             ada_manifest = 1
         }
+        kalau (entri == "manifest.br.sig") {
+            ada_sig = 1
+        }
+        kalau (entri == "payload.tar.gz") {
+            ada_payload = 1
+        }
         idx = idx + 1
     }
-    kalau (ada_manifest == 0) {
-        balik gagal_teks("vpkg tidak memuat manifest.br")
+    kalau (ada_manifest == 0 atau ada_sig == 0 atau ada_payload == 0 atau jumlah != 3) {
+        balik gagal_teks("vpkg tidak lengkap atau memuat entri tambahan")
     }
     manifest_path := nama_tmp(ars, ".vue31c-manifest-")
-    cmd_ext := "tar -xzOf " + saring_jalur(path) + " manifest.br > " + saring_jalur(manifest_path) + " 2>/dev/null"
-    rc_ext := sistem::jalankan(cmd_ext)
+    cmd_ext := "(ulimit -f 256; tar --no-wildcards -xzOf " + saring_jalur(path) + " -- manifest.br > " + saring_jalur(manifest_path) + " 2>/dev/null)"
+    rc_ext := jalankan_senyap(cmd_ext)
     kalau (rc_ext != 0) {
         u3 := unlink_jalur(ars, manifest_path, 0)
         balik gagal_teks("vpkg tidak dapat dibaca " + path)
@@ -3673,6 +3695,9 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
     }
     nama := ""
     versi := ""
+    entry_script := ""
+    dibuat_s := ""
+    kedaluwarsa_s := ""
     terlihat := nl_teks()
     jumlah_b := jumlah_baris(isi)
     bidx := 0
@@ -3695,6 +3720,15 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
             kalau (kunci_b == "versi") {
                 versi = nilai_b
             }
+            kalau (kunci_b == "entry_script") {
+                entry_script = nilai_b
+            }
+            kalau (kunci_b == "dibuat") {
+                dibuat_s = nilai_b
+            }
+            kalau (kunci_b == "kedaluwarsa") {
+                kedaluwarsa_s = nilai_b
+            }
         }
         bidx = bidx + 1
     }
@@ -3703,6 +3737,16 @@ f urai_manifest_vpkg(ars: angka, path: teks) hasil teks {
     }
     kalau (sah_versi(versi) == 0) {
         balik gagal_teks("nama atau versi manifest tidak sah")
+    }
+    kalau (berakhir_dengan(entry_script, ".sh") == 0 atau teks::panjang(entry_script) <= 3) {
+        balik gagal_teks("entry manifest tidak sah wajib skrip sh")
+    }
+    kalau (sah_angka(dibuat_s, 0) == 0 atau sah_angka(kedaluwarsa_s, 0) == 0) {
+        balik gagal_teks("masa berlaku manifest tidak sah")
+    }
+    sekarang := waktu_detik(ars)
+    kalau (urai_angka(dibuat_s) > sekarang + 300 atau urai_angka(kedaluwarsa_s) <= sekarang atau urai_angka(kedaluwarsa_s) <= urai_angka(dibuat_s)) {
+        balik gagal_teks("manifest kedaluwarsa kemungkinan replay ditolak")
     }
     balik nama + "|" + versi
 }
@@ -4245,6 +4289,10 @@ f jalur_br_pkg(ars: angka) hasil teks {
 }
 
 fu() hasil angka {
+    kalau (sistem::arg_jumlah() > 4096) {
+        arus::salah("argumen terlalu banyak dan ditolak fail-closed")
+        balik 2
+    }
     ars := kode_ars()
     kalau (ars == 0) {
         balik 1

@@ -1918,7 +1918,7 @@ f gc_inflate_seg(daftar: angka, jumlah_seg: angka, dst: angka, kap: angka, kerja
 
                                     pola_jarak := 0
                                     kalau (jarak == 1) {
-                                        pola_jarak = mem::baca_u8(dst, sumber) * 72340172838076673
+                                        pola_jarak = bit::kali_bungkus(mem::baca_u8(dst, sumber), 72340172838076673)
                                     } kalau tidak kalau (jarak == 2) {
                                         pola_jarak = bit::and(mem::baca_u64(dst, sumber), 65535) * 281479271743489
                                     } kalau tidak kalau (jarak == 4) {
@@ -2268,9 +2268,159 @@ f gc_png_bebas_pool(pool: angka, kotak: angka) hasil angka {
 }
 
 
+
+f gc_png_jenis_dikenal(jenis: angka) hasil angka {
+    kalau (jenis == 1380206665) { balik 1 }
+    kalau (jenis == 1413563465) { balik 1 }
+    kalau (jenis == 1163152464) { balik 1 }
+    kalau (jenis == 1145980233) { balik 1 }
+    balik 0
+}
+
+f gc_png_potongan_sah(src: angka, n: angka) hasil angka {
+    kalau (src == 0 atau n < 45) { balik 0 }
+    tanda := "137,80,78,71,13,10,26,10,"
+    pos_t := 0
+    i := 0
+    selama (i < 8) {
+        nilai := 0
+        selama (teks::byte_di(gadai baca tanda, pos_t) != 44) {
+            nilai = nilai * 10 + teks::byte_di(gadai baca tanda, pos_t) - 48
+            pos_t = pos_t + 1
+        }
+        pos_t = pos_t + 1
+        kalau (mem::baca_u8(src, i) != nilai) { balik 0 }
+        i = i + 1
+    }
+    tabel := mem::alok(16384)
+    kalau (tabel == 0) { balik 0 }
+    buat := gc_crc_tabel_buat(tabel)
+    jenis_warna := 0 - 1
+    ada_plte := 0
+    ada_trns := 0
+    ada_idat := 0
+    idat_selesai := 0
+    ada_iend := 0
+    jumlah_potongan := 0
+    pos := 8
+    selama (pos < n) {
+        kalau (pos + 12 > n) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        panjang_potongan := gc_baca_u32be(src, pos)
+        kalau (panjang_potongan > 2147483647) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        kalau (pos + 12 + panjang_potongan > n) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        j := 0
+        selama (j < 4) {
+            tb := mem::baca_u8(src, pos + 4 + j)
+            huruf := 0
+            kalau (tb >= 65 dan tb <= 90) { huruf = 1 }
+            kalau (tb >= 97 dan tb <= 122) { huruf = 1 }
+            kalau (huruf == 0) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            j = j + 1
+        }
+        jenis_potongan := mem::baca_u32(src, pos + 4)
+        crc_hitung := gc_crc32_mem(tabel, src + pos + 4, panjang_potongan + 4)
+        crc_berkas := gc_baca_u32be(src, pos + 8 + panjang_potongan)
+        kalau (crc_hitung != crc_berkas) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        kritis := 0
+        kalau (mem::baca_u8(src, pos + 4) >= 65 dan mem::baca_u8(src, pos + 4) <= 90) {
+            kritis = 1
+        }
+        kalau (kritis == 1 dan gc_png_jenis_dikenal(jenis_potongan) == 0) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        nama0 := mem::baca_u8(src, pos + 4)
+        nama1 := mem::baca_u8(src, pos + 5)
+        nama2 := mem::baca_u8(src, pos + 6)
+        nama3 := mem::baca_u8(src, pos + 7)
+        apng := 0
+        kalau (nama0 == 97 dan nama1 == 99 dan nama2 == 84 dan nama3 == 76) { apng = 1 }
+        kalau (nama0 == 102 dan nama1 == 99 dan nama2 == 84 dan nama3 == 76) { apng = 1 }
+        kalau (nama0 == 102 dan nama1 == 100 dan nama2 == 65 dan nama3 == 84) { apng = 1 }
+        kalau (apng == 1) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        kalau (jumlah_potongan == 0 dan jenis_potongan != 1380206665) {
+            b := mem::bebas(tabel, 16384)
+            balik 0
+        }
+        kalau (jenis_potongan == 1380206665) {
+            kalau (jumlah_potongan != 0 atau panjang_potongan != 13) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            jenis_warna = mem::baca_u8(src, pos + 17)
+        }
+        kalau (jenis_potongan == 1163152464) {
+            kalau (ada_plte == 1 atau ada_idat == 1) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            kalau (jenis_warna == 0 atau jenis_warna == 4) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            ada_plte = 1
+        }
+        kalau (jenis_potongan == 1397641844) {
+            kalau (ada_trns == 1 atau ada_idat == 1) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            kalau (jenis_warna == 4 atau jenis_warna == 6) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            kalau (jenis_warna == 3 dan ada_plte == 0) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            ada_trns = 1
+        }
+        kalau (jenis_potongan == 1413563465) {
+            kalau (idat_selesai == 1) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            ada_idat = 1
+        }
+        kalau (jenis_potongan != 1413563465 dan ada_idat == 1 dan jenis_potongan != 1145980233) {
+            idat_selesai = 1
+        }
+        jumlah_potongan = jumlah_potongan + 1
+        pos = pos + 12 + panjang_potongan
+        kalau (jenis_potongan == 1145980233) {
+            kalau (panjang_potongan != 0 atau pos != n) {
+                b := mem::bebas(tabel, 16384)
+                balik 0
+            }
+            ada_iend = 1
+        }
+    }
+    b := mem::bebas(tabel, 16384)
+    kalau (ada_iend == 0 atau ada_idat == 0) { balik 0 }
+    balik 1
+}
+
 f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka {
     kalau (src == 0 atau kotak == 0 atau n < 8) { balik 0 }
-    kalau (mem::baca_u8(src, 0) != 137 atau mem::baca_u8(src, 1) != 80 atau mem::baca_u8(src, 2) != 78 atau mem::baca_u8(src, 3) != 71) { balik 0 }
+    kalau (gc_png_potongan_sah(src, n) == 0) { balik 0 }
     lebar := 0
     tinggi := 0
     kedalaman := 0
@@ -2374,6 +2524,23 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
     }
 
 
+    adler_harap := 0
+    posisi_adler := idat_total - 4
+    seg_cek := 0
+    posisi_cek := 0
+    selama (seg_cek < idat_jumlah) {
+        ptr_seg := mem::baca_u64(daftar, seg_cek * 16)
+        pj_seg := mem::baca_u64(daftar, seg_cek * 16 + 8)
+        byte_ke := 0
+        selama (byte_ke < pj_seg) {
+            kalau (posisi_cek + byte_ke >= posisi_adler) {
+                adler_harap = adler_harap * 256 + mem::baca_u8(ptr_seg, byte_ke)
+            }
+            byte_ke = byte_ke + 1
+        }
+        posisi_cek = posisi_cek + pj_seg
+        seg_cek = seg_cek + 1
+    }
     idx_awal := 0
     jumlah_seg := idat_jumlah
     potong := 2
@@ -2406,6 +2573,10 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
         b_awal := gc_arena_lepas(pool, arena, total)
         balik 0
     }
+    kalau (bit::geser_kanan(cmf, 4) > 7) {
+        b := gc_arena_lepas(pool, arena, total)
+        balik 0
+    }
     kalau (bit::and(cmf, 15) != 8) {
         b := gc_arena_lepas(pool, arena, total)
         balik 0
@@ -2420,6 +2591,19 @@ f gc_png_buka_inti(pool: angka, src: angka, n: angka, kotak: angka) hasil angka 
     }
     panjang_mentah := gc_inflate_seg(daftar + idx_awal * 16, jumlah_seg, mentah, mentah_n, kerja)
     kalau (panjang_mentah != mentah_n) {
+        b := gc_arena_lepas(pool, arena, total)
+        balik 0
+    }
+    adler_a := 1
+    adler_b := 0
+    ai := 0
+    selama (ai < mentah_n) {
+        adler_a = (adler_a + mem::baca_u8(mentah, ai)) % 65521
+        adler_b = (adler_b + adler_a) % 65521
+        ai = ai + 1
+    }
+    adler_hitung := adler_b * 65536 + adler_a
+    kalau (adler_hitung != adler_harap) {
         b := gc_arena_lepas(pool, arena, total)
         balik 0
     }

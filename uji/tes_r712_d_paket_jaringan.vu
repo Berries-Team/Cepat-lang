@@ -1,0 +1,241 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan "../stdlib/web/http.vu"
+masukan "../stdlib/web/http_lanjut.vu"
+masukan "../stdlib/jaringan/klien.vu"
+masukan "../stdlib/jaringan/fetch.vu"
+masukan "../stdlib/jaringan/url.vu"
+masukan "../stdlib/cherry/multiplayer.vu"
+masukan "../stdlib/cherry/impor_model.vu"
+masukan "../stdlib/gambar/gambar_cepat.vu"
+
+f cek(nama: teks, syarat: angka, gagal: angka) hasil angka {
+    kalau (syarat == 0) {
+        arus::baris("GAGAL " + nama)
+        balik gagal + 1
+    }
+    arus::baris("lolos " + nama)
+    balik gagal
+}
+
+f bita(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f u32le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256) + bita(v / 65536) + bita(v / 16777216)
+}
+
+f u16le(v: angka) hasil teks {
+    balik bita(v) + bita(v / 256)
+}
+
+f buat_glb(json: teks, bin: teks) hasil teks {
+    j := json
+    selama (teks::panjang(gadai baca j) % 4 != 0) {
+        j = j + " "
+    }
+    b := bin
+    selama (teks::panjang(gadai baca b) % 4 != 0) {
+        b = b + bita(0)
+    }
+    total := 12 + 8 + teks::panjang(gadai baca j) + 8 + teks::panjang(gadai baca b)
+    hasil := "glTF" + u32le(2) + u32le(total)
+    hasil = hasil + u32le(teks::panjang(gadai baca j)) + "JSON" + j
+    hasil = hasil + u32le(teks::panjang(gadai baca b)) + "BIN" + bita(0) + b
+    balik hasil
+}
+
+f fixture_json_glb() hasil teks {
+    json := "{\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],"
+    json = json + "\"nodes\":[{\"mesh\":0,\"children\":[1]},{\"name\":\"anak\"}],"
+    json = json + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+    json = json + "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+    json = json + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+    json = json + "\"buffers\":[{\"byteLength\":44}]}"
+    balik json
+}
+
+f fixture_bin_glb() hasil teks {
+    bin := u32le(0) + u32le(0) + u32le(0)
+    bin = bin + u32le(1065353216) + u32le(0) + u32le(0)
+    bin = bin + u32le(0) + u32le(1065353216) + u32le(0)
+    bin = bin + u16le(0) + u16le(1) + u16le(2) + bita(0) + bita(0)
+    balik bin
+}
+
+fu() hasil angka {
+    gagal := 0
+    gagal = cek("ssrf publik sah", url_host_publik_aman("https://contoh.id/path") == 1, gagal)
+    gagal = cek("ssrf heksa tunggal ditolak", url_host_publik_aman("https://0x7f000001/admin") == 0, gagal)
+    gagal = cek("ssrf heksa label ditolak", url_host_publik_aman("https://0x7f.0.0.1/admin") == 0, gagal)
+    gagal = cek("ssrf localhost localdomain ditolak", url_host_publik_aman("https://localhost.localdomain/admin") == 0, gagal)
+    gagal = cek("ssrf metadata ditolak", url_host_publik_aman("https://metadata/latest") == 0, gagal)
+    gagal = cek("ssrf metadata google ditolak", url_host_publik_aman("https://metadata.google.internal/latest") == 0, gagal)
+    gagal = cek("ssrf nip ditolak", url_host_publik_aman("https://127.0.0.1.nip.io/admin") == 0, gagal)
+    gagal = cek("ssrf nip strip ditolak", url_host_publik_aman("https://127-0-0-1.nip.io/admin") == 0, gagal)
+    gagal = cek("ssrf tertanam privat ditolak", url_host_publik_aman("https://10.0.0.5.contoh.id/admin") == 0, gagal)
+    gagal = cek("ssrf label tunggal ditolak", url_host_publik_aman("https://intranet/admin") == 0, gagal)
+    gagal = cek("klien redirect heksa ditolak", klien_host_redirect_publik("0x7f000001") == 0, gagal)
+    gagal = cek("klien redirect localdomain ditolak", klien_host_redirect_publik("localhost.localdomain") == 0, gagal)
+    gagal = cek("klien redirect metadata ditolak", klien_host_redirect_publik("metadata") == 0, gagal)
+    gagal = cek("klien redirect nip ditolak", klien_host_redirect_publik("169.254.169.254.nip.io") == 0, gagal)
+    gagal = cek("klien redirect publik sah", klien_host_redirect_publik("contoh.id") == 1, gagal)
+    gagal = cek("klien redirect port ditolak", klien_host_redirect_publik("contoh.id:443") == 0, gagal)
+
+    nl := http_crlf()
+    req_ok := "GET / HTTP/1.1" + nl + "Host: contoh.id:443" + nl + nl
+    gagal = cek("http host sah", http_framing_aman(gadai baca req_ok) == 1, gagal)
+    req_connect := "CONNECT contoh.id:443 HTTP/1.1" + nl + "Host: contoh.id:443" + nl + nl
+    gagal = cek("http connect ditolak", http_framing_aman(gadai baca req_connect) == 0, gagal)
+    req_connect_path := "CONNECT / HTTP/1.1" + nl + "Host: contoh.id" + nl + nl
+    gagal = cek("http connect path ditolak", http_framing_aman(gadai baca req_connect_path) == 0, gagal)
+    req_host_spasi := "GET / HTTP/1.1" + nl + "Host: contoh .id" + nl + nl
+    gagal = cek("http host spasi ditolak", http_framing_aman(gadai baca req_host_spasi) == 0, gagal)
+    req_host_user := "GET / HTTP/1.1" + nl + "Host: pengguna@contoh.id" + nl + nl
+    gagal = cek("http host userinfo ditolak", http_framing_aman(gadai baca req_host_user) == 0, gagal)
+    req_host_port := "GET / HTTP/1.1" + nl + "Host: contoh.id:99999" + nl + nl
+    gagal = cek("http host port ditolak", http_framing_aman(gadai baca req_host_port) == 0, gagal)
+    req_host_garis := "GET / HTTP/1.1" + nl + "Host: contoh_id.id" + nl + nl
+    gagal = cek("http host garis bawah ditolak", http_framing_aman(gadai baca req_host_garis) == 0, gagal)
+    req_frag := "GET /path#frag HTTP/1.1" + nl + "Host: contoh.id" + nl + nl
+    gagal = cek("http target fragmen ditolak", http_framing_aman(gadai baca req_frag) == 0, gagal)
+
+    klien := mp_klien_buat(20, 1, 0)
+    gagal = cek("mp klien buat", klien != 0, gagal)
+    payload_penuh := mp_varint(5) + mp_varint(1) + mp_varint(1) + mp_varint(127)
+    payload_penuh = payload_penuh + mp_zigzag_teks(100) + mp_zigzag_teks(200) + mp_zigzag_teks(0)
+    payload_penuh = payload_penuh + mp_zigzag_teks(0) + mp_zigzag_teks(0) + mp_varint(0) + mp_varint(0)
+    paket_penuh := mp_paket_buat(3, 0, 1, 0, 5, gadai baca payload_penuh)
+    gagal = cek("mp penuh diterapkan", mp_klien_terapkan(klien, gadai baca paket_penuh) == 0, gagal)
+    gagal = cek("mp penuh x", mp_klien_entitas_nilai(klien, 1, 0) == 100, gagal)
+    gagal = cek("mp replay penuh ditolak", mp_klien_terapkan(klien, gadai baca paket_penuh) == 0 - 3, gagal)
+    payload_delta := mp_varint(5) + mp_varint(1) + mp_varint(1) + mp_varint(1) + mp_zigzag_teks(10) + mp_varint(0)
+    paket_delta := mp_paket_buat(4, 0, 1, 0, 6, gadai baca payload_delta)
+    gagal = cek("mp delta diterapkan", mp_klien_terapkan(klien, gadai baca paket_delta) == 0, gagal)
+    gagal = cek("mp delta x", mp_klien_entitas_nilai(klien, 1, 0) == 110, gagal)
+    payload_ganda := mp_varint(6) + mp_varint(2)
+    payload_ganda = payload_ganda + mp_varint(1) + mp_varint(1) + mp_zigzag_teks(10)
+    payload_ganda = payload_ganda + mp_varint(1) + mp_varint(1) + mp_zigzag_teks(10) + mp_varint(0)
+    paket_ganda := mp_paket_buat(4, 0, 1, 0, 7, gadai baca payload_ganda)
+    gagal = cek("mp delta ganda ditolak", mp_klien_terapkan(klien, gadai baca paket_ganda) != 0, gagal)
+    gagal = cek("mp delta ganda atomik", mp_klien_entitas_nilai(klien, 1, 0) == 110, gagal)
+    payload_rusak := mp_varint(6) + mp_varint(1) + mp_varint(1) + mp_varint(1)
+    paket_rusak := mp_paket_buat(4, 0, 1, 0, 7, gadai baca payload_rusak)
+    gagal = cek("mp delta rusak ditolak", mp_klien_terapkan(klien, gadai baca paket_rusak) != 0, gagal)
+    gagal = cek("mp delta rusak atomik", mp_klien_entitas_nilai(klien, 1, 0) == 110, gagal)
+    paket_ruang_lain := mp_paket_buat(4, 1, 1, 0, 7, gadai baca payload_delta)
+    gagal = cek("mp ruangan lain ditolak", mp_klien_terapkan(klien, gadai baca paket_ruang_lain) != 0, gagal)
+    payload_sisa := payload_delta + mp_varint(9)
+    paket_sisa := mp_paket_buat(4, 0, 1, 0, 7, gadai baca payload_sisa)
+    gagal = cek("mp sisa byte ditolak", mp_klien_terapkan(klien, gadai baca paket_sisa) != 0, gagal)
+    gagal = cek("mp sisa atomik", mp_klien_entitas_nilai(klien, 1, 0) == 110, gagal)
+    bebas_klien := mp_klien_bebas(klien)
+
+    glb := buat_glb(fixture_json_glb(), fixture_bin_glb())
+    gagal = cek("glb ketat sah", glb_sah_ketat(gadai baca glb, 100) == 1, gagal)
+    json_uri := "{\"images\":[{\"uri\":\"https://169.254.169.254/x.png\"}]," + teks::potong(fixture_json_glb(), 1, teks::panjang(fixture_json_glb()))
+    glb_uri := buat_glb(json_uri, fixture_bin_glb())
+    gagal = cek("glb uri ditolak", glb_sah_ketat(gadai baca glb_uri, 100) == 0, gagal)
+    bin_nan := u32le(2143289344) + teks::potong(fixture_bin_glb(), 4, teks::panjang(fixture_bin_glb()))
+    glb_nan := buat_glb(fixture_json_glb(), bin_nan)
+    gagal = cek("glb nan ditolak", glb_sah_ketat(gadai baca glb_nan, 100) == 0, gagal)
+    bin_indeks := teks::potong(fixture_bin_glb(), 0, 36) + u16le(0) + u16le(1) + u16le(9) + bita(0) + bita(0)
+    glb_indeks := buat_glb(fixture_json_glb(), bin_indeks)
+    gagal = cek("glb indeks luar ditolak", glb_sah_ketat(gadai baca glb_indeks, 100) == 0, gagal)
+    gagal = cek("glb batas indeks kecil ditolak", glb_sah_ketat(gadai baca glb, 2) == 0, gagal)
+    json_siklus := "{\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],"
+    json_siklus = json_siklus + "\"nodes\":[{\"mesh\":0,\"children\":[1]},{\"children\":[0]}],"
+    json_siklus = json_siklus + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+    json_siklus = json_siklus + "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+    json_siklus = json_siklus + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+    json_siklus = json_siklus + "\"buffers\":[{\"byteLength\":44}]}"
+    glb_siklus := buat_glb(json_siklus, fixture_bin_glb())
+    gagal = cek("glb siklus node ditolak", glb_sah_ketat(gadai baca glb_siklus, 100) == 0, gagal)
+    json_tanpa_posisi := "{\"meshes\":[{\"primitives\":[{\"attributes\":{\"NORMAL\":0},\"indices\":1}]}],"
+    json_tanpa_posisi = json_tanpa_posisi + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+    json_tanpa_posisi = json_tanpa_posisi + "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+    json_tanpa_posisi = json_tanpa_posisi + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+    json_tanpa_posisi = json_tanpa_posisi + "\"buffers\":[{\"byteLength\":44}]}"
+    glb_tanpa_posisi := buat_glb(json_tanpa_posisi, fixture_bin_glb())
+    gagal = cek("glb tanpa posisi ditolak", glb_sah_ketat(gadai baca glb_tanpa_posisi, 100) == 0, gagal)
+
+    src := mem::alok(16)
+    w0 := mem::tulis_u32(src, 0, 255 + 16777216 * 255)
+    w1 := mem::tulis_u32(src, 4, 65280 + 16777216 * 255)
+    w2 := mem::tulis_u32(src, 8, 16711680 + 16777216 * 255)
+    w3 := mem::tulis_u32(src, 12, 16777215 + 16777216 * 255)
+    kerja := mem::alok(262144)
+    kotak := mem::alok(32)
+    png := gc_png_sandi_rgba(src, 2, 2, kerja, kotak)
+    gagal = cek("png sandi", png != 0, gagal)
+    png_n := mem::baca_u64(kotak, 0)
+    kotak_buka := mem::alok(32)
+    img := gc_png_buka(png, png_n, kotak_buka)
+    gagal = cek("png buka sah", img != 0, gagal)
+    bebas_img := gc_png_bebas(kotak_buka)
+    salin := mem::alok(png_n + 64)
+    ci := 0
+    selama (ci < png_n) {
+        wb := mem::tulis_u8(salin, ci, mem::baca_u8(png, ci))
+        ci = ci + 1
+    }
+    kotak_crc := mem::alok(32)
+    wc := mem::tulis_u8(salin, png_n - 1, bit::xor(mem::baca_u8(salin, png_n - 1), 1))
+    gagal = cek("png crc iend ditolak", gc_png_buka(salin, png_n, kotak_crc) == 0, gagal)
+    wc2 := mem::tulis_u8(salin, png_n - 1, bit::xor(mem::baca_u8(salin, png_n - 1), 1))
+    gagal = cek("png tanpa iend ditolak", gc_png_buka(salin, png_n - 12, kotak_crc) == 0, gagal)
+    wt := mem::tulis_u8(salin, png_n, 65)
+    gagal = cek("png sisa sesudah iend ditolak", gc_png_buka(salin, png_n + 1, kotak_crc) == 0, gagal)
+    ws := mem::tulis_u8(salin, 4, 0)
+    gagal = cek("png tanda tangan ditolak", gc_png_buka(salin, png_n, kotak_crc) == 0, gagal)
+    ws2 := mem::tulis_u8(salin, 4, 13)
+    tabel := mem::alok(16384)
+    buat_tabel := gc_crc_tabel_buat(tabel)
+    apng := mem::alok(png_n + 20)
+    ai := 0
+    selama (ai < 33) {
+        wa := mem::tulis_u8(apng, ai, mem::baca_u8(png, ai))
+        ai = ai + 1
+    }
+    wl := gc_tulis_u32be(apng, 33, 8)
+    wn0 := mem::tulis_u8(apng, 37, 97)
+    wn1 := mem::tulis_u8(apng, 38, 99)
+    wn2 := mem::tulis_u8(apng, 39, 84)
+    wn3 := mem::tulis_u8(apng, 40, 76)
+    wd := gc_tulis_u32be(apng, 41, 2)
+    wd2 := gc_tulis_u32be(apng, 45, 0)
+    crc_apng := gc_crc32_mem(tabel, apng + 37, 12)
+    wcr := gc_tulis_u32be(apng, 49, crc_apng)
+    aj := 33
+    selama (aj < png_n) {
+        wa2 := mem::tulis_u8(apng, aj + 20, mem::baca_u8(png, aj))
+        aj = aj + 1
+    }
+    gagal = cek("png apng ditolak", gc_png_buka(apng, png_n + 20, kotak_crc) == 0, gagal)
+    wn0b := mem::tulis_u8(apng, 37, 65)
+    wn1b := mem::tulis_u8(apng, 38, 66)
+    wn2b := mem::tulis_u8(apng, 39, 67)
+    wn3b := mem::tulis_u8(apng, 40, 68)
+    crc_kritis := gc_crc32_mem(tabel, apng + 37, 12)
+    wcr2 := gc_tulis_u32be(apng, 49, crc_kritis)
+    gagal = cek("png kritis asing ditolak", gc_png_buka(apng, png_n + 20, kotak_crc) == 0, gagal)
+    b_salin := mem::bebas(salin, png_n + 64)
+    b_apng := mem::bebas(apng, png_n + 20)
+    b_tabel := mem::bebas(tabel, 16384)
+    b_kotak_crc := mem::bebas(kotak_crc, 32)
+    b_kotak_buka := mem::bebas(kotak_buka, 32)
+    b_png := mem::bebas(png, png_n + 64)
+    b_kotak := mem::bebas(kotak, 32)
+    b_kerja := mem::bebas(kerja, 262144)
+    b_src := mem::bebas(src, 16)
+    kalau (gagal > 0) {
+        arus::baris("R712_D_GAGAL")
+        balik 1
+    }
+    arus::baris("R712_D_OK")
+    balik 0
+}

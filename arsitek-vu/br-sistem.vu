@@ -26,6 +26,9 @@ bentuk BrKeadaan {
     dirapikan: angka,
     saran_audit: teks,
     cache_elf: teks,
+    cache_sha_elf: teks,
+    elf_harap_sha: teks,
+    elf_harap_jalur: teks,
     cache_uji: angka,
     graf_daftar: teks,
     graf_hash: teks,
@@ -721,6 +724,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
         kalau (kode == 36) { balik 172 }
         kalau (kode == 37) { balik 25 }
         kalau (kode == 38) { balik 73 }
+        kalau (kode == 39) { balik 281 }
         balik 0 - 1
     }
     kalau (kode == 1) { balik 0 }
@@ -761,6 +765,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
     kalau (kode == 36) { balik 39 }
     kalau (kode == 37) { balik 72 }
     kalau (kode == 38) { balik 7 }
+    kalau (kode == 39) { balik 322 }
     balik 0 - 1
 }
 
@@ -1797,8 +1802,85 @@ f sis_taut_keras(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
 }
 
 
+f sis_catat_elf_harap(gadai ubah k: BrKeadaan, jalur: teks, sha: teks) hasil angka {
+    k.elf_harap_jalur = jalur
+    k.elf_harap_sha = sha
+    balik 0
+}
+
+f sis_cek_elf_harap(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    kalau (sis_teks_dari(k.elf_harap_sha) == "" atau sis_teks_dari(k.elf_harap_jalur) != jalur) {
+        balik 0
+    }
+    kalau (sis_sha_berkas(gadai ubah k, jalur) != sis_teks_dari(k.elf_harap_sha)) {
+        balik 0 - 1
+    }
+    balik 0
+}
+
 f sis_ambil_cache_elf(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
-    balik sis_salin_cepat(gadai ubah k, dari, ke, 448)
+    kalau (sis_jenis(gadai ubah k, dari) != 1) {
+        balik 0 - 1
+    }
+    kalau (sis_jenis(gadai ubah k, ke) == 3) {
+        balik 0 - 1
+    }
+    isi := sis_baca_berkas(gadai ubah k, dari)
+    kalau (teks::panjang(isi) == 0) {
+        balik 0 - 1
+    }
+    sha_isi := kripto::sha256(isi)
+    kalau (sis_teks_dari(k.cache_sha_elf) != "" dan sis_teks_dari(k.cache_elf) == dari) {
+        kalau (sha_isi != sis_teks_dari(k.cache_sha_elf)) {
+            balik 0 - 1
+        }
+    }
+    kalau (sis_tulis_berkas_cepat(gadai ubah k, ke, isi, 448) != 0) {
+        balik 0 - 1
+    }
+    kalau (sis_sha_berkas(gadai ubah k, ke) != sha_isi) {
+        rc_hapus := sis_hapus(gadai ubah k, ke)
+        balik 0 - 1
+    }
+    rc_catat := sis_catat_elf_harap(gadai ubah k, ke, sha_isi)
+    balik 0
+}
+
+f sis_buka_elf_harap(gadai ubah k: BrKeadaan, prog: teks) hasil angka {
+    jalur := prog
+    kalau (sis_mulai(jalur, "./") == 1) {
+        jalur = teks::potong(jalur, 2, teks::panjang(jalur))
+    }
+    kalau (sis_teks_dari(k.elf_harap_sha) == "" atau sis_teks_dari(k.elf_harap_jalur) != jalur) {
+        balik 0 - 2
+    }
+    bendera := 131072
+    kalau (k.ars == 1) {
+        bendera = 32768
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 0)
+    kalau (fd < 0) {
+        balik 0 - 1
+    }
+    ukuran := sis_ukuran(gadai ubah k, jalur)
+    kalau (ukuran <= 0 atau ukuran > 536870912) {
+        rc_tutup := sis_tutup(gadai ubah k, fd)
+        balik 0 - 1
+    }
+    isi := sis_baca_fd_semua(gadai ubah k, fd, ukuran)
+    kalau (teks::panjang(isi) != ukuran atau kripto::sha256(isi) != sis_teks_dari(k.elf_harap_sha)) {
+        rc_tutup2 := sis_tutup(gadai ubah k, fd)
+        balik 0 - 1
+    }
+    nr_lseek := sis_nr(gadai ubah k, 28)
+    rc_lseek := sys::panggil3(nr_lseek, fd, 0, 0)
+    kalau (rc_lseek != 0) {
+        rc_tutup3 := sis_tutup(gadai ubah k, fd)
+        balik 0 - 1
+    }
+    nr_fcntl := sis_nr(gadai ubah k, 37)
+    rc_cloexec := sys::panggil3(nr_fcntl, fd, 2, 1)
+    balik fd
 }
 
 
@@ -1857,7 +1939,7 @@ f sis_tabel_hash(kunci: teks) hasil angka {
     i := 0
     selama (i < n) {
         h = bit::xor(h, teks::byte_di(kunci, i))
-        h = h * 1099511628211
+        h = bit::kali_bungkus(h, 1099511628211)
         i = i + 1
     }
     kalau (h == 0) {
@@ -2517,7 +2599,33 @@ f sis_sidik_tolak(gadai ubah k: BrKeadaan, nama: teks, harapan: teks, aktual: te
     balik 1
 }
 
+f sis_perify_override_berpin(gadai ubah k: BrKeadaan, jalur_bin: teks) hasil angka {
+    pin_bin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    pin_sha := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
+    kalau (pin_bin == "" atau pin_bin != jalur_bin) {
+        balik 0
+    }
+    kalau (sis_sidik_hex64(pin_sha) == 0) {
+        balik 0
+    }
+    kalau (sis_jenis(gadai ubah k, jalur_bin) != 1) {
+        balik 0
+    }
+    kalau (sis_sha_berkas(gadai ubah k, jalur_bin) != pin_sha) {
+        balik 0
+    }
+    balik 1
+}
+
 f sis_sidik_gerbang(gadai ubah k: BrKeadaan, jalur_bin: teks, aktual: teks) hasil angka {
+    pin_sha_gerbang := sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256")
+    pin_bin_gerbang := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin_bin_gerbang != "" dan pin_bin_gerbang == jalur_bin) {
+        kalau (sis_perify_override_berpin(gadai ubah k, jalur_bin) == 1 dan aktual == pin_sha_gerbang) {
+            balik 0
+        }
+        balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(jalur_bin), pin_sha_gerbang, aktual, "override BR_PERIFY_BIN wajib berpin BR_PERIFY_SHA256 yang cocok dengan isi biner")
+    }
     nama := sis_nama_dasar(jalur_bin)
     jalur_manifest := sis_dir_induk(jalur_bin) + "/sidik-distribusi.txt"
     isi := sis_sidik_manifest_baca(gadai ubah k, jalur_manifest)
@@ -2539,8 +2647,12 @@ f sis_sidik_gerbang_alat(gadai ubah k: BrKeadaan) hasil angka {
         balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "akar toolchain tidak dikenal dari lokasi biner br")
     }
     pin_bin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
-    kalau (pin_bin != "" dan pin_bin != sis_teks_dari(k.perify_bin)) {
-        balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "BR_PERIFY_BIN menunjuk Perify di luar manifest sidik distribusi")
+    kalau (pin_bin != "") {
+        kalau (sis_perify_override_berpin(gadai ubah k, pin_bin) == 0) {
+            balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(pin_bin), sis_env_ambil(gadai ubah k, "BR_PERIFY_SHA256"), sis_sha_berkas(gadai ubah k, pin_bin), "override BR_PERIFY_BIN wajib berpin BR_PERIFY_SHA256 yang cocok dengan isi biner")
+        }
+        k.perify_bin = pin_bin
+        k.sidik_perify = ""
     }
     sha_perify := sis_sidik_perify(gadai ubah k, sis_teks_dari(k.perify_bin))
     rc_p := sis_sidik_gerbang(gadai ubah k, sis_teks_dari(k.perify_bin), sha_perify)
@@ -2871,6 +2983,10 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
     envp := sis_susun_argv(daftar_env, jml_env)
     prog_nama := sis_daftar_ambil(daftar_arg, 0)
     prog := sis_cstr(prog_nama)
+    fd_harap := sis_buka_elf_harap(gadai ubah k, prog_nama)
+    kalau (fd_harap == 0 - 1) {
+        balik 127
+    }
     fds := mem::alok(16)
     kalau (argv == 0 atau envp == 0 atau prog == 0 atau fds == 0) {
         balik 127
@@ -2903,6 +3019,14 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
         }
         c1 := sis_tutup(gadai ubah k, fd_r)
         c2 := sis_tutup(gadai ubah k, fd_w)
+        kalau (fd_harap >= 0) {
+            kosong := sis_cstr("")
+            nr_execat := sis_nr(gadai ubah k, 39)
+            re_execat := sys::panggil6(nr_execat, fd_harap, kosong, argv, envp, 4096, 0)
+            nr_keluar_harap := sis_nr(gadai ubah k, 26)
+            rx_harap := sys::panggil1(nr_keluar_harap, 127)
+            balik 127
+        }
         nr_exec := sis_nr(gadai ubah k, 12)
         re_exec := sys::panggil3(nr_exec, prog, argv, envp)
         nr_keluar := sis_nr(gadai ubah k, 26)
@@ -2919,6 +3043,9 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
         balik 127
     }
     c5 := sis_tutup(gadai ubah k, fd_w)
+    kalau (fd_harap >= 0) {
+        c5b := sis_tutup(gadai ubah k, fd_harap)
+    }
     nr_fcntl := sis_nr(gadai ubah k, 37)
     bendera_fd := sys::panggil3(nr_fcntl, fd_r, 3, 0)
     kalau (bendera_fd >= 0) {
@@ -3039,8 +3166,20 @@ f sis_jalan_waris(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks) h
     kalau (argv == 0 atau envp == 0 atau prog == 0) {
         balik 127
     }
+    fd_harap := sis_buka_elf_harap(gadai ubah k, prog_nama)
+    kalau (fd_harap == 0 - 1) {
+        balik 127
+    }
     pid := sis_fork(gadai ubah k)
     kalau (pid == 0) {
+        kalau (fd_harap >= 0) {
+            kosong := sis_cstr("")
+            nr_execat := sis_nr(gadai ubah k, 39)
+            re_execat := sys::panggil6(nr_execat, fd_harap, kosong, argv, envp, 4096, 0)
+            nr_keluar_harap := sis_nr(gadai ubah k, 26)
+            rx_harap := sys::panggil1(nr_keluar_harap, 127)
+            balik 127
+        }
         nr_exec := sis_nr(gadai ubah k, 12)
         re_exec := sys::panggil3(nr_exec, prog, argv, envp)
         nr_keluar := sis_nr(gadai ubah k, 26)
@@ -3052,6 +3191,9 @@ f sis_jalan_waris(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks) h
         ra := sis_bebas_argv(argv, daftar_arg, jml_arg)
         re := sis_bebas_argv(envp, daftar_env, jml_env)
         balik 127
+    }
+    kalau (fd_harap >= 0) {
+        rc_tutup_harap := sis_tutup(gadai ubah k, fd_harap)
     }
     rc := sis_tunggu(gadai ubah k, pid)
     rb_p2 := mem::bebas(prog, teks::panjang(prog_nama) + 1)
@@ -3071,6 +3213,16 @@ f sis_exec_ganti(gadai ubah k: BrKeadaan, argv_enc: teks) hasil angka {
     prog := sis_cstr(prog_nama)
     kalau (argv == 0 atau envp == 0 atau prog == 0) {
         balik 0 - 1
+    }
+    fd_harap := sis_buka_elf_harap(gadai ubah k, prog_nama)
+    kalau (fd_harap == 0 - 1) {
+        balik 0 - 1
+    }
+    kalau (fd_harap >= 0) {
+        kosong := sis_cstr("")
+        nr_execat := sis_nr(gadai ubah k, 39)
+        rc_execat := sys::panggil6(nr_execat, fd_harap, kosong, argv, envp, 4096, 0)
+        balik rc_execat
     }
     nr_exec := sis_nr(gadai ubah k, 12)
     rc := sys::panggil3(nr_exec, prog, argv, envp)
@@ -3159,6 +3311,10 @@ f sis_inisialisasi(gadai ubah k: BrKeadaan) hasil angka {
     k.bv_sidik_awal = ""
     k.rahasia_cache = ""
     k.perify_bin = sis_alat_jalur(gadai ubah k, "perify-v4-" + sis_teks_dari(k.ars_label))
+    pin_bin_awal := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin_bin_awal != "") {
+        k.perify_bin = pin_bin_awal
+    }
     k.compiler_bin = sis_alat_jalur(gadai ubah k, "vue-elf64-" + sis_teks_dari(k.ars_label))
     k.audit_bin = sis_alat_jalur(gadai ubah k, "perify-audit-" + sis_teks_dari(k.ars_label))
     balik 0

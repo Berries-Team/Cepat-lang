@@ -1740,6 +1740,8 @@ f pesan_diag(kode: teks) hasil teks {
     kalau (kode == "VUE009") { balik "kurung kurawal tidak seimbang" }
     kalau (kode == "VUE010") { balik "kurung biasa tidak seimbang" }
     kalau (kode == "VUE011") { balik "balik teks di fungsi hasil angka" }
+    kalau (kode == "VUE012") { balik "karakter tidak sah di luar literal teks" }
+    kalau (kode == "VUE014") { balik "kurung siku tidak seimbang" }
     balik "ditolak Perify"
 }
 
@@ -1901,27 +1903,25 @@ f pindai_balik_teks(sumber: teks) hasil teks {
                 kalau (teks::byte_di(bersih, j) == 123) {
                     kedalaman := 1
                     k := j + 1
-                    selama (k < n) {
-                        kalau (kedalaman > 0) {
-                            ck := teks::byte_di(bersih, k)
-                            kalau (ck == 123) {
-                                kedalaman = kedalaman + 1
-                            }
-                            kalau (ck == 125) {
-                                kedalaman = kedalaman - 1
-                            }
-                            k = k + 1
+                    badan_akhir := n
+                    selama (k < n dan kedalaman > 0) {
+                        ck := teks::byte_di(bersih, k)
+                        kalau (ck == 123) {
+                            kedalaman = kedalaman + 1
                         }
-                        kalau (kedalaman == 0) {
-                            k = n
+                        kalau (ck == 125) {
+                            kedalaman = kedalaman - 1
+                            kalau (kedalaman == 0) {
+                                badan_akhir = k
+                            }
                         }
+                        k = k + 1
                     }
                     badan_awal := j + 1
-                    badan_akhir := k
                     pos := badan_awal
                     lanjut_b := 1
                     selama (lanjut_b == 1) {
-                        bidx := cari_sub(sumber, "balik", pos)
+                        bidx := cari_sub(bersih, "balik", pos)
                         kalau (bidx < 0) {
                             lanjut_b = 0
                         }
@@ -1975,6 +1975,7 @@ f pindai_sumber(sumber: teks) hasil teks {
     dalam_cmt := 0
     kurawal := 0
     kurung := 0
+    siku := 0
     str_mulai := 0
     tumpuk := larik::baru(256)
     tumpuk_n := 0
@@ -2062,6 +2063,24 @@ f pindai_sumber(sumber: teks) hasil teks {
                     balik buat_diag(sumber, "VUE006", i, 1)
                 }
             }
+            kalau (c == 91) {
+                siku = siku + 1
+                kalau (siku > 256) {
+                    balik buat_diag(sumber, "VUE014", i, 1)
+                }
+            }
+            kalau (c == 93) {
+                siku = siku - 1
+                kalau (siku < 0) {
+                    balik buat_diag(sumber, "VUE014", i, 1)
+                }
+            }
+            kalau (c < 32 dan c != 9 dan c != 13) {
+                balik buat_diag(sumber, "VUE012", i, 1)
+            }
+            kalau (c == 92) {
+                balik buat_diag(sumber, "VUE012", i, 1)
+            }
             kalau (c == 46) {
                 kalau (i > 0) {
                     kalau (i + 1 < n) {
@@ -2088,6 +2107,9 @@ f pindai_sumber(sumber: teks) hasil teks {
     }
     kalau (kurung != 0) {
         balik buat_diag(sumber, "VUE010", n, 1)
+    }
+    kalau (siku != 0) {
+        balik buat_diag(sumber, "VUE014", n, 1)
     }
     balik pindai_balik_teks(sumber)
 }
@@ -2375,7 +2397,7 @@ f kurawal_tutup_spasi(s: teks) hasil teks {
         }
         kalau (sudah_t == 0) {
             pasangan := 0
-            kalau (c != 32) {
+            kalau (c != 32 dan c != 34) {
                 kalau (i + 1 < n) {
                     kalau (teks::byte_di(s, i + 1) == 125) {
                         pasangan = 1
@@ -2416,14 +2438,85 @@ f delta_kurawal(kode: teks) hasil angka {
     balik delta
 }
 
+f keadaan_teks_akhir(baris: teks, masuk: angka) hasil angka {
+    n := teks::panjang(baris)
+    dalam := masuk
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(baris, i)
+        kalau (dalam == 1) {
+            kalau (c == 92) {
+                i = i + 1
+            }
+            kalau (c == 34) {
+                dalam = 0
+            }
+        } kalau tidak {
+            kalau (c == 34) {
+                dalam = 1
+            }
+            kalau (c == 47 dan i + 1 < n dan teks::byte_di(baris, i + 1) == 47) {
+                balik dalam
+            }
+        }
+        i = i + 1
+    }
+    balik dalam
+}
+
+f delta_kurawal_baris(baris: teks, masuk: angka) hasil angka {
+    n := teks::panjang(baris)
+    dalam := masuk
+    delta := 0
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(baris, i)
+        kalau (dalam == 1) {
+            kalau (c == 92) {
+                i = i + 1
+            }
+            kalau (c == 34) {
+                dalam = 0
+            }
+        } kalau tidak {
+            kalau (c == 34) {
+                dalam = 1
+            }
+            kalau (c == 47 dan i + 1 < n dan teks::byte_di(baris, i + 1) == 47) {
+                balik delta
+            }
+            kalau (c == 123) {
+                delta = delta + 1
+            }
+            kalau (c == 125) {
+                delta = delta - 1
+            }
+        }
+        i = i + 1
+    }
+    balik delta
+}
+
 f format_sumber(sumber: teks) hasil teks {
     keluar := ""
     kedalaman := 0
     kosong_beruntun := 0
+    dalam_teks := 0
     jumlah := jumlah_baris(sumber)
     idx := 0
     selama (idx < jumlah) {
         mentah := ambil_baris(sumber, idx)
+        masuk_teks := dalam_teks
+        dalam_teks = keadaan_teks_akhir(mentah, masuk_teks)
+        kalau (masuk_teks == 1 atau dalam_teks == 1) {
+            keluar = keluar + mentah + nl_teks()
+            kedalaman = kedalaman + delta_kurawal_baris(mentah, masuk_teks)
+            kalau (kedalaman < 0) {
+                kedalaman = 0
+            }
+            kosong_beruntun = 0
+        }
+        kalau (masuk_teks == 0 dan dalam_teks == 0) {
         kode_mentah := pisah_komentar(mentah, 0)
         komentar := pisah_komentar(mentah, 1)
         kode := rapikan_kode(kode_mentah)
@@ -2473,6 +2566,7 @@ f format_sumber(sumber: teks) hasil teks {
             kalau (kedalaman < 0) {
                 kedalaman = 0
             }
+        }
         }
         idx = idx + 1
     }
@@ -2569,6 +2663,12 @@ fu() hasil angka {
     sumber := baca_berkas_aman(ars, berkas_target, 16777216)
     kalau (adalah_gagal(sumber) == 1) {
         balik galat("berkas tidak dapat dibaca " + berkas_target)
+    }
+    diag := pindai_sumber(sumber)
+    kalau (diag != "") {
+        kode_diag := potong_aman(diag, 0, 6)
+        arus::salah("[" + kode_diag + "] " + pesan_diag(kode_diag) + " pada " + bersih_arg(gadai baca berkas_target))
+        balik 1
     }
     hasil := format_sumber(sumber)
     kalau (mode == "cek") {

@@ -465,6 +465,125 @@ f url_ipv4_publik(gadai baca host: teks) hasil angka {
     balik 1
 }
 
+
+f url_label_angka(gadai baca label: teks) hasil angka {
+    n := teks::panjang(gadai baca label)
+    kalau (n == 0 atau n > 3) {
+        balik 0 - 1
+    }
+    nilai := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca label, i)
+        kalau (b < 48 atau b > 57) {
+            balik 0 - 1
+        }
+        nilai = nilai * 10 + b - 48
+        i = i + 1
+    }
+    kalau (nilai > 255) {
+        balik 0 - 1
+    }
+    balik nilai
+}
+
+f url_ipv4_publik_ab(a: angka, b: angka) hasil angka {
+    kalau (a == 0 atau a == 10 atau a == 127 atau a >= 224) {
+        balik 0
+    }
+    kalau (a == 100 dan b >= 64 dan b <= 127) {
+        balik 0
+    }
+    kalau (a == 169 dan b == 254) {
+        balik 0
+    }
+    kalau (a == 172 dan b >= 16 dan b <= 31) {
+        balik 0
+    }
+    kalau (a == 192 dan (b == 168 atau b == 0 atau b == 2 atau b == 88)) {
+        balik 0
+    }
+    kalau (a == 198 dan (b == 51 atau b == 18 atau b == 19)) {
+        balik 0
+    }
+    kalau (a == 203 dan b == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f url_host_tertanam_privat(gadai baca host: teks) hasil angka {
+    n := teks::panjang(gadai baca host)
+    awal := 0
+    nilai1 := 0 - 1
+    nilai2 := 0 - 1
+    nilai3 := 0 - 1
+    nilai4 := 0 - 1
+    i := 0
+    selama (i <= n) {
+        kalau (i == n atau teks::byte_di(gadai baca host, i) == 46) {
+            label := teks::potong(gadai baca host, awal, i)
+            nilai := url_label_angka(gadai baca label)
+            nilai1 = nilai2
+            nilai2 = nilai3
+            nilai3 = nilai4
+            nilai4 = nilai
+            kalau (nilai1 >= 0 dan nilai2 >= 0 dan nilai3 >= 0 dan nilai4 >= 0) {
+                kalau (url_ipv4_publik_ab(nilai1, nilai2) == 0) {
+                    balik 1
+                }
+            }
+            d1 := 0 - 1
+            d2 := 0 - 1
+            d3 := 0 - 1
+            d4 := 0 - 1
+            seg_awal := 0
+            ln := teks::panjang(gadai baca label)
+            j := 0
+            selama (j <= ln) {
+                kalau (j == ln atau teks::byte_di(gadai baca label, j) == 45) {
+                    seg := teks::potong(gadai baca label, seg_awal, j)
+                    sv := url_label_angka(gadai baca seg)
+                    d1 = d2
+                    d2 = d3
+                    d3 = d4
+                    d4 = sv
+                    kalau (d1 >= 0 dan d2 >= 0 dan d3 >= 0 dan d4 >= 0) {
+                        kalau (url_ipv4_publik_ab(d1, d2) == 0) {
+                            balik 1
+                        }
+                    }
+                    seg_awal = j + 1
+                }
+                j = j + 1
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f url_host_label_heksa(gadai baca host: teks) hasil angka {
+    n := teks::panjang(gadai baca host)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        kalau (i == n atau teks::byte_di(gadai baca host, i) == 46) {
+            kalau (i - awal >= 2) {
+                b0 := teks::byte_di(gadai baca host, awal)
+                b1 := teks::byte_di(gadai baca host, awal + 1)
+                kalau (b0 == 48 dan (b1 == 120 atau b1 == 88)) {
+                    balik 1
+                }
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
 f url_host_publik_aman(gadai baca u: teks) hasil angka {
     n := teks::panjang(gadai baca u)
     kalau (n <= 0 atau n > 8192) {
@@ -539,12 +658,48 @@ f url_host_publik_aman(gadai baca u: teks) hasil angka {
     kalau (url_akhiran_ci(gadai baca host_bersih, ".home.arpa") == 1) {
         balik 0
     }
+    kalau (url_teks_sama_ci(gadai baca host_bersih, "metadata") == 1) {
+        balik 0
+    }
+    kalau (url_teks_sama_ci(gadai baca host_bersih, "instance-data") == 1) {
+        balik 0
+    }
+    akhiran_terlarang := ".localdomain|.lan|.home|.corp|.intranet|.private|.arpa|.onion|.test|.example|.invalid|.alt|.nip.io|.sslip.io|.xip.io|.traefik.me|.localtest.me|.lvh.me|"
+    pos_akhiran := 0
+    selama (pos_akhiran < teks::panjang(gadai baca akhiran_terlarang)) {
+        pisah := pos_akhiran
+        selama (pisah < teks::panjang(gadai baca akhiran_terlarang) dan teks::byte_di(gadai baca akhiran_terlarang, pisah) != 124) {
+            pisah = pisah + 1
+        }
+        akhiran := teks::potong(gadai baca akhiran_terlarang, pos_akhiran, pisah)
+        kalau (url_akhiran_ci(gadai baca host_bersih, gadai baca akhiran) == 1) {
+            balik 0
+        }
+        pos_akhiran = pisah + 1
+    }
+    kalau (url_host_label_heksa(gadai baca host_bersih) == 1) {
+        balik 0
+    }
+    kalau (url_host_tertanam_privat(gadai baca host_bersih) == 1) {
+        balik 0
+    }
     ip_hasil := url_ipv4_publik(gadai baca host_bersih)
     kalau (ip_hasil >= 0) {
         balik ip_hasil
     }
 
 
+    ada_titik := 0
+    ti := 0
+    selama (ti < akhir_h) {
+        kalau (teks::byte_di(gadai baca host_bersih, ti) == 46) {
+            ada_titik = 1
+        }
+        ti = ti + 1
+    }
+    kalau (ada_titik == 0) {
+        balik 0
+    }
     semua_digit_titik := 1
     lbl_awal := 0
     k := 0

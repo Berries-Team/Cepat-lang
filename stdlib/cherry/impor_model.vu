@@ -1483,37 +1483,202 @@ f glb_material_warna_milli(gadai baca data: teks, material_ke: angka, komponen: 
 }
 
 
+f glb_akses_float_terhingga(gadai baca data: teks, akses: angka) hasil angka {
+    objek := glb_akses_objek(gadai baca data, akses)
+    hitung := glb_kunci_di_objek(gadai baca data, objek, "\"count\":")
+    komponen := glb_akses_komponen_jumlah(gadai baca data, akses)
+    tampilan := glb_kunci_di_objek(gadai baca data, objek, "\"bufferView\":")
+    objek_tampilan := glb_objek_ke(gadai baca data, "\"bufferViews\":[", tampilan)
+    geser_tampilan := glb_kunci_di_objek(gadai baca data, objek_tampilan, "\"byteOffset\":")
+    kalau (geser_tampilan < 0) {
+        geser_tampilan = 0
+    }
+    geser_akses := glb_kunci_di_objek(gadai baca data, objek, "\"byteOffset\":")
+    kalau (geser_akses < 0) {
+        geser_akses = 0
+    }
+    stride := glb_kunci_di_objek(gadai baca data, objek_tampilan, "\"byteStride\":")
+    kalau (stride < 0) {
+        stride = komponen * 4
+    }
+    dasar := glb_bin_dasar(gadai baca data) + geser_tampilan + geser_akses
+    e := 0
+    selama (e < hitung) {
+        c := 0
+        selama (c < komponen) {
+            bit_f32 := model_u32le(gadai baca data, dasar + e * stride + c * 4)
+            eksponen := bit::and(bit::geser_kanan(bit_f32, 23), 255)
+            kalau (eksponen == 255) {
+                balik 0
+            }
+            c = c + 1
+        }
+        e = e + 1
+    }
+    balik 1
+}
+
+f glb_node_siklus(gadai baca data: teks) hasil angka {
+    jumlah := glb_node_jumlah(gadai baca data)
+    kalau (jumlah < 0) {
+        balik 0
+    }
+    kalau (jumlah > 4096) {
+        balik 1
+    }
+    keadaan := mem::alok(4096)
+    tumpukan := mem::alok(32768)
+    kalau (keadaan == 0 atau tumpukan == 0) {
+        balik 1
+    }
+    i := 0
+    selama (i < 4096) {
+        w := mem::tulis_u8(keadaan, i, 0)
+        i = i + 1
+    }
+    akar := 0
+    selama (akar < jumlah) {
+        kalau (mem::baca_u8(keadaan, akar) == 0) {
+            sp := 0
+            w0 := mem::tulis_u64(tumpukan, 0, akar)
+            w1 := mem::tulis_u64(tumpukan, 8, 0)
+            sp = 1
+            selama (sp > 0) {
+                node := mem::baca_u64(tumpukan, (sp - 1) * 16)
+                tahap := mem::baca_u64(tumpukan, (sp - 1) * 16 + 8)
+                kalau (tahap == 0) {
+                    kalau (mem::baca_u8(keadaan, node) == 1) {
+                        b1 := mem::bebas(keadaan, 4096)
+                        b2 := mem::bebas(tumpukan, 32768)
+                        balik 1
+                    }
+                    w2 := mem::tulis_u8(keadaan, node, 1)
+                    w3 := mem::tulis_u64(tumpukan, (sp - 1) * 16 + 8, 1)
+                    anak_jumlah := glb_node_anak_jumlah(gadai baca data, node)
+                    kalau (anak_jumlah < 0 atau anak_jumlah > 4096) {
+                        b1 := mem::bebas(keadaan, 4096)
+                        b2 := mem::bebas(tumpukan, 32768)
+                        balik 1
+                    }
+                    a := 0
+                    selama (a < anak_jumlah) {
+                        anak := glb_node_anak_ke(gadai baca data, node, a)
+                        kalau (anak < 0 atau anak >= jumlah) {
+                            b1 := mem::bebas(keadaan, 4096)
+                            b2 := mem::bebas(tumpukan, 32768)
+                            balik 1
+                        }
+                        kalau (mem::baca_u8(keadaan, anak) == 1) {
+                            b1 := mem::bebas(keadaan, 4096)
+                            b2 := mem::bebas(tumpukan, 32768)
+                            balik 1
+                        }
+                        kalau (mem::baca_u8(keadaan, anak) == 0) {
+                            kalau (sp >= 2048) {
+                                b1 := mem::bebas(keadaan, 4096)
+                                b2 := mem::bebas(tumpukan, 32768)
+                                balik 1
+                            }
+                            w4 := mem::tulis_u64(tumpukan, sp * 16, anak)
+                            w5 := mem::tulis_u64(tumpukan, sp * 16 + 8, 0)
+                            sp = sp + 1
+                        }
+                        a = a + 1
+                    }
+                } kalau tidak {
+                    w6 := mem::tulis_u8(keadaan, node, 2)
+                    sp = sp - 1
+                }
+            }
+        }
+        akar = akar + 1
+    }
+    b1 := mem::bebas(keadaan, 4096)
+    b2 := mem::bebas(tumpukan, 32768)
+    balik 0
+}
+
 f glb_sah_ketat(gadai baca data: teks, batas_indeks: angka) hasil angka {
     kalau (glb_sah(gadai baca data) == 0) {
         balik 0
     }
+    kalau (model_cari_batas(gadai baca data, "\"uri\":", 0, glb_json_akhir(gadai baca data)) >= 0) {
+        balik 0
+    }
     total := glb_akses_total(gadai baca data)
+    kalau (total <= 0 atau total > 4096) {
+        balik 0
+    }
     i := 0
     selama (i < total) {
         kalau (glb_akses_sah(gadai baca data, i) == 0) {
             balik 0
         }
+        kalau (glb_akses_jenis_komponen(gadai baca data, i) == 5126) {
+            kalau (glb_akses_hitung(gadai baca data, i) > 4000000) {
+                balik 0
+            }
+            kalau (glb_akses_float_terhingga(gadai baca data, i) == 0) {
+                balik 0
+            }
+        }
         i = i + 1
     }
+    akses_posisi := glb_atribut_akses(gadai baca data, "\"POSITION\":")
+    kalau (akses_posisi < 0 atau akses_posisi >= total) {
+        balik 0
+    }
+    kalau (glb_akses_jenis_komponen(gadai baca data, akses_posisi) != 5126) {
+        balik 0
+    }
+    kalau (glb_akses_komponen_jumlah(gadai baca data, akses_posisi) != 3) {
+        balik 0
+    }
     posisi := glb_posisi_jumlah(gadai baca data)
+    kalau (posisi <= 0) {
+        balik 0
+    }
+    objek_posisi := glb_akses_objek(gadai baca data, akses_posisi)
+    kalau (glb_cari_di_objek(gadai baca data, objek_posisi, "\"min\":[") < 0) {
+        balik 0
+    }
+    kalau (glb_cari_di_objek(gadai baca data, objek_posisi, "\"max\":[") < 0) {
+        balik 0
+    }
+    akses_indeks := glb_atribut_akses(gadai baca data, "\"indices\":")
     indeks := glb_indeks_jumlah(gadai baca data)
-    kalau (posisi > 0 dan indeks > 0) {
-        periksa := indeks
-        kalau (batas_indeks > 0 dan periksa > batas_indeks) {
-            periksa = batas_indeks
+    kalau (akses_indeks >= 0) {
+        kalau (akses_indeks >= total atau indeks <= 0 atau indeks % 3 != 0) {
+            balik 0
+        }
+        jenis_indeks := glb_akses_jenis_komponen(gadai baca data, akses_indeks)
+        kalau (jenis_indeks != 5121 dan jenis_indeks != 5123 dan jenis_indeks != 5125) {
+            balik 0
+        }
+        kalau (glb_akses_komponen_jumlah(gadai baca data, akses_indeks) != 1) {
+            balik 0
+        }
+        kalau (batas_indeks > 0 dan indeks > batas_indeks) {
+            balik 0
         }
         j := 0
-        selama (j < periksa) {
+        selama (j < indeks) {
             nilai := glb_indeks_ke(gadai baca data, j)
             kalau (nilai < 0 atau nilai >= posisi) {
                 balik 0
             }
             j = j + 1
         }
+    } kalau tidak {
+        kalau (posisi % 3 != 0) {
+            balik 0
+        }
+    }
+    kalau (glb_node_siklus(gadai baca data) == 1) {
+        balik 0
     }
     balik 1
 }
-
 
 f model_jenis(gadai baca data: teks) hasil angka {
     kalau (glb_sah(gadai baca data) == 1) {

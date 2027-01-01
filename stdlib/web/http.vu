@@ -1289,6 +1289,107 @@ f http_nama_sensitif(gadai baca nama: teks) hasil angka {
     balik 0
 }
 
+f http_host_authority_sah(gadai baca req: teks, awal: angka, akhir: angka) hasil angka {
+    n := akhir - awal
+    kalau (n < 1 atau n > 259) {
+        balik 0
+    }
+    host_akhir := akhir
+    kalau (teks::byte_di(gadai baca req, awal) == 91) {
+        tutup := 0 - 1
+        i := awal + 1
+        selama (i < akhir) {
+            b := teks::byte_di(gadai baca req, i)
+            kalau (b == 93) {
+                tutup = i
+                i = akhir
+            } kalau tidak {
+                ok := 0
+                kalau (b >= 48 dan b <= 57) { ok = 1 }
+                kalau (b >= 97 dan b <= 102) { ok = 1 }
+                kalau (b >= 65 dan b <= 70) { ok = 1 }
+                kalau (b == 58 atau b == 46) { ok = 1 }
+                kalau (ok == 0) {
+                    balik 0
+                }
+                i = i + 1
+            }
+        }
+        kalau (tutup < awal + 2) {
+            balik 0
+        }
+        host_akhir = tutup + 1
+    } kalau tidak {
+        i := awal
+        selama (i < akhir) {
+            kalau (teks::byte_di(gadai baca req, i) == 58) {
+                host_akhir = i
+                i = akhir
+            } kalau tidak {
+                i = i + 1
+            }
+        }
+        kalau (host_akhir - awal < 1 atau host_akhir - awal > 253) {
+            balik 0
+        }
+        label_awal := awal
+        j := awal
+        selama (j <= host_akhir) {
+            kalau (j == host_akhir atau teks::byte_di(gadai baca req, j) == 46) {
+                label_pj := j - label_awal
+                kalau (label_pj < 1 atau label_pj > 63) {
+                    kalau (j != host_akhir atau label_pj != 0 atau host_akhir - awal <= 1) {
+                        balik 0
+                    }
+                }
+                kalau (label_pj > 0) {
+                    kalau (teks::byte_di(gadai baca req, label_awal) == 45) {
+                        balik 0
+                    }
+                    kalau (teks::byte_di(gadai baca req, j - 1) == 45) {
+                        balik 0
+                    }
+                }
+                label_awal = j + 1
+            } kalau tidak {
+                b := teks::byte_di(gadai baca req, j)
+                ok := 0
+                kalau (b >= 48 dan b <= 57) { ok = 1 }
+                kalau (b >= 65 dan b <= 90) { ok = 1 }
+                kalau (b >= 97 dan b <= 122) { ok = 1 }
+                kalau (b == 45) { ok = 1 }
+                kalau (ok == 0) {
+                    balik 0
+                }
+            }
+            j = j + 1
+        }
+    }
+    kalau (host_akhir < akhir) {
+        kalau (teks::byte_di(gadai baca req, host_akhir) != 58) {
+            balik 0
+        }
+        port_awal := host_akhir + 1
+        kalau (akhir - port_awal < 1 atau akhir - port_awal > 5) {
+            balik 0
+        }
+        port := 0
+        k := port_awal
+        selama (k < akhir) {
+            b := teks::byte_di(gadai baca req, k)
+            kalau (b < 48 atau b > 57) {
+                balik 0
+            }
+            port = port * 10 + b - 48
+            k = k + 1
+        }
+        kalau (port < 1 atau port > 65535) {
+            balik 0
+        }
+    }
+    balik 1
+}
+
 f http_framing_inti(gadai baca req: teks, ketat_body: angka) hasil angka {
     balik http_framing_inti_hdr(gadai baca req, ketat_body, http_akhir_header(gadai baca req))
 }
@@ -1388,11 +1489,20 @@ f http_framing_inti_hdr(gadai baca req: teks, ketat_body: angka, hdr_akhir: angk
         kalau (path_awal >= sp_terakhir) {
             balik 0
         }
+        kalau (http_seg_sama_ci(gadai baca req, 0, sp_pertama, "connect") == 1) {
+            balik 0
+        }
+        kalau (http_seg_sama_ci(gadai baca req, 0, sp_pertama, "trace") == 1) {
+            balik 0
+        }
         pb := teks::byte_di(gadai baca req, path_awal)
         kalau (pb != 47 dan pb != 42) {
             balik 0
         }
         kalau (http_target_seg_sah(gadai baca req, path_awal, sp_terakhir) == 0) {
+            balik 0
+        }
+        kalau (pb == 42 dan sp_terakhir - path_awal != 1) {
             balik 0
         }
         kalau (pb == 42 dan http_seg_sama_ci(gadai baca req, 0, sp_pertama, "options") == 0) {
@@ -1513,6 +1623,9 @@ f http_framing_inti_hdr(gadai baca req: teks, ketat_body: angka, hdr_akhir: angk
             kalau (nama_pj == 4 dan http_seg_sama_ci(gadai baca req, ls, colon, "host") == 1) {
                 jml_host = jml_host + 1
                 kalau (http_host_seg_sah(gadai baca req, vs_mulai, ve) == 0) {
+                    balik 0
+                }
+                kalau (http_host_authority_sah(gadai baca req, vs_mulai, ve) == 0) {
                     balik 0
                 }
             }
