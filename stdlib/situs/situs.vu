@@ -1,41 +1,7 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// situs — backend native Vue-Lang (Cherry fase 0, bagian C)
-//
-// Permukaan API yang dituju (sintaks biasa Vue, full Indo):
-//   masukan <situs>
-//   situs::rute_ambil(s, "/api/sehat")
-//   situs::rute_kirim(s, "/api/gema")
-//   situs::json(kode, isi)  situs::teks(kode, isi)  situs::html(kode, isi)
-//   situs::sesi_buat(s)     situs::csrf_buat(s, sesi)  situs::csrf_cek(...)
-//   situs::dengar(s, port)  situs::terima(s, batas_ms) situs::kirim_json(...)
-//
-// Batas jujur fase 0: compiler 3.2.3 belum mendaftarkan ruang nama
-// `situs::` sebagai bawaan (nama tidak dikenal, VUE015), jadi berkas ini
-// menyediakan fungsi yang sama persis dengan awalan `situs_` dan pemakai
-// menulis `masukan "../../stdlib/situs/situs.vu"`. Pendaftaran ruang nama
-// di elf-x86_64.vu + elf-arm64.vu adalah pekerjaan integrasi berikutnya;
-// logika backend di bawah tidak berubah saat itu terjadi.
-//
-// Backend ini NATIVE saja: memakai modul `jaringan` (soket TCP asli),
-// `kripto` (acak/sha256/banding_aman), `teks`, `mem`, `bit`.
-// Rahasia backend disimpan hanya di memori proses native (situs_rahasia_atur)
-// dan tidak pernah ditulis ke respons, halaman, atau berkas frontend/WASM.
-// Modul ini tidak boleh diimpor ke target WASM/web: tidak ada soket,
-// tidak ada rahasia, dan tidak ada sesi di sisi peramban.
-//
-// Pemanggil wajib: masukan <arus> <teks> <mem> <bit> <jaringan> <kripto>
-// sebelum masukan berkas ini.
 masukan "../web/http.vu"
 masukan "../web/cookie_cors.vu"
 masukan "../web/json.vu"
 
-// Tata letak pegangan situs (16384 byte, 0 GC, pemilik memanggil situs_bebas):
-//   +0 ajaib, +8 jumlah rute, +16 fd server, +24 fd klien aktif,
-//   +32 panjang rahasia, +40 jumlah sesi,
-//   +48 keep-alive respons ini (0/1), +56 request terlayani di koneksi aktif
-//   1024..2047 sesi: 16 slot x 64 byte (id heksa 32 char + panjang di +56)
-//   2048..6655 rute: 32 slot x 144 byte (metode 16, pola 104, pj di +120/+128)
-//   8192..8447 rahasia backend (maks 255 byte, hanya memori native)
 
 f situs_ajaib() hasil angka {
     balik 1397969747
@@ -79,7 +45,7 @@ f situs_bebas(s: angka) hasil angka {
     kalau (klien >= 0) {
         t2 := jaringan::tutup(klien)
     }
-    // Hapus rahasia + sesi dari memori sebelum bebas.
+
     i := 1024
     selama (i < 8448) {
         w := mem::tulis_u8(s, i, 0)
@@ -89,7 +55,6 @@ f situs_bebas(s: angka) hasil angka {
     balik mem::bebas(s, 16384)
 }
 
-// --- Rahasia backend (native saja, tidak pernah keluar proses) ---
 
 f situs_rahasia_atur(s: angka, gadai baca rahasia: teks) hasil angka {
     kalau (situs_sah(s) == 0) {
@@ -123,8 +88,8 @@ f situs_rahasia_ada(s: angka) hasil angka {
 }
 
 f situs_rahasia_teks(s: angka) hasil teks {
-    // Hanya untuk pemakaian internal modul ini (turunan CSRF).
-    // Jangan pernah menulis hasil fungsi ini ke respons/berkas.
+
+
     n := mem::baca_u64(s, 32)
     out := ""
     i := 0
@@ -136,7 +101,6 @@ f situs_rahasia_teks(s: angka) hasil teks {
     balik out
 }
 
-// --- Rute: situs::rute_ambil / situs::rute_kirim ---
 
 f situs_rute_daftar(s: angka, gadai baca metode: teks, gadai baca pola: teks) hasil angka {
     kalau (situs_sah(s) == 0) {
@@ -190,8 +154,7 @@ f situs_baca_slot_teks(s: angka, awal: angka, pj: angka) hasil teks {
     balik out
 }
 
-// Cocokkan pola rute dengan jalur: segmen ":nama" cocok satu segmen,
-// segmen terakhir "*" cocok sisa jalur. Selain itu harus persis sama.
+
 f situs_pola_cocok(gadai baca pola: teks, gadai baca jalur: teks) hasil angka {
     np := teks::panjang(gadai baca pola)
     nj := teks::panjang(gadai baca jalur)
@@ -203,7 +166,7 @@ f situs_pola_cocok(gadai baca pola: teks, gadai baca jalur: teks) hasil angka {
             balik 1
         }
         kalau (bp == 58) {
-            // segmen parameter: lewati nama di pola, lewati satu segmen jalur
+
             selama (ip < np dan teks::byte_di(gadai baca pola, ip) != 47) {
                 ip = ip + 1
             }
@@ -294,7 +257,6 @@ f situs_rute_pola(s: angka, id: angka) hasil teks {
     balik situs_baca_slot_teks(s, slot + 16, np)
 }
 
-// --- Respons: situs::json / situs::teks / situs::html ---
 
 f situs_status_teks(kode: angka) hasil teks {
     kalau (kode == 200) { balik "200 OK" }
@@ -310,10 +272,6 @@ f situs_status_teks(kode: angka) hasil teks {
 }
 
 
-// Kepala ekstra boleh beberapa baris hanya bila tiap baris berbentuk
-// Nama-Nilai titik dua nilai tercetak dan pemisah persis CRLF selain
-// itu pemanggil lama dibersihkan satu baris seperti sebelumnya ini
-// mencegah suntikan kepala lewat nilai yang tidak tepercaya
 f situs_kepala_ekstra_sah(gadai baca kepala: teks) hasil angka {
     n := teks::panjang(gadai baca kepala)
     kalau (n == 0 atau n > 2048) {
@@ -398,8 +356,7 @@ f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gad
     balik r
 }
 
-// Pembangun murni lama tetap menutup koneksi; jalur situs_kirim_*
-// memakai situs_respons_ka mengikuti negosiasi keep-alive request ini.
+
 f situs_respons(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks) hasil teks {
     balik situs_respons_ka(kode, gadai baca tipe, gadai baca isi, gadai baca kepala_ekstra, 0)
 }
@@ -416,12 +373,11 @@ f situs_html(kode: angka, gadai baca isi: teks) hasil teks {
     balik situs_respons(kode, "text/html; charset=utf-8", gadai baca isi, "")
 }
 
-// Bangun objek JSON satu pasangan teks yang di-escape dengan benar.
+
 f situs_json_satu(gadai baca kunci: teks, gadai baca nilai: teks) hasil teks {
     balik "{" + json_pasangan_teks(gadai baca kunci, gadai baca nilai) + "}"
 }
 
-// --- Sesi + CSRF ---
 
 f situs_sesi_buat(s: angka) hasil teks {
     kalau (situs_sah(s) == 0) {
@@ -486,8 +442,7 @@ f situs_sesi_hapus(s: angka, gadai baca id: teks) hasil angka {
     balik 0 - 1
 }
 
-// aman=1 menambah Secure (wajib di HTTPS produksi); aman=0 untuk
-// pengembangan http://127.0.0.1 saja. HttpOnly + SameSite=Lax selalu.
+
 f situs_sesi_cookie(gadai baca id: teks, aman: angka) hasil teks {
     r := "Set-Cookie: sesi_vue=" + web_cookie_nilai_aman(gadai baca id)
     r = r + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
@@ -525,7 +480,6 @@ f situs_csrf_cek(s: angka, gadai baca sesi_id: teks, gadai baca token: teks) has
     balik kripto::banding_aman(gadai baca harap, gadai baca token)
 }
 
-// --- Dengar + terima + kirim: situs::dengar dan kawan-kawan ---
 
 f situs_dengar(s: angka, port: angka) hasil angka {
     kalau (situs_sah(s) == 0 atau port < 1 atau port > 65535) {
@@ -539,10 +493,7 @@ f situs_dengar(s: angka, port: angka) hasil angka {
     balik srv
 }
 
-// Baca satu request utuh dengan gerbang framing ketat stdlib/web/http.vu
-// (CRLF saja, header <= 16 KiB, tanpa header kritis ganda, TE+CL ditolak,
-// body persis Content-Length / chunked sah). Batas total 64 KiB fase 0,
-// maks 10 putaran baca anti-slowloris. Balik "" bila tidak sah/timeout.
+
 f situs_baca_request(fd: angka) hasil teks {
     buf := ""
     putaran := 0
@@ -589,7 +540,7 @@ f situs_baca_request(fd: angka) hasil teks {
                     balik ""
                 }
             } kalau tidak {
-                // chunked: framing_aman memvalidasi body chunked utuh
+
                 kalau (http_framing_aman_hdr(gadai baca buf, hdr_akhir) == 1) {
                     balik buf
                 }
@@ -600,7 +551,7 @@ f situs_baca_request(fd: angka) hasil teks {
     balik ""
 }
 
-// Cari target (huruf kecil) di s[0:batas] tanpa peka huruf besar/kecil.
+
 f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka) hasil angka {
     n := teks::panjang(gadai baca s)
     kalau (batas > n) {
@@ -642,8 +593,7 @@ f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka)
     balik 0
 }
 
-// Negosiasi keep-alive: "Connection: close" selalu menang; HTTP/1.0
-// hanya bila eksplisit keep-alive; HTTP/1.1 bawaan keep-alive.
+
 f situs_minta_keep(gadai baca req: teks) hasil angka {
     conn := http_ambil_header(gadai baca req, "connection")
     nc := teks::panjang(gadai baca conn)
@@ -659,7 +609,7 @@ f situs_minta_keep(gadai baca req: teks) hasil angka {
     kalau (situs_mengandung_ci(gadai baca conn, "keep-alive", nc) == 1) {
         balik 1
     }
-    // Versi hanya dari baris request (sebelum CRLF pertama).
+
     n := teks::panjang(gadai baca req)
     akhir_baris := n
     i := 0
@@ -677,17 +627,7 @@ f situs_minta_keep(gadai baca req: teks) hasil angka {
     balik 1
 }
 
-// Cherry fase 2 web: kirim statis cache untuk host hasil generate
-// (index html dan utama wasm) dengan tipe isi benar termasuk
-// application/wasm agar instantiateStreaming peramban diterima plus
-// ETag dan If-None-Match 304 agar muat ulang tidak mengunduh ulang
-// berkas yang sama isi dibaca sekali oleh pemanggil dan disimpan
-// cache memori proses native bukan dibaca dari disk per request
-// Cherry fase 1 sistem: keep-alive terbatas. Server sekuensial satu
-// utas, jadi koneksi ditahan maks 16 request lalu ditutup bergiliran
-// (adil ke antrean backlog, hemat accept/connect per request), dan
-// request berikutnya ditunggu maks 5 ms sebelum koneksi ditutup dan
-// klien berikutnya diterima (anti penahanan idle/slowloris).
+
 f situs_atur_keep(s: angka, gadai baca req: teks) hasil angka {
     hitung := mem::baca_u64(s, 56)
     ka := 0
@@ -698,11 +638,7 @@ f situs_atur_keep(s: angka, gadai baca req: teks) hasil angka {
     balik ka
 }
 
-// Tunggu satu klien (batas_ms), baca request-nya, simpan fd klien di
-// pegangan. Bila koneksi keep-alive sebelumnya masih terbuka, request
-// berikutnya di koneksi itu didahulukan (tunggu maks 5 ms). Balik teks
-// request sah, atau "" bila timeout/tidak sah (klien tidak sah
-// langsung ditutup di sini).
+
 f situs_terima(s: angka, batas_ms: angka) hasil teks {
     kalau (situs_sah(s) == 0) {
         balik ""
@@ -745,8 +681,7 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
     balik req
 }
 
-// Jalur panas situs_kirim_*: respons dibangun situs_respons_ka dari
-// flag yang sama, jadi tidak perlu memindai ulang teks respons.
+
 f situs_kirim_mentah(s: angka, gadai baca respons: teks, ka: angka) hasil angka {
     klien := mem::baca_u64(s, 24)
     kalau (klien < 0) {
@@ -766,9 +701,8 @@ f situs_kirim_mentah(s: angka, gadai baca respons: teks, ka: angka) hasil angka 
 }
 
 f situs_kirim(s: angka, gadai baca respons: teks) hasil angka {
-    // Respons dari pembangun murni lama menyatakan close: hormati itu
-    // walau request dinegosiasikan keep-alive, agar klien tidak
-    // menggantung menunggu di koneksi yang dijanjikan tutup.
+
+
     nr := teks::panjang(gadai baca respons)
     ka := mem::baca_u64(s, 48)
     kalau (situs_mengandung_ci(gadai baca respons, "connection: close", nr) == 1) {
@@ -799,8 +733,6 @@ f situs_kirim_json_cookie(s: angka, kode: angka, gadai baca isi: teks, gadai bac
 }
 
 
-// --- Statis cache fase 2 web: tipe isi, ETag, 304 ---
-
 f situs_akhir_cocok(gadai baca jalur: teks, gadai baca ekst: teks) hasil angka {
     nj := teks::panjang(gadai baca jalur)
     ne := teks::panjang(gadai baca ekst)
@@ -822,8 +754,7 @@ f situs_akhir_cocok(gadai baca jalur: teks, gadai baca ekst: teks) hasil angka {
     balik 1
 }
 
-// Tipe isi dari akhiran jalur wasm wajib application/wasm persis
-// tanpa charset agar WebAssembly.instantiateStreaming diterima
+
 f situs_tipe_isi(gadai baca jalur: teks) hasil teks {
     kalau (situs_akhir_cocok(gadai baca jalur, ".wasm") == 1) {
         balik "application/wasm"
@@ -858,8 +789,7 @@ f situs_tipe_isi(gadai baca jalur: teks) hasil teks {
     balik "application/octet-stream"
 }
 
-// ETag kuat dari sha256 isi dipotong 32 heksa hitung sekali saat
-// berkas dimuat ke cache bukan per request
+
 f situs_etag(gadai baca isi: teks) hasil teks {
     ringkas := kripto::sha256(gadai baca isi)
     kalau (teks::panjang(gadai baca ringkas) < 32) {
@@ -874,10 +804,7 @@ f situs_kirim_dengan_kepala(s: angka, kode: angka, gadai baca tipe: teks, gadai 
     balik situs_kirim_mentah(s, gadai baca resp, ka)
 }
 
-// Kirim berkas statis dari cache memori pemanggil cache_detik di atas
-// nol berarti Cache-Control public max-age immutable nol atau kurang
-// berarti no-cache revalidasi ETag tiap muat bila req membawa
-// If-None-Match sama dengan etag dijawab 304 tanpa badan
+
 f situs_kirim_statis(s: angka, gadai baca req: teks, gadai baca jalur: teks, gadai baca isi: teks, gadai baca etag: teks, cache_detik: angka) hasil angka {
     kepala := ""
     kalau (cache_detik > 0) {
@@ -889,9 +816,8 @@ f situs_kirim_statis(s: angka, gadai baca req: teks, gadai baca jalur: teks, gad
         kepala = kepala + http_crlf() + "ETag: " + teks::dari_byte(34) + etag + teks::dari_byte(34)
         inm := http_ambil_header(gadai baca req, "if-none-match")
         kutip := teks::dari_byte(34)
-        // ARM64 3.3.0: konkatenasi teks langsung di dalam
-        // perbandingan == dijumlahkan sebagai pointer deskriptor
-        // lalu segfault saat REQ GET /; simpan ke variabel dulu
+
+
         target_etag := kutip + etag + kutip
         kalau (inm == target_etag atau inm == etag atau inm == "*") {
             balik situs_kirim_dengan_kepala(s, 304, situs_tipe_isi(gadai baca jalur), "", gadai baca kepala)
@@ -900,7 +826,6 @@ f situs_kirim_statis(s: angka, gadai baca req: teks, gadai baca jalur: teks, gad
     balik situs_kirim_dengan_kepala(s, 200, situs_tipe_isi(gadai baca jalur), gadai baca isi, gadai baca kepala)
 }
 
-// --- Pembaca request untuk handler ---
 
 f situs_metode(gadai baca req: teks) hasil teks {
     balik http_ambil_metode(gadai baca req)

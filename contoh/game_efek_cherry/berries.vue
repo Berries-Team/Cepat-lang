@@ -1,4 +1,3 @@
-// Contoh proyek backend situs game 3D Cherry Berries Perify aktif
 #identitas
     nama "game_efek_cherry"
     versi "0.1.0"

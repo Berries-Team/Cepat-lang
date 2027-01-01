@@ -1,4 +1,3 @@
-// Contoh proyek backend native situs — Berries + Perify selalu aktif
 #identitas
     nama "situs_biasa"
     versi "0.1.0"

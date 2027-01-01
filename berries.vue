@@ -1,4 +1,3 @@
-// Berries Native — Kunci arah pembangunan proyek Vue! VDK 2.1
 #identitas
     nama "vue_vdk"
     versi "3.3.0"

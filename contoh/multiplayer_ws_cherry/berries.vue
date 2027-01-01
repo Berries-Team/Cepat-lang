@@ -1,4 +1,3 @@
-// Contoh proyek server multiplayer websocket Cherry Berries dan Perify selalu aktif
 #identitas
     nama "multiplayer_ws_cherry"
     versi "0.1.0"

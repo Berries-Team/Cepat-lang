@@ -1,38 +1,3 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Validasi X.509 dan autentikasi server TLS 1.3 (RFC 5280, RFC 8446
-// Bagian 4.4). Dukungan nyata, di luar ini ditolak fail-closed:
-// - Sertifikat DER v3 (v1 hanya bila tanpa ekstensi, mis. anchor lama),
-//   maks 16384 byte per sertifikat, maks 8 sertifikat yang disajikan
-//   dalam urutan leaf..intermediate sesuai RFC 8446, maks 64 anchor.
-// - Tanda tangan rantai: sha256WithRSAEncryption, ecdsa-with-SHA256
-//   (P-256), Ed25519. CertificateVerify: rsa_pss_rsae_sha256,
-//   ecdsa_secp256r1_sha256, ed25519 (yang ditawarkan ClientHello).
-// - Kunci: RSA 2048..4096 bit e ganjil <2^32, EC P-256, Ed25519.
-// - Masa berlaku UTCTime/GeneralizedTime bentuk ...Z saja, terhadap
-//   waktu Unix yang dipasok pemanggil (wajib tepercaya).
-// - BasicConstraints CA/pathlen, KeyUsage, EKU serverAuth, SAN
-//   dNSName (termasuk wildcard satu label) dan iPAddress v4/v6.
-// - Nama issuer/subject dibandingkan sebagai byte DER persis.
-// TIDAK didukung/ditolak: SHA-1/MD5/SHA-384/SHA-512 RSA-ECDSA,
-// RSASSA-PSS sebagai tanda tangan rantai atau kunci, kurva selain
-// P-256, NameConstraints/PolicyConstraints/InhibitAnyPolicy,
-// ekstensi kritis tak dikenal, ekstensi CertificateEntry, pencabutan
-// CRL/OCSP (belum diperiksa sama sekali), AIA fetching, IDNA U-label.
-// Urutan masukan: kripto/hkdf_sha256.vu, kripto/sha512.vu,
-// kripto/bignum.vu, kripto/rsa_verifikasi.vu, kripto/p256_ecdsa.vu,
-// kripto/x25519.vu, kripto/ed25519_verifikasi.vu,
-// jaringan/jabat_tangan_tls13.vu, jaringan/selesai_tls13.vu,
-// jaringan/der_x509.vu sebelum berkas ini. Arena minimum 131072 byte:
-// +0 info sertifikat disajikan (8 x 512), +4096 info anchor (512),
-// +4608 meta DER temp (3 x 64), +8192 arena kripto (65536),
-// +73728 hash/isi CV/r-s temp (4096), +77824 tabel entri (256),
-// +81920 tabel jalur/scratch host-IP (4096), +98304 tabel OID ekstensi.
-
-// Isi byte isi OID menurut kode, balik panjangnya.
-// 1 sha256WithRSA 2 ecdsa-SHA256 3 Ed25519 4 rsaEncryption
-// 5 ecPublicKey 6 P-256 7 basicConstraints 8 keyUsage 9 EKU 10 SAN
-// 11 serverAuth 12 anyEKU 13 SKI 14 AKI 15 nameConstraints
-// 16 policyConstraints 17 inhibitAnyPolicy 18 certPolicies
 f x509_isi_oid(dst: angka, kode: angka) hasil angka {
     neg := 0 - 1
     kalau (dst == 0) {
@@ -118,7 +83,7 @@ f x509_isi_oid(dst: angka, kode: angka) hasil angka {
     balik neg
 }
 
-// Validasi encoding isi OID DER: base-128 minimal, ark terbatas.
+
 f x509_oid_sah(buf: angka, off: angka, len: angka) hasil angka {
     kalau (buf == 0 atau off < 0 atau len < 1 atau len > 64) {
         balik 0
@@ -139,7 +104,7 @@ f x509_oid_sah(buf: angka, off: angka, len: angka) hasil angka {
     balik 1
 }
 
-// 1 bila isi OID di buf[off..off+len) sama dengan OID berkode.
+
 f x509_oid_sama(buf: angka, off: angka, len: angka, kode: angka, arena: angka) hasil angka {
     scratch := arena + 98304 + 2048
     exp_len := x509_isi_oid(scratch, kode)
@@ -175,7 +140,7 @@ f x509_byte_sama(a: angka, a_off: angka, b: angka, b_off: angka, len: angka) has
     balik 0
 }
 
-// Baca TLV dan wajibkan tag. meta 40 byte der_baca_tlv. Balik 0/-1.
+
 f x509_baca_tlv_tag(buf: angka, batas: angka, off: angka, tag: angka, meta: angka) hasil angka {
     neg := 0 - 1
     r := der_baca_tlv(buf, batas, off, meta)
@@ -189,8 +154,7 @@ f x509_baca_tlv_tag(buf: angka, batas: angka, off: angka, tag: angka, meta: angk
     balik 0
 }
 
-// INTEGER positif minimal DER. out (16 byte): +0 off nilai tanpa nol
-// awalan, +8 panjang nilai. Nilai nol diperbolehkan di sini.
+
 f x509_urai_integer_positif(buf: angka, batas: angka, off: angka, meta: angka, out: angka) hasil angka {
     neg := 0 - 1
     r := x509_baca_tlv_tag(buf, batas, off, 2, meta)
@@ -225,7 +189,7 @@ f x509_urai_integer_positif(buf: angka, batas: angka, off: angka, meta: angka, o
     balik 0
 }
 
-// Hari sejak epoch untuk tanggal sipil (algoritma days-from-civil).
+
 f x509_hari_dari_tanggal(tahun: angka, bulan: angka, hari: angka) hasil angka {
     y := tahun
     kalau (bulan <= 2) {
@@ -261,8 +225,7 @@ f x509_dua_digit(buf: angka, off: angka) hasil angka {
     balik d1 * 10 + d2
 }
 
-// Urai UTCTime (tag 23, 13 byte) / GeneralizedTime (tag 24, 15 byte)
-// bentuk ketat ...Z. Balik Unix detik atau -1.
+
 f x509_urai_waktu(buf: angka, batas: angka, off: angka, meta: angka) hasil angka {
     neg := 0 - 1
     r := der_baca_tlv(buf, batas, off, meta)
@@ -318,7 +281,7 @@ f x509_urai_waktu(buf: angka, batas: angka, off: angka, meta: angka) hasil angka
     kalau (detik == 60) {
         detik = 59
     }
-    // hari per bulan termasuk kabisat
+
     maks_hari := 31
     kalau (bulan == 4 atau bulan == 6 atau bulan == 9 atau bulan == 11) {
         maks_hari = 30
@@ -346,8 +309,7 @@ f x509_urai_waktu(buf: angka, batas: angka, off: angka, meta: angka) hasil angka
     balik hari_epoch * 86400 + jam * 3600 + menit * 60 + detik
 }
 
-// Validasi Name (RDNSequence) secara struktural ketat.
-// Balik 0 sah (boleh kosong), -1 tidak sah.
+
 f x509_validasi_nama(buf: angka, batas: angka, off: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -376,7 +338,7 @@ f x509_validasi_nama(buf: angka, batas: angka, off: angka, arena: angka) hasil a
             }
             atv_pos := mem::baca_u64(meta3, 24)
             atv_akhir := mem::baca_u64(meta3, 32)
-            // AttributeTypeAndValue: OID + nilai, tepat dua anak.
+
             meta_oid := arena + 4800
             r3 := x509_baca_tlv_tag(buf, atv_akhir, atv_pos, 6, meta_oid)
             kalau (r3 < 0) {
@@ -410,9 +372,7 @@ f x509_validasi_nama(buf: angka, batas: angka, off: angka, arena: angka) hasil a
     balik 0
 }
 
-// Urai AlgorithmIdentifier tanda tangan. Balik kode algoritma
-// 1=sha256WithRSA 2=ecdsa-SHA256 3=Ed25519, atau -1 (termasuk
-// algoritma lemah/tak dikenal dan parameter yang salah).
+
 f x509_urai_alg_tanda_tangan(buf: angka, batas: angka, off: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -452,7 +412,7 @@ f x509_urai_alg_tanda_tangan(buf: angka, batas: angka, off: angka, arena: angka)
     kalau (kode != 1) {
         balik neg
     }
-    // sha256WithRSA: parameter wajib NULL tepat.
+
     meta_param := arena + 4736
     r2 := x509_baca_tlv_tag(buf, akhir, param_pos, 5, meta_param)
     kalau (r2 < 0) {
@@ -466,10 +426,7 @@ f x509_urai_alg_tanda_tangan(buf: angka, batas: angka, off: angka, arena: angka)
     balik kode
 }
 
-// Urai SubjectPublicKeyInfo ke info sertifikat.
-// info+88 key_alg, +96 key_off, +104 key_len, +112 key2_off,
-// +120 key2_len (RSA: n dan e tanpa nol awalan; EC: titik 65 byte;
-// Ed25519: 32 byte).
+
 f x509_urai_spki(buf: angka, batas: angka, off: angka, info: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -526,7 +483,7 @@ f x509_urai_spki(buf: angka, batas: angka, off: angka, info: angka, arena: angka
         }
     }
     kalau (key_alg == 2) {
-        // parameter wajib OID P-256 tepat
+
         kalau (param_pos >= alg_akhir) {
             balik neg
         }
@@ -587,7 +544,7 @@ f x509_urai_spki(buf: angka, batas: angka, off: angka, info: angka, arena: angka
         w2 := mem::tulis_u64(info, 104, 65)
         balik 0
     }
-    // RSA: RSAPublicKey ::= SEQUENCE { modulus, publicExponent }
+
     meta_rsa := arena + 4928
     meta_int := arena + 4992
     out_int := arena + 5056
@@ -632,8 +589,7 @@ f x509_urai_spki(buf: angka, batas: angka, off: angka, info: angka, arena: angka
     balik 0
 }
 
-// Validasi pola dNSName SAN: hostname LDH atau wildcard "*." + host
-// yang mengandung titik. Balik 1 sah.
+
 f x509_pola_dns_sah(buf: angka, off: angka, len: angka) hasil angka {
     kalau (len < 1 atau len > 253) {
         balik 0
@@ -651,7 +607,7 @@ f x509_pola_dns_sah(buf: angka, off: angka, len: angka) hasil angka {
         }
         awal = off + 2
         sisa = len - 2
-        // sisa wajib mengandung titik (minimal dua label)
+
         ada_titik := 0
         i := 0
         selama (i < sisa) {
@@ -669,7 +625,7 @@ f x509_pola_dns_sah(buf: angka, off: angka, len: angka) hasil angka {
     balik tls13_host_sah(host_ptr, sisa)
 }
 
-// Urai nilai ekstensi SAN; validasi tiap GeneralName.
+
 f x509_urai_san(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -694,19 +650,19 @@ f x509_urai_san(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
         gn_off := mem::baca_u64(meta_gn, 24)
         gn_len := mem::baca_u64(meta_gn, 8)
         kalau (tag == 130) {
-            // dNSName [2] IA5String implisit
+
             kalau (x509_pola_dns_sah(buf, gn_off, gn_len) == 0) {
                 balik neg
             }
         } kalau tidak {
             kalau (tag == 135) {
-                // iPAddress [7]: 4 atau 16 byte saja
+
                 kalau (gn_len != 4 dan gn_len != 16) {
                     balik neg
                 }
             } kalau tidak {
                 kalau (tag == 129 atau tag == 134) {
-                    // rfc822Name / URI: IA5
+
                     kalau (gn_len < 1) {
                         balik neg
                     }
@@ -720,7 +676,7 @@ f x509_urai_san(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
                     }
                 } kalau tidak {
                     kalau (tag == 128 atau tag == 136 atau tag == 160 atau tag == 163 atau tag == 164 atau tag == 165) {
-                        // otherName/registeredID/x400/directoryName/ediParty: struktural saja
+
                         kalau (gn_len < 1) {
                             balik neg
                         }
@@ -742,9 +698,7 @@ f x509_urai_san(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
     balik 0
 }
 
-// Urai Extensions [3] eksplisit ke info. Menolak OID duplikat,
-// ekstensi kritis tak dikenal, dan ekstensi pembatas yang belum
-// diimplementasikan (NameConstraints dsb) secara fail-closed.
+
 f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -768,7 +722,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
     kalau (seq_akhir != isi_akhir atau pos >= seq_akhir) {
         balik neg
     }
-    // tabel OID terlihat: arena+98304, 32 entri (off,len)
+
     tabel := arena + 98304
     jumlah := 0
     selama (pos < seq_akhir) {
@@ -787,7 +741,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
         kalau (x509_oid_sah(buf, oid_off, oid_len) == 0) {
             balik neg
         }
-        // duplikat?
+
         d := 0
         selama (d < jumlah) {
             lama_off := mem::baca_u64(tabel, d * 16)
@@ -807,7 +761,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
         jumlah = jumlah + 1
         kritis := 0
         val_pos := mem::baca_u64(meta_oid, 32)
-        // BOOLEAN kritis opsional
+
         kalau (val_pos < ext_akhir) {
             tag_next := mem::baca_u8(buf, val_pos)
             kalau (tag_next == 1) {
@@ -827,7 +781,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
                     kalau (bv != 0) {
                         balik neg
                     }
-                    // DER: BOOLEAN DEFAULT FALSE wajib dihilangkan
+
                     balik neg
                 }
                 val_pos = mem::baca_u64(meta_tmp, 32)
@@ -844,7 +798,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
             balik neg
         }
         dikenal := 0
-        // BasicConstraints
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 7, arena) == 1) {
             dikenal = 1
             rb := x509_urai_basic_constraints(buf, val_off, val_len, info, arena)
@@ -852,7 +806,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
                 balik neg
             }
         }
-        // KeyUsage
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 8, arena) == 1) {
             dikenal = 1
             rk := x509_urai_key_usage(buf, val_off, val_len, info, arena)
@@ -860,7 +814,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
                 balik neg
             }
         }
-        // ExtendedKeyUsage
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 9, arena) == 1) {
             dikenal = 1
             re := x509_urai_eku(buf, val_off, val_len, info, arena)
@@ -868,7 +822,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
                 balik neg
             }
         }
-        // SubjectAltName
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 10, arena) == 1) {
             dikenal = 1
             rs := x509_urai_san(buf, val_off, val_len, arena)
@@ -879,8 +833,8 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
             ws1 := mem::tulis_u64(info, 184, val_off)
             ws2 := mem::tulis_u64(info, 192, val_len)
         }
-        // SKI / AKI / CertificatePolicies: dikenal, tidak diproses;
-        // hanya boleh non-kritis (kritis berarti wajib diproses).
+
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 13, arena) == 1) {
             dikenal = 1
             kalau (kritis == 1) {
@@ -899,7 +853,7 @@ f x509_urai_ekstensi(buf: angka, batas: angka, off: angka, info: angka, arena: a
                 balik neg
             }
         }
-        // Pembatas yang belum diimplementasikan: tolak selalu.
+
         kalau (x509_oid_sama(buf, oid_off, oid_len, 15, arena) == 1) {
             balik neg
         }
@@ -953,7 +907,7 @@ f x509_urai_basic_constraints(buf: angka, off: angka, len: angka, info: angka, a
             kalau (bv == 255) {
                 is_ca = 1
             } kalau tidak {
-                // cA DEFAULT FALSE: FALSE eksplisit melanggar DER
+
                 balik neg
             }
             pos = mem::baca_u64(meta_tmp, 32)
@@ -994,8 +948,7 @@ f x509_urai_basic_constraints(buf: angka, off: angka, len: angka, info: angka, a
     balik 0
 }
 
-// KeyUsage BIT STRING -> mask info+144: 1 digitalSignature,
-// 2 keyEncipherment, 4 keyAgreement, 8 keyCertSign, 16 cRLSign.
+
 f x509_urai_key_usage(buf: angka, off: angka, len: angka, info: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 5120
@@ -1025,7 +978,7 @@ f x509_urai_key_usage(buf: angka, off: angka, len: angka, info: angka, arena: an
     kalau (b0 == 0 dan b1 == 0) {
         balik neg
     }
-    // bit tak terpakai wajib nol
+
     akhir_b := b0
     kalau (isi_len == 3) {
         akhir_b = b1
@@ -1091,10 +1044,7 @@ f x509_urai_eku(buf: angka, off: angka, len: angka, info: angka, arena: angka) h
     balik 0
 }
 
-// Urai satu sertifikat DER ketat ke info (512 byte, dinolkan dulu
-// lalu diisi; field tak hadir: is_ca=-1, pathlen=-1, keyusage=-1).
-// Ini parse struktural + kebijakan algoritma; kepercayaan rantai,
-// masa berlaku, dan tanda tangan diperiksa pemanggil.
+
 f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (buf == 0 atau info == 0 atau arena == 0 atau len < 1 atau len > 16384) {
@@ -1112,7 +1062,7 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     meta2 := arena + 4672
     meta3 := arena + 4736
     out_int := arena + 4800
-    // Certificate ::= SEQUENCE { tbs, signatureAlgorithm, signature }
+
     r := x509_baca_tlv_tag(buf, len, 0, 48, meta)
     kalau (r < 0) {
         balik neg
@@ -1137,7 +1087,7 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     w2 := mem::tulis_u64(info, 16, kode_alg)
     r2 := der_baca_tlv(buf, len, alg_pos, meta2)
     alg_akhir := mem::baca_u64(meta2, 32)
-    // signatureValue BIT STRING unused=0, tepat mengakhiri sertifikat
+
     r3 := x509_baca_tlv_tag(buf, len, alg_akhir, 3, meta2)
     kalau (r3 < 0) {
         balik neg
@@ -1154,14 +1104,14 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     }
     w3 := mem::tulis_u64(info, 24, sig_isi_off + 1)
     w4 := mem::tulis_u64(info, 32, sig_isi_len - 1)
-    // --- TBSCertificate ---
+
     r4 := x509_baca_tlv_tag(buf, tbs_akhir, tbs_pos, 48, meta2)
     pos := mem::baca_u64(meta2, 24)
     versi := 1
     tag_awal := mem::baca_u8(buf, pos)
     kalau (tag_awal == 160) {
-        // [0] EXPLICIT Version; hanya v3 (2) yang diterima di sini,
-        // v1 ditandai ketiadaan field ini.
+
+
         r5 := x509_baca_tlv_tag(buf, tbs_akhir, pos, 160, meta3)
         kalau (r5 < 0) {
             balik neg
@@ -1186,7 +1136,7 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
         pos = ver_akhir
     }
     wv := mem::tulis_u64(info, 200, versi)
-    // serialNumber: positif, 1..20 oktet nilai, bukan nol
+
     r7 := x509_urai_integer_positif(buf, tbs_akhir, pos, meta2, out_int)
     kalau (r7 < 0) {
         balik neg
@@ -1209,14 +1159,14 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     ws0 := mem::tulis_u64(info, 216, serial_off)
     ws1 := mem::tulis_u64(info, 224, serial_len)
     pos = mem::baca_u64(meta2, 32)
-    // signature (di dalam TBS) wajib sama algoritma dengan di luar
+
     kode_tbs := x509_urai_alg_tanda_tangan(buf, tbs_akhir, pos, arena)
     kalau (kode_tbs != kode_alg) {
         balik neg
     }
     r8 := der_baca_tlv(buf, tbs_akhir, pos, meta2)
     pos = mem::baca_u64(meta2, 32)
-    // issuer Name
+
     r9 := x509_validasi_nama(buf, tbs_akhir, pos, arena)
     kalau (r9 < 0) {
         balik neg
@@ -1225,13 +1175,13 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     issuer_akhir := mem::baca_u64(meta2, 32)
     wi0 := mem::tulis_u64(info, 40, pos)
     wi1 := mem::tulis_u64(info, 48, issuer_akhir - pos)
-    // issuer wajib tak kosong: SEQ dengan isi
+
     issuer_isi_len := mem::baca_u64(meta2, 8)
     kalau (issuer_isi_len < 1) {
         balik neg
     }
     pos = issuer_akhir
-    // validity SEQUENCE { notBefore, notAfter }
+
     r11 := x509_baca_tlv_tag(buf, tbs_akhir, pos, 48, meta2)
     kalau (r11 < 0) {
         balik neg
@@ -1254,7 +1204,7 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     wnb := mem::tulis_u64(info, 72, nb)
     wna := mem::tulis_u64(info, 80, na)
     pos = val_akhir
-    // subject Name (boleh kosong; SAN wajib untuk leaf, dicek nanti)
+
     r12 := x509_validasi_nama(buf, tbs_akhir, pos, arena)
     kalau (r12 < 0) {
         balik neg
@@ -1264,15 +1214,15 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     wsub0 := mem::tulis_u64(info, 56, pos)
     wsub1 := mem::tulis_u64(info, 64, subject_akhir - pos)
     pos = subject_akhir
-    // subjectPublicKeyInfo
+
     r14 := x509_urai_spki(buf, tbs_akhir, pos, info, arena)
     kalau (r14 < 0) {
         balik neg
     }
     r15 := der_baca_tlv(buf, tbs_akhir, pos, meta2)
     pos = mem::baca_u64(meta2, 32)
-    // opsional: issuerUniqueID [1], subjectUniqueID [2] ditolak;
-    // extensions [3] hanya v3.
+
+
     kalau (pos < tbs_akhir) {
         tag_ext := mem::baca_u8(buf, pos)
         kalau (tag_ext != 163) {
@@ -1295,7 +1245,7 @@ f x509_urai_sertifikat(buf: angka, len: angka, info: angka, arena: angka) hasil 
     balik 0
 }
 
-// Urai literal IPv4 ketat ke out 4 byte. Balik 1 sah.
+
 f x509_urai_ipv4(host: angka, host_len: angka, out: angka) hasil angka {
     kalau (host == 0 atau host_len < 7 atau host_len > 15) {
         balik 0
@@ -1343,13 +1293,12 @@ f x509_urai_ipv4(host: angka, host_len: angka, out: angka) hasil angka {
     balik 1
 }
 
-// Urai literal IPv6 (termasuk :: dan IPv4 tertanam di akhir) ke
-// out 16 byte. Balik 1 sah. Zona % ditolak.
+
 f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil angka {
     kalau (host == 0 atau host_len < 2 atau host_len > 45) {
         balik 0
     }
-    // grup sementara 8 x u64 di arena+81920
+
     grup := arena + 81920
     gi := 0
     selama (gi < 8) {
@@ -1359,7 +1308,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
     jumlah := 0
     ganda := 0 - 1
     i := 0
-    // :: di awal
+
     b0 := mem::baca_u8(host, 0)
     kalau (b0 == 58) {
         kalau (host_len < 2) {
@@ -1372,7 +1321,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
         ganda = 0
         i = 2
         kalau (i == host_len) {
-            // "::" saja
+
             zi := 0
             selama (zi < 16) {
                 wz := mem::tulis_u8(out, zi, 0)
@@ -1385,7 +1334,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
         kalau (jumlah >= 8) {
             balik 0
         }
-        // IPv4 tertanam? sisa mengandung titik
+
         ada_titik := 0
         j := i
         selama (j < host_len) {
@@ -1459,7 +1408,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
                     ganda = jumlah
                     i = i + 1
                     kalau (i >= host_len) {
-                        // berakhir "::" sah
+
                         i = host_len
                     }
                 }
@@ -1475,7 +1424,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
             balik 0
         }
     }
-    // susun 16 byte dengan pengisian nol di posisi ganda
+
     hasil := arena + 82064
     hi := 0
     selama (hi < 8) {
@@ -1514,7 +1463,7 @@ f x509_urai_ipv6(host: angka, host_len: angka, out: angka, arena: angka) hasil a
     balik 1
 }
 
-// Cocokkan host (DNS / IPv4 / IPv6) terhadap SAN leaf.
+
 f x509_host_cocok_san(buf: angka, info: angka, host: angka, host_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     san_present := mem::baca_u64(info, 176)
@@ -1523,7 +1472,7 @@ f x509_host_cocok_san(buf: angka, info: angka, host: angka, host_len: angka, are
     }
     san_off := mem::baca_u64(info, 184)
     san_len := mem::baca_u64(info, 192)
-    // tentukan jenis host
+
     jenis := 0
     ip_out := arena + 82144
     ip_len := 0
@@ -1594,11 +1543,11 @@ f x509_host_cocok_san(buf: angka, info: angka, host: angka, host_len: angka, are
     balik neg
 }
 
-// Pencocokan DNS case-insensitive; wildcard "*." satu label kiri.
+
 f x509_dns_cocok(buf: angka, off: angka, len: angka, host: angka, host_len: angka) hasil angka {
     b0 := mem::baca_u8(buf, off)
     kalau (b0 == 42) {
-        // pola "*.sisa": host wajib label + '.' + sisa
+
         sisa_len := len - 2
         kalau (host_len <= sisa_len + 1) {
             balik 0
@@ -1657,8 +1606,7 @@ f x509_dns_cocok(buf: angka, off: angka, len: angka, host: angka, host_len: angk
     balik 1
 }
 
-// Urai tanda tangan ECDSA DER SEQUENCE { r, s } ke r_out/s_out 32
-// byte big-endian. Ketat: INTEGER positif minimal, nilai < 2^256.
+
 f x509_urai_r_s(sig: angka, sig_len: angka, r_out: angka, s_out: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -1708,8 +1656,7 @@ f x509_urai_r_s(sig: angka, sig_len: angka, r_out: angka, s_out: angka, arena: a
     balik 0
 }
 
-// Verifikasi tanda tangan sertifikat anak oleh kunci issuer.
-// issuer_buf/child_buf adalah buffer DER masing-masing.
+
 f x509_verifikasi_tanda_tangan(issuer_buf: angka, issuer_info: angka, child_buf: angka, child_info: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kode_alg := mem::baca_u64(child_info, 16)
@@ -1762,8 +1709,7 @@ f x509_verifikasi_tanda_tangan(issuer_buf: angka, issuer_info: angka, child_buf:
     balik neg
 }
 
-// Cek masa berlaku + peran CA untuk satu info. peran: 0 leaf,
-// 1 CA (intermediate/anchor). Balik 0 sah.
+
 f x509_cek_peran(info: angka, peran: angka, sekarang: angka) hasil angka {
     neg := 0 - 1
     nb := mem::baca_u64(info, 72)
@@ -1790,8 +1736,8 @@ f x509_cek_peran(info: angka, peran: angka, sekarang: angka) hasil angka {
         }
         balik 0
     }
-    // leaf: EKU serverAuth eksplisit wajib; KU bila hadir wajib
-    // digitalSignature; leaf tidak boleh CA.
+
+
     kalau (is_ca == 1) {
         balik neg
     }
@@ -1806,14 +1752,7 @@ f x509_cek_peran(info: angka, peran: angka, sekarang: angka) hasil angka {
     balik 0
 }
 
-// Autentikasi server penuh. params (80 byte):
-// +0 pesan Certificate, +8 panjangnya, +16 pesan CertificateVerify,
-// +24 panjangnya, +32 hash transkrip ClientHello..Certificate (32B),
-// +40 host, +48 host_len, +56 tabel anchor {ptr,len} u64,
-// +64 jumlah anchor, +72 sekarang Unix (tepercaya dari pemanggil).
-// Balik 0 hanya bila rantai ke anchor eksplisit, masa berlaku,
-// peran/EKU/KU/pathlen, SAN/hostname, dan CertificateVerify
-// kriptografis semuanya lulus. Selain itu -1 (fail-closed).
+
 f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (params == 0 atau arena == 0) {
@@ -1838,11 +1777,11 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     kalau (jumlah_anchor < 1 atau jumlah_anchor > 64) {
         balik neg
     }
-    // kewarasan waktu: 2020-01-01 .. 2100-01-01 UTC
+
     kalau (sekarang < 1577836800 atau sekarang > 4102444800) {
         balik neg
     }
-    // --- urai pesan Certificate menjadi tabel entri ---
+
     kalau (len_cert < 12 atau len_cert > 131072) {
         balik neg
     }
@@ -1882,8 +1821,8 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
         }
         ext_len := tls13_baca_be16(pesan_cert, pos)
         pos = pos + 2
-        // ekstensi CertificateEntry tidak ditawarkan dan tidak
-        // diproses: tolak bila hadir (fail-closed).
+
+
         kalau (ext_len != 0) {
             balik neg
         }
@@ -1892,7 +1831,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     kalau (pos != len_cert atau jumlah < 1) {
         balik neg
     }
-    // --- urai CertificateVerify struktural ---
+
     meta_cv := arena + 73728 + 512
     rcv := tls13_urai_verifikasi_sertifikat(pesan_cv, len_cv, meta_cv)
     kalau (rcv < 0) {
@@ -1901,7 +1840,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     cv_alg := mem::baca_u64(meta_cv, 0)
     cv_sig_off := mem::baca_u64(meta_cv, 8)
     cv_sig_len := mem::baca_u64(meta_cv, 16)
-    // --- urai semua sertifikat yang disajikan ---
+
     i := 0
     selama (i < jumlah) {
         entri_off := mem::baca_u64(tabel_entri, i * 16)
@@ -1915,7 +1854,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
         i = i + 1
     }
     leaf_info := arena
-    // leaf: peran + SAN/hostname
+
     rleaf := x509_cek_peran(leaf_info, 0, sekarang)
     kalau (rleaf < 0) {
         balik neg
@@ -1927,7 +1866,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     kalau (rhost < 0) {
         balik neg
     }
-    // intermediate: peran CA
+
     i = 1
     selama (i < jumlah) {
         info_i2 := arena + i * 512
@@ -1937,13 +1876,13 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
         }
         i = i + 1
     }
-    // --- bangun jalur ke trust anchor eksplisit ---
+
     anchor_info := arena + 4096
-    // tabel jalur CA: arena+82208, entri info ptr; urutan leaf->anchor
+
     tabel_jalur := arena + 82208
     jumlah_jalur := 0
     anchor_ketemu := 0
-    // kasus leaf identik byte dengan anchor (pinning eksplisit)
+
     a := 0
     selama (a < jumlah_anchor dan anchor_ketemu == 0) {
         a_ptr := mem::baca_u64(anchors, a * 16)
@@ -1967,7 +1906,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
             child_off := mem::baca_u64(tabel_entri, idx * 16)
             child_len := mem::baca_u64(tabel_entri, idx * 16 + 8)
             child_ptr := pesan_cert + child_off
-            // sertifikat disajikan yang identik anchor mengakhiri jalur
+
             kalau (idx > 0) {
                 a = 0
                 selama (a < jumlah_anchor dan selesai == 0) {
@@ -1979,10 +1918,8 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
                     kalau (a_len2 == child_len) {
                         sama2 := x509_byte_sama(a_ptr2, 0, child_ptr, 0, child_len)
                         kalau (sama2 == 1) {
-                            // anchor adalah child_info sendiri; peran
-                            // CA sudah dicek sebagai intermediate dan
-                            // entri jalur terakhir sudah menunjuknya,
-                            // jadi tidak ditambah lagi (pathlen).
+
+
                             kalau (jumlah_jalur == 0) {
                                 wj := mem::tulis_u64(tabel_jalur, 0, child_info)
                                 jumlah_jalur = 1
@@ -2012,7 +1949,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
                     jumlah_jalur = jumlah_jalur + 1
                     idx = idx + 1
                 } kalau tidak {
-                    // cari anchor penerbit sertifikat terakhir
+
                     a = 0
                     selama (a < jumlah_anchor dan selesai == 0) {
                         a_ptr3 := mem::baca_u64(anchors, a * 16)
@@ -2048,24 +1985,22 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     kalau (anchor_ketemu == 0) {
         balik neg
     }
-    // --- pathlen: untuk tiap CA di jalur, jumlah CA di bawahnya
-    // (lebih dekat leaf, leaf tidak dihitung) wajib <= pathlen. ---
+
+
     j := 0
     selama (j < jumlah_jalur) {
         info_j := mem::baca_u64(tabel_jalur, j * 8)
         pl := mem::baca_u64(info_j, 136)
         kalau (pl >= 0) {
-            // CA di bawah posisi j adalah entri jalur 0..j-1 yang
-            // merupakan CA selain anchor; semua entri jalur adalah
-            // CA, jadi hitungannya j (entri pertama adalah penerbit
-            // leaf). Konservatif untuk self-issued.
+
+
             kalau (j > pl) {
                 balik neg
             }
         }
         j = j + 1
     }
-    // --- CertificateVerify kriptografis ---
+
     isi_cv := arena + 73728 + 1024
     risi := tls13_isi_tanda_tangan_cv(hash_tr, isi_cv, 256)
     kalau (risi != 130) {
@@ -2112,7 +2047,7 @@ f x509_verifikasi_autentikasi(params: angka, arena: angka) hasil angka {
     balik neg
 }
 
-// Nama issuer anak wajib sama byte DER dengan subject penerbit.
+
 f x509_cek_nama_issuer(child_buf: angka, child_info: angka, issuer_buf: angka, issuer_info: angka) hasil angka {
     neg := 0 - 1
     issuer_off := mem::baca_u64(child_info, 40)

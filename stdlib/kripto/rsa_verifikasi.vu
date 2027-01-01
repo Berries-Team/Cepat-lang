@@ -1,22 +1,3 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Verifikasi tanda tangan RSA untuk TLS 1.3 / X.509.
-// Dukungan nyata (di luar ini ditolak fail-closed):
-// - modulus 2048..4096 bit, ganjil; eksponen publik ganjil 3..2^32-1
-// - RSASSA-PKCS1-v1_5 dengan SHA-256 (tanda tangan rantai X.509)
-// - RSASSA-PSS dengan SHA-256, MGF1-SHA-256, salt tepat 32 byte,
-//   trailer 0xbc (CertificateVerify rsa_pss_rsae_sha256, RFC 8446)
-// Tidak mendukung SHA-1/MD5/SHA-384/SHA-512 RSA, modulus <2048 bit,
-// atau kunci RSASSA-PSS (OID 1.2.840.113549.1.1.10).
-// Urutan masukan: kripto/hkdf_sha256.vu, kripto/bignum.vu sebelum ini.
-// Arena minimum 32768 byte:
-// +0 arena hash (8192), +8192 bn n, +10240 bn sig, +12288 bn hasil,
-// +14336 bn tmp, +16384 prod (4096), +20480 EM (1024), +21504 hash,
-// +22528 DB (1024), +23552 mask MGF1 (1024), +24576 buffer MGF1/M',
-// +25600 salinan eksponen (8).
-
-// Muat dan validasi kunci publik RSA dari byte big-endian n dan e
-// (tanpa byte nol awalan DER; pemanggil parser DER yang menegakkan).
-// Balik panjang modulus byte (k) atau -1. bn n terisi di arena+8192.
 f rsa_muat_kunci(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (n_bytes == 0 atau e_bytes == 0 atau arena == 0) {
@@ -41,7 +22,7 @@ f rsa_muat_kunci(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, are
     kalau (bit::and(e_akhir, 1) == 0) {
         balik neg
     }
-    // e >= 3
+
     e_val := 0
     i := 0
     selama (i < e_len) {
@@ -63,7 +44,7 @@ f rsa_muat_kunci(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, are
     }
     nlimb := (bit_n + 25) / 26
     wn := mem::tulis_u64(arena, 25616, nlimb)
-    // salin eksponen untuk bn_powmod
+
     e_sal := arena + 25600
     j := 0
     selama (j < e_len) {
@@ -74,8 +55,7 @@ f rsa_muat_kunci(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, are
     balik n_len
 }
 
-// Hitung EM = sig^e mod n ke arena+20480, tepat k byte.
-// Tanda tangan wajib tepat k byte dan nilainya < n.
+
 f rsa_hitung_em(sig: angka, sig_len: angka, k: angka, e_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (sig == 0 atau arena == 0 atau sig_len != k) {
@@ -101,13 +81,13 @@ f rsa_hitung_em(sig: angka, sig_len: angka, k: angka, e_len: angka, arena: angka
         balik neg
     }
     em := arena + 20480
-    // Hanya nlimb limb hasil yang sah; limb di atasnya di arena
-    // bersama dapat berisi sisa pemakaian kripto lain.
+
+
     r3 := bn_ke_byte(em, k, bn_hasil, nlimb)
     balik r3
 }
 
-// RSASSA-PKCS1-v1_5 SHA-256 atas pesan (tbs sertifikat).
+
 f rsa_verifikasi_pkcs1_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, sig: angka, sig_len: angka, pesan: angka, pesan_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (pesan == 0 atau pesan_len < 0 atau pesan_len > 1048576) {
@@ -122,7 +102,7 @@ f rsa_verifikasi_pkcs1_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_le
         balik neg
     }
     em := arena + 20480
-    // EM wajib 0x00 0x01 PS(0xff...) 0x00 DigestInfo-SHA256(19) H(32)
+
     b0 := mem::baca_u8(em, 0)
     b1 := mem::baca_u8(em, 1)
     kalau (b0 != 0 atau b1 != 1) {
@@ -144,8 +124,8 @@ f rsa_verifikasi_pkcs1_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_le
     kalau (sep != 0) {
         balik neg
     }
-    // DigestInfo prefix SHA-256: 30 31 30 0d 06 09 60 86 48 01 65 03
-    // 04 02 01 05 00 04 20
+
+
     di := arena + 24576
     w := mem::tulis_u8(di, 0, 48)
     w = mem::tulis_u8(di, 1, 49)
@@ -192,7 +172,7 @@ f rsa_verifikasi_pkcs1_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_le
     balik 0
 }
 
-// MGF1-SHA-256: mask sepanjang mask_len dari seed 32 byte.
+
 f rsa_mgf1_sha256(seed: angka, mask_out: angka, mask_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (seed == 0 atau mask_out == 0 atau arena == 0 atau mask_len < 1 atau mask_len > 1024) {
@@ -226,8 +206,7 @@ f rsa_mgf1_sha256(seed: angka, mask_out: angka, mask_len: angka, arena: angka) h
     balik 0
 }
 
-// RSASSA-PSS SHA-256 / MGF1-SHA-256 / salt 32 byte atas pesan.
-// Untuk CertificateVerify, pesan adalah isi 130 byte RFC 8446 4.4.3.
+
 f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len: angka, sig: angka, sig_len: angka, pesan: angka, pesan_len: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (pesan == 0 atau pesan_len < 0 atau pesan_len > 1048576) {
@@ -242,10 +221,8 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
         balik neg
     }
     em := arena + 20480
-    // emBits = modBits - 1; emLen = ceil(emBits/8). Karena k byte dan
-    // bit teratas modulus menentukan: bila bit teratas byte pertama n
-    // adalah 1, modBits = 8k dan emLen = k; selain itu emLen = k atau
-    // k-? Secara umum hitung dari panjang bit modulus.
+
+
     bn_n := arena + 8192
     bit_n := bn_panjang_bit(bn_n, 176)
     em_bit := bit_n - 1
@@ -253,7 +230,7 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
     kalau (em_len < 66) {
         balik neg
     }
-    // EM berada di k-em_len .. k-1; byte di depannya wajib nol.
+
     awal := k - em_len
     i := 0
     selama (i < awal) {
@@ -268,7 +245,7 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
         balik neg
     }
     db_len := em_len - 33
-    // bit teratas maskedDB di luar em_bit wajib nol
+
     bit_lebih := 8 * em_len - em_bit
     db0 := mem::baca_u8(em, awal)
     kalau (bit_lebih > 0) {
@@ -278,7 +255,7 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
             balik neg
         }
     }
-    // H = EM[db_len .. db_len+32), DB = maskedDB xor MGF1(H)
+
     h_ptr := em + awal + db_len
     mask_buf := arena + 23552
     rm := rsa_mgf1_sha256(h_ptr, mask_buf, db_len, arena)
@@ -293,13 +270,13 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
         w := mem::tulis_u8(db, j, bit::xor(mb, kb))
         j = j + 1
     }
-    // nolkan bit teratas DB
+
     kalau (bit_lebih > 0) {
         db0b := mem::baca_u8(db, 0)
         mask_bawah := bit::geser_kanan(255, bit_lebih)
         w0 := mem::tulis_u8(db, 0, bit::and(db0b, mask_bawah))
     }
-    // DB wajib PS(0x00...) || 0x01 || salt(32)
+
     ps_len := db_len - 33
     kalau (ps_len < 0) {
         balik neg
@@ -317,7 +294,7 @@ f rsa_verifikasi_pss_sha256(n_bytes: angka, n_len: angka, e_bytes: angka, e_len:
         balik neg
     }
     salt := db + ps_len + 1
-    // M' = 8 byte nol || SHA256(pesan) || salt; H' = SHA256(M')
+
     mhash := arena + 21504
     rh1 := sha256_hitung(pesan, pesan_len, mhash, arena)
     kalau (rh1 < 0) {

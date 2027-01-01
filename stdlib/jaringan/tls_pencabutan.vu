@@ -1,33 +1,3 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Pemeriksaan pencabutan CRL RFC 5280 Bagian 5 dan OCSP
-// RFC 6960 untuk rantai X 509 TLS Hasil 0 tidak dicabut atau
-// baik, 1 dicabut, 2 status OCSP tidak dikenal, -1 tidak sah atau
-// tidak dapat dipastikan Pemanggil WAJIB menolak semua hasil
-// selain 0; hasil 2 bukan izin
-//
-// Cakupan jujur dan fail-closed di luarnya
-// - Tanda tangan CRL dan OCSP wajib langsung dari sertifikat issuer
-//   yang dipasok, dengan algoritma yang sama seperti rantai X 509
-//   sha256WithRSA, ecdsa-SHA256 P-256, Ed25519 Responder OCSP
-//   terdelegasi sertifikat OCSP Signing terpisah belum didukung
-//   dan ditolak, bukan diterima diam-diam
-// - CRL delta, issuing distribution point, dan ekstensi kritis tak
-//   dikenal ditolak nextUpdate CRL wajib ada dan belum lewat;
-//   thisUpdate tidak boleh dari masa depan
-// - OCSP CertID menerima hash SHA-1 standar historis RFC 6960,
-//   hanya identitas, bukan tanda tangan dan SHA-256
-// - Tidak ada fetching jaringan di modul ini CRL dan respons OCSP
-//   dipasok pemanggil dari konfigurasi, berkas, atau stapling
-// Urutan masukan kripto/hkdf_sha256.vu, kripto/sha512.vu,
-// kripto/sha1.vu, kripto/bignum.vu, kripto/rsa_verifikasi.vu,
-// kripto/p256_ecdsa.vu, kripto/x25519.vu,
-// kripto/ed25519_verifikasi.vu, jaringan/jabat_tangan_tls13.vu,
-// jaringan/selesai_tls13.vu, jaringan/der_x509.vu,
-// jaringan/x509_verifikasi.vu sebelum berkas ini
-// Arena minimum 131072 byte, layout sama x509_verifikasi.vu
-
-// Verifikasi tanda tangan atas tbs oleh issuer memakai mesin yang
-// sama dengan rantai sertifikat child_info semu di arena
 f cabut_verifikasi_tanda_tangan(issuer_buf: angka, issuer_info: angka, buf: angka, tbs_off: angka, tbs_len: angka, kode_alg: angka, sig_off: angka, sig_len: angka, arena: angka) hasil angka {
     child_info := arena
     z := 0
@@ -43,8 +13,7 @@ f cabut_verifikasi_tanda_tangan(issuer_buf: angka, issuer_info: angka, buf: angk
     balik x509_verifikasi_tanda_tangan(issuer_buf, issuer_info, buf, child_info, arena)
 }
 
-// Urai sertifikat issuer dan wajibkan peran CA pada waktu sekarang
-// Info issuer ditulis ke arena+4096
+
 f cabut_urai_issuer(issuer: angka, issuer_len: angka, sekarang: angka, arena: angka) hasil angka {
     neg := 0 - 1
     info := arena + 4096
@@ -58,8 +27,7 @@ f cabut_urai_issuer(issuer: angka, issuer_len: angka, sekarang: angka, arena: an
     balik 0
 }
 
-// Normalisasi serial masukan lewati nol awalan Balik offset baru
-// lewat out off, len; serial nol dan lebih 20 oktet ditolak
+
 f cabut_normal_serial(serial: angka, serial_len: angka, out: angka) hasil angka {
     neg := 0 - 1
     kalau (serial == 0 atau out == 0 atau serial_len < 1 atau serial_len > 21) {
@@ -87,14 +55,10 @@ f cabut_normal_serial(serial: angka, serial_len: angka, out: angka) hasil angka 
     balik 0
 }
 
-// Ekstensi CRL dan OCSP tolak kritis tak dikenal Kode OID yang
-// dikenal di sini ditulis sebagai byte isi OID langsung
-// 1 authorityKeyIdentifier 2 cRLNumber 3 deltaCRLIndicator
-// 4 issuingDistributionPoint 5 issuerAltName 6 nonce OCSP
-// 7 reasonCode 8 invalidityDate 9 certificateIssuer
+
 f cabut_oid_kode(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
     tmp := arena + 98304
-    // 2 5 29 x -> 55 1D x
+
     kalau (len == 3 dan mem::baca_u8(buf, off) == 85 dan mem::baca_u8(buf, off + 1) == 29) {
         x := mem::baca_u8(buf, off + 2)
         kalau (x == 35) { balik 1 }
@@ -107,7 +71,7 @@ f cabut_oid_kode(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
         kalau (x == 29) { balik 9 }
         balik 0
     }
-    // nonce OCSP 1 3 6 1 5 5 7 48 1 2
+
     w0 := mem::tulis_u8(tmp, 0, 43)
     w1 := mem::tulis_u8(tmp, 1, 6)
     w2 := mem::tulis_u8(tmp, 2, 1)
@@ -123,8 +87,7 @@ f cabut_oid_kode(buf: angka, off: angka, len: angka, arena: angka) hasil angka {
     balik 0
 }
 
-// Validasi SEQUENCE ekstensi di pos akhir konteks 0 CRL,
-// 1 entri CRL, 2 OCSP Delta dan distribution point selalu ditolak
+
 f cabut_validasi_ekstensi(buf: angka, pos: angka, akhir: angka, konteks: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 5120
@@ -194,8 +157,7 @@ f cabut_validasi_ekstensi(buf: angka, pos: angka, akhir: angka, konteks: angka, 
     balik 0
 }
 
-// Status serial menurut CRL DER dari issuer sekarang wajib waktu
-// Unix tepercaya pemanggil dalam rentang yang sama seperti X 509
+
 f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, serial: angka, serial_len: angka, sekarang: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (crl == 0 atau issuer == 0 atau arena == 0) {
@@ -257,7 +219,7 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
     }
     sig_off := sig_isi_off + 1
     sig_len := sig_isi_len - 1
-    // Isi tbsCertList
+
     r4 := x509_baca_tlv_tag(crl, tbs_akhir, tbs_pos, 48, meta2)
     pos := mem::baca_u64(meta2, 24)
     kalau (pos < tbs_akhir dan mem::baca_u8(crl, pos) == 2) {
@@ -267,8 +229,8 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
         }
         v_off := mem::baca_u64(out_int, 0)
         v_len := mem::baca_u64(out_int, 8)
-        // Hanya v2 nilai 1; v1 tanpa kolom versi juga diterima
-        // selama tidak ada ekstensi, dicek di bawah
+
+
         kalau (v_len != 1 atau mem::baca_u8(crl, v_off) != 1) {
             balik neg
         }
@@ -280,7 +242,7 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
     }
     r5 := der_baca_tlv(crl, tbs_akhir, pos, meta2)
     pos = mem::baca_u64(meta2, 32)
-    // Issuer CRL wajib persis subject sertifikat issuer
+
     r6 := x509_validasi_nama(crl, tbs_akhir, pos, arena)
     kalau (r6 < 0) {
         balik neg
@@ -299,7 +261,7 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
         balik neg
     }
     pos = mem::baca_u64(meta3, 32)
-    // nextUpdate wajib untuk kesegaran
+
     next_update := x509_urai_waktu(crl, tbs_akhir, pos, meta3)
     kalau (next_update < 0 atau next_update < sekarang atau next_update < this_update) {
         balik neg
@@ -367,7 +329,7 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
         pos = daftar_akhir
     }
     kalau (pos < tbs_akhir) {
-        // Ekstensi CRL 0 EXPLICIT SEQUENCE
+
         rx := x509_baca_tlv_tag(crl, tbs_akhir, pos, 160, meta2)
         kalau (rx < 0) {
             balik neg
@@ -392,8 +354,8 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
     kalau (pos != tbs_akhir) {
         balik neg
     }
-    // Tanda tangan diperiksa terakhir atas struktur yang sudah sah;
-    // status apa pun tidak dipercaya sebelum ini lulus
+
+
     rver := cabut_verifikasi_tanda_tangan(issuer, issuer_info, crl, tbs_pos, tbs_len, kode_alg, sig_off, sig_len, arena)
     kalau (rver < 0) {
         balik neg
@@ -401,8 +363,7 @@ f x509_crl_status(crl: angka, crl_len: angka, issuer: angka, issuer_len: angka, 
     balik dicabut
 }
 
-// Byte kunci publik issuer dari SPKI, tanpa tag, panjang, dan byte
-// unused BIT STRING out off, len relatif terhadap issuer
+
 f cabut_kunci_pub_issuer(issuer: angka, issuer_len: angka, issuer_info: angka, arena: angka, out: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -438,7 +399,7 @@ f cabut_kunci_pub_issuer(issuer: angka, issuer_len: angka, issuer_info: angka, a
     balik 0
 }
 
-// OID hash CertID balik 1 SHA-1, 2 SHA-256, -1 selain itu
+
 f cabut_alg_hash_cert_id(buf: angka, batas: angka, pos: angka, arena: angka) hasil angka {
     neg := 0 - 1
     meta := arena + 4608
@@ -457,7 +418,7 @@ f cabut_alg_hash_cert_id(buf: angka, batas: angka, pos: angka, arena: angka) has
     oid_off := mem::baca_u64(meta_oid, 24)
     oid_len := mem::baca_u64(meta_oid, 8)
     tmp := arena + 98304
-    // SHA-1 1 3 14 3 2 26
+
     w0 := mem::tulis_u8(tmp, 0, 43)
     w1 := mem::tulis_u8(tmp, 1, 14)
     w2 := mem::tulis_u8(tmp, 2, 3)
@@ -467,7 +428,7 @@ f cabut_alg_hash_cert_id(buf: angka, batas: angka, pos: angka, arena: angka) has
     kalau (oid_len == 5 dan x509_byte_sama(buf, oid_off, tmp, 0, 5) == 1) {
         kode = 1
     }
-    // SHA-256 2 16 840 1 101 3 4 2 1
+
     v0 := mem::tulis_u8(tmp, 0, 96)
     v1 := mem::tulis_u8(tmp, 1, 134)
     v2 := mem::tulis_u8(tmp, 2, 72)
@@ -498,8 +459,7 @@ f cabut_alg_hash_cert_id(buf: angka, batas: angka, pos: angka, arena: angka) has
     balik kode
 }
 
-// Status serial menurut respons OCSP DER yang ditandatangani
-// langsung issuer wajib_next 1 menuntut nextUpdate ada dan segar
+
 f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angka, serial: angka, serial_len: angka, sekarang: angka, wajib_next: angka, arena: angka) hasil angka {
     neg := 0 - 1
     kalau (resp == 0 atau issuer == 0 atau arena == 0) {
@@ -533,7 +493,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
     meta2 := arena + 4672
     meta3 := arena + 4736
     out_int := arena + 4800
-    // OCSPResponse
+
     r := x509_baca_tlv_tag(resp, resp_len, 0, 48, meta)
     kalau (r < 0 atau mem::baca_u64(meta, 32) != resp_len) {
         balik neg
@@ -575,7 +535,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
     oid_off := mem::baca_u64(meta2, 24)
     oid_len := mem::baca_u64(meta2, 8)
     tmp := arena + 98304
-    // id-pkix-ocsp-basic 1 3 6 1 5 5 7 48 1 1
+
     o0 := mem::tulis_u8(tmp, 0, 43)
     o1 := mem::tulis_u8(tmp, 1, 6)
     o2 := mem::tulis_u8(tmp, 2, 1)
@@ -599,7 +559,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         balik neg
     }
     basic_akhir := basic_off + basic_len
-    // BasicOCSPResponse di dalam OCTET STRING
+
     r6 := x509_baca_tlv_tag(resp, basic_akhir, basic_off, 48, meta2)
     kalau (r6 < 0 atau mem::baca_u64(meta2, 32) != basic_akhir) {
         balik neg
@@ -631,8 +591,8 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
     sig_off := sig_isi_off + 1
     sig_len := sig_isi_len - 1
     kalau (sig_akhir < basic_akhir) {
-        // Sertifikat tertanam hanya issuer persis yang diterima;
-        // responder terdelegasi belum didukung
+
+
         rc := x509_baca_tlv_tag(resp, basic_akhir, sig_akhir, 160, meta2)
         kalau (rc < 0) {
             balik neg
@@ -672,7 +632,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
             balik neg
         }
     }
-    // Isi tbsResponseData
+
     r10 := x509_baca_tlv_tag(resp, tbs_akhir, tbs_pos, 48, meta2)
     pos = mem::baca_u64(meta2, 24)
     kalau (pos < tbs_akhir dan mem::baca_u8(resp, pos) == 160) {
@@ -696,15 +656,14 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         }
         pos = vwrap_akhir
     }
-    // responderID 1 Name atau 2 hash kunci
+
     kalau (pos >= tbs_akhir) {
         balik neg
     }
     tag_resp := mem::baca_u8(resp, pos)
     kalau (tag_resp == 161) {
-        // ResponderID byName 1 Name isi 1 adalah DER Name
-        // lengkap SEQUENCE seperti dihasilkan OpenSSL, dan wajib
-        // persis subject sertifikat issuer
+
+
         rr := der_baca_tlv(resp, tbs_akhir, pos, meta2)
         kalau (rr < 0) {
             balik neg
@@ -747,7 +706,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         balik neg
     }
     pos = mem::baca_u64(meta3, 32)
-    // responses SEQUENCE OF SingleResponse
+
     r11 := x509_baca_tlv_tag(resp, tbs_akhir, pos, 48, meta2)
     kalau (r11 < 0) {
         balik neg
@@ -764,7 +723,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         }
         single_pos := mem::baca_u64(meta2, 24)
         single_akhir := mem::baca_u64(meta2, 32)
-        // certID
+
         rcid := x509_baca_tlv_tag(resp, single_akhir, single_pos, 48, meta2)
         kalau (rcid < 0) {
             balik neg
@@ -805,7 +764,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
         kalau (p != cid_akhir atau nh_len != hash_len atau kh_len != hash_len) {
             balik neg
         }
-        // Cocokkan hash nama dan kunci issuer
+
         hash_buf := arena + 82016
         hash_buf2 := arena + 82080
         kalau (kode_hash == 1) {
@@ -829,7 +788,7 @@ f x509_ocsp_status(resp: angka, resp_len: angka, issuer: angka, issuer_len: angk
                 }
             }
         }
-        // certStatus, thisUpdate, nextUpdate, ekstensi
+
         p = cid_akhir
         kalau (p >= single_akhir) {
             balik neg

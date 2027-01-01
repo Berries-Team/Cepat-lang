@@ -1,10 +1,17 @@
 # bin/
 
-Berisi CLI Berries dan pasangan biner native untuk `x86_64` dan `arm64`:
+Biner native Vue-Lang untuk `x86_64` dan `arm64`. Pasang lewat
+`sh install.sh` dari akar paket, atau jalankan biner berlabel
+arsitektur mesinmu langsung, contoh `./bin/br-x86_64 versi` di
+x86_64 dan `./bin/br-arm64 versi` di ARM64/Termux.
 
-- `./bin/br mulai` — satu perintah terpadu (`perify` -> `kompilasi` -> `bangun` -> `menguji`).
-- `vue-elf64-{x86_64,arm64}` — compiler ELF64 murni Vue!
-- `br-vu-{x86_64,arm64}` — biner CLI Berries
-- `perify-{x86_64,arm64}` — biner Perify murni Vue!
-- `br-ai-{x86_64,arm64}` — biner ruang kerja AI Berries
-- `br-analisis-{x86_64,arm64}` — biner detektif eror Berries
+- `br-{x86_64,arm64}` dan `br-cli-{x86_64,arm64}` — CLI Berries.
+- `br` — salinan pendamping ARM64 tanpa label; di mesin x86_64
+  pakai `br-x86_64`, jangan `br`.
+- `vue-elf64-{x86_64,arm64}` — compiler ELF64 murni `.vu`.
+- `perify-v4-{x86_64,arm64}` — pemeriksa keamanan Perify.
+- `br-cache-{x86_64,arm64}` — alat cache Berries.
+- `br-diagnostik-{x86_64,arm64}` — alat diagnostik Berries.
+- `uji-jalankan-{x86_64,arm64}` — runner uji.
+- `perify-audit-x86_64` — audit Perify, baru ada x86_64.
+- Berkas `*.source.sha256` — sidik sumber `.vu` biner pasangannya.

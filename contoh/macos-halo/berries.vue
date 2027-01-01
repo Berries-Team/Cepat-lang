@@ -1,5 +1,3 @@
-// Contoh proyek target macOS fase 13: backend macho, kedua
-// arsitektur Mach-O dibangun Berries dengan Perify yang sama.
 #identitas
     nama "halo_mac"
     versi "0.1.0"

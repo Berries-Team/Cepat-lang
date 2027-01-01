@@ -1,55 +1,7 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
-// Berry Cair 3.2.0 - deteksi jalur render Vulkan -> GLES -> CPU
-//
-// BATAS KEJUJURAN (penting, jangan dilanggar saat integrasi):
-// Runtime Vue-Lang baseline adalah static PIE tanpa dynamic
-// linker; stdlib/sistem/ffi_abi.vu sendiri menyatakan dlopen dan
-// lompat ke penunjuk fungsi BELUM ada. sys::panggil* hanya
-// syscall mentah (mmap/write/close/socket), bukan FFI C.
-// Karena itu modul ini TIDAK memanggil vkCreateInstance,
-// eglGetDisplay, atau fungsi GPU apa pun. Yang benar-benar
-// dilakukan dan teruji:
-//   1. memeriksa keberadaan berkas pustaka kandidat
-//      (sistem::ada_berkas, hanya baca),
-//   2. membaca pustaka dan memeriksa sihir ELF64 serta
-//      keberadaan nama simbol wajib di dalam berkas
-//      (berkas::baca + pencarian byte; ini membuktikan simbol
-//      DISEBUT dalam berkas, bukan membuktikan simbol diekspor
-//      dan dapat dipanggil - pembuktian ekspor yang lebih kuat
-//      memakai ffi_elf_cari_simbol dari ffi_abi.vu, lihat
-//      bukti-host/uji_simbol_elf.vu),
-//   3. memeriksa bukti perangkat/ICD yang dapat dilihat dari
-//      berkas perangkat (/dev/dri/*, /dev/kgsl-3d0, /dev/mali*),
-//   4. memilih jalur dengan urutan Vulkan, lalu GLES, lalu CPU
-//      selalu sebagai lantai terakhir yang tidak pernah gagal.
-// Pustaka ada TANPA perangkat/ICD dinyatakan TIDAK siap: loader
-// Vulkan tanpa ICD memang gagal vkCreateInstance
-// (VK_ERROR_INCOMPATIBLE_DRIVER), jadi mengklaim siap hanya dari
-// keberadaan libvulkan adalah klaim palsu. Sebaliknya ICD
-// perangkat lunak tanpa /dev/dri (mis. lavapipe) akan terlewat
-// dan jatuh ke GLES/CPU - arah gagal yang aman; pemanggil yang
-// tahu lingkungannya dapat melewati syarat perangkat lewat
-// parameter abaikan_perangkat=1, dengan risiko sendiri.
-//
-// Kode jalur sejalan stdlib/vulkan.vu (vk_mulai): 3 Vulkan,
-// 2 OpenGL ES, 1 CPU. Kode alasan probe: 0 siap, 1 pustaka
-// tidak ada, 2 bukan ELF/simbol wajib kurang, 3 tanpa bukti
-// perangkat/ICD (khusus Vulkan).
-//
-// Platform: 0 Linux desktop, 1 Android (termasuk APK native;
-// Termux memakai jalur sistem Android yang sama untuk pustaka
-// GPU, bukan $PREFIX, karena driver GPU milik sistem/vendor).
-// Semua jalur kandidat eksplisit di sumber ini dan hanya dibaca;
-// integrasi paket sebaiknya mendaftarkan izin baca pustaka
-// sistem ini di profil Perify secara terang, bukan mengandalkan
-// bentuk penulisan jalur tertentu.
-
 masukan <teks>
 masukan <sistem>
 masukan <berkas>
 
-// --- Kandidat jalur pustaka per platform ---
-// Indeks di luar daftar mengembalikan teks kosong (akhir daftar).
 
 f cair_kandidat_vulkan(platform: angka, idx: angka) hasil teks {
     kalau (platform == 1) {
@@ -93,10 +45,7 @@ f cair_kandidat_gles(platform: angka, idx: angka) hasil teks {
     balik ""
 }
 
-// Bukti perangkat GPU yang terlihat sebagai berkas perangkat.
-// Android: simpul DRM render, Adreno (kgsl), Mali.
-// Linux: simpul DRM render/kartu. Keberadaan simpul tidak
-// membuktikan izin akses; itu hanya gerbang kejujuran minimum.
+
 f cair_kandidat_perangkat(platform: angka, idx: angka) hasil teks {
     kalau (idx == 0) { balik "/dev/dri/renderD128" }
     kalau (idx == 1) { balik "/dev/dri/card0" }
@@ -108,8 +57,7 @@ f cair_kandidat_perangkat(platform: angka, idx: angka) hasil teks {
     balik ""
 }
 
-// Jalur kandidat pertama yang berkasnya ada, atau teks kosong.
-// jenis: 0 vulkan, 1 egl, 2 gles, 3 perangkat.
+
 f cair_cari_kandidat(platform: angka, jenis: angka) hasil teks {
     idx := 0
     selama (idx < 8) {
@@ -129,10 +77,7 @@ f cair_cari_kandidat(platform: angka, jenis: angka) hasil teks {
     balik ""
 }
 
-// 1 bila berkas ada dan diawali sihir ELF (0x7F 'E' 'L' 'F').
-// Membaca seluruh berkas; pustaka GPU umumnya di bawah beberapa
-// MB dan probe hanya sekali saat mulai. Hasil sebaiknya
-// disimpan pemanggil, bukan di-probe ulang tiap bingkai.
+
 f cair_berkas_elf(jalur: teks) hasil angka {
     kalau (teks::panjang(jalur) == 0) {
         balik 0
@@ -151,8 +96,7 @@ f cair_berkas_elf(jalur: teks) hasil angka {
     balik 1
 }
 
-// 1 bila nama simbol disebut di dalam berkas pustaka.
-// Sekali lagi: disebut, bukan terbukti diekspor/dapat dipanggil.
+
 f cair_simbol_disebut(jalur: teks, simbol: teks) hasil angka {
     kalau (sistem::ada_berkas(jalur) == 0) {
         balik 0
@@ -161,8 +105,7 @@ f cair_simbol_disebut(jalur: teks, simbol: teks) hasil angka {
     balik cair_cari_byte(isi, simbol)
 }
 
-// Probe Vulkan: alasan 0 siap, 1 pustaka tidak ada,
-// 2 bukan ELF/simbol wajib kurang, 3 tanpa bukti perangkat/ICD.
+
 f cair_probe_vulkan(platform: angka, abaikan_perangkat: angka) hasil angka {
     jalur := cair_cari_kandidat(platform, 0)
     kalau (teks::panjang(jalur) == 0) {
@@ -186,11 +129,7 @@ f cair_probe_vulkan(platform: angka, abaikan_perangkat: angka) hasil angka {
     balik 0
 }
 
-// Probe GLES: butuh EGL dan GLES sekaligus beserta simbol inti
-// pembuatan konteks/shader. Tanpa simpul perangkat pun EGL
-// dapat saja memakai render perangkat lunak; karena itu GLES
-// tidak digerbang perangkat, tetapi juga tidak diklaim sebagai
-// GPU keras - labelnya tetap jalur GLES apa adanya.
+
 f cair_probe_gles(platform: angka) hasil angka {
     jalur_egl := cair_cari_kandidat(platform, 1)
     kalau (teks::panjang(jalur_egl) == 0) {
@@ -215,8 +154,7 @@ f cair_probe_gles(platform: angka) hasil angka {
     balik 0
 }
 
-// Pemilihan murni dari hasil probe (mudah diuji tabelnya):
-// Vulkan siap -> 3, else GLES siap -> 2, else CPU -> 1.
+
 f cair_pilih_dari(alasan_vulkan: angka, alasan_gles: angka) hasil angka {
     kalau (alasan_vulkan == 0) {
         balik 3
@@ -227,8 +165,7 @@ f cair_pilih_dari(alasan_vulkan: angka, alasan_gles: angka) hasil angka {
     balik 1
 }
 
-// Probe lalu pilih dalam satu panggilan. CPU selalu lantai
-// terakhir: fungsi ini tidak pernah mengembalikan kegagalan.
+
 f cair_pilih_jalur(platform: angka, abaikan_perangkat: angka) hasil angka {
     av := cair_probe_vulkan(platform, abaikan_perangkat)
     ag := cair_probe_gles(platform)
@@ -249,8 +186,7 @@ f cair_teks_alasan(alasan: angka) hasil teks {
     balik "alasan tidak dikenal"
 }
 
-// Pencarian byte persis (salinan kecil agar modul ini mandiri,
-// tidak bergantung urutan masukan dengan shader_cair.vu).
+
 f cair_cari_byte(s: teks, kata: teks) hasil angka {
     ns := teks::panjang(s)
     nk := teks::panjang(kata)
