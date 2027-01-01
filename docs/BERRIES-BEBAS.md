@@ -50,7 +50,7 @@ Jenis lama: `biner`, `server`, `apk`, `pustaka`, `web`.
 Seksi lama lain yang tetap dikenal: `#ketergantungan`
 (`bersihkan`, `blueprint`), `#penguncian` (`versi pasti`,
 `pemeriksaan sidik`), dan `#android` (`min_sdk`, `target_sdk`,
-`grafis`, `page_align`, `label`, `paket`).
+`grafis`, `page_align`, `label`, `paket`, `tanda`).
 
 ## Format bebas banyak target
 
@@ -142,13 +142,23 @@ Proyek `jenis "apk"` (lama maupun `#target`) dibangun penuh oleh
    pengemasan ZIP alignment 16 KiB, dan penandatanganan APK v2
    dengan self-verify RSA, memakai alat `.vu` dari payload
    toolchain. Tidak perlu symlink `vue1`.
-5. Kunci debug lokal dibuat otomatis bila belum ada; pengguna
-   tidak menjalankan openssl manual. Kunci tersimpan privat di
-   `sementara/vdk_*.hex` dan hanya untuk debug, bukan rilis
-   produksi. Set kunci yang tidak lengkap ditolak fail-closed,
-   tidak diam-diam menjadi unsigned. Pembuat kunci internal masih
-   memakai biner `openssl` bila tersedia; di Termux pasang dengan
-   `pkg install openssl` bila belum ada.
+5. Mode tanda eksplisit ditulis `tanda "debug"` atau
+   `tanda "rilis"` di `#android` atau `#target`; kosong berarti
+   `debug`, nilai lain ditolak dengan baris dan saran. Mode debug
+   membuat kunci debug lokal otomatis bila belum ada, menulis
+   penanda asal `sementara/vdk_kunci_debug.txt` berisi sidik
+   sertifikat, dan tetap bisa `br bangun` tanpa persiapan. Kunci
+   tersimpan privat di `sementara/vdk_*.hex` dan hanya untuk debug,
+   bukan rilis produksi. Mode rilis tidak membuat kunci otomatis:
+   set kunci manual lengkap wajib sudah ada, penanda debug otomatis
+   dan sertifikat `Android Debug` ditolak, dan
+   `VDK_CERT_SHA256_PIN` wajib terisi serta cocok dengan sidik
+   sertifikat. Buat kunci manual dengan `br kunci-apk`; pembuatan
+   manual menghapus penanda debug otomatis. Set kunci yang tidak
+   lengkap ditolak fail-closed, tidak diam-diam menjadi unsigned.
+   Di akar toolchain tanpa kunci, mode debug hanya menghasilkan
+   APK unsigned dengan peringatan keras, sedangkan mode rilis
+   menolak sebelum APK signed dibuat.
 6. Hasil akhir `hasil/<nama>-signed.apk` (dan
    `<nama>-unsigned.apk`). `hasil` target yang berakhiran `.apk`
    dipakai apa adanya sebagai jalur keluaran.
