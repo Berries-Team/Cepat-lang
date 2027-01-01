@@ -3,7 +3,8 @@ masukan <arus>
 masukan <teks>
 masukan <berkas>
 masukan <sistem>
-masukan "arsitek-vu/token-bersama.vu"
+masukan <kripto>
+masukan "token-bersama.vu"
 
 bentuk KeadaanELF {
   indeks: angka
@@ -175,6 +176,9 @@ bentuk KeadaanELF {
   unik_daftar: teks
   badan_mulai: angka
   badan_akhir: angka
+  macho: logika
+  macho_ident: teks
+  macho_keluaran: teks
 }
 
 bentuk HasilCari {
@@ -9325,6 +9329,12 @@ f terapkan_relok(gadai ubah k: KeadaanELF) hasil nol {
   kalau (bss_sisa != 0) {
     bss_off = bss_off + (65536 - bss_sisa)
   }
+  basis_kode := 432
+  kalau (k.macho) {
+    // __cstring tepat sesudah __text yang mulai offset 640.
+    ro_off = 640 + code_len
+    basis_kode = 640
+  }
   baru := ""
   prev := 0
   i := 0
@@ -9333,6 +9343,10 @@ f terapkan_relok(gadai ubah k: KeadaanELF) hasil nol {
     soff := baca_u32le(gadai baca k.relok_soff, i * 4)
     kalau (fpos >= prev) {
       kode_reg := soff / 268435456
+      kalau (k.macho dan kode_reg != 1) {
+        // Relokasi canary/BSS tidak ada pada irisan Mach-O.
+        k.galat = k.galat + 1
+      }
       reg := 1
       target := ro_off + (soff % 268435456)
       kalau (kode_reg == 0) {
@@ -9351,7 +9365,7 @@ f terapkan_relok(gadai ubah k: KeadaanELF) hasil nol {
         reg = 17
         target = bss_off
       }
-      pc := 432 + fpos
+      pc := basis_kode + fpos
       delta_halaman := (target / 4096) - (pc / 4096)
       kalau (delta_halaman > 1048575 atau delta_halaman < 0) {
         k.galat = k.galat + 1
@@ -10944,12 +10958,16 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     k.dalam_f = salah
     k.f_ret_saat_ini = ""
     k.indeks = lewati_sampai_buka(gadai baca s, n + 0, akhir + 0)
-    emit_op(gadai ubah k, 3573752927)
+    kalau (k.macho == salah) {
+      emit_op(gadai ubah k, 3573752927)
+    }
     emit_op(gadai ubah k, 3510617087)
     emit_op(gadai ubah k, 2432697341)
-    emit_canary_init(gadai ubah k)
-    kalau (k.pakai_heap) {
-      emit_init_heap(gadai ubah k)
+    kalau (k.macho == salah) {
+      emit_canary_init(gadai ubah k)
+      kalau (k.pakai_heap) {
+        emit_init_heap(gadai ubah k)
+      }
     }
     sudah = benar
   }
@@ -11051,8 +11069,14 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
           emit_mov_imm64(gadai ubah k, 0, 1)
         }
         emit_mov_imm64(gadai ubah k, 2, plen + 0)
-        emit_mov_imm64(gadai ubah k, 8, 64)
-        emit_op(gadai ubah k, 3556769793)
+        kalau (k.macho) {
+          // write Darwin: nomor di x16, svc 0x80.
+          emit_mov_imm64(gadai ubah k, 16, 4)
+          emit_op(gadai ubah k, 3556773889)
+        } lain {
+          emit_mov_imm64(gadai ubah k, 8, 64)
+          emit_op(gadai ubah k, 3556769793)
+        }
         k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, akhir_s + 1)
       }
     } kalau tidak {
@@ -11347,8 +11371,14 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       emit_op(gadai ubah k, 3573752767)
       emit_op(gadai ubah k, 3596551104)
     } kalau tidak {
-      emit_op(gadai ubah k, 3531606952)
-      emit_op(gadai ubah k, 3556769793)
+      kalau (k.macho) {
+        // exit Darwin: x0 kode balik, x16=1, svc 0x80.
+        emit_mov_imm64(gadai ubah k, 16, 1)
+        emit_op(gadai ubah k, 3556773889)
+      } lain {
+        emit_op(gadai ubah k, 3531606952)
+        emit_op(gadai ubah k, 3556769793)
+      }
     }
     sudah = benar
   }
@@ -12483,20 +12513,526 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
   balik 0
 }
 
+
+// ===== Backend Mach-O compiler penuh, irisan pertama =====
+// Kontrak: sementara/backend-permintaan.txt (versi=1). Tanpa berkas
+// itu perilaku ELF lama persis. Permintaan ada tetapi tidak sah
+// gagal tertutup: tidak jatuh ke ELF dan tidak meninggalkan artefak.
+// Irisan pertama hanya masukan <arus>, fu() hasil angka, variabel
+// angka/logika, perbandingan, kalau/tidak kalau/lain,
+// arus::baris literal teks, dan balik. Di luar itu ditolak gerbang
+// sebelum byte apa pun diterbitkan. Batas jujur irisan ini: kode +
+// data wajib muat satu halaman __TEXT (ARM64 16384, x86_64 4096,
+// kode mulai offset 640); lewat batas ditolak, bukan dipotong.
+
+f backend_hapus_artefak() hasil nol {
+    berkas::hapus("sementara/macho-keluaran-arm64")
+    berkas::hapus("sementara/macho-keluaran-arm64.tmp")
+    berkas::hapus("sementara/macho-keluaran-x86_64")
+    berkas::hapus("sementara/macho-keluaran-x86_64.tmp")
+    invalidasi_keluaran()
+}
+
+f backend_kunci_terlihat(gadai baca daftar: teks, gadai baca kunci: teks) hasil angka {
+    pola := "|" + kunci + "|"
+    np := teks::panjang(gadai baca pola)
+    nd := teks::panjang(gadai baca daftar)
+    i := 0
+    selama (i + np <= nd) {
+        kalau (teks::potong(gadai baca daftar, i, i + np) == pola) {
+            balik 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+// Hasil: "" tidak ada permintaan (ELF lama), "galat|<pesan>" tidak
+// sah, "sah|<ident>|<keluaran>" permintaan Mach-O sah.
+f backend_permintaan_urai(gadai baca ars_wajib: teks) hasil teks {
+    kalau (sistem::ada_berkas("sementara/backend-permintaan.txt") == 0) {
+        balik ""
+    }
+    isi := berkas::baca("sementara/backend-permintaan.txt")
+    kalau (isi == "") {
+        balik "galat|berkas permintaan backend kosong"
+    }
+    versi := ""
+    backend := ""
+    ars := ""
+    sumber := ""
+    keluaran := ""
+    ident := ""
+    terlihat := "|"
+    n := teks::panjang(gadai baca isi)
+    i := 0
+    selama (i < n) {
+        j := i
+        selama (j < n dan teks::byte_di(gadai baca isi, j) != 10) {
+            j = j + 1
+        }
+        akhir := j
+        kalau (akhir > i dan teks::byte_di(gadai baca isi, akhir - 1) == 13) {
+            akhir = akhir - 1
+        }
+        kalau (akhir > i) {
+            eq := i
+            selama (eq < akhir dan teks::byte_di(gadai baca isi, eq) != 61) {
+                eq = eq + 1
+            }
+            kalau (eq >= akhir) {
+                balik "galat|baris permintaan backend tanpa tanda sama dengan"
+            }
+            kunci := teks::potong(gadai baca isi, i, eq)
+            nilai := teks::potong(gadai baca isi, eq + 1, akhir)
+            kalau (backend_kunci_terlihat(gadai baca terlihat, gadai baca kunci) == 1) {
+                balik "galat|kunci permintaan backend dobel: " + kunci
+            }
+            terlihat = terlihat + kunci + "|"
+            kalau (kunci == "versi") {
+                versi = nilai
+            } tidak kalau (kunci == "backend") {
+                backend = nilai
+            } tidak kalau (kunci == "arsitektur") {
+                ars = nilai
+            } tidak kalau (kunci == "sumber") {
+                sumber = nilai
+            } tidak kalau (kunci == "keluaran") {
+                keluaran = nilai
+            } tidak kalau (kunci == "ident") {
+                ident = nilai
+            } lain {
+                balik "galat|kunci permintaan backend tidak dikenal: " + kunci
+            }
+        }
+        i = j + 1
+    }
+    kalau (versi == "" atau backend == "" atau ars == "" atau sumber == "" atau keluaran == "" atau ident == "") {
+        balik "galat|kunci wajib permintaan backend hilang"
+    }
+    kalau (versi != "1") {
+        balik "galat|versi permintaan backend tidak didukung: " + versi
+    }
+    kalau (backend != "macho") {
+        balik "galat|backend tidak dikenal: " + backend
+    }
+    kalau (ars != ars_wajib) {
+        balik "galat|arsitektur permintaan " + ars + " tidak cocok compiler " + ars_wajib
+    }
+    kalau (sumber != "sementara/v5_masukan.vu") {
+        balik "galat|sumber permintaan backend wajib sementara/v5_masukan.vu"
+    }
+    kalau (keluaran != "sementara/macho-keluaran-" + ars) {
+        balik "galat|keluaran permintaan backend wajib sementara/macho-keluaran-" + ars
+    }
+    ni := teks::panjang(gadai baca ident)
+    kalau (ni < 1 atau ni > 64) {
+        balik "galat|ident permintaan backend wajib 1 sampai 64 aksara"
+    }
+    t := 0
+    selama (t < ni) {
+        c := teks::byte_di(gadai baca ident, t)
+        sah := salah
+        kalau (c >= 65 dan c <= 90) {
+            sah = benar
+        }
+        kalau (c >= 97 dan c <= 122) {
+            sah = benar
+        }
+        kalau (c >= 48 dan c <= 57) {
+            sah = benar
+        }
+        kalau (c == 95 atau c == 45) {
+            sah = benar
+        }
+        kalau (sah == salah) {
+            balik "galat|ident permintaan backend mengandung aksara tidak sah"
+        }
+        t = t + 1
+    }
+    balik "sah|" + ident + "|" + keluaran
+}
+
+f lewati_all(gadai baca s: teks, n: angka, mulai: angka) hasil angka {
+  balik lewati_s_komentar(gadai baca s, n + 0, mulai + 0)
+}
+
+f gerbang_macho_tolak(gadai baca s: teks, idx: angka, gadai baca pesan: teks) hasil angka {
+    diag_cetak(gadai baca s, idx + 0, "VUE017", gadai baca pesan, "irisan pertama Mach-O hanya masukan <arus>, fu() hasil angka, variabel angka/logika, perbandingan, kalau/tidak kalau/lain, arus::baris literal teks, dan balik.")
+    balik 1
+}
+
+// Gerbang fitur irisan pertama. Balik 0 lolos, 1 ditolak dengan
+// diagnostik menyebut konstruksi/modul. Pindai token, lewati
+// komentar; literal teks hanya sah sebagai argumen tunggal
+// arus::baris("...").
+f gerbang_macho_iris1(gadai baca s: teks, n: angka) hasil angka {
+    i := 0
+    jml_fu := 0
+    jml_balik := 0
+    prev1 := ""
+    prev2 := ""
+    prev3 := ""
+    selama (i < n) {
+        i = lewati_all(gadai baca s, n + 0, i + 0)
+        kalau (i < n) {
+            c := teks::byte_di(gadai baca s, i)
+            kalau (c == 34) {
+                kalau (prev1 != "(" atau prev2 != "baris" atau prev3 != "::") {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "literal teks di luar arus::baris belum didukung backend Mach-O irisan pertama")
+                }
+                j := i + 1
+                selama (j < n dan teks::byte_di(gadai baca s, j) != 34) {
+                    kalau (teks::byte_di(gadai baca s, j) == 92) {
+                        j = j + 1
+                    }
+                    j = j + 1
+                }
+                j = lewati_all(gadai baca s, n + 0, j + 1)
+                kalau (j >= n atau teks::byte_di(gadai baca s, j) != 41) {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "konkatenasi atau argumen majemuk arus::baris belum didukung backend Mach-O irisan pertama")
+                }
+                prev3 = prev2
+                prev2 = prev1
+                prev1 = "teks"
+                i = j
+            } tidak kalau (apakah_huruf(c + 0) == 1) {
+                ea := baca_kata(gadai baca s, n + 0, i + 0)
+                kata := teks::potong(gadai baca s, i, ea)
+                kalau (kata == "masukan") {
+                    j := lewati_all(gadai baca s, n + 0, ea + 0)
+                    kalau (j >= n atau teks::byte_di(gadai baca s, j) != 60) {
+                        balik gerbang_macho_tolak(gadai baca s, i + 0, "masukan berkas belum didukung backend Mach-O irisan pertama, hanya masukan <arus>")
+                    }
+                    jm := lewati_all(gadai baca s, n + 0, j + 1)
+                    em := baca_kata(gadai baca s, n + 0, jm + 0)
+                    mod := teks::potong(gadai baca s, jm, em)
+                    jt := lewati_all(gadai baca s, n + 0, em + 0)
+                    kalau (mod != "arus" atau jt >= n atau teks::byte_di(gadai baca s, jt) != 62) {
+                        balik gerbang_macho_tolak(gadai baca s, i + 0, "modul <" + mod + "> belum didukung backend Mach-O irisan pertama, hanya <arus>")
+                    }
+                    prev3 = prev2
+                    prev2 = prev1
+                    prev1 = "masukan"
+                    i = jt + 1
+                } tidak kalau (kata == "selama" atau kata == "untuk" atau kata == "henti" atau kata == "lanjut" atau kata == "bentuk" atau kata == "pilihan" atau kata == "pilih" atau kata == "f" atau kata == "galat" atau kata == "gadai" atau kata == "kurir" atau kata == "desimal" atau kata == "pecahan" atau kata == "teks" atau kata == "nol" atau kata == "larik" atau kata == "koleksi" atau kata == "berkas" atau kata == "jaringan" atau kata == "situs" atau kata == "cherry" atau kata == "berry" atau kata == "kripto" atau kata == "sistem" atau kata == "mem" atau kata == "bit" atau kata == "waktu" atau kata == "json" atau kata == "matematika") {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "konstruksi " + kata + " belum didukung backend Mach-O irisan pertama")
+                } lain {
+                    kalau (kata == "fu") {
+                        jml_fu = jml_fu + 1
+                        j := lewati_all(gadai baca s, n + 0, ea + 0)
+                        sah_fu := benar
+                        kalau (j >= n atau teks::byte_di(gadai baca s, j) != 40) {
+                            sah_fu = salah
+                        }
+                        j = lewati_all(gadai baca s, n + 0, j + 1)
+                        kalau (j >= n atau teks::byte_di(gadai baca s, j) != 41) {
+                            sah_fu = salah
+                        }
+                        j = lewati_all(gadai baca s, n + 0, j + 1)
+                        eh := baca_kata(gadai baca s, n + 0, j + 0)
+                        kalau (teks::potong(gadai baca s, j, eh) != "hasil") {
+                            sah_fu = salah
+                        }
+                        j = lewati_all(gadai baca s, n + 0, eh + 0)
+                        et := baca_kata(gadai baca s, n + 0, j + 0)
+                        kalau (teks::potong(gadai baca s, j, et) != "angka") {
+                            sah_fu = salah
+                        }
+                        kalau (sah_fu == salah) {
+                            balik gerbang_macho_tolak(gadai baca s, i + 0, "tanda tangan fu wajib fu() hasil angka pada backend Mach-O irisan pertama")
+                        }
+                    }
+                    kalau (kata == "balik") {
+                        jml_balik = jml_balik + 1
+                    }
+                    j := lewati_all(gadai baca s, n + 0, ea + 0)
+                    kalau (j + 1 < n dan teks::byte_di(gadai baca s, j) == 58 dan teks::byte_di(gadai baca s, j + 1) == 58) {
+                        jm := lewati_all(gadai baca s, n + 0, j + 2)
+                        em := baca_kata(gadai baca s, n + 0, jm + 0)
+                        met := teks::potong(gadai baca s, jm, em)
+                        kalau (kata != "arus") {
+                            balik gerbang_macho_tolak(gadai baca s, i + 0, "modul " + kata + " belum didukung backend Mach-O irisan pertama")
+                        }
+                        kalau (met != "baris") {
+                            balik gerbang_macho_tolak(gadai baca s, i + 0, "arus::" + met + " belum didukung backend Mach-O irisan pertama, hanya arus::baris")
+                        }
+                        prev3 = "arus"
+                        prev2 = "::"
+                        prev1 = "baris"
+                        i = em
+                    } lain {
+                        kalau (j < n dan teks::byte_di(gadai baca s, j) == 40 dan kata != "kalau" dan kata != "fu") {
+                            balik gerbang_macho_tolak(gadai baca s, i + 0, "panggilan fungsi " + kata + " belum didukung backend Mach-O irisan pertama")
+                        }
+                        prev3 = prev2
+                        prev2 = prev1
+                        prev1 = kata
+                        i = ea
+                    }
+                }
+            } lain {
+                kalau (c == 47 atau c == 37) {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "pembagian atau sisa bagi belum didukung backend Mach-O irisan pertama")
+                }
+                kalau (c == 91 atau c == 93) {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "indeks larik belum didukung backend Mach-O irisan pertama")
+                }
+                kalau (c == 46) {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "akses field atau literal desimal belum didukung backend Mach-O irisan pertama")
+                }
+                kalau (c == 43 dan i + 1 < n dan teks::byte_di(gadai baca s, i + 1) == 61) {
+                    balik gerbang_macho_tolak(gadai baca s, i + 0, "penugasan gabungan += belum didukung backend Mach-O irisan pertama")
+                }
+                prev3 = prev2
+                prev2 = prev1
+                prev1 = teks::potong(gadai baca s, i, i + 1)
+                i = i + 1
+            }
+        }
+    }
+    kalau (jml_fu != 1) {
+        balik gerbang_macho_tolak(gadai baca s, 0, "program backend Mach-O irisan pertama wajib tepat satu fu() hasil angka")
+    }
+    kalau (jml_balik < 1) {
+        balik gerbang_macho_tolak(gadai baca s, 0, "fu backend Mach-O irisan pertama wajib mempunyai balik")
+    }
+    balik 0
+}
+
+// Pembungkus Mach-O 64-bit, pola terbukti arsitek-vu/macho.vu:
+// header + perintah muat 632 byte, kode mulai offset 640, data
+// tepat sesudah kode sebagai __cstring, satu halaman __TEXT,
+// tanda tangan ad-hoc di __LINKEDIT. Arsitektur 0 ARM64, 1 x86_64.
+// Balik "" bila kode + data lewat satu halaman (gagal tertutup).
+f macho_b(x: angka) hasil teks {
+    balik teks::dari_byte(x % 256)
+}
+
+f macho_u32be(v: angka) hasil teks {
+    x := v
+    kalau (x < 0) {
+        x = x + 4294967296
+    }
+    b3 := x % 256
+    x = x / 256
+    b2 := x % 256
+    x = x / 256
+    b1 := x % 256
+    x = x / 256
+    b0 := x % 256
+    balik macho_b(b0 + 0) + macho_b(b1 + 0) + macho_b(b2 + 0) + macho_b(b3 + 0)
+}
+
+f macho_nol(n: angka) hasil teks {
+    out := ""
+    blok := teks::dari_byte(0)
+    selama (teks::panjang(gadai baca blok) < 1024) {
+        blok = blok + blok
+    }
+    sisa := n
+    selama (sisa >= 1024) {
+        out = out + blok
+        sisa = sisa - 1024
+    }
+    selama (sisa > 0) {
+        out = out + teks::dari_byte(0)
+        sisa = sisa - 1
+    }
+    balik out
+}
+
+f macho_nama16(gadai baca nama: teks) hasil teks {
+    out := nama
+    selama (teks::panjang(gadai baca out) < 16) {
+        out = out + teks::dari_byte(0)
+    }
+    balik teks::potong(gadai baca out, 0, 16)
+}
+
+f macho_hex_bin(gadai baca hex: teks) hasil teks {
+    out := ""
+    i := 0
+    n := teks::panjang(gadai baca hex)
+    selama (i + 1 < n) {
+        hi := teks::byte_di(gadai baca hex, i)
+        lo := teks::byte_di(gadai baca hex, i + 1)
+        hv := 0
+        lv := 0
+        kalau (hi >= 48 dan hi <= 57) {
+            hv = hi - 48
+        } tidak kalau (hi >= 97 dan hi <= 102) {
+            hv = hi - 87
+        } tidak kalau (hi >= 65 dan hi <= 70) {
+            hv = hi - 55
+        }
+        kalau (lo >= 48 dan lo <= 57) {
+            lv = lo - 48
+        } tidak kalau (lo >= 97 dan lo <= 102) {
+            lv = lo - 87
+        } tidak kalau (lo >= 65 dan lo <= 70) {
+            lv = lo - 55
+        }
+        out = out + macho_b(hv * 16 + lv)
+        i = i + 2
+    }
+    balik out
+}
+
+f macho_segmen64(gadai baca nama: teks, vmaddr: angka, vmsize: angka, fileoff: angka, filesize: angka, maxprot: angka, initprot: angka, nsects: angka, flags: angka) hasil teks {
+    out := u32le(25) + u32le(72 + nsects * 80)
+    out = out + macho_nama16(gadai baca nama)
+    out = out + u64le(vmaddr + 0) + u64le(vmsize + 0)
+    out = out + u64le(fileoff + 0) + u64le(filesize + 0)
+    out = out + u32le(maxprot + 0) + u32le(initprot + 0)
+    out = out + u32le(nsects + 0) + u32le(flags + 0)
+    balik out
+}
+
+f macho_seksi64(gadai baca nama: teks, gadai baca segmen: teks, addr: angka, size: angka, offset: angka, align: angka, flags: angka) hasil teks {
+    out := macho_nama16(gadai baca nama) + macho_nama16(gadai baca segmen)
+    out = out + u64le(addr + 0) + u64le(size + 0)
+    out = out + u32le(offset + 0) + u32le(align + 0)
+    out = out + u32le(0) + u32le(0) + u32le(flags + 0)
+    out = out + u32le(0) + u32le(0) + u32le(0)
+    balik out
+}
+
+f macho_tanda_adhoc(gadai baca berkas: teks, code_limit: angka, gadai baca ident: teks) hasil teks {
+    n_slot := code_limit / 4096
+    ident_n := teks::panjang(gadai baca ident) + 1
+    cd_len := 88 + ident_n + n_slot * 32
+    hash_off := 88 + ident_n
+    cd := macho_u32be(0 - 86111230) + macho_u32be(cd_len + 0)
+    cd = cd + macho_u32be(132096) + macho_u32be(2)
+    cd = cd + macho_u32be(hash_off + 0) + macho_u32be(88)
+    cd = cd + macho_u32be(0) + macho_u32be(n_slot + 0)
+    cd = cd + macho_u32be(code_limit + 0)
+    cd = cd + macho_b(32) + macho_b(2) + macho_b(0) + macho_b(12)
+    cd = cd + macho_u32be(0) + macho_u32be(0) + macho_u32be(0) + macho_u32be(0)
+    cd = cd + macho_u32be(0) + macho_u32be(0)
+    cd = cd + macho_u32be(1) + macho_u32be(0)
+    cd = cd + macho_u32be(0) + macho_u32be(code_limit + 0)
+    cd = cd + macho_u32be(0) + macho_u32be(1)
+    cd = cd + ident + macho_b(0)
+    i := 0
+    selama (i < n_slot) {
+        halaman := teks::potong(gadai baca berkas, i * 4096, (i + 1) * 4096)
+        cd = cd + macho_hex_bin(kripto::sha256(gadai baca halaman))
+        i = i + 1
+    }
+    req := macho_u32be(0 - 86111231) + macho_u32be(12) + macho_u32be(0)
+    cms := macho_u32be(0 - 86111487) + macho_u32be(8)
+    total := 36 + cd_len + 12 + 8
+    superblob := macho_u32be(0 - 86111040) + macho_u32be(total + 0) + macho_u32be(3)
+    superblob = superblob + macho_u32be(0) + macho_u32be(36)
+    superblob = superblob + macho_u32be(2) + macho_u32be(36 + cd_len)
+    superblob = superblob + macho_u32be(65536) + macho_u32be(36 + cd_len + 12)
+    superblob = superblob + cd + req + cms
+    balik superblob
+}
+
+f macho_bungkus(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks, gadai baca ident: teks) hasil teks {
+    halaman := 16384
+    cputype := 16777228
+    cpusub := 0
+    kalau (arsitektur == 1) {
+        halaman = 4096
+        cputype = 16777223
+        cpusub = 3
+    }
+    kode_off := 640
+    kode_len := teks::panjang(gadai baca kode)
+    data_off := kode_off + kode_len
+    data_len := teks::panjang(gadai baca data)
+    kalau (kode_len <= 0) {
+        balik ""
+    }
+    kalau (data_off + data_len > halaman) {
+        balik ""
+    }
+    n_slot := halaman / 4096
+    tanda_len := 36 + 88 + teks::panjang(gadai baca ident) + 1 + n_slot * 32 + 12 + 8
+    kepala := u32le(4277009103) + u32le(cputype + 0) + u32le(cpusub + 0) + u32le(2)
+    kepala = kepala + u32le(10) + u32le(600) + u32le(2097285) + u32le(0)
+    perintah := macho_segmen64("__PAGEZERO", 0, 4294967296, 0, 0, 0, 0, 0, 0)
+    perintah = perintah + macho_segmen64("__TEXT", 4294967296, halaman + 0, 0, halaman + 0, 5, 5, 2, 0)
+    perintah = perintah + macho_seksi64("__text", "__TEXT", 4294967296 + kode_off, kode_len + 0, kode_off + 0, 0, 2147484672)
+    perintah = perintah + macho_seksi64("__cstring", "__TEXT", 4294967296 + data_off, data_len + 0, data_off + 0, 0, 2)
+    perintah = perintah + macho_segmen64("__LINKEDIT", 4294967296 + halaman, halaman + 0, halaman + 0, tanda_len + 0, 1, 1, 0, 0)
+    perintah = perintah + u32le(14) + u32le(32) + u32le(12) + "/usr/lib/dyld" + macho_b(0) + macho_nol(6)
+    perintah = perintah + u32le(12) + u32le(56) + u32le(24) + u32le(2) + u32le(65536) + u32le(65536)
+    perintah = perintah + "/usr/lib/libSystem.B.dylib" + macho_b(0) + macho_nol(5)
+    perintah = perintah + u32le(50) + u32le(24) + u32le(1) + u32le(720896) + u32le(720896) + u32le(0)
+    uuid := macho_hex_bin(kripto::sha256(gadai baca kode))
+    perintah = perintah + u32le(27) + u32le(24) + teks::potong(gadai baca uuid, 0, 16)
+    perintah = perintah + u32le(2147483688) + u32le(24) + u64le(kode_off + 0) + u64le(0)
+    perintah = perintah + u32le(2147483682) + u32le(48) + macho_nol(40)
+    perintah = perintah + u32le(29) + u32le(16) + u32le(halaman + 0) + u32le(tanda_len + 0)
+    isi := kepala + perintah + macho_nol(kode_off - 632) + kode + data
+    isi = isi + macho_nol(halaman - teks::panjang(gadai baca isi))
+    balik isi + macho_tanda_adhoc(gadai baca isi, halaman + 0, gadai baca ident)
+}
+
+f macho_tulis_keluaran(gadai baca keluaran: teks, gadai baca isi: teks) hasil angka {
+    tmp := keluaran + ".tmp"
+    kalau (berkas::tulis(gadai baca tmp, gadai baca isi) != 1) {
+        berkas::hapus(gadai baca tmp)
+        berkas::hapus(gadai baca keluaran)
+        balik 1
+    }
+    kalau (berkas::ganti_nama(gadai baca tmp, gadai baca keluaran) != 0) {
+        berkas::hapus(gadai baca tmp)
+        berkas::hapus(gadai baca keluaran)
+        balik 1
+    }
+    balik 0
+}
+
 fu() hasil angka {
+  permintaan := backend_permintaan_urai("arm64")
+  macho_mode := salah
+  macho_ident := ""
+  macho_keluaran := ""
+  kalau (permintaan != "") {
+    kalau (teks::potong(gadai baca permintaan, 0, 6) == "galat|") {
+      backend_hapus_artefak()
+      arus::baris("galat macho penuh: " + teks::potong(gadai baca permintaan, 6, teks::panjang(gadai baca permintaan)))
+      balik 1
+    }
+    p2 := 4
+    selama (p2 < teks::panjang(gadai baca permintaan) dan teks::byte_di(gadai baca permintaan, p2) != 124) {
+      p2 = p2 + 1
+    }
+    macho_ident = teks::potong(gadai baca permintaan, 4, p2)
+    macho_keluaran = teks::potong(gadai baca permintaan, p2 + 1, teks::panjang(gadai baca permintaan))
+    macho_mode = benar
+  }
   p_in := "sementara/v5_masukan.vu"
   p_out := "sementara/v5_keluaran.elf"
   s_mentah := berkas::baca("sementara/v5_masukan.vu")
   kr := KeadaanResolusiF { daftar: ";", galat: 0 }
   s := resolusi_f_mulai(gadai baca s_mentah, gadai ubah kr)
   kalau (kr.galat != 0) {
+    kalau (macho_mode) {
+      backend_hapus_artefak()
+    }
     arus::baris("[eror] masukan berkas tidak dapat diselesaikan ditolak demi keamanan")
     balik 1
   }
   n := teks::panjang(gadai baca s)
   vs := validasi_sumber_dasar(gadai baca s, n + 0)
   kalau (vs != 0) {
-    invalidasi_keluaran()
+    kalau (macho_mode) {
+      backend_hapus_artefak()
+    } lain {
+      invalidasi_keluaran()
+    }
+    balik 1
+  }
+  kalau (macho_mode dan gerbang_macho_iris1(gadai baca s, n + 0) != 0) {
+    backend_hapus_artefak()
+    arus::baris("galat macho penuh: konstruksi di luar irisan pertama ditolak")
     balik 1
   }
   ht_fo_init := larik::baru(65536)
@@ -12508,6 +13044,10 @@ fu() hasil angka {
   var_tanda_init := larik::baru(8192)
   tipe_slot_init := larik::baru(16384)
   hitung_tmp_init := larik::baru(512)
+  heap_awal := apakah_butuh_heap(gadai baca s)
+  kalau (macho_mode) {
+    heap_awal = salah
+  }
   k := KeadaanELF {
     indeks: 0,
     kode: "",
@@ -12621,7 +13161,7 @@ fu() hasil angka {
     relok_fpos: "",
     relok_soff: "",
     teks_vars: "",
-    pakai_heap: apakah_butuh_heap(gadai baca s),
+    pakai_heap: heap_awal,
     heap_init_pos: 0,
     nl_soff: 0 - 1,
     st_fields: "",
@@ -12677,8 +13217,14 @@ fu() hasil angka {
     hitung_tmp: hitung_tmp_init,
     unik_daftar: "",
     badan_mulai: 0,
-    badan_akhir: 0
+    badan_akhir: 0,
+    macho: salah,
+    macho_ident: "",
+    macho_keluaran: ""
   }
+  k.macho = macho_mode
+  k.macho_ident = macho_ident
+  k.macho_keluaran = macho_keluaran
   // Bagian G: pralintas nama semua fungsi agar panggilan tak
   // dikenal ditolak VUE015 di titik panggilan, bukan hanya galat
   // tanpa posisi saat fixup. Komentar dan literal teks dilewati.
@@ -12902,6 +13448,12 @@ fu() hasil angka {
     k.galat = k.galat + 1
   }
   kalau (k.galat > 0) {
+    kalau (k.macho) {
+      backend_hapus_artefak()
+      arus::baris("galat macho penuh: kompilasi gagal")
+      arus::baris(k.galat + 0)
+      balik 1
+    }
     invalidasi_keluaran()
     arus::baris("ELF_ARM64_GALAT")
     arus::baris(k.galat + 0)
@@ -12910,6 +13462,21 @@ fu() hasil angka {
     arus::baris(n + 0)
     arus::baris(k.dalam + 0)
     balik 1
+  }
+  kalau (k.macho) {
+    isi_macho := macho_bungkus(0, gadai baca k.kode, gadai baca k.data_str, gadai baca k.macho_ident)
+    kalau (isi_macho == "") {
+      backend_hapus_artefak()
+      arus::baris("galat macho penuh: kode dan data tidak muat satu halaman __TEXT ARM64 16384 byte (kode mulai offset 640)")
+      balik 1
+    }
+    kalau (macho_tulis_keluaran(gadai baca k.macho_keluaran, gadai baca isi_macho) != 0) {
+      backend_hapus_artefak()
+      arus::baris("galat macho penuh: gagal menulis keluaran Mach-O")
+      balik 1
+    }
+    arus::baris("MACHO_PENUH:ok")
+    balik 0
   }
   elf := ehdr + phdr_rx + phdr_ro + phdr_rw + phdr_relro + phdr_stk + phdr_prop + note_prop + k.kode + nol_banyak(pad_len + 0) + k.data_str
   // Bagian G: tulis ke berkas sementara lalu ganti nama secara

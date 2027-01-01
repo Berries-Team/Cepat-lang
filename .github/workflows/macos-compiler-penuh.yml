@@ -1,0 +1,151 @@
+name: macOS compiler penuh Mach-O irisan pertama
+
+# Bukti irisan pertama compiler penuh ke backend Mach-O:
+# helo dan percabangan resmi kalau/tidak kalau/lain nilai 1/2/3
+# dibangun Berries di Linux x86_64 dan ARM64 dari sumber branch ini,
+# lalu dijalankan di Mac: ARM64 native, x86_64 lewat Rosetta
+# (bukan bukti Intel native). Fixture di luar irisan wajib ditolak
+# fail-closed di kedua host Linux. Regresi ELF helo x86_64 wajib
+# hash persis baseline sebelum irisan ini.
+# Repo git SHA-256 tidak bisa di-checkout git runner SHA-1, jadi
+# sumber diambil sebagai tarball branch dari API GitHub publik.
+
+on:
+  pull_request:
+    paths:
+      - "arsitek-vu/elf-arm64.vu"
+      - "arsitek-vu/elf-x86_64.vu"
+      - "arsitek-vu/br-pipeline.vu"
+      - "arsitek-vu/token-bersama.vu"
+      - "uji/macos/compiler-penuh/**"
+      - "docs/backend-macho-iris1.md"
+      - ".github/workflows/macos-compiler-penuh.yml"
+  push:
+    branches: [main]
+    paths:
+      - "arsitek-vu/elf-arm64.vu"
+      - "arsitek-vu/elf-x86_64.vu"
+      - "arsitek-vu/br-pipeline.vu"
+      - "arsitek-vu/token-bersama.vu"
+      - "uji/macos/compiler-penuh/**"
+      - "docs/backend-macho-iris1.md"
+      - ".github/workflows/macos-compiler-penuh.yml"
+  workflow_dispatch:
+
+jobs:
+  bangun-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Ambil sumber branch
+        env:
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://api.github.com/repos/${{ github.repository }}/tarball/${REF}" -o sumber.tar.gz
+          mkdir repo
+          tar -xzf sumber.tar.gz -C repo --strip-components=1
+          ls repo/arsitek-vu/elf-${{ matrix.arch }}.vu
+      - name: Bangun ulang Berries dari sumber
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          chmod +x bin/br-${{ matrix.arch }} bin/vue-elf64-${{ matrix.arch }} bin/perify-v4-${{ matrix.arch }}
+          ./bin/br-${{ matrix.arch }} jalankan arsitek-vu/br-cli.vu versi
+          cp sementara/v5_keluaran.elf bin/br-baru
+          chmod +x bin/br-baru
+          ./bin/br-baru versi
+      - name: Bangun fixture Mach-O compiler penuh
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          mkdir -p ../artefak-${{ matrix.arch }}
+          for nama in helo cabang-1 cabang-2 cabang-3; do
+            dir="uji/macos/compiler-penuh/${nama}"
+            sed -i "s/arsitektur \"x86_64\"/arsitektur \"${{ matrix.arch }}\"/" "${dir}/berries.vue"
+            (cd "${dir}" && timeout 600 ../../../../bin/br-baru bangun)
+            test ! -e "${dir}/sementara/backend-permintaan.txt"
+            cp "${dir}/hasil/app" "../artefak-${{ matrix.arch }}/${nama}"
+            cp "${dir}/expected.txt" "../artefak-${{ matrix.arch }}/${nama}.expected"
+            file "../artefak-${{ matrix.arch }}/${nama}"
+          done
+      - name: Fixture di luar irisan ditolak fail-closed
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          dir="uji/macos/compiler-penuh/tolak"
+          sed -i "s/arsitektur \"x86_64\"/arsitektur \"${{ matrix.arch }}\"/" "${dir}/berries.vue"
+          if (cd "${dir}" && timeout 600 ../../../../bin/br-baru bangun) > tolak.log 2>&1; then
+            echo "fixture tolak seharusnya gagal" >&2
+            cat tolak.log >&2
+            exit 1
+          fi
+          grep -q "VUE017" tolak.log
+          grep -q "koleksi" tolak.log
+          test ! -e "${dir}/hasil/app"
+          test ! -e "${dir}/sementara/backend-permintaan.txt"
+          cat tolak.log
+      - name: Regresi ELF helo tidak berubah
+        if: matrix.arch == 'x86_64'
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/elf-helo/sementara
+          cp uji/macos/compiler-penuh/helo/utama.vu /tmp/elf-helo/sementara/v5_masukan.vu
+          # Jalur langsung compiler bawaan: tanpa backend-permintaan
+          # perilaku ELF lama persis dan hash baseline wajib sama.
+          rm -f /tmp/elf-helo/sementara/backend-permintaan.txt
+          (cd /tmp/elf-helo && "$GITHUB_WORKSPACE/repo/bin/vue-elf64-x86_64")
+          /tmp/elf-helo/sementara/v5_keluaran.elf > /tmp/elf-helo.out
+          cmp /tmp/elf-helo.out uji/macos/compiler-penuh/helo/expected.txt
+          echo "9d2d5a8cfe4b876bca13fb163701b9e47ab70f8f7d026b570a48ee6d9c3379bb  /tmp/elf-helo/sementara/v5_keluaran.elf" | sha256sum -c -
+      - name: Unggah artefak Mach-O
+        uses: actions/upload-artifact@v4
+        with:
+          name: macho-penuh-${{ matrix.arch }}
+          path: artefak-${{ matrix.arch }}
+          if-no-files-found: error
+
+  uji-macos:
+    needs: bangun-linux
+    runs-on: macos-latest
+    steps:
+      - name: Unduh artefak kedua arsitektur
+        uses: actions/download-artifact@v4
+        with:
+          pattern: macho-penuh-*
+          path: artefak
+      - name: Verifikasi codesign, MH_PIE, dan jalan native/Rosetta
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          for nama in helo cabang-1 cabang-2 cabang-3; do
+            for arch in arm64 x86_64; do
+              bin="artefak/macho-penuh-${arch}/${nama}"
+              chmod +x "${bin}"
+              codesign --verify --strict "${bin}"
+              otool -hv "${bin}" | grep -q "PIE"
+              file "${bin}"
+              ls -l "${bin}"
+            done
+            # ARM64 native
+            set +e
+            "artefak/macho-penuh-arm64/${nama}" > keluar-arm64.txt
+            rc_arm=$?
+            arch -x86_64 "artefak/macho-penuh-x86_64/${nama}" > keluar-x86.txt
+            rc_x86=$?
+            set -e
+            test "${rc_arm}" -eq 0
+            test "${rc_x86}" -eq 0
+            cmp keluar-arm64.txt "artefak/macho-penuh-arm64/${nama}.expected"
+            cmp keluar-x86.txt "artefak/macho-penuh-x86_64/${nama}.expected"
+            echo "${nama}: ARM64 native dan x86_64 Rosetta stdout+kode keluar persis"
+          done
+          echo "Batas ukuran irisan pertama: satu halaman __TEXT, ARM64 16384 byte, x86_64 4096 byte, kode mulai offset 640."
