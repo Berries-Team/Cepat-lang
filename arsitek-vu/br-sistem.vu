@@ -77,7 +77,8 @@ bentuk BrKeadaan {
     graf_arena_pakai: angka,
     env_daftar_cache: teks,
     sidik_perify: teks,
-    sidik_compiler: teks
+    sidik_compiler: teks,
+    sidik_galat: teks
 }
 
 f sis_teks_dari(s: teks) hasil teks {
@@ -1580,6 +1581,255 @@ f sis_nama_dasar(jalur: teks) hasil teks {
         i = i - 1
     }
     balik jalur
+}
+
+f sis_sidik_daftar_kunci() hasil teks {
+    s := "versi\nrilis\nbr\nbr-arm64\nbr-cli-arm64\nbr-cache-arm64\nbr-diagnostik-arm64\nvue-elf64-arm64\nperify-v4-arm64\nuji-jalankan-arm64"
+    s = s + "\nbr-x86_64\nbr-cli-x86_64\nbr-cache-x86_64\nbr-diagnostik-x86_64\nvue-elf64-x86_64\nperify-v4-x86_64\nperify-audit-x86_64\nuji-jalankan-x86_64"
+    s = s + "\nsumber-elf-arm64\nsumber-elf-x86_64\nsumber-perify"
+    balik s
+}
+
+f sis_sidik_kunci_dikenal(kunci: teks) hasil angka {
+    daftar := sis_sidik_daftar_kunci()
+    n := teks::panjang(daftar)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(daftar, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            kalau (teks::potong(daftar, awal, i) == kunci) {
+                balik 1
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
+f sis_sidik_hex64(s: teks) hasil angka {
+    kalau (teks::panjang(s) != 64) {
+        balik 0
+    }
+    i := 0
+    selama (i < 64) {
+        b := teks::byte_di(s, i)
+        ok := 0
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b >= 97 dan b <= 102) { ok = 1 }
+        kalau (ok == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f sis_sidik_nilai(isi: teks, kunci: teks) hasil teks {
+    n := teks::panjang(isi)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_b := 0
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(isi, i) == 10) { akhir_b = 1 }
+        kalau (akhir_b == 1) {
+            baris := teks::potong(isi, awal, i)
+            pos := sis_pos_sub(baris, "=", 0)
+            kalau (pos > 0 dan teks::potong(baris, 0, pos) == kunci) {
+                balik teks::potong(baris, pos + 1, teks::panjang(baris))
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
+    k.sidik_galat = ""
+    kalau (sis_jenis(gadai ubah k, jalur) == 3) {
+        k.sidik_galat = "manifest sidik distribusi tidak boleh symlink"
+        balik ""
+    }
+    kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+        k.sidik_galat = "manifest sidik distribusi tidak ditemukan"
+        balik ""
+    }
+    ukuran := sis_ukuran(gadai ubah k, jalur)
+    kalau (ukuran <= 0 atau ukuran > 8192) {
+        k.sidik_galat = "manifest sidik distribusi rusak: ukuran tidak wajar"
+        balik ""
+    }
+    isi := berkas::baca(jalur)
+    kalau (teks::panjang(isi) != ukuran) {
+        k.sidik_galat = "manifest sidik distribusi rusak: tidak terbaca utuh"
+        balik ""
+    }
+    kalau (teks::byte_di(isi, ukuran - 1) != 10) {
+        k.sidik_galat = "manifest sidik distribusi rusak: baris terakhir tanpa baris baru"
+        balik ""
+    }
+    terlihat := ""
+    n := teks::panjang(isi)
+    awal := 0
+    i := 0
+    selama (i < n) {
+        kalau (teks::byte_di(isi, i) == 13) {
+            k.sidik_galat = "manifest sidik distribusi rusak: akhir baris bukan LF"
+            balik ""
+        }
+        kalau (teks::byte_di(isi, i) == 10) {
+            baris := teks::potong(isi, awal, i)
+            kalau (baris == "") {
+                k.sidik_galat = "manifest sidik distribusi rusak: baris kosong"
+                balik ""
+            }
+            pos := sis_pos_sub(baris, "=", 0)
+            kalau (pos <= 0) {
+                k.sidik_galat = "manifest sidik distribusi rusak: baris tanpa kunci=nilai"
+                balik ""
+            }
+            kunci := teks::potong(baris, 0, pos)
+            nilai := teks::potong(baris, pos + 1, teks::panjang(baris))
+            kalau (sis_pos_sub(nilai, "=", 0) >= 0) {
+                k.sidik_galat = "manifest sidik distribusi rusak: nilai memuat tanda sama dengan"
+                balik ""
+            }
+            kalau (sis_sidik_kunci_dikenal(kunci) == 0) {
+                k.sidik_galat = "manifest sidik distribusi rusak: kunci asing " + kunci
+                balik ""
+            }
+            m := teks::panjang(terlihat)
+            awal_t := 0
+            j := 0
+            selama (j <= m) {
+                akhir_t := 0
+                kalau (j == m) { akhir_t = 1 }
+                kalau (j < m dan teks::byte_di(terlihat, j) == 10) { akhir_t = 1 }
+                kalau (akhir_t == 1 dan m > 0) {
+                    kalau (teks::potong(terlihat, awal_t, j) == kunci) {
+                        k.sidik_galat = "manifest sidik distribusi rusak: kunci dobel " + kunci
+                        balik ""
+                    }
+                    awal_t = j + 1
+                }
+                j = j + 1
+            }
+            kalau (terlihat == "") {
+                terlihat = kunci
+            } kalau tidak {
+                terlihat = terlihat + "\n" + kunci
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    daftar := sis_sidik_daftar_kunci()
+    nd := teks::panjang(daftar)
+    awal_d := 0
+    d := 0
+    selama (d <= nd) {
+        akhir_d := 0
+        kalau (d == nd) { akhir_d = 1 }
+        kalau (d < nd dan teks::byte_di(daftar, d) == 10) { akhir_d = 1 }
+        kalau (akhir_d == 1) {
+            kunci_wajib := teks::potong(daftar, awal_d, d)
+            kalau (sis_sidik_nilai(isi, kunci_wajib) == "") {
+                k.sidik_galat = "manifest sidik distribusi rusak: kunci hilang " + kunci_wajib
+                balik ""
+            }
+            awal_d = d + 1
+        }
+        d = d + 1
+    }
+    kalau (sis_sidik_nilai(isi, "versi") != "1") {
+        k.sidik_galat = "manifest sidik distribusi versi tidak didukung: " + sis_sidik_nilai(isi, "versi")
+        balik ""
+    }
+    kalau (sis_sidik_nilai(isi, "rilis") != "3.3.0") {
+        k.sidik_galat = "manifest sidik distribusi rilis tidak cocok: " + sis_sidik_nilai(isi, "rilis")
+        balik ""
+    }
+    awal_h := 0
+    h := 0
+    selama (h <= nd) {
+        akhir_h := 0
+        kalau (h == nd) { akhir_h = 1 }
+        kalau (h < nd dan teks::byte_di(daftar, h) == 10) { akhir_h = 1 }
+        kalau (akhir_h == 1) {
+            kunci_h := teks::potong(daftar, awal_h, h)
+            kalau (kunci_h != "versi" dan kunci_h != "rilis") {
+                kalau (sis_sidik_hex64(sis_sidik_nilai(isi, kunci_h)) == 0) {
+                    k.sidik_galat = "manifest sidik distribusi rusak: sidik bukan 64 heksa pada " + kunci_h
+                    balik ""
+                }
+            }
+            awal_h = h + 1
+        }
+        h = h + 1
+    }
+    balik isi
+}
+
+f sis_sidik_ringkas(s: teks) hasil teks {
+    kalau (teks::panjang(s) >= 12) {
+        balik teks::potong(s, 0, 12) + "..."
+    }
+    kalau (s == "") {
+        balik "(tidak ada)"
+    }
+    balik s + "..."
+}
+
+f sis_sidik_tolak(gadai ubah k: BrKeadaan, nama: teks, harapan: teks, aktual: teks, alasan: teks) hasil angka {
+    rc1 := sis_baris_err(gadai ubah k, "x gagal sidik distribusi tidak sinkron: bin/" + nama)
+    kalau (alasan != "") {
+        rc2 := sis_baris_err(gadai ubah k, "  " + alasan)
+    }
+    rc3 := sis_baris_err(gadai ubah k, "  harapan " + sis_sidik_ringkas(harapan) + " aktual " + sis_sidik_ringkas(aktual) + " (manifest bin/sidik-distribusi.txt)")
+    rc4 := sis_baris_err(gadai ubah k, "  biner tidak dijalankan dan tidak ada keluaran yang ditulis.")
+    rc5 := sis_baris_err(gadai ubah k, "  Perbaikan: ambil paket utuh dari satu commit yang sama ke folder")
+    rc6 := sis_baris_err(gadai ubah k, "  baru, lalu jalankan sh install.sh dari folder itu. Jangan")
+    rc7 := sis_baris_err(gadai ubah k, "  menimpa berkas bin/ satu per satu.")
+    balik 1
+}
+
+f sis_sidik_gerbang(gadai ubah k: BrKeadaan, jalur_bin: teks, aktual: teks) hasil angka {
+    nama := sis_nama_dasar(jalur_bin)
+    jalur_manifest := sis_dir_induk(jalur_bin) + "/sidik-distribusi.txt"
+    isi := sis_sidik_manifest_baca(gadai ubah k, jalur_manifest)
+    kalau (isi == "") {
+        balik sis_sidik_tolak(gadai ubah k, nama, "", aktual, sis_teks_dari(k.sidik_galat))
+    }
+    harapan := sis_sidik_nilai(isi, nama)
+    kalau (harapan == "") {
+        balik sis_sidik_tolak(gadai ubah k, nama, "", aktual, "biner tidak tercatat di manifest sidik distribusi")
+    }
+    kalau (aktual == "" atau aktual != harapan) {
+        balik sis_sidik_tolak(gadai ubah k, nama, harapan, aktual, "")
+    }
+    balik 0
+}
+
+f sis_sidik_gerbang_alat(gadai ubah k: BrKeadaan) hasil angka {
+    kalau (sis_teks_dari(k.akar) == "." atau sis_teks_dari(k.akar) == "") {
+        balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "akar toolchain tidak dikenal dari lokasi biner br")
+    }
+    pin_bin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
+    kalau (pin_bin != "" dan pin_bin != sis_teks_dari(k.perify_bin)) {
+        balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "BR_PERIFY_BIN menunjuk Perify di luar manifest sidik distribusi")
+    }
+    sha_perify := sis_sidik_perify(gadai ubah k, sis_teks_dari(k.perify_bin))
+    rc_p := sis_sidik_gerbang(gadai ubah k, sis_teks_dari(k.perify_bin), sha_perify)
+    kalau (rc_p != 0) {
+        balik 1
+    }
+    sha_compiler := sis_sidik_compiler(gadai ubah k, sis_teks_dari(k.compiler_bin))
+    balik sis_sidik_gerbang(gadai ubah k, sis_teks_dari(k.compiler_bin), sha_compiler)
 }
 
 f sis_normal_jalur(jalur: teks) hasil teks {

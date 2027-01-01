@@ -1,6 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/sh
-
-
 set -eu
 
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
@@ -32,6 +30,122 @@ if [ ! -f "$SRC_DIR/bin/br-$LABEL" ]; then
   exit 1
 fi
 
+MANIFEST="$SRC_DIR/bin/sidik-distribusi.txt"
+sidik_tolak() {
+  echo "x gagal sidik distribusi tidak sinkron: bin/$1" >&2
+  echo "  $2" >&2
+  echo "  harapan $3 aktual $4 (manifest bin/sidik-distribusi.txt)" >&2
+  echo "  biner tidak dijalankan dan instalasi lama tidak disentuh." >&2
+  echo "  Perbaikan: ambil paket utuh dari satu commit yang sama ke folder" >&2
+  echo "  baru, lalu jalankan sh install.sh dari folder itu. Jangan" >&2
+  echo "  menimpa berkas bin/ satu per satu." >&2
+  exit 1
+}
+if [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+  sidik_tolak "br-$LABEL" "manifest sidik distribusi tidak ditemukan" "(tidak ada)" "(tidak ada)"
+fi
+if ! command -v sha256sum >/dev/null 2>&1; then
+  sidik_tolak "br-$LABEL" "sha256sum tidak tersedia untuk memeriksa sidik distribusi" "(tidak ada)" "(tidak ada)"
+fi
+KUNCI_DIKENAL=" versi rilis br br-arm64 br-cli-arm64 br-cache-arm64 br-diagnostik-arm64 vue-elf64-arm64 perify-v4-arm64 uji-jalankan-arm64 br-x86_64 br-cli-x86_64 br-cache-x86_64 br-diagnostik-x86_64 vue-elf64-x86_64 perify-v4-x86_64 perify-audit-x86_64 uji-jalankan-x86_64 sumber-elf-arm64 sumber-elf-x86_64 sumber-perify "
+TERLIHAT=" "
+V_versi="" V_rilis="" V_br=""
+V_br_arm64="" V_br_cli_arm64="" V_br_cache_arm64="" V_br_diagnostik_arm64="" V_vue_arm64="" V_perify_arm64="" V_uji_arm64=""
+V_br_x86_64="" V_br_cli_x86_64="" V_br_cache_x86_64="" V_br_diagnostik_x86_64="" V_vue_x86_64="" V_perify_x86_64="" V_audit_x86_64="" V_uji_x86_64=""
+while IFS= read -r baris || [ -n "$baris" ]; do
+  case "$baris" in
+    ""|*" "*|*"	"*|*"="*"="*)
+      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: baris tidak sah" "(tidak ada)" "(tidak ada)" ;;
+    *=*) ;;
+    *)
+      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: baris tanpa kunci=nilai" "(tidak ada)" "(tidak ada)" ;;
+  esac
+  kunci=${baris%%=*}
+  nilai=${baris#*=}
+  case "$KUNCI_DIKENAL" in
+    *" $kunci "*) ;;
+    *) sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci asing $kunci" "(tidak ada)" "(tidak ada)" ;;
+  esac
+  case "$TERLIHAT" in
+    *" $kunci "*)
+      sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci dobel $kunci" "(tidak ada)" "(tidak ada)" ;;
+  esac
+  TERLIHAT="$TERLIHAT$kunci "
+  case "$kunci" in
+    versi) V_versi=$nilai ;;
+    rilis) V_rilis=$nilai ;;
+    br) V_br=$nilai ;;
+    br-arm64) V_br_arm64=$nilai ;;
+    br-cli-arm64) V_br_cli_arm64=$nilai ;;
+    br-cache-arm64) V_br_cache_arm64=$nilai ;;
+    br-diagnostik-arm64) V_br_diagnostik_arm64=$nilai ;;
+    vue-elf64-arm64) V_vue_arm64=$nilai ;;
+    perify-v4-arm64) V_perify_arm64=$nilai ;;
+    uji-jalankan-arm64) V_uji_arm64=$nilai ;;
+    br-x86_64) V_br_x86_64=$nilai ;;
+    br-cli-x86_64) V_br_cli_x86_64=$nilai ;;
+    br-cache-x86_64) V_br_cache_x86_64=$nilai ;;
+    br-diagnostik-x86_64) V_br_diagnostik_x86_64=$nilai ;;
+    vue-elf64-x86_64) V_vue_x86_64=$nilai ;;
+    perify-v4-x86_64) V_perify_x86_64=$nilai ;;
+    perify-audit-x86_64) V_audit_x86_64=$nilai ;;
+    uji-jalankan-x86_64) V_uji_x86_64=$nilai ;;
+    sumber-elf-arm64|sumber-elf-x86_64|sumber-perify) ;;
+  esac
+  case "$kunci" in
+    versi|rilis) ;;
+    *)
+      if [ "${#nilai}" -ne 64 ]; then
+        sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: sidik bukan 64 heksa pada $kunci" "(tidak ada)" "(tidak ada)"
+      fi
+      case "$nilai" in
+        *[!0-9a-f]*)
+          sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: sidik bukan 64 heksa pada $kunci" "(tidak ada)" "(tidak ada)" ;;
+      esac
+      ;;
+  esac
+done < "$MANIFEST"
+for kunci in $KUNCI_DIKENAL; do
+  case "$TERLIHAT" in
+    *" $kunci "*) ;;
+    *) sidik_tolak "br-$LABEL" "manifest sidik distribusi rusak: kunci hilang $kunci" "(tidak ada)" "(tidak ada)" ;;
+  esac
+done
+if [ "$V_versi" != "1" ]; then
+  sidik_tolak "br-$LABEL" "manifest sidik distribusi versi tidak didukung: $V_versi" "(tidak ada)" "(tidak ada)"
+fi
+if [ "$V_rilis" != "3.3.0" ]; then
+  sidik_tolak "br-$LABEL" "manifest sidik distribusi rilis tidak cocok: $V_rilis" "(tidak ada)" "(tidak ada)"
+fi
+cek_sidik() {
+  if [ -L "$SRC_DIR/bin/$1" ] || [ ! -f "$SRC_DIR/bin/$1" ]; then
+    sidik_tolak "$1" "biner tidak ditemukan atau symlink" "$(printf '%.12s' "$2")..." "(tidak ada)"
+  fi
+  aktual=$(sha256sum "$SRC_DIR/bin/$1" | awk '{print $1}')
+  if [ "$aktual" != "$2" ]; then
+    sidik_tolak "$1" "sidik biner tidak sama dengan manifest" "$(printf '%.12s' "$2")..." "$(printf '%.12s' "$aktual")..."
+  fi
+}
+cek_sidik "br" "$V_br"
+if [ "$LABEL" = "arm64" ]; then
+  cek_sidik "br-arm64" "$V_br_arm64"
+  cek_sidik "br-cli-arm64" "$V_br_cli_arm64"
+  cek_sidik "br-cache-arm64" "$V_br_cache_arm64"
+  cek_sidik "br-diagnostik-arm64" "$V_br_diagnostik_arm64"
+  cek_sidik "vue-elf64-arm64" "$V_vue_arm64"
+  cek_sidik "perify-v4-arm64" "$V_perify_arm64"
+  cek_sidik "uji-jalankan-arm64" "$V_uji_arm64"
+else
+  cek_sidik "br-x86_64" "$V_br_x86_64"
+  cek_sidik "br-cli-x86_64" "$V_br_cli_x86_64"
+  cek_sidik "br-cache-x86_64" "$V_br_cache_x86_64"
+  cek_sidik "br-diagnostik-x86_64" "$V_br_diagnostik_x86_64"
+  cek_sidik "vue-elf64-x86_64" "$V_vue_x86_64"
+  cek_sidik "perify-v4-x86_64" "$V_perify_x86_64"
+  cek_sidik "perify-audit-x86_64" "$V_audit_x86_64"
+  cek_sidik "uji-jalankan-x86_64" "$V_uji_x86_64"
+fi
+
 DEST="$PREFIX/share/vue-lang"
 mkdir -p "$PREFIX/share" "$PREFIX/bin"
 
@@ -44,18 +158,16 @@ fi
 mkdir -p "$DEST"
 cp -R "$SRC_DIR"/. "$DEST"/
 
-
 chmod 755 "$DEST"/bin/br "$DEST"/bin/br-* "$DEST"/bin/pasang-* \
   "$DEST"/bin/perify-* "$DEST"/bin/vue-* "$DEST"/bin/berry-* \
   "$DEST"/bin/bench-* "$DEST"/bin/uji-* 2>/dev/null || true
-chmod 644 "$DEST"/bin/README.md "$DEST"/bin/*.sha256 2>/dev/null || true
+chmod 644 "$DEST"/bin/README.md "$DEST"/bin/*.sha256 "$DEST"/bin/sidik-distribusi.txt 2>/dev/null || true
 chmod 644 "$DEST"/blueprint/* 2>/dev/null || true
 chmod 700 "$DEST/sementara" 2>/dev/null || mkdir -p "$DEST/sementara"
 chmod 755 "$DEST/install.sh" 2>/dev/null || true
 
 cp "$DEST/bin/br-$LABEL" "$PREFIX/bin/br"
 chmod 755 "$PREFIX/bin/br"
-
 
 VERSI_OUT=$("$PREFIX/bin/br" versi 2>/dev/null || true)
 case "$VERSI_OUT" in
@@ -68,14 +180,12 @@ case "$VERSI_OUT" in
     ;;
 esac
 
-
 if [ -n "$HOME_DIR" ] && [ ! -e "$HOME_DIR/.berries_tema" ]; then
   printf 'ungu\n' > "$HOME_DIR/.berries_tema" 2>/dev/null || true
 fi
 
 echo "Vue-Lang terpasang di $DEST"
 "$PREFIX/bin/br" versi
-
 
 CONTOH="$HOME_DIR/halo-vue"
 if [ -e "$CONTOH" ] || [ -L "$CONTOH" ]; then
