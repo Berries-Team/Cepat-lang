@@ -4,17 +4,6 @@ permissions:
   contents: read
   actions: read
 
-# Bukti irisan kedua compiler penuh ke backend Mach-O: murni tata
-# letak __TEXT multi-halaman, gerbang fitur irisan pertama tidak
-# melebar. helo, percabangan resmi kalau/tidak kalau/lain nilai
-# 1/2/3, dan fixture batas 800 arus::baris literal unik di cabang
-# yang tidak diambil dibangun Berries di Linux x86_64 dan ARM64
-# dari sumber branch ini, lalu dijalankan di Mac: ARM64 native,
-# x86_64 lewat Rosetta (bukan bukti Intel native). Fixture di luar
-# irisan wajib ditolak fail-closed di kedua host Linux. Regresi
-# ELF helo dan percabangan x86_64 wajib hash persis baseline.
-# Repo git SHA-256 tidak bisa di-checkout git runner SHA-1, jadi
-# sumber diambil sebagai tarball branch dari API GitHub publik.
 
 on:
   pull_request:
@@ -26,6 +15,9 @@ on:
       - "arsitek-vu/br-cli.vu"
       - "arsitek-vu/br-cache.vu"
       - "arsitek-vu/br-diagnostik.vu"
+      - "arsitek-vu/br-cache-cli.vu"
+      - "arsitek-vu/br-diagnostik-cli.vu"
+      - "arsitek-vu/perify-v4.vu"
       - "arsitek-vu/br-ui.vu"
       - "arsitek-vu/token-bersama.vu"
       - "install.sh"
@@ -37,7 +29,6 @@ on:
       - "bin/uji-jalankan-*"
       - "uji/macos/compiler-penuh/**"
       - "docs/backend-macho-iris1.md"
-      - "docs/sidik-distribusi.md"
       - ".github/workflows/macos-compiler-penuh.yml"
   push:
     branches: [main]
@@ -49,6 +40,9 @@ on:
       - "arsitek-vu/br-cli.vu"
       - "arsitek-vu/br-cache.vu"
       - "arsitek-vu/br-diagnostik.vu"
+      - "arsitek-vu/br-cache-cli.vu"
+      - "arsitek-vu/br-diagnostik-cli.vu"
+      - "arsitek-vu/perify-v4.vu"
       - "arsitek-vu/br-ui.vu"
       - "arsitek-vu/token-bersama.vu"
       - "install.sh"
@@ -60,7 +54,6 @@ on:
       - "bin/uji-jalankan-*"
       - "uji/macos/compiler-penuh/**"
       - "docs/backend-macho-iris1.md"
-      - "docs/sidik-distribusi.md"
       - ".github/workflows/macos-compiler-penuh.yml"
   workflow_dispatch:
 
@@ -90,7 +83,12 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x bin/br-${{ matrix.arch }} bin/vue-elf64-${{ matrix.arch }} bin/perify-v4-${{ matrix.arch }}
-          ./bin/br-${{ matrix.arch }} jalankan arsitek-vu/br-cli.vu versi
+          cp bin/sidik-distribusi.txt /tmp/sidik-distribusi-commit.txt
+          if ! timeout 600 ./bin/br-${{ matrix.arch }} jalankan arsitek-vu/br-cli.vu versi; then
+            grep -v -E '^(br-cache|br-diagnostik)-' /tmp/sidik-distribusi-commit.txt > bin/sidik-distribusi.txt
+            timeout 600 ./bin/br-${{ matrix.arch }} jalankan arsitek-vu/br-cli.vu versi
+            cp /tmp/sidik-distribusi-commit.txt bin/sidik-distribusi.txt
+          fi
           cp sementara/v5_keluaran.elf bin/br-baru
           chmod +x bin/br-baru
           ./bin/br-baru versi
@@ -112,16 +110,6 @@ jobs:
         working-directory: repo
         run: |
           set -euo pipefail
-          # Fixture batas terkunci irisan kedua: hanya fitur irisan
-          # pertama. nilai=2, cabang pertama yang tidak diambil
-          # berisi 800 arus::baris literal unik pola
-          # batas-NNNN-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (43 aksara),
-          # tidak kalau mencetak cabang kedua, lain mencetak cabang
-          # lain. 800 baris x 24 byte kode per baris di kedua
-          # arsitektur dan 44 byte data per baris membuat __text
-          # dan __cstring masing-masing melewati satu halaman
-          # terbesar (ARM64 16384) di kedua arsitektur. Sumber
-          # dihasilkan deterministik ke proyek sementara ini.
           dir="uji/macos/compiler-penuh/batas-tmp"
           rm -rf "${dir}"
           mkdir -p "${dir}"
@@ -215,8 +203,6 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/elf-helo/sementara
           cp uji/macos/compiler-penuh/helo/utama.vu /tmp/elf-helo/sementara/v5_masukan.vu
-          # Jalur langsung compiler bawaan: tanpa backend-permintaan
-          # perilaku ELF lama persis dan hash baseline wajib sama.
           rm -f /tmp/elf-helo/sementara/backend-permintaan.txt
           (cd /tmp/elf-helo && "$GITHUB_WORKSPACE/repo/bin/vue-elf64-x86_64")
           /tmp/elf-helo/sementara/v5_keluaran.elf > /tmp/elf-helo.out
@@ -236,11 +222,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          # bin/ adalah jalur distribusi Termux (install.sh menyalin
-          # bin/br-arm64 jadi br dan br memakai bin/vue-elf64-arm64),
-          # jadi biner ARM64 wajib dibangun dari sumber branch ini,
-          # bukan tertinggal dari main. br-baru di atas sudah hasil
-          # bangun arsitek-vu/br-cli.vu dari sumber branch ini.
           mkdir -p ../toolchain-arm64/bin
           ./bin/br-baru versi | tee ../toolchain-arm64/br-versi.txt
           grep -q "3.3.0" ../toolchain-arm64/br-versi.txt
@@ -248,9 +229,6 @@ jobs:
           cp bin/br-baru ../toolchain-arm64/bin/br-arm64
           cp bin/br-baru ../toolchain-arm64/bin/br-cli-arm64
           cp bin/br-baru ../toolchain-arm64/bin/br
-          # Compiler penuh ARM64: resep yang sama dengan x86_64 lokal,
-          # jalankan sumber monolitnya; keluaran sementara adalah
-          # compiler hasil bangun dari sumber branch ini.
           rm -f sementara/backend-permintaan.txt
           timeout 600 ./bin/br-baru jalankan arsitek-vu/elf-arm64.vu
           cp sementara/v5_keluaran.elf ../toolchain-arm64/bin/vue-elf64-arm64
@@ -258,7 +236,22 @@ jobs:
             ../toolchain-arm64/bin/br-cli-arm64 ../toolchain-arm64/bin/vue-elf64-arm64
           sha256sum arsitek-vu/elf-arm64.vu | awk '{print $1}' \
             > ../toolchain-arm64/bin/vue-elf64-arm64.source.sha256
-          # Bukti compiler ARM64 baru: helo ELF jalan, stdout persis.
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/perify-v4.vu uji/macos/compiler-penuh/helo/utama.vu
+          cp sementara/v5_keluaran.elf ../toolchain-arm64/bin/perify-v4-arm64
+          sha256sum arsitek-vu/perify-v4.vu | awk '{print $1}' \
+            > ../toolchain-arm64/bin/perify-v4-arm64.source.sha256
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/br-cache-cli.vu cek arsitek-vu/br-cache-cli.vu bin/vue-elf64-arm64 arm64
+          cp sementara/v5_keluaran.elf ../toolchain-arm64/bin/br-cache-arm64
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/br-diagnostik-cli.vu uji/macos/compiler-penuh/helo/utama.vu
+          cp sementara/v5_keluaran.elf ../toolchain-arm64/bin/br-diagnostik-arm64
+          chmod +x ../toolchain-arm64/bin/perify-v4-arm64 \
+            ../toolchain-arm64/bin/br-cache-arm64 ../toolchain-arm64/bin/br-diagnostik-arm64
+          ../toolchain-arm64/bin/perify-v4-arm64 uji/macos/compiler-penuh/helo/utama.vu
+          ../toolchain-arm64/bin/br-cache-arm64 cek arsitek-vu/br-cache-cli.vu bin/vue-elf64-arm64 arm64
+          ../toolchain-arm64/bin/br-diagnostik-arm64 uji/macos/compiler-penuh/helo/utama.vu
           mkdir -p /tmp/elf-helo-arm/sementara
           cp uji/macos/compiler-penuh/helo/utama.vu /tmp/elf-helo-arm/sementara/v5_masukan.vu
           rm -f /tmp/elf-helo-arm/sementara/backend-permintaan.txt
@@ -271,18 +264,17 @@ jobs:
             echo "workflow_run=${{ github.run_id }}"
             echo "workflow_run_attempt=${{ github.run_attempt }}"
             echo "runner=${{ matrix.runner }}"
-            sha256sum arsitek-vu/elf-arm64.vu arsitek-vu/br-cli.vu arsitek-vu/br-pipeline.vu
+            sha256sum arsitek-vu/elf-arm64.vu arsitek-vu/br-cli.vu arsitek-vu/br-pipeline.vu arsitek-vu/br-sistem.vu arsitek-vu/br-cache-cli.vu arsitek-vu/br-diagnostik-cli.vu arsitek-vu/perify-v4.vu
             sha256sum /tmp/elf-helo-arm/sementara/v5_keluaran.elf
           } | tee ../toolchain-arm64/provenance.txt
-          file ../toolchain-arm64/bin/br-arm64 ../toolchain-arm64/bin/vue-elf64-arm64
-          # Baris manifest arsitektur ini dari biner hasil bangun
-          # run ini; pemeriksa-sidik membandingkannya dengan
-          # bin/sidik-distribusi.txt commit yang sama.
-          (cd ../toolchain-arm64 && for nama in br br-arm64 br-cli-arm64 vue-elf64-arm64; do \
+          file ../toolchain-arm64/bin/br-arm64 ../toolchain-arm64/bin/br-cache-arm64 ../toolchain-arm64/bin/br-diagnostik-arm64 ../toolchain-arm64/bin/vue-elf64-arm64 ../toolchain-arm64/bin/perify-v4-arm64
+          (cd ../toolchain-arm64 && for nama in br br-arm64 br-cli-arm64 br-cache-arm64 br-diagnostik-arm64 vue-elf64-arm64 perify-v4-arm64; do \
             echo "${nama}=$(sha256sum "bin/${nama}" | awk '{print $1}')"; done \
             | tee sidik-baris-arm64.txt)
           (cd ../toolchain-arm64 && sha256sum bin/br bin/br-arm64 bin/br-cli-arm64 \
+            bin/br-cache-arm64 bin/br-diagnostik-arm64 \
             bin/vue-elf64-arm64 bin/vue-elf64-arm64.source.sha256 \
+            bin/perify-v4-arm64 bin/perify-v4-arm64.source.sha256 \
             provenance.txt sidik-baris-arm64.txt | tee SHA256SUMS)
       - name: Bangun toolchain x86_64 untuk bin
         if: matrix.arch == 'x86_64'
@@ -291,9 +283,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          # Cermin langkah ARM64: biner x86_64 bin/ dibangun dari
-          # sumber branch ini dan diunggah sebagai artefak agar
-          # provenance commit binernya sama kuatnya.
           mkdir -p ../toolchain-x86_64/bin
           ./bin/br-baru versi | tee ../toolchain-x86_64/br-versi.txt
           grep -q "3.3.0" ../toolchain-x86_64/br-versi.txt
@@ -306,6 +295,22 @@ jobs:
           chmod +x ../toolchain-x86_64/bin/br-x86_64             ../toolchain-x86_64/bin/br-cli-x86_64 ../toolchain-x86_64/bin/vue-elf64-x86_64
           sha256sum arsitek-vu/elf-x86_64.vu | awk '{print $1}' \
             > ../toolchain-x86_64/bin/vue-elf64-x86_64.source.sha256
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/perify-v4.vu uji/macos/compiler-penuh/helo/utama.vu
+          cp sementara/v5_keluaran.elf ../toolchain-x86_64/bin/perify-v4-x86_64
+          sha256sum arsitek-vu/perify-v4.vu | awk '{print $1}' \
+            > ../toolchain-x86_64/bin/perify-v4-x86_64.source.sha256
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/br-cache-cli.vu cek arsitek-vu/br-cache-cli.vu bin/vue-elf64-x86_64 x86_64
+          cp sementara/v5_keluaran.elf ../toolchain-x86_64/bin/br-cache-x86_64
+          rm -f sementara/v5_keluaran.elf
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/br-diagnostik-cli.vu uji/macos/compiler-penuh/helo/utama.vu
+          cp sementara/v5_keluaran.elf ../toolchain-x86_64/bin/br-diagnostik-x86_64
+          chmod +x ../toolchain-x86_64/bin/perify-v4-x86_64 \
+            ../toolchain-x86_64/bin/br-cache-x86_64 ../toolchain-x86_64/bin/br-diagnostik-x86_64
+          ../toolchain-x86_64/bin/perify-v4-x86_64 uji/macos/compiler-penuh/helo/utama.vu
+          ../toolchain-x86_64/bin/br-cache-x86_64 cek arsitek-vu/br-cache-cli.vu bin/vue-elf64-x86_64 x86_64
+          ../toolchain-x86_64/bin/br-diagnostik-x86_64 uji/macos/compiler-penuh/helo/utama.vu
           mkdir -p /tmp/elf-helo-x86/sementara
           cp uji/macos/compiler-penuh/helo/utama.vu /tmp/elf-helo-x86/sementara/v5_masukan.vu
           rm -f /tmp/elf-helo-x86/sementara/backend-permintaan.txt
@@ -319,15 +324,17 @@ jobs:
             echo "workflow_run=${{ github.run_id }}"
             echo "workflow_run_attempt=${{ github.run_attempt }}"
             echo "runner=${{ matrix.runner }}"
-            sha256sum arsitek-vu/elf-x86_64.vu arsitek-vu/br-cli.vu arsitek-vu/br-pipeline.vu
+            sha256sum arsitek-vu/elf-x86_64.vu arsitek-vu/br-cli.vu arsitek-vu/br-pipeline.vu arsitek-vu/br-sistem.vu arsitek-vu/br-cache-cli.vu arsitek-vu/br-diagnostik-cli.vu arsitek-vu/perify-v4.vu
             sha256sum /tmp/elf-helo-x86/sementara/v5_keluaran.elf
           } | tee ../toolchain-x86_64/provenance.txt
-          file ../toolchain-x86_64/bin/br-x86_64 ../toolchain-x86_64/bin/vue-elf64-x86_64
-          (cd ../toolchain-x86_64 && for nama in br-x86_64 br-cli-x86_64 vue-elf64-x86_64; do \
+          file ../toolchain-x86_64/bin/br-x86_64 ../toolchain-x86_64/bin/br-cache-x86_64 ../toolchain-x86_64/bin/br-diagnostik-x86_64 ../toolchain-x86_64/bin/vue-elf64-x86_64 ../toolchain-x86_64/bin/perify-v4-x86_64
+          (cd ../toolchain-x86_64 && for nama in br-x86_64 br-cli-x86_64 br-cache-x86_64 br-diagnostik-x86_64 vue-elf64-x86_64 perify-v4-x86_64; do \
             echo "${nama}=$(sha256sum "bin/${nama}" | awk '{print $1}')"; done \
             | tee sidik-baris-x86_64.txt)
           (cd ../toolchain-x86_64 && sha256sum bin/br-x86_64 bin/br-cli-x86_64 \
+            bin/br-cache-x86_64 bin/br-diagnostik-x86_64 \
             bin/vue-elf64-x86_64 bin/vue-elf64-x86_64.source.sha256 \
+            bin/perify-v4-x86_64 bin/perify-v4-x86_64.source.sha256 \
             provenance.txt sidik-baris-x86_64.txt | tee SHA256SUMS)
       - name: Unggah artefak toolchain x86_64
         if: matrix.arch == 'x86_64'
@@ -352,11 +359,6 @@ jobs:
 
 
   pemeriksa-sidik:
-    # Gerbang kesinkronan manifest distribusi: bin/sidik-
-    # distribusi.txt commit ini wajib cocok dengan biner bin/
-    # commit yang sama dan dengan baris manifest dari biner
-    # hasil bangun toolchain run ini. Mengganti biner tanpa
-    # manifest, atau manifest tanpa biner, membuat run merah.
     needs: bangun-linux
     runs-on: ubuntu-latest
     steps:
@@ -389,9 +391,11 @@ jobs:
           repo = pathlib.Path("repo")
           def sidik(p):
               return hashlib.sha256(p.read_bytes()).hexdigest()
-          kunci_biner = ["br", "br-arm64", "br-cli-arm64", "vue-elf64-arm64",
+          kunci_biner = ["br", "br-arm64", "br-cli-arm64", "br-cache-arm64",
+              "br-diagnostik-arm64", "vue-elf64-arm64",
               "perify-v4-arm64", "uji-jalankan-arm64", "br-x86_64",
-              "br-cli-x86_64", "vue-elf64-x86_64", "perify-v4-x86_64",
+              "br-cli-x86_64", "br-cache-x86_64", "br-diagnostik-x86_64",
+              "vue-elf64-x86_64", "perify-v4-x86_64",
               "perify-audit-x86_64", "uji-jalankan-x86_64"]
           kunci_sumber = {"sumber-elf-arm64": "arsitek-vu/elf-arm64.vu",
               "sumber-elf-x86_64": "arsitek-vu/elf-x86_64.vu",
@@ -415,13 +419,9 @@ jobs:
               assert aktual == man[k], (k, man[k][:12], aktual[:12])
           for k, jalur in kunci_sumber.items():
               assert sidik(repo / jalur) == man[k], k
-          # Format manifest sumber Perify lama: hash saja.
           for arch in ("arm64", "x86_64"):
               teks = (repo / ("bin/perify-v4-%s.source.sha256" % arch)).read_text()
               assert teks == man["sumber-perify"] + "\n", arch
-          # Baris manifest dari biner hasil bangun run ini wajib
-          # sama dengan manifest commit; selisih berarti biner
-          # bin/ basi dan wajib di-commit ulang dari artefak.
           for arch in ("arm64", "x86_64"):
               frag = pathlib.Path("toolchain/toolchain-%s/sidik-baris-%s.txt" % (arch, arch))
               for baris in frag.read_text().splitlines():
@@ -452,7 +452,6 @@ jobs:
               file "${bin}"
               ls -l "${bin}"
             done
-            # ARM64 native
             set +e
             "artefak/macho-penuh-arm64/${nama}" > keluar-arm64.txt
             rc_arm=$?

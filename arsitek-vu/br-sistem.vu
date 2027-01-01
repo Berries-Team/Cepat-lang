@@ -1,7 +1,3 @@
-// Vue Lang - Copyright 2026 Viana Studio
-// Lapisan sistem Berries native 3.1
-// Syscall langsung per arsitektur tanpa shell dan tanpa proses perantara
-// Port dari orkestrasi bin/br dan bin/br-pipeline.sh ke Vue murni
 masukan <arus>
 masukan <teks>
 masukan <berkas>
@@ -168,9 +164,6 @@ f sis_pangkas(s: teks) hasil teks {
     balik teks::potong(s, a, z + 1)
 }
 
-// Pindai subteks byte demi byte tanpa teks::potong per posisi.
-// Cara lama mengalokasi potongan di setiap posisi sehingga
-// pencarian pola pada berkas besar kuadratik di arena teks.
 f sis_cocok_di(isi: teks, sub: teks, i: angka, m: angka) hasil angka {
     j := 1
     selama (j < m) {
@@ -205,10 +198,6 @@ f sis_ada_sub(isi: teks, sub: teks) hasil angka {
     balik 0
 }
 
-// Banding awalan dan akhiran byte demi byte tanpa mengalokasi
-// teks::potong. Keduanya dipanggil per baris dan per jalur di
-// jalur bangun, jadi alokasi potongan kecilnya menumpuk pada
-// proyek banyak modul.
 f sis_mulai(s: teks, awalan: teks) hasil angka {
     n := teks::panjang(awalan)
     kalau (teks::panjang(s) < n) {
@@ -322,10 +311,6 @@ f sis_daftar_ambil(daftar: teks, idx: angka) hasil teks {
     balik ""
 }
 
-// Satu sapuan linear membandingkan segmen antar newline.
-// Cara lama memanggil sis_daftar_ambil per indeks yang
-// memindai ulang daftar dari awal, kuadratik pada graf
-// modul dan graf target yang besar.
 f sis_daftar_ada(daftar: teks, item: teks) hasil angka {
     kalau (daftar == "") {
         balik 0
@@ -343,12 +328,6 @@ f sis_daftar_ada(daftar: teks, item: teks) hasil angka {
             }
         }
         kalau (akhir_b == 1) {
-            // Saring panjang segmen dulu dan banding byte
-            // tanpa mengalokasi potongan per segmen. Cara
-            // lama mengalokasi teks::potong untuk setiap
-            // segmen pada setiap pencarian, sehingga memo
-            // Perify dan graf modul proyek besar membayar
-            // ratusan ribu alokasi arena dalam satu bangun.
             kalau (i - awal == teks::panjang(item)) {
                 cocok := 1
                 j := 0
@@ -407,11 +386,6 @@ f sis_banding_teks(a: teks, b: teks) hasil angka {
     balik 0
 }
 
-// Urut sisip dengan satu sapuan per daftar: segmen dibaca
-// berurutan dari posisi terakhir, bukan sis_daftar_ambil per
-// indeks yang memindai ulang dari awal. Direktori berisi
-// ratusan berkas tidak lagi kuadratik di pemindaian daftar;
-// perbandingan sisipnya sendiri tetap sama seperti dulu.
 f sis_daftar_urut(daftar: teks) hasil teks {
     hasil := ""
     n := teks::panjang(daftar)
@@ -677,11 +651,6 @@ f sis_baca_fd_semua(gadai ubah k: BrKeadaan, fd: angka, maks: angka) hasil teks 
     }
     nr := sis_nr(gadai ubah k, 1)
     hasil := ""
-    // Kumpulkan byte dalam potongan 8192 sebelum digabung ke
-    // hasil. Cara lama menggabung satu byte sekali jalan
-    // sehingga menyalin ulang seluruh hasil untuk tiap byte:
-    // keluaran batch Perify puluhan ribu byte menjadi
-    // kuadratik dan mendominasi waktu bangun proyek besar.
     potongan := ""
     panjang_hasil := 0
     selesai := 0
@@ -919,14 +888,6 @@ f sis_tulis_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka)
     balik sis_tulis_berkas_inti(gadai ubah k, jalur, isi, mode, 1)
 }
 
-// Tulis berkas sementara dan penanda bangun tanpa fsync.
-// Berkas ini bisa dibuat ulang dari bangun berikutnya dan
-// tidak pernah menjadi bukti integritas. Fsync per berkas
-// sementara mendominasi bangun proyek kecil pada filesystem
-// lambat, sedangkan entri direktori hasil bangun memang
-// tidak pernah di-fsync sehingga jaminan tahan crash lama
-// pun tidak utuh. Berkas kunci, manifest cache, dan tema
-// tetap memakai jalur fsync di atas.
 f sis_tulis_berkas_cepat(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka) hasil angka {
     balik sis_tulis_berkas_inti(gadai ubah k, jalur, isi, mode, 0)
 }
@@ -1185,14 +1146,6 @@ f sis_sha_teks(s: teks) hasil teks {
     balik kripto::sha256(s)
 }
 
-// Sidik biner alat toolchain dihitung sekali per proses br.
-// Cara lama membaca dan menghash kompilator serta Perify pada
-// setiap cek cache, setiap berkas uji, dan setiap target,
-// padahal alat yang sama dipakai sepanjang satu perintah.
-// Cache ini hanya hidup di memori proses dan dikosongkan bila
-// Perify dibangun ulang di tengah perintah yang sama. Bila pin
-// sidik dari lingkungan dipasang, pemanggil wajib memakai
-// jalur segar agar penggantian biner tetap terdeteksi.
 f sis_sidik_perify(gadai ubah k: BrKeadaan, pbin: teks) hasil teks {
     simpan := sis_teks_dari(k.sidik_perify)
     pos := sis_pos_sub(simpan, "\n", 0)
@@ -1224,14 +1177,6 @@ f sis_sidik_compiler(gadai ubah k: BrKeadaan, compiler: teks) hasil teks {
     balik sha
 }
 
-// Tabel hash kunci penuh di arena untuk memo Perify dan
-// himpunan graf modul. Cara lama memindai daftar teks dari
-// awal untuk tiap berkas dan menyalin ulang daftar itu untuk
-// tiap catatan, kuadratik pada proyek ratusan modul dan
-// terukur mendominasi tahap Perify dan graf. Tabrakan hash
-// tidak pernah meloloskan berkas atau modul: slot yang
-// hash-nya sama tetap dibandingkan byte demi byte dengan
-// kunci penuh di arena. pilihan 0 memo Perify, 1 graf modul.
 f sis_tabel_hash(kunci: teks) hasil angka {
     h := 1469598103934665603
     n := teks::panjang(kunci)
@@ -1288,9 +1233,6 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
         balik 1
     }
     kap := 16384
-    // Batas kapasitas sebelum perkalian ukuran slot. Kapasitas
-    // selalu pangkat dua dan dibatasi 2 pangkat 26 slot sehingga
-    // ukuran tabel tidak pernah meluap angka 64 bit.
     kalau (kap <= 0 atau kap > 67108864) {
         balik 0
     }
@@ -1299,9 +1241,6 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     kalau (tabel == 0) {
         balik 0
     }
-    // Kepemilikan tabel langsung dialihkan ke field bentuk
-    // sesaat sesudah alokasi berhasil, bukan lewat fungsi
-    // penyimpan, supaya pemiliknya eksplisit di titik alokasi.
     kalau (pilihan == 1) {
         k.graf_tabel = tabel
     } kalau tidak {
@@ -1309,9 +1248,6 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     }
     arena := mem::alok(1048576)
     kalau (arena == 0) {
-        // Kegagalan sebagian wajib membebas tabel yang sudah
-        // teralokasi dan mengosongkan fieldnya lagi agar
-        // percobaan berikutnya tidak memakai penunjuk bebas.
         rb_gagal := mem::bebas(tabel, ukuran_tabel)
         kalau (pilihan == 1) {
             k.graf_tabel = 0
@@ -1401,10 +1337,6 @@ f sis_tabel_tumbuh(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     kap_lama := sis_tabel_ambil(gadai ubah k, pilihan, 1)
     tabel_lama := sis_tabel_ambil(gadai ubah k, pilihan, 0)
     kap_baru := kap_lama * 2
-    // Tolak kapasitas tidak masuk akal sebelum perkalian
-    // ukuran. Kapasitas lama yang rusak atau terlalu besar
-    // membuat kap_baru nol, negatif, atau di atas 2 pangkat
-    // 26 slot, dan pertumbuhan gagal tertutup tanpa alokasi.
     kalau (kap_baru <= 0 atau kap_baru > 67108864) {
         balik 0
     }
@@ -1434,9 +1366,6 @@ f sis_tabel_tumbuh(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
         j = j + 1
     }
     rb := mem::bebas(tabel_lama, kap_lama * 24)
-    // Kepemilikan tabel baru langsung ke field bentuk. Tabel
-    // lama sudah dibebas di atas, jadi field tidak pernah
-    // menimpa penunjuk hidup tanpa bebas.
     kalau (pilihan == 1) {
         k.graf_tabel = tabel_baru
     } kalau tidak {
@@ -1456,10 +1385,6 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
     }
     jumlah := sis_tabel_ambil(gadai ubah k, pilihan, 2)
     kalau ((jumlah + 1) * 2 > sis_tabel_ambil(gadai ubah k, pilihan, 1)) {
-        // Tumbuh gagal (memori habis) wajib fail-closed. Cara
-        // lama mengabaikan kegagalan ini sehingga tabel terus
-        // terisi sampai penuh lalu loop sisip di bawah berputar
-        // selamanya mencari slot kosong yang tidak ada.
         rc_tumbuh := sis_tabel_tumbuh(gadai ubah k, pilihan)
         kalau (rc_tumbuh == 0) {
             balik 0
@@ -1469,9 +1394,6 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
     arena_pakai := sis_tabel_ambil(gadai ubah k, pilihan, 5)
     arena_kap := sis_tabel_ambil(gadai ubah k, pilihan, 4)
     kalau (arena_pakai + n > arena_kap) {
-        // Batas arena 2 pangkat 30 byte. Kapasitas rusak atau
-        // kebutuhan di atas batas gagal tertutup sebelum
-        // penggandaan bisa meluap atau berputar tanpa akhir.
         kalau (arena_kap <= 0 atau arena_kap > 536870912 atau arena_pakai < 0 atau arena_pakai > arena_kap) {
             balik 0
         }
@@ -1494,8 +1416,6 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
             i = i + 1
         }
         rb := mem::bebas(arena_lama, arena_kap)
-        // Kepemilikan arena baru langsung ke field bentuk
-        // sesudah arena lama dibebas.
         kalau (pilihan == 1) {
             k.graf_arena = arena_baru
         } kalau tidak {
@@ -1514,9 +1434,6 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
     tabel := sis_tabel_ambil(gadai ubah k, pilihan, 0)
     kap := sis_tabel_ambil(gadai ubah k, pilihan, 1)
     idx := bit::and(h, kap - 1)
-    // Loop sisip dibatasi kapasitas tabel sebagai pertahanan
-    // berlapis: tabel penuh berarti gagal fail-closed, bukan
-    // berputar selamanya.
     coba_sisip := 0
     selama (mem::baca_u64(tabel, idx * 24) != 0) {
         idx = bit::and(idx + 1, kap - 1)
@@ -1532,10 +1449,6 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
     balik 1
 }
 
-// Memo putusan Perify lolos dalam satu proses. Kunci mengikat
-// jalur, sidik isi berkas yang baru dihitung pemanggil, dan
-// sidik biner Perify, jadi isi atau alat yang berubah tidak
-// pernah memakai putusan lama. Putusan gagal tidak dimemo.
 f sis_memo_perify_kosong(gadai ubah k: BrKeadaan) hasil angka {
     rc := sis_tabel_kosong(gadai ubah k, 0)
     k.memo_perify = ""
@@ -1640,18 +1553,9 @@ f sis_nama_dasar(jalur: teks) hasil teks {
     balik jalur
 }
 
-// Gerbang sidik distribusi anti-basi. Manifest
-// bin/sidik-distribusi.txt mengikat biner toolchain yang
-// benar-benar dijalankan ke satu commit paket yang sama.
-// Klaimnya kesinkronan saja, bukan keaslian: manifest dan
-// biner berada di payload yang sama. Format kunci=nilai
-// ketat versi 1; kunci dobel, asing, hilang, rusak, versi
-// selain 1, dan rilis tidak cocok ditolak fail-closed
-// sebelum alat dijalankan dan sebelum artefak ditulis
-// atau dihapus.
 f sis_sidik_daftar_kunci() hasil teks {
-    s := "versi\nrilis\nbr\nbr-arm64\nbr-cli-arm64\nvue-elf64-arm64\nperify-v4-arm64\nuji-jalankan-arm64"
-    s = s + "\nbr-x86_64\nbr-cli-x86_64\nvue-elf64-x86_64\nperify-v4-x86_64\nperify-audit-x86_64\nuji-jalankan-x86_64"
+    s := "versi\nrilis\nbr\nbr-arm64\nbr-cli-arm64\nbr-cache-arm64\nbr-diagnostik-arm64\nvue-elf64-arm64\nperify-v4-arm64\nuji-jalankan-arm64"
+    s = s + "\nbr-x86_64\nbr-cli-x86_64\nbr-cache-x86_64\nbr-diagnostik-x86_64\nvue-elf64-x86_64\nperify-v4-x86_64\nperify-audit-x86_64\nuji-jalankan-x86_64"
     s = s + "\nsumber-elf-arm64\nsumber-elf-x86_64\nsumber-perify"
     balik s
 }
@@ -1715,8 +1619,6 @@ f sis_sidik_nilai(isi: teks, kunci: teks) hasil teks {
     balik ""
 }
 
-// Baca dan sahkan manifest ketat. Balik isi manifest bila
-// sah, "" bila tidak sah dengan alasan di k.sidik_galat.
 f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     k.sidik_galat = ""
     kalau (sis_jenis(gadai ubah k, jalur) == 3) {
@@ -1771,8 +1673,6 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
                 k.sidik_galat = "manifest sidik distribusi rusak: kunci asing " + kunci
                 balik ""
             }
-            // Kunci dobel ditolak: kunci yang sudah terlihat
-            // tidak boleh muncul lagi.
             m := teks::panjang(terlihat)
             awal_t := 0
             j := 0
@@ -1798,7 +1698,6 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         }
         i = i + 1
     }
-    // Semua kunci wajib ada, tidak kurang tidak lebih.
     daftar := sis_sidik_daftar_kunci()
     nd := teks::panjang(daftar)
     awal_d := 0
@@ -1825,7 +1724,6 @@ f sis_sidik_manifest_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         k.sidik_galat = "manifest sidik distribusi rilis tidak cocok: " + sis_sidik_nilai(isi, "rilis")
         balik ""
     }
-    // Semua nilai selain versi dan rilis wajib sidik heksa 64.
     awal_h := 0
     h := 0
     selama (h <= nd) {
@@ -1870,10 +1768,6 @@ f sis_sidik_tolak(gadai ubah k: BrKeadaan, nama: teks, harapan: teks, aktual: te
     balik 1
 }
 
-// Gerbang satu biner toolchain: sidik aktual wajib sama
-// dengan baris manifest bin/sidik-distribusi.txt di folder
-// biner itu. Kunci adalah nama berkas biner, jadi baris
-// arsitektur lain yang ditukar tetap tertolak.
 f sis_sidik_gerbang(gadai ubah k: BrKeadaan, jalur_bin: teks, aktual: teks) hasil angka {
     nama := sis_nama_dasar(jalur_bin)
     jalur_manifest := sis_dir_induk(jalur_bin) + "/sidik-distribusi.txt"
@@ -1891,17 +1785,10 @@ f sis_sidik_gerbang(gadai ubah k: BrKeadaan, jalur_bin: teks, aktual: teks) hasi
     balik 0
 }
 
-// Gerbang alat inti sebelum Perify atau compiler dipakai.
-// Sidik memakai ulang cache proses sis_sidik_perify dan
-// sis_sidik_compiler, tanpa hash kedua.
 f sis_sidik_gerbang_alat(gadai ubah k: BrKeadaan) hasil angka {
-    // Akar toolchain wajib dikenal dari lokasi biner br;
-    // jalur bin relatif cwd bisa dipalsukan proyek pengguna.
     kalau (sis_teks_dari(k.akar) == "." atau sis_teks_dari(k.akar) == "") {
         balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "akar toolchain tidak dikenal dari lokasi biner br")
     }
-    // Override BR_PERIFY_BIN tidak melewati gerbang: Perify
-    // yang dijalankan wajib biner toolchain manifest ini.
     pin_bin := sis_env_ambil(gadai ubah k, "BR_PERIFY_BIN")
     kalau (pin_bin != "" dan pin_bin != sis_teks_dari(k.perify_bin)) {
         balik sis_sidik_tolak(gadai ubah k, sis_nama_dasar(sis_teks_dari(k.perify_bin)), "", "", "BR_PERIFY_BIN menunjuk Perify di luar manifest sidik distribusi")
@@ -1992,8 +1879,6 @@ f sis_gabung_jalur(a: teks, b: teks) hasil teks {
     kalau (a == "" atau a == ".") {
         balik sis_normal_jalur(b)
     }
-    // Impor sudah relatif akar proyek (mis. arsitek-vu/br-sistem.vu dari
-    // berkas di arsitek-vu/): jangan gandakan awalan direktori induk.
     kalau (sis_mulai(b, a + "/") == 1 atau b == a) {
         balik sis_normal_jalur(b)
     }
@@ -2075,10 +1960,6 @@ f sis_pecah_enc(enc: teks) hasil teks {
 }
 
 f sis_env_daftar(gadai ubah k: BrKeadaan, tambahan: teks) hasil teks {
-    // Lingkungan proses tidak berubah selama satu perintah
-    // br, jadi daftar env tanpa tambahan cukup dibangun
-    // sekali. Cara lama membangun ulang daftar puluhan entri
-    // untuk setiap proses anak yang dijalankan.
     kalau (tambahan == "" dan sis_teks_dari(k.env_daftar_cache) != "") {
         balik sis_teks_dari(k.env_daftar_cache)
     }
@@ -2144,9 +2025,6 @@ f sis_susun_argv(daftar: teks, jumlah: angka) hasil angka {
     kalau (arr == 0) {
         balik 0
     }
-    // Satu sapuan daftar: sis_daftar_ambil per indeks
-    // memindai ulang dari awal untuk tiap argumen, kuadratik
-    // pada batch Perify 128 berkas.
     n := teks::panjang(daftar)
     awal := 0
     i := 0
@@ -2400,11 +2278,6 @@ f sis_inisialisasi(gadai ubah k: BrKeadaan) hasil angka {
             kalau (sis_jenis(gadai ubah k, calon + "/bin") == 2 dan sis_ada(gadai ubah k, calon + "/arsitek-vu") == 1) {
                 k.akar = calon
             }
-            // VUE_TOOLCHAIN_ROOT_3_1_4: akar toolchain terpisah dari
-            // akar proyek cwd. Layout terpasang br di PREFIX bin dan payload toolchain
-            // termasuk berries.vue di PREFIX share vue-lang.
-            // Akar ini hanya untuk menemukan biner toolchain, bukan
-            // untuk memindahkan cwd proyek pengguna ke share.
             share := calon + "/share/vue-lang"
             kalau (sis_jenis(gadai ubah k, share + "/berries.vue") == 1 dan sis_jenis(gadai ubah k, share + "/bin") == 2) {
                 k.akar = share
@@ -2413,8 +2286,6 @@ f sis_inisialisasi(gadai ubah k: BrKeadaan) hasil angka {
     }
     k.kolom = sis_kolom_terminal(gadai ubah k)
     um := sis_umask(gadai ubah k, 63)
-    // Biner toolchain absolut agar bangun/jalankan di direktori
-    // proyek pengguna tidak bergantung pada bin/ relatif cwd.
     awalan_bin := "bin/"
     kalau (sis_teks_dari(k.akar) != "." dan sis_teks_dari(k.akar) != "") {
         awalan_bin = sis_teks_dari(k.akar) + "/bin/"
@@ -2425,8 +2296,6 @@ f sis_inisialisasi(gadai ubah k: BrKeadaan) hasil angka {
     balik 0
 }
 
-// 1 bila cwd adalah akar toolchain sendiri payload Vue-Lang,
-// 0 bila cwd direktori proyek pengguna atau akar tidak dikenal.
 f sis_di_akar_toolchain(gadai ubah k: BrKeadaan) hasil angka {
     akar := sis_teks_dari(k.akar)
     kalau (akar != "." dan akar != "") {

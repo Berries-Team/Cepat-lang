@@ -1,7 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Pemasang Vue-Lang 3.3.0 untuk Termux.
-# Satu-satunya berkas shell di paket, atas izin Gagahs khusus
-# installer. Inti bahasa dan alat tetap .vu full Indo.
 set -eu
 
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
@@ -33,11 +30,6 @@ if [ ! -f "$SRC_DIR/bin/br-$LABEL" ]; then
   exit 1
 fi
 
-# Gerbang sidik distribusi anti-basi SEBELUM cadangan dan salin:
-# manifest bin/sidik-distribusi.txt kunci=nilai ketat versi 1
-# mengikat biner arsitektur mesin ini ke satu commit paket yang
-# sama. Klaimnya kesinkronan, bukan keaslian. Penolakan di sini
-# tidak menyentuh instalasi lama sama sekali.
 MANIFEST="$SRC_DIR/bin/sidik-distribusi.txt"
 sidik_tolak() {
   echo "x gagal sidik distribusi tidak sinkron: bin/$1" >&2
@@ -55,11 +47,11 @@ fi
 if ! command -v sha256sum >/dev/null 2>&1; then
   sidik_tolak "br-$LABEL" "sha256sum tidak tersedia untuk memeriksa sidik distribusi" "(tidak ada)" "(tidak ada)"
 fi
-KUNCI_DIKENAL=" versi rilis br br-arm64 br-cli-arm64 vue-elf64-arm64 perify-v4-arm64 uji-jalankan-arm64 br-x86_64 br-cli-x86_64 vue-elf64-x86_64 perify-v4-x86_64 perify-audit-x86_64 uji-jalankan-x86_64 sumber-elf-arm64 sumber-elf-x86_64 sumber-perify "
+KUNCI_DIKENAL=" versi rilis br br-arm64 br-cli-arm64 br-cache-arm64 br-diagnostik-arm64 vue-elf64-arm64 perify-v4-arm64 uji-jalankan-arm64 br-x86_64 br-cli-x86_64 br-cache-x86_64 br-diagnostik-x86_64 vue-elf64-x86_64 perify-v4-x86_64 perify-audit-x86_64 uji-jalankan-x86_64 sumber-elf-arm64 sumber-elf-x86_64 sumber-perify "
 TERLIHAT=" "
 V_versi="" V_rilis="" V_br=""
-V_br_arm64="" V_br_cli_arm64="" V_vue_arm64="" V_perify_arm64="" V_uji_arm64=""
-V_br_x86_64="" V_br_cli_x86_64="" V_vue_x86_64="" V_perify_x86_64="" V_audit_x86_64="" V_uji_x86_64=""
+V_br_arm64="" V_br_cli_arm64="" V_br_cache_arm64="" V_br_diagnostik_arm64="" V_vue_arm64="" V_perify_arm64="" V_uji_arm64=""
+V_br_x86_64="" V_br_cli_x86_64="" V_br_cache_x86_64="" V_br_diagnostik_x86_64="" V_vue_x86_64="" V_perify_x86_64="" V_audit_x86_64="" V_uji_x86_64=""
 while IFS= read -r baris || [ -n "$baris" ]; do
   case "$baris" in
     ""|*" "*|*"	"*|*"="*"="*)
@@ -85,11 +77,15 @@ while IFS= read -r baris || [ -n "$baris" ]; do
     br) V_br=$nilai ;;
     br-arm64) V_br_arm64=$nilai ;;
     br-cli-arm64) V_br_cli_arm64=$nilai ;;
+    br-cache-arm64) V_br_cache_arm64=$nilai ;;
+    br-diagnostik-arm64) V_br_diagnostik_arm64=$nilai ;;
     vue-elf64-arm64) V_vue_arm64=$nilai ;;
     perify-v4-arm64) V_perify_arm64=$nilai ;;
     uji-jalankan-arm64) V_uji_arm64=$nilai ;;
     br-x86_64) V_br_x86_64=$nilai ;;
     br-cli-x86_64) V_br_cli_x86_64=$nilai ;;
+    br-cache-x86_64) V_br_cache_x86_64=$nilai ;;
+    br-diagnostik-x86_64) V_br_diagnostik_x86_64=$nilai ;;
     vue-elf64-x86_64) V_vue_x86_64=$nilai ;;
     perify-v4-x86_64) V_perify_x86_64=$nilai ;;
     perify-audit-x86_64) V_audit_x86_64=$nilai ;;
@@ -122,7 +118,6 @@ if [ "$V_rilis" != "3.3.0" ]; then
   sidik_tolak "br-$LABEL" "manifest sidik distribusi rilis tidak cocok: $V_rilis" "(tidak ada)" "(tidak ada)"
 fi
 cek_sidik() {
-  # $1 nama berkas bin, $2 sidik harapan
   if [ -L "$SRC_DIR/bin/$1" ] || [ ! -f "$SRC_DIR/bin/$1" ]; then
     sidik_tolak "$1" "biner tidak ditemukan atau symlink" "$(printf '%.12s' "$2")..." "(tidak ada)"
   fi
@@ -135,12 +130,16 @@ cek_sidik "br" "$V_br"
 if [ "$LABEL" = "arm64" ]; then
   cek_sidik "br-arm64" "$V_br_arm64"
   cek_sidik "br-cli-arm64" "$V_br_cli_arm64"
+  cek_sidik "br-cache-arm64" "$V_br_cache_arm64"
+  cek_sidik "br-diagnostik-arm64" "$V_br_diagnostik_arm64"
   cek_sidik "vue-elf64-arm64" "$V_vue_arm64"
   cek_sidik "perify-v4-arm64" "$V_perify_arm64"
   cek_sidik "uji-jalankan-arm64" "$V_uji_arm64"
 else
   cek_sidik "br-x86_64" "$V_br_x86_64"
   cek_sidik "br-cli-x86_64" "$V_br_cli_x86_64"
+  cek_sidik "br-cache-x86_64" "$V_br_cache_x86_64"
+  cek_sidik "br-diagnostik-x86_64" "$V_br_diagnostik_x86_64"
   cek_sidik "vue-elf64-x86_64" "$V_vue_x86_64"
   cek_sidik "perify-v4-x86_64" "$V_perify_x86_64"
   cek_sidik "perify-audit-x86_64" "$V_audit_x86_64"
@@ -159,7 +158,6 @@ fi
 mkdir -p "$DEST"
 cp -R "$SRC_DIR"/. "$DEST"/
 
-# Mode benar: biner dieksekusi, sumber dan data tidak.
 chmod 755 "$DEST"/bin/br "$DEST"/bin/br-* "$DEST"/bin/pasang-* \
   "$DEST"/bin/perify-* "$DEST"/bin/vue-* "$DEST"/bin/berry-* \
   "$DEST"/bin/bench-* "$DEST"/bin/uji-* 2>/dev/null || true
@@ -171,8 +169,6 @@ chmod 755 "$DEST/install.sh" 2>/dev/null || true
 cp "$DEST/bin/br-$LABEL" "$PREFIX/bin/br"
 chmod 755 "$PREFIX/bin/br"
 
-# Gerbang versi fail-closed: launcher harus arsitektur mesin ini dan
-# versi sama dengan sumber paket, bukan biner lama tertinggal di repo.
 VERSI_OUT=$("$PREFIX/bin/br" versi 2>/dev/null || true)
 case "$VERSI_OUT" in
   *"3.3.0"*"$LABEL"*) ;;
@@ -184,7 +180,6 @@ case "$VERSI_OUT" in
     ;;
 esac
 
-# Tema dipertahankan; buat bawaan hanya bila belum ada.
 if [ -n "$HOME_DIR" ] && [ ! -e "$HOME_DIR/.berries_tema" ]; then
   printf 'ungu\n' > "$HOME_DIR/.berries_tema" 2>/dev/null || true
 fi
@@ -192,14 +187,11 @@ fi
 echo "Vue-Lang terpasang di $DEST"
 "$PREFIX/bin/br" versi
 
-# Contoh proyek di home pengguna. Payload di share hanya toolchain
-# (tetap punya berries.vue sendiri), bukan tempat bangun pengguna.
 CONTOH="$HOME_DIR/halo-vue"
 if [ -e "$CONTOH" ] || [ -L "$CONTOH" ]; then
   echo "Contoh proyek sudah ada di $CONTOH dan tidak ditimpa"
 elif mkdir "$CONTOH" 2>/dev/null; then
   cat > "$CONTOH/berries.vue" <<'EOF'
-// Kunci arah Perify dan pembangunan proyek halo-vue
 #identitas
     nama "halo_vue"
     versi "0.1.0"
