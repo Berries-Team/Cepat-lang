@@ -82,8 +82,7 @@ if [ -e "$CONTOH" ] || [ -L "$CONTOH" ]; then
   echo "Contoh proyek sudah ada di $CONTOH dan tidak ditimpa"
 elif mkdir "$CONTOH" 2>/dev/null; then
   cat > "$CONTOH/berries.vue" <<'EOF'
-// Kunci arah Perify dan pembangunan proyek halo-vue
-
+#identitas
     nama "halo_vue"
     versi "0.1.0"
     jenis "biner"
@@ -91,14 +90,14 @@ elif mkdir "$CONTOH" 2>/dev/null; then
     penerbit "Viana Studio"
     status "offline"
 
-
+#ketergantungan
     bersihkan "tidak"
 
-
+#penguncian
     versi pasti
     pemeriksaan sidik
 
-
+#pembangunan
     sumber "utama.vu"
     backend "elf64"
     arsitektur "ganda"
