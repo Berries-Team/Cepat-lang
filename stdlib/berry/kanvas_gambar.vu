@@ -1,4 +1,3 @@
-// Vue Lang - Copyright (C) 2026 Viana Studio (GPL-3.0-only, UU No. 28/2014 ID & Title 17 U.S.C. US)
 masukan <mem>
 masukan <teks>
 masukan <berkas>
@@ -190,7 +189,6 @@ f kg_gradien_v(kg: angka, r0: angka, g0: angka, b0: angka, r1: angka, g1: angka,
     balik 1
 }
 
-// Akar lantai untuk interval baris kotak bulat fase 18
 f kg_akar(v: angka) hasil angka {
     kalau (v <= 0) { balik 0 }
     t := v
@@ -207,12 +205,6 @@ f kg_akar(v: angka) hasil angka {
     }
     balik x
 }
-// Kotak bulat interval baris fase 18 hasil sama persis lama
-// yang memanggil kg_titik_blend dan kg_valid per piksel
-// interval baris dari dx maks akar r kuadrat kurang dy
-// kuadrat campuran SWAR bagi 255 sihir 32897 geser 23 tepat
-// untuk jumlah maks 65025 alfa 255 lebih isi langsung
-// alfa nol tidak menulis rgb di luar 24 bit jalur lama
 f kg_kotak_bulat(kg: angka, x0: angka, y0: angka, lw: angka, lh: angka, rad: angka, rgb: angka, a: angka) hasil angka {
     kalau (kg_valid(kg) == 0) {
         balik 0
@@ -294,7 +286,9 @@ f kg_kotak_bulat(kg: angka, x0: angka, y0: angka, lw: angka, lh: angka, rad: ang
     sg := bit::and(bit::geser_kanan(rgb, 8), 255)
     sb := bit::and(rgb, 255)
     ia := 255 - a
-    sumber := bit::or(sr * a, bit::or(bit::geser_kiri(sg * a, 16), bit::geser_kiri(sb * a, 32)))
+    sumber := bit::or(sb * a, bit::or(bit::geser_kiri(sg * a, 16), bit::geser_kiri(sr * a, 32)))
+    cur_lama := 0 - 2
+    hasil_lama := 0
     y := cy0
     selama (y < cy1) {
         dy := 0
@@ -320,30 +314,80 @@ f kg_kotak_bulat(kg: angka, x0: angka, y0: angka, lw: angka, lh: angka, rad: ang
         }
         off := (y * w + xa) * 8
         x := xa
-        selama (x < xb) {
-            kalau (a >= 255) {
+        kalau (a >= 255) {
+            selama (x + 4 <= xb) {
                 w0 := mem::tulis_u64(px, off, rgb)
-            } kalau tidak {
+                w1 := mem::tulis_u64(px, off + 8, rgb)
+                w2 := mem::tulis_u64(px, off + 16, rgb)
+                w3 := mem::tulis_u64(px, off + 24, rgb)
+                off = off + 32
+                x = x + 4
+            }
+            selama (x < xb) {
+                w0 := mem::tulis_u64(px, off, rgb)
+                off = off + 8
+                x = x + 1
+            }
+        } kalau tidak {
+            selama (x + 2 <= xb) {
                 cur := mem::baca_u64(px, off)
+                kalau (cur == cur_lama) {
+                    w0 := mem::tulis_u64(px, off, hasil_lama)
+                } kalau tidak {
                 kalau (cur >= 0 dan cur < 16777216) {
-                    lajur := bit::or(bit::geser_kanan(cur, 16), bit::or(bit::geser_kiri(bit::and(bit::geser_kanan(cur, 8), 255), 16), bit::geser_kiri(bit::and(cur, 255), 32)))
-                    jumlah_lajur := sumber + lajur * ia
-                    nr := bit::geser_kanan(bit::and(jumlah_lajur, 65535) * 32897, 23)
-                    ng := bit::geser_kanan(bit::and(bit::geser_kanan(jumlah_lajur, 16), 65535) * 32897, 23)
-                    nb := bit::geser_kanan(bit::and(bit::geser_kanan(jumlah_lajur, 32), 65535) * 32897, 23)
-                    w0 := mem::tulis_u64(px, off, nr * 65536 + ng * 256 + nb)
+                    jumlah_lajur := sumber + bit::or(bit::and(cur, 255), bit::or(bit::geser_kiri(bit::and(cur, 65280), 8), bit::geser_kiri(bit::and(cur, 16711680), 16))) * ia
+                    hasil_lajur := bit::and(bit::geser_kanan(jumlah_lajur + bit::and(bit::geser_kanan(jumlah_lajur, 8), 1095233372415) + 4295032833, 8), 1095233372415)
+                    hasil_lama = bit::or(bit::and(hasil_lajur, 255), bit::or(bit::and(bit::geser_kanan(hasil_lajur, 8), 65280), bit::and(bit::geser_kanan(hasil_lajur, 16), 16711680)))
+                    cur_lama = cur
+                    w0 := mem::tulis_u64(px, off, hasil_lama)
                 } kalau tidak {
                     dr := (cur / 65536) % 256
                     dg := (cur / 256) % 256
                     db := cur % 256
-                    nr2 := (sr * a + dr * ia) / 255
-                    ng2 := (sg * a + dg * ia) / 255
-                    nb2 := (sb * a + db * ia) / 255
-                    w0 := mem::tulis_u64(px, off, kg_rgb(nr2, ng2, nb2))
+                    w0 := mem::tulis_u64(px, off, kg_rgb((sr * a + dr * ia) / 255, (sg * a + dg * ia) / 255, (sb * a + db * ia) / 255))
                 }
+                }
+                cur = mem::baca_u64(px, off + 8)
+                kalau (cur == cur_lama) {
+                    w0 := mem::tulis_u64(px, off + 8, hasil_lama)
+                } kalau tidak {
+                kalau (cur >= 0 dan cur < 16777216) {
+                    jumlah_lajur := sumber + bit::or(bit::and(cur, 255), bit::or(bit::geser_kiri(bit::and(cur, 65280), 8), bit::geser_kiri(bit::and(cur, 16711680), 16))) * ia
+                    hasil_lajur := bit::and(bit::geser_kanan(jumlah_lajur + bit::and(bit::geser_kanan(jumlah_lajur, 8), 1095233372415) + 4295032833, 8), 1095233372415)
+                    hasil_lama = bit::or(bit::and(hasil_lajur, 255), bit::or(bit::and(bit::geser_kanan(hasil_lajur, 8), 65280), bit::and(bit::geser_kanan(hasil_lajur, 16), 16711680)))
+                    cur_lama = cur
+                    w0 := mem::tulis_u64(px, off + 8, hasil_lama)
+                } kalau tidak {
+                    dr := (cur / 65536) % 256
+                    dg := (cur / 256) % 256
+                    db := cur % 256
+                    w0 := mem::tulis_u64(px, off + 8, kg_rgb((sr * a + dr * ia) / 255, (sg * a + dg * ia) / 255, (sb * a + db * ia) / 255))
+                }
+                }
+                off = off + 16
+                x = x + 2
             }
-            off = off + 8
-            x = x + 1
+            selama (x < xb) {
+                cur := mem::baca_u64(px, off)
+                kalau (cur == cur_lama) {
+                    w0 := mem::tulis_u64(px, off, hasil_lama)
+                } kalau tidak {
+                kalau (cur >= 0 dan cur < 16777216) {
+                    jumlah_lajur := sumber + bit::or(bit::and(cur, 255), bit::or(bit::geser_kiri(bit::and(cur, 65280), 8), bit::geser_kiri(bit::and(cur, 16711680), 16))) * ia
+                    hasil_lajur := bit::and(bit::geser_kanan(jumlah_lajur + bit::and(bit::geser_kanan(jumlah_lajur, 8), 1095233372415) + 4295032833, 8), 1095233372415)
+                    hasil_lama = bit::or(bit::and(hasil_lajur, 255), bit::or(bit::and(bit::geser_kanan(hasil_lajur, 8), 65280), bit::and(bit::geser_kanan(hasil_lajur, 16), 16711680)))
+                    cur_lama = cur
+                    w0 := mem::tulis_u64(px, off, hasil_lama)
+                } kalau tidak {
+                    dr := (cur / 65536) % 256
+                    dg := (cur / 256) % 256
+                    db := cur % 256
+                    w0 := mem::tulis_u64(px, off, kg_rgb((sr * a + dr * ia) / 255, (sg * a + dg * ia) / 255, (sb * a + db * ia) / 255))
+                }
+                }
+                off = off + 8
+                x = x + 1
+            }
         }
         y = y + 1
     }
