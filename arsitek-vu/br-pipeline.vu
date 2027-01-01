@@ -182,6 +182,7 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         sha_pbin = sis_sidik_perify(gadai ubah k, pbin)
     }
     sha_sebelum := sis_sha_berkas(gadai ubah k, jalur)
+    rc_muat_disk := cache_memo_disk_muat(gadai ubah k, sha_pbin)
     kalau (sis_memo_perify_ada(gadai ubah k, jalur, sha_sebelum, sha_pbin) == 1) {
         balik sha_sebelum
     }
@@ -199,6 +200,7 @@ f pipe_perify_satu(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
         balik ""
     }
     rc_memo := sis_memo_perify_catat(gadai ubah k, jalur, sha_sesudah, sha_pbin)
+    rc_disk := cache_memo_disk_catat(gadai ubah k, sha_pbin, sha_sesudah)
     balik sha_sesudah
 }
 
@@ -1003,23 +1005,31 @@ f pipe_kompilasi(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
 
 
 f pipe_kompilasi_cache(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
-
-
     k.bv_sasaran = "elf64-" + sis_teks_dari(k.ars_label)
     rc_sidik := sis_sidik_gerbang_alat(gadai ubah k)
     kalau (rc_sidik != 0) {
         balik 1
     }
-    rc_cache := cache_cek(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin))
-    kalau (rc_cache == 4) {
-        rc_cetak := sis_cetak_err(gadai ubah k, sis_teks_dari(k.tangkap_out))
-        balik ui_eror_blok(gadai ubah k, sumber, "ditolak Perify dan pembangunan dihentikan fail-closed")
-    }
-    kalau (rc_cache == 2) {
-        balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
+    graf_hash_sebelum := sis_teks_dari(k.graf_hash)
+    rc_cache := 3
+    kalau (k.graf_perify_ok == 1 dan sis_teks_dari(k.graf_sumber) == sis_normal_jalur(sumber) dan graf_hash_sebelum != "") {
+        rc_cache = cache_cek_dari_graf(gadai ubah k, sis_teks_dari(k.compiler_bin))
+        kalau (rc_cache == 2) {
+            balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
+        }
+    } kalau tidak {
+        rc_cache = cache_cek(gadai ubah k, sumber, sis_teks_dari(k.compiler_bin))
+        graf_hash_sebelum = sis_teks_dari(k.graf_hash)
+        kalau (rc_cache == 4) {
+            rc_cetak := sis_cetak_err(gadai ubah k, sis_teks_dari(k.tangkap_out))
+            balik ui_eror_blok(gadai ubah k, sumber, "ditolak Perify dan pembangunan dihentikan fail-closed")
+        }
+        kalau (rc_cache == 2) {
+            balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
+        }
     }
     kalau (rc_cache == 0) {
-        rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+        rc_salin := sis_ambil_cache_elf(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf")
         kalau (rc_salin != 0) {
             balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai ELF cache")
         }
@@ -1032,8 +1042,17 @@ f pipe_kompilasi_cache(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
         balik 1
     }
     kalau (kunci_sebelum != "") {
-        k.kunci_cache = kunci_sebelum
-        rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, "sementara/v5_keluaran.elf", 0)
+        simpan_ok := 1
+        kalau (k.gabung_ok == 0) {
+            rc_graf_ulang := cache_graf(gadai ubah k, sumber)
+            kalau (rc_graf_ulang != 0 atau sis_teks_dari(k.graf_hash) != graf_hash_sebelum) {
+                simpan_ok = 0
+            }
+        }
+        kalau (simpan_ok == 1) {
+            k.kunci_cache = kunci_sebelum
+            rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, "sementara/v5_keluaran.elf", 0)
+        }
     }
     balik 0
 }
@@ -1172,7 +1191,10 @@ f pipe_guard(gadai ubah k: BrKeadaan) hasil angka {
                 kalau (b == n_isi) { akhir_b = 1 }
                 kalau (b < n_isi dan teks::byte_di(isi, b) == 10) { akhir_b = 1 }
                 kalau (akhir_b == 1) {
-                    impor := cache_impor_dari_baris(teks::potong(isi, awal_b, b))
+                    impor := ""
+                    kalau (cache_baris_mungkin_impor(isi, awal_b, b) == 1) {
+                        impor = cache_impor_dari_baris(teks::potong(isi, awal_b, b))
+                    }
                     kalau (impor != "") {
                         kalau (sis_mulai(impor, "/") == 1) {
                             balik ui_eror_blok(gadai ubah k, jalur, "impor absolut ditolak Perify: " + impor)
@@ -1519,7 +1541,11 @@ f bebas_perify_graf(gadai ubah k: BrKeadaan, sumber: teks) hasil angka {
         balik ui_eror_blok(gadai ubah k, sumber, "graf modul masukan tidak valid dan pembangunan dihentikan fail-closed")
     }
     daftar := sis_teks_dari(k.graf_daftar)
-    balik cache_perify_batch(gadai ubah k, daftar, sis_teks_dari(k.graf_hash))
+    rc_batch := cache_perify_batch(gadai ubah k, daftar, sis_teks_dari(k.graf_hash))
+    kalau (rc_batch == 0) {
+        k.graf_perify_ok = 1
+    }
+    balik rc_batch
 }
 
 f bebas_perify_dir_vu(gadai ubah k: BrKeadaan, dir: teks, kedalaman: angka) hasil angka {
@@ -1584,7 +1610,7 @@ f bebas_bangun_biner_ke(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) h
         balik ui_eror_blok(gadai ubah k, sumber, "cache incremental menolak integritas fail-closed")
     }
     kalau (rc_cache == 0) {
-        rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+        rc_salin := sis_ambil_cache_elf(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf")
         kalau (rc_salin != 0) {
             balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai ELF cache")
         }
@@ -1593,8 +1619,17 @@ f bebas_bangun_biner_ke(gadai ubah k: BrKeadaan, sumber: teks, keluaran: teks) h
         kunci_sebelum := sis_teks_dari(k.kunci_cache)
         rc_cmp := pipe_kompilasi(gadai ubah k, sumber)
         kalau (rc_cmp != 0) { balik 1 }
-        rc_graf_ulang := cache_graf(gadai ubah k, sumber)
-        kalau (rc_graf_ulang == 0 dan sis_teks_dari(k.graf_hash) == graf_hash_sebelum dan kunci_sebelum != "") {
+        simpan_ok := 0
+        kalau (k.gabung_ok == 1 dan kunci_sebelum != "") {
+            simpan_ok = 1
+        }
+        kalau (k.gabung_ok == 0 dan kunci_sebelum != "") {
+            rc_graf_ulang := cache_graf(gadai ubah k, sumber)
+            kalau (rc_graf_ulang == 0 dan sis_teks_dari(k.graf_hash) == graf_hash_sebelum) {
+                simpan_ok = 1
+            }
+        }
+        kalau (simpan_ok == 1) {
             k.kunci_cache = kunci_sebelum
             rc_simpan := cache_simpan_dari_kunci(gadai ubah k, sumber, "sementara/v5_keluaran.elf", 0)
         }
@@ -2010,7 +2045,7 @@ f bebas_bangun_macho_target(gadai ubah k: BrKeadaan, rec: teks, keluaran: teks) 
         }
         rc_hapus_sementara := sis_hapus(gadai ubah k, sementara_macho)
         kalau (rc_cache == 0) {
-            rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), sementara_macho, 448)
+            rc_salin := sis_ambil_cache_elf(gadai ubah k, sis_teks_dari(k.cache_elf), sementara_macho)
             kalau (rc_salin != 0) {
                 balik ui_eror_blok(gadai ubah k, sumber, "gagal memakai Mach-O cache")
             }
@@ -2707,7 +2742,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
                 kalau (b == n_vu) { akhir_vu = 1 }
                 kalau (b < n_vu dan teks::byte_di(isi_vu, b) == 10) { akhir_vu = 1 }
                 kalau (akhir_vu == 1) {
-                    kalau (cache_impor_dari_baris(teks::potong(isi_vu, awal_vu, b)) != "") {
+                    kalau (cache_baris_mungkin_impor(isi_vu, awal_vu, b) == 1 dan cache_impor_dari_baris(teks::potong(isi_vu, awal_vu, b)) != "") {
                         punya_impor = 1
                     }
                     awal_vu = b + 1
@@ -2722,7 +2757,10 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
                 }
             } kalau tidak {
                 cache_cepat = 1
-                sha_uji = sis_sha_berkas(gadai ubah k, vu)
+                sha_uji = pipe_perify_satu(gadai ubah k, vu)
+                kalau (sha_uji == "") {
+                    balik ui_eror_blok(gadai ubah k, vu, "ditolak Perify dan pembangunan dihentikan fail-closed")
+                }
                 rc_cache = cache_cek_cepat(gadai ubah k, sha_uji)
             }
         }
@@ -2734,7 +2772,7 @@ f pipe_uji(gadai ubah k: BrKeadaan) hasil angka {
             k.inti_ok = k.inti_ok + 1
         } kalau tidak {
             kalau (rc_cache == 0) {
-                rc_salin := sis_salin_cepat(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf", 448)
+                rc_salin := sis_ambil_cache_elf(gadai ubah k, sis_teks_dari(k.cache_elf), "sementara/v5_keluaran.elf")
                 kalau (rc_salin != 0) {
                     balik ui_eror_blok(gadai ubah k, vu, "gagal memakai ELF cache")
                 }

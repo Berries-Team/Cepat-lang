@@ -78,6 +78,14 @@ bentuk BrKeadaan {
     env_daftar_cache: teks,
     sidik_perify: teks,
     sidik_compiler: teks,
+    graf_sumber: teks,
+    graf_perify_ok: angka,
+    gabung_ok: angka,
+    memo_disk_muat: angka,
+    buf_ptr: angka,
+    buf_kap: angka,
+    buf_pakai: angka,
+    stat_ukuran: angka,
     sidik_galat: teks
 }
 
@@ -392,46 +400,248 @@ f sis_banding_teks(a: teks, b: teks) hasil angka {
 }
 
 
-f sis_daftar_urut(daftar: teks) hasil teks {
-    hasil := ""
+f sis_penyangga_kosong(gadai ubah k: BrKeadaan) hasil angka {
+    k.buf_pakai = 0
+    balik 0
+}
+
+f sis_penyangga_siap(gadai ubah k: BrKeadaan, perlu: angka) hasil angka {
+    kalau (perlu < 0 atau perlu > 1073741824) {
+        balik 0
+    }
+    kalau (k.buf_ptr != 0 dan k.buf_pakai + perlu <= k.buf_kap) {
+        balik 1
+    }
+    kap_baru := k.buf_kap * 2
+    kalau (kap_baru < 8192) {
+        kap_baru = 8192
+    }
+    selama (kap_baru < k.buf_pakai + perlu) {
+        kap_baru = kap_baru * 2
+        kalau (kap_baru > 2147483647) {
+            balik 0
+        }
+    }
+    ptr_baru := mem::alok(kap_baru)
+    kalau (ptr_baru == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i + 8 <= k.buf_pakai) {
+        w := mem::tulis_u64(ptr_baru, i, mem::baca_u64(k.buf_ptr, i))
+        i = i + 8
+    }
+    selama (i < k.buf_pakai) {
+        w2 := mem::tulis_u8(ptr_baru, i, mem::baca_u8(k.buf_ptr, i))
+        i = i + 1
+    }
+    kalau (k.buf_ptr != 0) {
+        rb := mem::bebas(k.buf_ptr, k.buf_kap)
+    }
+    k.buf_ptr = ptr_baru
+    k.buf_kap = kap_baru
+    balik 1
+}
+
+f sis_penyangga_tambah(gadai ubah k: BrKeadaan, s: teks) hasil angka {
+    n := teks::panjang(s)
+    kalau (n == 0) {
+        balik 1
+    }
+    kalau (sis_penyangga_siap(gadai ubah k, n) == 0) {
+        balik 0
+    }
+    dasar := k.buf_pakai
+    j := 0
+    selama (j + 8 <= n) {
+        v := teks::byte_di(s, j) + teks::byte_di(s, j + 1) * 256
+        v = v + teks::byte_di(s, j + 2) * 65536 + teks::byte_di(s, j + 3) * 16777216
+        w := mem::tulis_u32(k.buf_ptr, dasar + j, v)
+        v2 := teks::byte_di(s, j + 4) + teks::byte_di(s, j + 5) * 256
+        v2 = v2 + teks::byte_di(s, j + 6) * 65536 + teks::byte_di(s, j + 7) * 16777216
+        w2 := mem::tulis_u32(k.buf_ptr, dasar + j + 4, v2)
+        j = j + 8
+    }
+    selama (j < n) {
+        w2 := mem::tulis_u8(k.buf_ptr, dasar + j, teks::byte_di(s, j))
+        j = j + 1
+    }
+    k.buf_pakai = dasar + n
+    balik 1
+}
+
+f sis_penyangga_tambah_bagian(gadai ubah k: BrKeadaan, s: teks, awal: angka, akhir: angka) hasil angka {
+    kalau (awal < 0 atau akhir < awal atau akhir > teks::panjang(s)) {
+        balik 0
+    }
+    kalau (awal == akhir) {
+        balik 1
+    }
+    balik sis_penyangga_tambah(gadai ubah k, teks::potong(s, awal, akhir))
+}
+
+f sis_penyangga_tambah_mem(gadai ubah k: BrKeadaan, ptr: angka, n: angka) hasil angka {
+    kalau (ptr == 0 atau n < 0) {
+        balik 0
+    }
+    kalau (n == 0) {
+        balik 1
+    }
+    kalau (sis_penyangga_siap(gadai ubah k, n) == 0) {
+        balik 0
+    }
+    dasar := k.buf_pakai
+    j := 0
+    selama (j + 8 <= n) {
+        w := mem::tulis_u64(k.buf_ptr, dasar + j, mem::baca_u64(ptr, j))
+        j = j + 8
+    }
+    selama (j < n) {
+        w2 := mem::tulis_u8(k.buf_ptr, dasar + j, mem::baca_u8(ptr, j))
+        j = j + 1
+    }
+    k.buf_pakai = dasar + n
+    balik 1
+}
+
+f sis_penyangga_teks(gadai ubah k: BrKeadaan) hasil teks {
+    kalau (k.buf_pakai == 0) {
+        balik ""
+    }
+    balik teks::dari_mem(k.buf_ptr, k.buf_pakai)
+}
+
+f sis_penyangga_bebas(gadai ubah k: BrKeadaan) hasil angka {
+    kalau (k.buf_ptr != 0) {
+        rb := mem::bebas(k.buf_ptr, k.buf_kap)
+    }
+    k.buf_ptr = 0
+    k.buf_kap = 0
+    k.buf_pakai = 0
+    balik 0
+}
+
+f sis_banding_bagian(daftar: teks, a0: angka, a1: angka, b0: angka, b1: angka) hasil angka {
+    na := a1 - a0
+    nb := b1 - b0
+    n := na
+    kalau (nb < n) {
+        n = nb
+    }
+    i := 0
+    selama (i < n) {
+        ba := teks::byte_di(daftar, a0 + i)
+        bb := teks::byte_di(daftar, b0 + i)
+        kalau (ba < bb) {
+            balik 0 - 1
+        }
+        kalau (ba > bb) {
+            balik 1
+        }
+        i = i + 1
+    }
+    kalau (na < nb) {
+        balik 0 - 1
+    }
+    kalau (na > nb) {
+        balik 1
+    }
+    balik 0
+}
+
+f sis_daftar_urut(gadai ubah k: BrKeadaan, daftar: teks) hasil teks {
     n := teks::panjang(daftar)
+    kalau (n == 0) {
+        balik ""
+    }
+    jml := sis_daftar_jumlah(daftar)
+    kalau (jml <= 1) {
+        balik daftar
+    }
+    kalau (jml <= 0 atau jml > 16777216) {
+        balik daftar
+    }
+    ukuran_tabel_urut := jml * 32
+    tabel := mem::alok(ukuran_tabel_urut)
+    kalau (tabel == 0) {
+        balik daftar
+    }
     awal := 0
+    idx := 0
     i := 0
     selama (i <= n) {
         akhir_b := 0
         kalau (i == n) { akhir_b = 1 }
         kalau (i < n dan teks::byte_di(daftar, i) == 10) { akhir_b = 1 }
-        kalau (akhir_b == 1 dan n > 0) {
-            item := teks::potong(daftar, awal, i)
-            baru := ""
-            tersisip := 0
-            nh := teks::panjang(hasil)
-            awal_h := 0
-            j := 0
-            selama (j <= nh) {
-                akhir_h := 0
-                kalau (j == nh) { akhir_h = 1 }
-                kalau (j < nh dan teks::byte_di(hasil, j) == 10) { akhir_h = 1 }
-                kalau (akhir_h == 1 dan nh > 0) {
-                    lama := teks::potong(hasil, awal_h, j)
-                    kalau (tersisip == 0 dan sis_banding_teks(item, lama) < 0) {
-                        baru = sis_daftar_tambah(baru, item)
-                        tersisip = 1
-                    }
-                    baru = sis_daftar_tambah(baru, lama)
-                    awal_h = j + 1
-                }
-                j = j + 1
-            }
-            kalau (tersisip == 0) {
-                baru = sis_daftar_tambah(baru, item)
-            }
-            hasil = baru
+        kalau (akhir_b == 1) {
+            w1 := mem::tulis_u64(tabel, idx * 16, awal)
+            w2 := mem::tulis_u64(tabel, idx * 16 + 8, i)
+            idx = idx + 1
             awal = i + 1
         }
         i = i + 1
     }
-    balik hasil
+    lebar := 1
+    selama (lebar < jml) {
+        mulai := 0
+        selama (mulai < jml) {
+            tengah := mulai + lebar
+            kalau (tengah > jml) { tengah = jml }
+            ujung := mulai + lebar * 2
+            kalau (ujung > jml) { ujung = jml }
+            a := mulai
+            b := tengah
+            t := mulai
+            selama (t < ujung) {
+                ambil_a := 0
+                kalau (a < tengah dan b >= ujung) { ambil_a = 1 }
+                kalau (a < tengah dan b < ujung) {
+                    a0 := mem::baca_u64(tabel, a * 16)
+                    a1 := mem::baca_u64(tabel, a * 16 + 8)
+                    b0 := mem::baca_u64(tabel, b * 16)
+                    b1 := mem::baca_u64(tabel, b * 16 + 8)
+                    kalau (sis_banding_bagian(daftar, a0, a1, b0, b1) <= 0) {
+                        ambil_a = 1
+                    }
+                }
+                kalau (ambil_a == 1) {
+                    w3 := mem::tulis_u64(tabel, jml * 16 + t * 16, mem::baca_u64(tabel, a * 16))
+                    w4 := mem::tulis_u64(tabel, jml * 16 + t * 16 + 8, mem::baca_u64(tabel, a * 16 + 8))
+                    a = a + 1
+                } kalau tidak {
+                    w5 := mem::tulis_u64(tabel, jml * 16 + t * 16, mem::baca_u64(tabel, b * 16))
+                    w6 := mem::tulis_u64(tabel, jml * 16 + t * 16 + 8, mem::baca_u64(tabel, b * 16 + 8))
+                    b = b + 1
+                }
+                t = t + 1
+            }
+            salin := mulai
+            selama (salin < ujung) {
+                w7 := mem::tulis_u64(tabel, salin * 16, mem::baca_u64(tabel, jml * 16 + salin * 16))
+                w8 := mem::tulis_u64(tabel, salin * 16 + 8, mem::baca_u64(tabel, jml * 16 + salin * 16 + 8))
+                salin = salin + 1
+            }
+            mulai = mulai + lebar * 2
+        }
+        lebar = lebar * 2
+    }
+    rc_kosong := sis_penyangga_kosong(gadai ubah k)
+    gagal := 0
+    m := 0
+    selama (m < jml) {
+        kalau (m > 0) {
+            kalau (sis_penyangga_tambah(gadai ubah k, "\n") == 0) { gagal = 1 }
+        }
+        s0 := mem::baca_u64(tabel, m * 16)
+        s1 := mem::baca_u64(tabel, m * 16 + 8)
+        kalau (sis_penyangga_tambah_bagian(gadai ubah k, daftar, s0, s1) == 0) { gagal = 1 }
+        m = m + 1
+    }
+    rb := mem::bebas(tabel, ukuran_tabel_urut)
+    kalau (gagal == 1) {
+        balik daftar
+    }
+    balik sis_penyangga_teks(gadai ubah k)
 }
 
 f sis_baris_ke(isi: teks, idx: angka) hasil teks {
@@ -482,6 +692,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
         kalau (kode == 28) { balik 62 }
         kalau (kode == 29) { balik 36 }
         kalau (kode == 30) { balik 129 }
+        kalau (kode == 31) { balik 37 }
         balik 0 - 1
     }
     kalau (kode == 1) { balik 0 }
@@ -514,6 +725,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
     kalau (kode == 28) { balik 8 }
     kalau (kode == 29) { balik 88 }
     kalau (kode == 30) { balik 62 }
+    kalau (kode == 31) { balik 86 }
     balik 0 - 1
 }
 
@@ -533,17 +745,14 @@ f sis_cstr(s: teks) hasil angka {
 }
 
 f sis_baca_cstr(p: angka, maks: angka) hasil teks {
-    s := ""
     i := 0
     selama (i < maks) {
-        b := mem::baca_u8(p, i)
-        kalau (b == 0) {
-            balik s
+        kalau (mem::baca_u8(p, i) == 0) {
+            balik teks::dari_mem(p, i)
         }
-        s = s + teks::dari_byte(b)
         i = i + 1
     }
-    balik s
+    balik teks::dari_mem(p, maks)
 }
 
 f sis_tulis_fd(gadai ubah k: BrKeadaan, fd: angka, s: teks) hasil angka {
@@ -656,33 +865,26 @@ f sis_baca_fd_semua(gadai ubah k: BrKeadaan, fd: angka, maks: angka) hasil teks 
         balik ""
     }
     nr := sis_nr(gadai ubah k, 1)
-    hasil := ""
-
-
-    potongan := ""
-    panjang_hasil := 0
+    rc_kosong := sis_penyangga_kosong(gadai ubah k)
     selesai := 0
     selama (selesai == 0) {
         nr_baca := sys::panggil3(nr, fd, buf, 65536)
         kalau (nr_baca <= 0) {
             selesai = 1
         } kalau tidak {
-            i := 0
-            selama (i < nr_baca) {
-                kalau (panjang_hasil + teks::panjang(potongan) < maks) {
-                    byte_baca := mem::baca_u8(buf, i)
-                    potongan = potongan + teks::dari_byte(byte_baca)
-                    kalau (teks::panjang(potongan) >= 8192) {
-                        hasil = hasil + potongan
-                        panjang_hasil = panjang_hasil + teks::panjang(potongan)
-                        potongan = ""
-                    }
-                }
-                i = i + 1
+            ambil := nr_baca
+            kalau (k.buf_pakai + ambil > maks) {
+                ambil = maks - k.buf_pakai
+            }
+            kalau (ambil < 0) {
+                ambil = 0
+            }
+            kalau (sis_penyangga_tambah_mem(gadai ubah k, buf, ambil) == 0) {
+                selesai = 1
             }
         }
     }
-    hasil = hasil + potongan
+    hasil := sis_penyangga_teks(gadai ubah k)
     rb := mem::bebas(buf, 65536)
     balik hasil
 }
@@ -770,11 +972,6 @@ f sis_stat_mode(gadai ubah k: BrKeadaan, jalur: teks, ikut_tautan: angka) hasil 
         rb0 := mem::bebas(p, teks::panjang(jalur) + 1)
         balik 0 - 1
     }
-    i := 0
-    selama (i < 256) {
-        rz := mem::tulis_u8(buf, i, 0)
-        i = i + 1
-    }
     rc := 0 - 1
     kalau (k.ars == 1) {
         nr := sis_nr(gadai ubah k, 5)
@@ -827,6 +1024,47 @@ f sis_jenis(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     balik 4
 }
 
+f sis_stat_penuh(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
+    p := sis_cstr(jalur)
+    k.stat_ukuran = 0 - 1
+    kalau (p == 0) {
+        balik 0
+    }
+    buf := mem::alok(256)
+    kalau (buf == 0) {
+        rb0 := mem::bebas(p, teks::panjang(jalur) + 1)
+        balik 0
+    }
+    rc := 0 - 1
+    kalau (k.ars == 1) {
+        nr := sis_nr(gadai ubah k, 5)
+        neg := 0 - 100
+        rc = sys::panggil6(nr, neg, p, buf, 256, 0, 0)
+    } kalau tidak {
+        nr2 := sis_nr(gadai ubah k, 6)
+        rc = sys::panggil3(nr2, p, buf, 0)
+    }
+    jenis := 0
+    kalau (rc == 0) {
+        off := 24
+        kalau (k.ars == 1) {
+            off = 16
+        }
+        mode := mem::baca_u8(buf, off) + mem::baca_u8(buf, off + 1) * 256
+        mode = mode + mem::baca_u8(buf, off + 2) * 65536 + mem::baca_u8(buf, off + 3) * 16777216
+        ukuran := mem::baca_u64(buf, 48)
+        k.stat_ukuran = ukuran
+        tipe := bit::and(mode, 61440)
+        kalau (tipe == 40960) { jenis = 3 }
+        kalau (tipe == 16384) { jenis = 2 }
+        kalau (tipe == 32768) { jenis = 1 }
+        kalau (jenis == 0) { jenis = 4 }
+    }
+    rb := mem::bebas(buf, 256)
+    rb2 := mem::bebas(p, teks::panjang(jalur) + 1)
+    balik jenis
+}
+
 f sis_ada(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
     kalau (sis_jenis(gadai ubah k, jalur) == 0) {
         balik 0
@@ -875,7 +1113,11 @@ f sis_baca_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
 }
 
 f sis_tulis_berkas_inti(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: angka, pakai_fsync: angka) hasil angka {
-    fd := sis_buka(gadai ubah k, jalur, 577, mode)
+    bendera := 131649
+    kalau (k.ars == 1) {
+        bendera = 33345
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, mode)
     kalau (fd < 0) {
         balik 0 - 1
     }
@@ -902,7 +1144,11 @@ f sis_tulis_berkas_cepat(gadai ubah k: BrKeadaan, jalur: teks, isi: teks, mode: 
 }
 
 f sis_tambah_berkas(gadai ubah k: BrKeadaan, jalur: teks, isi: teks) hasil angka {
-    fd := sis_buka(gadai ubah k, jalur, 1089, 384)
+    bendera := 132161
+    kalau (k.ars == 1) {
+        bendera = 33857
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 384)
     kalau (fd < 0) {
         balik 0 - 1
     }
@@ -1034,7 +1280,11 @@ f sis_hapus(gadai ubah k: BrKeadaan, jalur: teks) hasil angka {
 
 f sis_daftar_dir(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     k.galat = 0
-    fd := sis_buka(gadai ubah k, jalur, 65536, 0)
+    bendera := 65536
+    kalau (k.ars == 1) {
+        bendera = 16384
+    }
+    fd := sis_buka(gadai ubah k, jalur, bendera, 0)
     kalau (fd < 0) {
         k.galat = 1
         balik ""
@@ -1077,7 +1327,7 @@ f sis_daftar_dir(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     }
     rb := mem::bebas(buf, 65536)
     rc_tutup := sis_tutup(gadai ubah k, fd)
-    balik sis_daftar_urut(hasil)
+    balik sis_daftar_urut(gadai ubah k, hasil)
 }
 
 f sis_hapus_rekursif(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) hasil angka {
@@ -1140,12 +1390,58 @@ f sis_salin_cepat(gadai ubah k: BrKeadaan, dari: teks, ke: teks, mode: angka) ha
     balik sis_tulis_berkas_cepat(gadai ubah k, ke, isi, mode)
 }
 
+f sis_taut_keras(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
+    kalau (sis_jenis(gadai ubah k, dari) != 1) {
+        balik 0 - 1
+    }
+    jenis_ke := sis_jenis(gadai ubah k, ke)
+    kalau (jenis_ke == 3 atau jenis_ke == 2) {
+        balik 0 - 1
+    }
+    kalau (jenis_ke == 1) {
+        rc_hapus := sis_hapus(gadai ubah k, ke)
+        kalau (rc_hapus != 0) {
+            balik 0 - 1
+        }
+    }
+    pa := sis_cstr(dari)
+    pb := sis_cstr(ke)
+    kalau (pa == 0 atau pb == 0) {
+        balik 0 - 1
+    }
+    nr := sis_nr(gadai ubah k, 31)
+    rc := 0 - 1
+    kalau (k.ars == 1) {
+        neg := 0 - 100
+        rc = sys::panggil6(nr, neg, pa, neg, pb, 0, 0)
+    } kalau tidak {
+        rc = sys::panggil3(nr, pa, pb, 0)
+    }
+    rb := mem::bebas(pa, teks::panjang(dari) + 1)
+    rb2 := mem::bebas(pb, teks::panjang(ke) + 1)
+    kalau (rc != 0) {
+        balik 0 - 1
+    }
+    kalau (sis_jenis(gadai ubah k, ke) != 1) {
+        balik 0 - 1
+    }
+    balik 0
+}
+
+f sis_ambil_cache_elf(gadai ubah k: BrKeadaan, dari: teks, ke: teks) hasil angka {
+    kalau (sis_taut_keras(gadai ubah k, dari, ke) == 0) {
+        balik 0
+    }
+    balik sis_salin_cepat(gadai ubah k, dari, ke, 448)
+}
+
 f sis_sha_berkas(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
-    kalau (sis_jenis(gadai ubah k, jalur) != 1) {
+    kalau (sis_stat_penuh(gadai ubah k, jalur) != 1) {
         balik ""
     }
+    ukuran := k.stat_ukuran
     isi := berkas::baca(jalur)
-    kalau (teks::panjang(isi) != sis_ukuran(gadai ubah k, jalur)) {
+    kalau (teks::panjang(isi) != ukuran) {
         balik ""
     }
     balik kripto::sha256(isi)
@@ -1243,7 +1539,7 @@ f sis_tabel_siapkan(gadai ubah k: BrKeadaan, pilihan: angka) hasil angka {
     kalau (sis_tabel_ambil(gadai ubah k, pilihan, 0) != 0) {
         balik 1
     }
-    kap := 16384
+    kap := 2048
 
 
     kalau (kap <= 0 atau kap > 67108864) {
@@ -1480,8 +1776,8 @@ f sis_tabel_catat(gadai ubah k: BrKeadaan, pilihan: angka, kunci: teks) hasil an
 
 
 f sis_memo_perify_kosong(gadai ubah k: BrKeadaan) hasil angka {
-    rc := sis_tabel_kosong(gadai ubah k, 0)
     k.memo_perify = ""
+    k.memo_disk_muat = 0
     balik 0
 }
 
@@ -1489,7 +1785,7 @@ f sis_memo_perify_ada(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha_p
     kalau (sha_isi == "" atau sha_pbin == "") {
         balik 0
     }
-    kunci := jalur + "|" + sha_isi + "|" + sha_pbin
+    kunci := sha_isi + "|" + sha_pbin + "|" + sis_teks_dari(k.bv_profil)
     balik sis_tabel_ada(gadai ubah k, 0, kunci)
 }
 
@@ -1497,7 +1793,7 @@ f sis_memo_perify_catat(gadai ubah k: BrKeadaan, jalur: teks, sha_isi: teks, sha
     kalau (sha_isi == "" atau sha_pbin == "") {
         balik 0
     }
-    kunci := jalur + "|" + sha_isi + "|" + sha_pbin
+    kunci := sha_isi + "|" + sha_pbin + "|" + sis_teks_dari(k.bv_profil)
     balik sis_tabel_catat(gadai ubah k, 0, kunci)
 }
 
@@ -1544,12 +1840,7 @@ f sis_taut_baca(gadai ubah k: BrKeadaan, jalur: teks) hasil teks {
     }
     hasil := ""
     kalau (nb > 0) {
-        i := 0
-        selama (i < nb) {
-            byte_taut := mem::baca_u8(buf, i)
-            hasil = hasil + teks::dari_byte(byte_taut)
-            i = i + 1
-        }
+        hasil = teks::dari_mem(buf, nb)
     }
     rb := mem::bebas(buf, 4096)
     rb2 := mem::bebas(p, teks::panjang(jalur) + 1)
@@ -1834,64 +2125,50 @@ f sis_sidik_gerbang_alat(gadai ubah k: BrKeadaan) hasil angka {
 
 f sis_normal_jalur(jalur: teks) hasil teks {
     mutlak := 0
-    s := jalur
-    kalau (sis_mulai(s, "/") == 1) {
+    kalau (sis_mulai(jalur, "/") == 1) {
         mutlak = 1
     }
-    bagian := ""
-    n := teks::panjang(s)
+    hasil := ""
+    n := teks::panjang(jalur)
     awal := 0
     i := 0
     selama (i <= n) {
         akhir_b := 0
-        kalau (i == n) {
-            akhir_b = 1
-        } kalau tidak {
-            kalau (teks::byte_di(s, i) == 47) {
-                akhir_b = 1
-            }
-        }
+        kalau (i == n) { akhir_b = 1 }
+        kalau (i < n dan teks::byte_di(jalur, i) == 47) { akhir_b = 1 }
         kalau (akhir_b == 1) {
-            seg := teks::potong(s, awal, i)
+            seg := teks::potong(jalur, awal, i)
             kalau (seg == "..") {
-                jml := sis_daftar_jumlah(bagian)
-                kalau (jml > 0) {
-                    terakhir := sis_daftar_ambil(bagian, jml - 1)
-                    kalau (terakhir != "..") {
-                        baru := ""
-                        j := 0
-                        selama (j < jml - 1) {
-                            baru = sis_daftar_tambah(baru, sis_daftar_ambil(bagian, j))
-                            j = j + 1
-                        }
-                        bagian = baru
-                    } kalau tidak {
-                        kalau (mutlak == 0) {
-                            bagian = sis_daftar_tambah(bagian, seg)
-                        }
+                kalau (hasil == "") {
+                    kalau (mutlak == 0) {
+                        hasil = ".."
+                    }
+                } kalau tidak kalau (hasil == ".." atau sis_akhir(hasil, "/..") == 1) {
+                    kalau (mutlak == 0) {
+                        hasil = hasil + "/.."
                     }
                 } kalau tidak {
-                    kalau (mutlak == 0) {
-                        bagian = sis_daftar_tambah(bagian, seg)
+                    potong_di := teks::panjang(hasil) - 1
+                    selama (potong_di >= 0 dan teks::byte_di(hasil, potong_di) != 47) {
+                        potong_di = potong_di - 1
+                    }
+                    kalau (potong_di < 0) {
+                        hasil = ""
+                    } kalau tidak {
+                        hasil = teks::potong(hasil, 0, potong_di)
                     }
                 }
             }
             kalau (seg != "" dan seg != "." dan seg != "..") {
-                bagian = sis_daftar_tambah(bagian, seg)
+                kalau (hasil == "") {
+                    hasil = seg
+                } kalau tidak {
+                    hasil = hasil + "/" + seg
+                }
             }
             awal = i + 1
         }
         i = i + 1
-    }
-    jml2 := sis_daftar_jumlah(bagian)
-    hasil := ""
-    j2 := 0
-    selama (j2 < jml2) {
-        kalau (hasil != "") {
-            hasil = hasil + "/"
-        }
-        hasil = hasil + sis_daftar_ambil(bagian, j2)
-        j2 = j2 + 1
     }
     kalau (mutlak == 1) {
         balik "/" + hasil
