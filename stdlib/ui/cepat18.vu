@@ -1,0 +1,1198 @@
+// Vue Lang - Copyright C 2026 Viana Studio Apache-2.0
+// Fase 18 Berry Cair dan UI jalur cepat full vu full Indo
+// Pemanggil wajib masukan mem dan bit sebelum berkas ini lalu
+// stdlib ui berry_cair.vu untuk bc_buat dan API lama urutan
+// sama uji fase 18 Berkas ini tidak mengubah API lama dan
+// tidak mengarang komponen baru ia mempercepat jalur yang ada
+// tangkap kabur kaca isi bulat bayangan sentuh tata letak
+// daftar gulir dan pegas dengan keluaran identik jalur lama
+//
+// Audit celah lambat yang diperbaiki di sini
+// 1 bc_kabur_satu lama menjumlah 11 ketukan per piksel dengan
+//   bc_klem dan baca u8 tiga kali per ketukan empat putaran
+//   per bc_tangkap dan turun resolusi f kali f ketukan dengan
+//   klem per ketukan Jalur baru jendela geser jumlah berjalan
+//   dua ketukan per piksel kata u32 terkemas hasil bagi 11
+//   sama persis dan turun resolusi tanpa klem di blok penuh
+// 2 bc_kaca dan bc_isi_bulat dan bc_bayangan lama menghitung
+//   SDF dan akar Newton dan campuran u8 per piksel termasuk
+//   pedalaman yang liputannya pasti penuh dan geser biasnya
+//   pasti nol Jalur baru rentang pedalaman terbukti dari
+//   margin geometri campuran SWAR tiga saluran satu kata dan
+//   isi opak dua piksel satu tulis u64 tepi tetap SDF persis
+//   sama bc_sdf dan bc_sdf_jarak lama termasuk rim gelap
+//   latar terang pada bc_kaca stdlib ui berry_cair.vu
+// 3 Sentuh lama memindai semua kotak hk_dalam_titik per titik
+//   sentuh linear terhadap jumlah komponen Jalur baru indeks
+//   kisi sel kotak besar daftar pisah hasil sama pindai balik
+//   kotak terakhir daftar menang di atas
+// 4 Tata letak dan gulir dan pegas lama memanggil fungsi
+//   kecil per item per frame tl_jepit berulang dg_offset_item
+//   per item terlihat pegas_v_baru per pegas Jalur baru satu
+//   lintasan batch ke larik mem hitungan jepit sama persis
+//   pegas yang sudah diam di target dilewati tanpa ubah nilai
+//
+// Perify fail closed kanvas dan pegangan dan ukuran diperiksa
+// masukan rusak atau kebesaran ditolak negatif satu dan tidak
+// ada validasi lama yang dilonggarkan Fungsi bebas hanya
+// boleh dipanggil sekali per objek Indeks sentuh meminjam
+// tidak ada teks Shader dan jalur GPU tidak disentuh berkas
+// ini dan tidak ada klaim 120 fps atau liquid 99 persen atau
+// WebGPU WebGL2 HP di sini render ini CPU sandbox saja
+// Alias bit dan atau tidak dipakai hanya bit and or xor aman
+
+f u18_klem(v: angka, lo: angka, hi: angka) hasil angka {
+    kalau (v < lo) { balik lo }
+    kalau (v > hi) { balik hi }
+    balik v
+}
+f u18_mutlak(v: angka) hasil angka {
+    kalau (v < 0) { balik 0 - v }
+    balik v
+}
+f u18_akar(v: angka) hasil angka {
+    kalau (v <= 0) { balik 0 }
+    t := v
+    nb := 0
+    selama (t > 1) {
+        t = t / 2
+        nb = nb + 1
+    }
+    x := bit::geser_kiri(1, nb / 2 + 1)
+    y := (x + v / x) / 2
+    selama (y < x) {
+        x = y
+        y = (x + v / x) / 2
+    }
+    balik x
+}
+f u18_radius(rad: angka, w: angka, h: angka) hasil angka {
+    r := rad
+    maks := w / 2
+    kalau (h / 2 < maks) { maks = h / 2 }
+    kalau (r > maks) { r = maks }
+    kalau (r < 0) { r = 0 }
+    balik r
+}
+// Sama persis bc_sdf_jarak lama jarak SDF skala 8
+f u18_sdf_jarak(x: angka, y: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka) hasil angka {
+    r := u18_radius(rad, w, h)
+    px := (2 * x + 1) * 4 - (2 * x0 + w) * 4
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    qx := u18_mutlak(px) - (w * 4 - r * 8)
+    qy := u18_mutlak(py) - (h * 4 - r * 8)
+    ax := qx
+    kalau (ax < 0) { ax = 0 }
+    ay := qy
+    kalau (ay < 0) { ay = 0 }
+    luar := 0
+    kalau (ax == 0) { luar = ay }
+    kalau (ay == 0 dan ax != 0) { luar = ax }
+    kalau (ax != 0 dan ay != 0) { luar = u18_akar(ax * ax + ay * ay) }
+    dalam := qx
+    kalau (qy > dalam) { dalam = qy }
+    kalau (dalam > 0) { dalam = 0 }
+    balik luar + dalam - r * 8
+}
+// Sama persis bc_sdf lama kotak isi jarak gradien x gradien y
+f u18_sdf_grad(x: angka, y: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, kotak: angka) hasil angka {
+    r := u18_radius(rad, w, h)
+    px := (2 * x + 1) * 4 - (2 * x0 + w) * 4
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    hx := w * 4 - r * 8
+    hy := h * 4 - r * 8
+    ix := u18_klem(px, 0 - hx, hx)
+    iy := u18_klem(py, 0 - hy, hy)
+    vx := px - ix
+    vy := py - iy
+    luar := u18_akar(vx * vx + vy * vy)
+    qx := u18_mutlak(px) - hx
+    qy := u18_mutlak(py) - hy
+    dalam := qx
+    kalau (qy > dalam) { dalam = qy }
+    kalau (dalam > 0) { dalam = 0 }
+    jarak := luar + dalam - r * 8
+    gx := 0
+    gy := 0
+    kalau (luar > 0) {
+        gx = vx * 256 / luar
+        gy = vy * 256 / luar
+    } kalau tidak {
+        kalau (qx > qy) {
+            gx = 256
+            kalau (px < 0) { gx = 0 - 256 }
+        } kalau tidak {
+            gy = 256
+            kalau (py < 0) { gy = 0 - 256 }
+        }
+    }
+    w0 := mem::tulis_u64(kotak, 0, jarak)
+    w1 := mem::tulis_u64(kotak, 8, gx)
+    w2 := mem::tulis_u64(kotak, 16, gy)
+    balik jarak
+}
+// Kanvas sah hanya bentuk yang dibuat bc_buat kepala 64 byte
+f u18_kanvas_sah(k: angka) hasil angka {
+    kalau (k == 0) { balik 0 }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    kabur := mem::baca_u64(k, 24)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    sem := mem::baca_u64(k, 56)
+    kalau (lebar < 8 atau lebar > 2048 atau tinggi < 8 atau tinggi > 2048) { balik 0 }
+    kalau (fb == 0 atau kabur == 0 atau sem == 0) { balik 0 }
+    kalau (f < 1 atau f > 8) { balik 0 }
+    kalau (kw != (lebar + f - 1) / f atau kh != (tinggi + f - 1) / f) { balik 0 }
+    balik 1
+}
+// Campur satu piksel terkemas alfa 0 sampai 256 saluran sumber
+// 0 sampai 255 hasil sama tulis u8 lama alfa tujuan dipertahan
+f u18_baur_piksel(fb: angka, off: angka, wr: angka, wg: angka, wb: angka, a: angka) hasil angka {
+    kalau (a <= 0) { balik 0 }
+    dst := mem::baca_u32(fb, off)
+    ia := 256 - a
+    nr := (wr * a + bit::and(dst, 255) * ia) / 256
+    ng := (wg * a + bit::and(bit::geser_kanan(dst, 8), 255) * ia) / 256
+    nb := (wb * a + bit::and(bit::geser_kanan(dst, 16), 255) * ia) / 256
+    nilai := bit::or(bit::and(dst, 4278190080), bit::or(nr, bit::or(bit::geser_kiri(ng, 8), bit::geser_kiri(nb, 16))))
+    w0 := mem::tulis_u32(fb, off, nilai)
+    balik 1
+}
+// Campur rentang mendatar alfa tetap SWAR tiga lajur 16 bit
+// jumlah lajur maks 255 kali 256 muat tanpa bocor ke lajur
+// sebelah hasil bagi 256 sama persis campuran u8 lama
+f u18_baur_rentang(fb: angka, off: angka, jumlah: angka, wr: angka, wg: angka, wb: angka, a: angka) hasil angka {
+    kalau (jumlah <= 0 atau a <= 0) { balik 0 }
+    kalau (a >= 256) {
+        nilai := bit::or(wr, bit::or(bit::geser_kiri(wg, 8), bit::geser_kiri(wb, 16)))
+        nilai2 := bit::or(nilai, bit::geser_kiri(nilai, 32))
+        topeng := bit::or(bit::geser_kiri(255, 24), bit::geser_kiri(255, 56))
+        i := 0
+        selama (i + 8 <= jumlah) {
+            d0 := mem::baca_u64(fb, off + i * 4)
+            w0 := mem::tulis_u64(fb, off + i * 4, bit::or(bit::and(d0, topeng), nilai2))
+            d1 := mem::baca_u64(fb, off + i * 4 + 8)
+            w1 := mem::tulis_u64(fb, off + i * 4 + 8, bit::or(bit::and(d1, topeng), nilai2))
+            d2 := mem::baca_u64(fb, off + i * 4 + 16)
+            w2 := mem::tulis_u64(fb, off + i * 4 + 16, bit::or(bit::and(d2, topeng), nilai2))
+            d3 := mem::baca_u64(fb, off + i * 4 + 24)
+            w3 := mem::tulis_u64(fb, off + i * 4 + 24, bit::or(bit::and(d3, topeng), nilai2))
+            i = i + 8
+        }
+        selama (i + 2 <= jumlah) {
+            dst := mem::baca_u64(fb, off + i * 4)
+            w0 := mem::tulis_u64(fb, off + i * 4, bit::or(bit::and(dst, topeng), nilai2))
+            i = i + 2
+        }
+        kalau (i < jumlah) {
+            dst1 := mem::baca_u32(fb, off + i * 4)
+            w1 := mem::tulis_u32(fb, off + i * 4, bit::or(bit::and(dst1, 4278190080), nilai))
+        }
+        balik jumlah
+    }
+    sumber := bit::or(wr * a, bit::or(bit::geser_kiri(wg * a, 16), bit::geser_kiri(wb * a, 32)))
+    ia := 256 - a
+    i := 0
+    selama (i < jumlah) {
+        dst := mem::baca_u32(fb, off + i * 4)
+        lajur := bit::or(bit::and(dst, 255), bit::or(bit::geser_kiri(bit::and(dst, 65280), 8), bit::geser_kiri(bit::and(dst, 16711680), 16)))
+        jumlah_lajur := sumber + lajur * ia
+        nr := bit::and(bit::geser_kanan(jumlah_lajur, 8), 255)
+        ng := bit::and(bit::geser_kanan(jumlah_lajur, 24), 255)
+        nb := bit::and(bit::geser_kanan(jumlah_lajur, 40), 255)
+        nilai := bit::or(bit::and(dst, 4278190080), bit::or(nr, bit::or(bit::geser_kiri(ng, 8), bit::geser_kiri(nb, 16))))
+        w0 := mem::tulis_u32(fb, off + i * 4, nilai)
+        i = i + 1
+    }
+    balik jumlah
+}
+
+// Satu putaran kabur kotak radius 5 jendela geser hasil sama
+// persis bc_kabur_satu lama termasuk tukar peran penyangga
+// mendatar 1 mendatar 0 tegak nilai lain salin alfa 255 sama
+// lama yang menjumlah piksel dirinya sendiri 11 kali
+f u18_kabur_inti(k: angka, mendatar: angka) hasil angka {
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    src := mem::baca_u64(k, 24)
+    dst := mem::baca_u64(k, 56)
+    kalau (mendatar == 1) {
+        y := 0
+        selama (y < kh) {
+            dasar := y * kw * 4
+            srb := 0
+            sg := 0
+            i := 0 - 5
+            selama (i <= 5) {
+                sx := u18_klem(i, 0, kw - 1)
+                p := mem::baca_u32(src, dasar + sx * 4)
+                srb = srb + bit::and(p, 16711935)
+                sg = sg + bit::and(bit::geser_kanan(p, 8), 255)
+                i = i + 1
+            }
+            x := 0
+            selama (x < kw) {
+                nilai := bit::or(bit::geser_kanan(bit::and(srb, 65535) * 2979, 15), bit::or(bit::geser_kiri(bit::geser_kanan(sg * 2979, 15), 8), bit::or(bit::geser_kiri(bit::geser_kanan(bit::geser_kanan(srb, 16) * 2979, 15), 16), bit::geser_kiri(255, 24))))
+                w0 := mem::tulis_u32(dst, dasar + x * 4, nilai)
+                xo := x - 5
+                kalau (xo < 0) { xo = 0 }
+                xn := x + 6
+                kalau (xn > kw - 1) { xn = kw - 1 }
+                po := mem::baca_u32(src, dasar + xo * 4)
+                pn := mem::baca_u32(src, dasar + xn * 4)
+                srb = srb + bit::and(pn, 16711935) - bit::and(po, 16711935)
+                sg = sg + bit::and(bit::geser_kanan(pn, 8), 255) - bit::and(bit::geser_kanan(po, 8), 255)
+                x = x + 1
+            }
+            y = y + 1
+        }
+    } kalau tidak {
+        kalau (mendatar == 0) {
+            x := 0
+            selama (x < kw) {
+                srb := 0
+                sg := 0
+                i := 0 - 5
+                selama (i <= 5) {
+                    sy := u18_klem(i, 0, kh - 1)
+                    p := mem::baca_u32(src, (sy * kw + x) * 4)
+                    srb = srb + bit::and(p, 16711935)
+                    sg = sg + bit::and(bit::geser_kanan(p, 8), 255)
+                    i = i + 1
+                }
+                y := 0
+                selama (y < kh) {
+                    nilai := bit::or(bit::geser_kanan(bit::and(srb, 65535) * 2979, 15), bit::or(bit::geser_kiri(bit::geser_kanan(sg * 2979, 15), 8), bit::or(bit::geser_kiri(bit::geser_kanan(bit::geser_kanan(srb, 16) * 2979, 15), 16), bit::geser_kiri(255, 24))))
+                    w0 := mem::tulis_u32(dst, (y * kw + x) * 4, nilai)
+                    yo := y - 5
+                    kalau (yo < 0) { yo = 0 }
+                    yn := y + 6
+                    kalau (yn > kh - 1) { yn = kh - 1 }
+                    po := mem::baca_u32(src, (yo * kw + x) * 4)
+                    pn := mem::baca_u32(src, (yn * kw + x) * 4)
+                    srb = srb + bit::and(pn, 16711935) - bit::and(po, 16711935)
+                    sg = sg + bit::and(bit::geser_kanan(pn, 8), 255) - bit::and(bit::geser_kanan(po, 8), 255)
+                    y = y + 1
+                }
+                x = x + 1
+            }
+        } kalau tidak {
+            i := 0
+            n := kw * kh
+            selama (i < n) {
+                p := mem::baca_u32(src, i * 4)
+                w0 := mem::tulis_u32(dst, i * 4, bit::or(bit::and(p, 16777215), bit::geser_kiri(255, 24)))
+                i = i + 1
+            }
+        }
+    }
+    w4 := mem::tulis_u64(k, 24, dst)
+    w5 := mem::tulis_u64(k, 56, src)
+    balik 1
+}
+f u18_kabur_satu(k: angka, mendatar: angka) hasil angka {
+    kalau (u18_kanvas_sah(k) == 0) { balik 0 - 1 }
+    balik u18_kabur_inti(k, mendatar)
+}
+// Satu blok turun resolusi tepi klem duplikat sama bc_tangkap
+f u18_turun_blok(fb: angka, lebar: angka, tinggi: angka, kabur: angka, kw: angka, x: angka, y: angka, f: angka) hasil angka {
+    srb := 0
+    sg := 0
+    j := 0
+    selama (j < f) {
+        yy := y * f + j
+        kalau (yy > tinggi - 1) { yy = tinggi - 1 }
+        dasar := yy * lebar * 4
+        i := 0
+        selama (i < f) {
+            xx := x * f + i
+            kalau (xx > lebar - 1) { xx = lebar - 1 }
+            p := mem::baca_u32(fb, dasar + xx * 4)
+            srb = srb + bit::and(p, 16711935)
+            sg = sg + bit::and(bit::geser_kanan(p, 8), 255)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    n := f * f
+    nilai := bit::or(bit::and(srb, 65535) / n, bit::or(bit::geser_kiri(sg / n, 8), bit::or(bit::geser_kiri(bit::geser_kanan(srb, 16) / n, 16), bit::geser_kiri(255, 24))))
+    w0 := mem::tulis_u32(kabur, (y * kw + x) * 4, nilai)
+    balik 1
+}
+// Sama persis bc_tangkap lama turun resolusi rata f kali f
+// tepi diklem duplikat lalu kabur mendatar tegak dua kali
+f u18_tangkap(k: angka) hasil angka {
+    kalau (u18_kanvas_sah(k) == 0) { balik 0 - 1 }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    kabur := mem::baca_u64(k, 24)
+    kalau (f == 4) {
+        langkah_baris := lebar * 4
+        y := 0
+        selama (y < kh) {
+            kalau (y * 4 + 4 <= tinggi) {
+                dasar0 := y * 4 * langkah_baris
+                x := 0
+                selama (x < kw) {
+                    kalau (x * 4 + 4 <= lebar) {
+                        off := dasar0 + x * 16
+                        srb := 0
+                        sg := 0
+                        baris := 0
+                        selama (baris < 4) {
+                            o := off + baris * langkah_baris
+                            p0 := mem::baca_u32(fb, o)
+                            p1 := mem::baca_u32(fb, o + 4)
+                            p2 := mem::baca_u32(fb, o + 8)
+                            p3 := mem::baca_u32(fb, o + 12)
+                            srb = srb + bit::and(p0, 16711935) + bit::and(p1, 16711935) + bit::and(p2, 16711935) + bit::and(p3, 16711935)
+                            sg = sg + bit::and(bit::geser_kanan(p0, 8), 255) + bit::and(bit::geser_kanan(p1, 8), 255) + bit::and(bit::geser_kanan(p2, 8), 255) + bit::and(bit::geser_kanan(p3, 8), 255)
+                            baris = baris + 1
+                        }
+                        nilai := bit::or(bit::geser_kanan(bit::and(srb, 65535), 4), bit::or(bit::geser_kiri(bit::geser_kanan(sg, 4), 8), bit::or(bit::geser_kiri(bit::geser_kanan(bit::geser_kanan(srb, 16), 4), 16), bit::geser_kiri(255, 24))))
+                        w0 := mem::tulis_u32(kabur, (y * kw + x) * 4, nilai)
+                    } kalau tidak {
+                        u := u18_turun_blok(fb, lebar, tinggi, kabur, kw, x, y, f)
+                    }
+                    x = x + 1
+                }
+            } kalau tidak {
+                x := 0
+                selama (x < kw) {
+                    u := u18_turun_blok(fb, lebar, tinggi, kabur, kw, x, y, f)
+                    x = x + 1
+                }
+            }
+            y = y + 1
+        }
+    } kalau tidak {
+        y := 0
+        selama (y < kh) {
+            x := 0
+            selama (x < kw) {
+                u := u18_turun_blok(fb, lebar, tinggi, kabur, kw, x, y, f)
+                x = x + 1
+            }
+            y = y + 1
+        }
+    }
+    a := u18_kabur_inti(k, 1)
+    b := u18_kabur_inti(k, 0)
+    c := u18_kabur_inti(k, 1)
+    d := u18_kabur_inti(k, 0)
+    balik 1
+}
+// Rentang pedalaman baris y margin terbukti jarak SDF cukup
+// dalam hasil dikemas xa geser 32 dan xb
+f u18_rentang(x0: angka, y0: angka, w: angka, h: angka, rad: angka, margin: angka, y: angka, lebar: angka) hasil angka {
+    r := u18_radius(rad, w, h)
+    xa := x0 + margin
+    xb := x0 + w - margin
+    kalau (y < y0 + r atau y > y0 + h - r - 1) {
+        m := margin
+        kalau (r > m) { m = r }
+        xa = x0 + m
+        xb = x0 + w - m
+    }
+    xa = u18_klem(xa, 0, lebar)
+    xb = u18_klem(xb, 0, lebar)
+    balik bit::or(bit::geser_kiri(xa, 32), bit::and(xb, 4294967295))
+}
+
+// Isi bulat persis lama untuk bentuk kecil atau alfa di luar
+// 0 sampai 256 atau warna di luar 24 bit tulis u8 sama lama
+f u18_isi_persis(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, warna: angka, alfa: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := warna / 65536
+    wg := (warna / 256) % 256
+    wb := warna % 256
+    yy0 := u18_klem(y0 - 2, 0, tinggi)
+    yy1 := u18_klem(y0 + h + 2, 0, tinggi)
+    xx0 := u18_klem(x0 - 2, 0, lebar)
+    xx1 := u18_klem(x0 + w + 2, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        x := xx0
+        selama (x < xx1) {
+            d := u18_sdf_jarak(x, y, x0, y0, w, h, rad)
+            lip := u18_klem(128 - d * 16, 0, 256)
+            a := alfa * lip / 256
+            kalau (a > 0) {
+                off := (y * lebar + x) * 4
+                ia := 256 - a
+                w0 := mem::tulis_u8(fb, off, (wr * a + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (wg * a + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (wb * a + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+// Segmen tepi isi bulat SDF inkremental px naik 8 per piksel
+// nilai jarak sama persis u18_sdf_jarak per piksel
+f u18_isi_tepi(fb: angka, lebar: angka, y: angka, xa: angka, xb: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, wr: angka, wg: angka, wb: angka, alfa: angka) hasil angka {
+    r := u18_radius(rad, w, h)
+    hx := w * 4 - r * 8
+    hy := h * 4 - r * 8
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    qy := u18_mutlak(py) - hy
+    ay := qy
+    kalau (ay < 0) { ay = 0 }
+    px := (2 * xa + 1) * 4 - (2 * x0 + w) * 4
+    x := xa
+    selama (x < xb) {
+        qx := u18_mutlak(px) - hx
+        ax := qx
+        kalau (ax < 0) { ax = 0 }
+        luar := 0
+        kalau (ax == 0) { luar = ay }
+        kalau (ay == 0 dan ax != 0) { luar = ax }
+        kalau (ax != 0 dan ay != 0) { luar = u18_akar(ax * ax + ay * ay) }
+        dalam := qx
+        kalau (qy > dalam) { dalam = qy }
+        kalau (dalam > 0) { dalam = 0 }
+        d := luar + dalam - r * 8
+        lip := u18_klem(128 - d * 16, 0, 256)
+        a := alfa * lip / 256
+        kalau (a > 0) { u := u18_baur_piksel(fb, (y * lebar + x) * 4, wr, wg, wb, a) }
+        px = px + 8
+        x = x + 1
+    }
+    balik 1
+}
+// Sama persis bc_isi_bulat lama pedalaman margin 1 liputan
+// penuh terbukti jarak SDF maks negatif 12 rentang SWAR atau
+// opak u64 tepi SDF persis alfa negatif tidak menulis sama
+f u18_isi_bulat(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, warna: angka, alfa: angka) hasil angka {
+    kalau (u18_kanvas_sah(k) == 0) { balik 0 - 1 }
+    kalau (alfa <= 0) { balik 1 }
+    kalau (w < 8 atau h < 8 atau rad < 0 atau alfa > 256 atau warna < 0 atau warna > 16777215) {
+        balik u18_isi_persis(k, x0, y0, w, h, rad, warna, alfa)
+    }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    wr := bit::geser_kanan(warna, 16)
+    wg := bit::and(bit::geser_kanan(warna, 8), 255)
+    wb := bit::and(warna, 255)
+    yy0 := u18_klem(y0 - 2, 0, tinggi)
+    yy1 := u18_klem(y0 + h + 2, 0, tinggi)
+    xx0 := u18_klem(x0 - 2, 0, lebar)
+    xx1 := u18_klem(x0 + w + 2, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        xa := xx1
+        xb := xx1
+        kalau (y >= y0 + 1 dan y < y0 + h - 1) {
+            kemas := u18_rentang(x0, y0, w, h, rad, 1, y, lebar)
+            xa = bit::geser_kanan(kemas, 32)
+            xb = bit::and(kemas, 4294967295)
+            kalau (xa < xx0) { xa = xx0 }
+            kalau (xb > xx1) { xb = xx1 }
+            kalau (xb < xa) { xb = xa }
+        }
+        u := u18_isi_tepi(fb, lebar, y, xx0, xa, x0, y0, w, h, rad, wr, wg, wb, alfa)
+        kalau (xb > xa) {
+            u := u18_baur_rentang(fb, (y * lebar + xa) * 4, xb - xa, wr, wg, wb, alfa)
+        }
+        u := u18_isi_tepi(fb, lebar, y, xb, xx1, x0, y0, w, h, rad, wr, wg, wb, alfa)
+        y = y + 1
+    }
+    balik 1
+}
+// Bayangan persis lama untuk bentuk kecil atau alfa luar
+f u18_bayangan_persis(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, alfa: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    yy0 := u18_klem(y0 - 28, 0, tinggi)
+    yy1 := u18_klem(y0 + h + 28, 0, tinggi)
+    xx0 := u18_klem(x0 - 28, 0, lebar)
+    xx1 := u18_klem(x0 + w + 28, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        x := xx0
+        selama (x < xx1) {
+            d := u18_sdf_jarak(x, y, x0, y0, w, h, rad)
+            t := u18_klem(256 - d * 256 / 208, 0, 256)
+            a := alfa * t * t / 65536
+            kalau (a > 0) {
+                off := (y * lebar + x) * 4
+                ia := 256 - a
+                w0 := mem::tulis_u8(fb, off, (8 * a + mem::baca_u8(fb, off) * ia) / 256)
+                w1 := mem::tulis_u8(fb, off + 1, (10 * a + mem::baca_u8(fb, off + 1) * ia) / 256)
+                w2 := mem::tulis_u8(fb, off + 2, (24 * a + mem::baca_u8(fb, off + 2) * ia) / 256)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    balik 1
+}
+// Segmen tepi bayangan SDF inkremental px naik 8 per piksel
+f u18_bayangan_tepi(fb: angka, lebar: angka, y: angka, xa: angka, xb: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, alfa: angka) hasil angka {
+    r := u18_radius(rad, w, h)
+    hx := w * 4 - r * 8
+    hy := h * 4 - r * 8
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    qy := u18_mutlak(py) - hy
+    ay := qy
+    kalau (ay < 0) { ay = 0 }
+    px := (2 * xa + 1) * 4 - (2 * x0 + w) * 4
+    x := xa
+    selama (x < xb) {
+        qx := u18_mutlak(px) - hx
+        ax := qx
+        kalau (ax < 0) { ax = 0 }
+        luar := 0
+        kalau (ax == 0) { luar = ay }
+        kalau (ay == 0 dan ax != 0) { luar = ax }
+        kalau (ax != 0 dan ay != 0) { luar = u18_akar(ax * ax + ay * ay) }
+        dalam := qx
+        kalau (qy > dalam) { dalam = qy }
+        kalau (dalam > 0) { dalam = 0 }
+        d := luar + dalam - r * 8
+        t := u18_klem(256 - d * 256 / 208, 0, 256)
+        a := alfa * t * t / 65536
+        kalau (a > 0) {
+            off := (y * lebar + x) * 4
+            dst := mem::baca_u32(fb, off)
+            ia := 256 - a
+            nr := bit::geser_kanan(8 * a + bit::and(dst, 255) * ia, 8)
+            ng := bit::geser_kanan(10 * a + bit::and(bit::geser_kanan(dst, 8), 255) * ia, 8)
+            nb := bit::geser_kanan(24 * a + bit::and(bit::geser_kanan(dst, 16), 255) * ia, 8)
+            nilai := bit::or(bit::and(dst, 4278190080), bit::or(nr, bit::or(bit::geser_kiri(ng, 8), bit::geser_kiri(nb, 16))))
+            w0 := mem::tulis_u32(fb, off, nilai)
+        }
+        px = px + 8
+        x = x + 1
+    }
+    balik 1
+}
+// Sama persis bc_bayangan lama pedalaman margin 26 jatuh
+// penuh t 256 terbukti jarak maks negatif 212 rentang SWAR
+// warna bayangan tetap 8 10 24 tepi SDF persis sama lama
+f u18_bayangan(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, alfa: angka) hasil angka {
+    kalau (u18_kanvas_sah(k) == 0) { balik 0 - 1 }
+    kalau (alfa <= 0) { balik 1 }
+    kalau (w < 56 atau h < 56 atau rad < 0 atau alfa > 256) {
+        balik u18_bayangan_persis(k, x0, y0, w, h, rad, alfa)
+    }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    yy0 := u18_klem(y0 - 28, 0, tinggi)
+    yy1 := u18_klem(y0 + h + 28, 0, tinggi)
+    xx0 := u18_klem(x0 - 28, 0, lebar)
+    xx1 := u18_klem(x0 + w + 28, 0, lebar)
+    y := yy0
+    selama (y < yy1) {
+        xa := xx1
+        xb := xx1
+        kalau (y >= y0 + 26 dan y < y0 + h - 26) {
+            kemas := u18_rentang(x0, y0, w, h, rad, 26, y, lebar)
+            xa = bit::geser_kanan(kemas, 32)
+            xb = bit::and(kemas, 4294967295)
+            kalau (xa < xx0) { xa = xx0 }
+            kalau (xb > xx1) { xb = xx1 }
+            kalau (xb < xa) { xb = xa }
+        }
+        u := u18_bayangan_tepi(fb, lebar, y, xx0, xa, x0, y0, w, h, rad, alfa)
+        kalau (xb > xa) {
+            u := u18_baur_rentang(fb, (y * lebar + xa) * 4, xb - xa, 8, 10, 24, alfa)
+        }
+        u := u18_bayangan_tepi(fb, lebar, y, xb, xx1, x0, y0, w, h, rad, alfa)
+        y = y + 1
+    }
+    balik 1
+}
+
+// Tabel kaca ta per abu beda saturasi per selisih terang
+// per nilai kolom sampel sesudahnya ukuran tetap 3071 u64
+f u18_kaca_tabel_buat(tint_alfa: angka) hasil angka {
+    ukuran_tabel := (256 + 511 + 256 + 2048) * 8
+    tabel := mem::alok(ukuran_tabel)
+    kalau (tabel == 0) { balik 0 }
+    i := 0
+    selama (i < 256) {
+        w0 := mem::tulis_u64(tabel, i * 8, u18_klem(tint_alfa + (150 - i) / 3, 6, 170))
+        cerah8 := u18_klem(i * 109 / 100 + 8, 0, 255)
+        cerah10 := u18_klem(i * 109 / 100 + 10, 0, 255)
+        w1 := mem::tulis_u64(tabel, 6136 + i * 8, bit::or(cerah8, bit::geser_kiri(cerah10, 32)))
+        i = i + 1
+    }
+    i = 0
+    selama (i < 511) {
+        w0 := mem::tulis_u64(tabel, 2048 + i * 8, (i - 255) * 345 / 256)
+        i = i + 1
+    }
+    balik tabel
+}
+// Segmen tepi kaca persis bc_kaca lama termasuk bias tepi
+// saturasi tint adaptif kilau rim dan rim gelap latar terang
+// SDF inkremental px naik 8 kepala kanvas dan kilau baris
+// dibaca sekali per segmen nilai piksel sama persis lama
+f u18_kaca_tepi(k: angka, y: angka, xa: angka, xb: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, tint: angka, tint_alfa: angka, bias: angka, tabel: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    fb := mem::baca_u64(k, 16)
+    kabur := mem::baca_u64(k, 24)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    tr := tint / 65536
+    tg := (tint / 256) % 256
+    tb := tint % 256
+    rad_jepit := u18_radius(rad, w, h)
+    hx := w * 4 - rad_jepit * 8
+    hy := h * 4 - rad_jepit * 8
+    py := (2 * y + 1) * 4 - (2 * y0 + h) * 4
+    qy := u18_mutlak(py) - hy
+    iy := u18_klem(py, 0 - hy, hy)
+    vy := py - iy
+    a_putih_dasar := 0
+    dy := y - y0
+    kalau (dy >= 0 dan dy * 2 < h) {
+        kilau := (h / 2 - dy) * 44 / (h / 2 + 1)
+        a_putih_dasar = kilau * kilau / 44
+    }
+    px := (2 * xa + 1) * 4 - (2 * x0 + w) * 4
+    x := xa
+    selama (x < xb) {
+        ix := u18_klem(px, 0 - hx, hx)
+        vx := px - ix
+        luar := 0
+        kalau (vx == 0) { luar = u18_mutlak(vy) }
+        kalau (vy == 0 dan vx != 0) { luar = u18_mutlak(vx) }
+        kalau (vx != 0 dan vy != 0) { luar = u18_akar(vx * vx + vy * vy) }
+        qx := u18_mutlak(px) - hx
+        dalam := qx
+        kalau (qy > dalam) { dalam = qy }
+        kalau (dalam > 0) { dalam = 0 }
+        d := luar + dalam - rad_jepit * 8
+        gx := 0
+        gy := 0
+        kalau (luar > 0) {
+            gx = vx * 256 / luar
+            gy = vy * 256 / luar
+        } kalau tidak {
+            kalau (qx > qy) {
+                gx = 256
+                kalau (px < 0) { gx = 0 - 256 }
+            } kalau tidak {
+                gy = 256
+                kalau (py < 0) { gy = 0 - 256 }
+            }
+        }
+        lip := u18_klem(128 - d * 16, 0, 256)
+        kalau (lip > 0) {
+            geser := 0
+            kalau (d > 0 - 144) {
+                t := 144 - u18_mutlak(d)
+                geser = bias * t * t / 20736
+            }
+            sx := x - gx * geser / 256
+            sy := y - gy * geser / 256
+            bx := u18_klem((sx * 256 + 128) / f - 128, 0, (kw - 1) * 256)
+            by := u18_klem((sy * 256 + 128) / f - 128, 0, (kh - 1) * 256)
+            bx0 := bit::geser_kanan(bx, 8)
+            by0 := bit::geser_kanan(by, 8)
+            tx := bit::and(bx, 255)
+            ty := bit::and(by, 255)
+            bx1 := bx0 + 1
+            kalau (bx1 > kw - 1) { bx1 = kw - 1 }
+            by1 := by0 + 1
+            kalau (by1 > kh - 1) { by1 = kh - 1 }
+            p00 := mem::baca_u32(kabur, (by0 * kw + bx0) * 4)
+            p10 := mem::baca_u32(kabur, (by0 * kw + bx1) * 4)
+            p01 := mem::baca_u32(kabur, (by1 * kw + bx0) * 4)
+            p11 := mem::baca_u32(kabur, (by1 * kw + bx1) * 4)
+            rb_atas := bit::and(p00, 16711935) * (256 - tx) + bit::and(p10, 16711935) * tx
+            rb_bawah := bit::and(p01, 16711935) * (256 - tx) + bit::and(p11, 16711935) * tx
+            r := bit::geser_kanan(bit::and(rb_atas, 65535) * (256 - ty) + bit::and(rb_bawah, 65535) * ty, 16)
+            g := bit::geser_kanan((bit::and(bit::geser_kanan(p00, 8), 255) * (256 - tx) + bit::and(bit::geser_kanan(p10, 8), 255) * tx) * (256 - ty) + (bit::and(bit::geser_kanan(p01, 8), 255) * (256 - tx) + bit::and(bit::geser_kanan(p11, 8), 255) * tx) * ty, 16)
+            b := bit::geser_kanan(bit::geser_kanan(rb_atas, 16) * (256 - ty) + bit::geser_kanan(rb_bawah, 16) * ty, 16)
+            abu := bit::geser_kanan(r * 77 + g * 150 + b * 29, 8)
+            r = u18_klem(abu + mem::baca_u64(tabel, 2048 + (r - abu + 255) * 8), 0, 255)
+            g = u18_klem(abu + mem::baca_u64(tabel, 2048 + (g - abu + 255) * 8), 0, 255)
+            b = u18_klem(abu + mem::baca_u64(tabel, 2048 + (b - abu + 255) * 8), 0, 255)
+            r = bit::and(mem::baca_u64(tabel, 6136 + r * 8), 4294967295)
+            g = bit::and(mem::baca_u64(tabel, 6136 + g * 8), 4294967295)
+            b = bit::geser_kanan(mem::baca_u64(tabel, 6136 + b * 8), 32)
+            ta := mem::baca_u64(tabel, abu * 8)
+            vr := (tr - r) * ta
+            kalau (vr >= 0) { r = r + bit::geser_kanan(vr, 8) } kalau tidak { r = r - bit::geser_kanan(0 - vr, 8) }
+            vg := (tg - g) * ta
+            kalau (vg >= 0) { g = g + bit::geser_kanan(vg, 8) } kalau tidak { g = g - bit::geser_kanan(0 - vg, 8) }
+            vb := (tb - b) * ta
+            kalau (vb >= 0) { b = b + bit::geser_kanan(vb, 8) } kalau tidak { b = b - bit::geser_kanan(0 - vb, 8) }
+            off := (y * lebar + x) * 4
+            u := u18_baur_piksel(fb, off, r, g, b, lip)
+            a_putih := a_putih_dasar
+            kalau (d > 0 - 22) {
+                pita := u18_klem((d + 22) * 256 / 22, 0, 256)
+                cahaya := (0 - gx - gy) / 2
+                terang := u18_klem(96 + cahaya * 170 / 256, 20, 255)
+                a_putih = a_putih + terang * pita / 256
+            }
+            a_putih = u18_klem(a_putih, 0, 256) * lip / 256
+            kalau (abu > 185 dan d > 0 - 22) {
+                pita2 := u18_klem((d + 22) * 256 / 22, 0, 256)
+                a_gelap := pita2 * 96 / 256 * lip / 256
+                u = u18_baur_piksel(fb, off, 92, 98, 114, a_gelap)
+                a_putih = a_putih / 3
+            }
+            kalau (a_putih > 0) {
+                u = u18_baur_piksel(fb, off, 255, 255, 255, a_putih)
+            }
+        }
+        px = px + 8
+        x = x + 1
+    }
+    balik 1
+}
+// Sama persis bc_kaca lama pedalaman margin 18 liputan penuh
+// geser bias nol rim nol terbukti jarak maks negatif 148
+// tabel ta per abu beda saturasi per selisih terang per nilai
+// kolom sampel sekali hitung cache sampel sama berurutan
+// tepi segmen persis wajib tangkap dulu sama bc_kaca lama
+f u18_kaca(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, tint: angka, tint_alfa: angka, bias: angka) hasil angka {
+    kalau (u18_kanvas_sah(k) == 0) { balik 0 - 1 }
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    yy0 := u18_klem(y0 - 2, 0, tinggi)
+    yy1 := u18_klem(y0 + h + 2, 0, tinggi)
+    xx0 := u18_klem(x0 - 2, 0, lebar)
+    xx1 := u18_klem(x0 + w + 2, 0, lebar)
+    tabel := u18_kaca_tabel_buat(tint_alfa)
+    kalau (tabel == 0) { balik 0 - 1 }
+    hasil := 1
+    kalau (w < 42 atau h < 42 atau rad < 0 atau tint < 0 atau tint > 16777215) {
+        y := yy0
+        selama (y < yy1) {
+            u := u18_kaca_tepi(k, y, xx0, xx1, x0, y0, w, h, rad, tint, tint_alfa, bias, tabel)
+            y = y + 1
+        }
+    } kalau tidak {
+        hasil = u18_kaca_pedalaman(k, x0, y0, w, h, rad, tint, tint_alfa, bias, yy0, yy1, xx0, xx1, tabel)
+    }
+    ukuran_tabel := (256 + 511 + 256 + 2048) * 8
+    bt := mem::bebas(tabel, ukuran_tabel)
+    balik hasil
+}
+f u18_kaca_pedalaman(k: angka, x0: angka, y0: angka, w: angka, h: angka, rad: angka, tint: angka, tint_alfa: angka, bias: angka, yy0: angka, yy1: angka, xx0: angka, xx1: angka, tabel: angka) hasil angka {
+    lebar := mem::baca_u64(k, 0)
+    tinggi := mem::baca_u64(k, 8)
+    fb := mem::baca_u64(k, 16)
+    kabur := mem::baca_u64(k, 24)
+    kw := mem::baca_u64(k, 32)
+    kh := mem::baca_u64(k, 40)
+    f := mem::baca_u64(k, 48)
+    tr := bit::geser_kanan(tint, 16)
+    tg := bit::and(bit::geser_kanan(tint, 8), 255)
+    tb := bit::and(tint, 255)
+    ta_off := 0
+    beda_off := 2048
+    terang_off := 6136
+    kolom_off := 8184
+    cx := xx0
+    selama (cx < xx1) {
+        bx := u18_klem((cx * 256 + 128) / f - 128, 0, (kw - 1) * 256)
+        bx0 := bit::geser_kanan(bx, 8)
+        tx := bit::and(bx, 255)
+        w0 := mem::tulis_u64(tabel, kolom_off + cx * 8, bit::or(bx0, bit::geser_kiri(tx, 32)))
+        cx = cx + 1
+    }
+    y := yy0
+    selama (y < yy1) {
+        xa := xx1
+        xb := xx1
+        kalau (y >= y0 + 18 dan y < y0 + h - 18) {
+            kemas := u18_rentang(x0, y0, w, h, rad, 18, y, lebar)
+            xa = bit::geser_kanan(kemas, 32)
+            xb = bit::and(kemas, 4294967295)
+            kalau (xa < xx0) { xa = xx0 }
+            kalau (xb > xx1) { xb = xx1 }
+            kalau (xb < xa) { xb = xa }
+        }
+        u := u18_kaca_tepi(k, y, xx0, xa, x0, y0, w, h, rad, tint, tint_alfa, bias, tabel)
+        kalau (xb > xa) {
+            by := u18_klem((y * 256 + 128) / f - 128, 0, (kh - 1) * 256)
+            by0 := bit::geser_kanan(by, 8)
+            ty := bit::and(by, 255)
+            by1 := by0 + 1
+            kalau (by1 > kh - 1) { by1 = kh - 1 }
+            a_putih := 0
+            dy := y - y0
+            kalau (dy >= 0 dan dy * 2 < h) {
+                kilau := (h / 2 - dy) * 44 / (h / 2 + 1)
+                a_putih = u18_klem(kilau * kilau / 44, 0, 256)
+            }
+            kunci_lama := 0 - 1
+            hasil_lama := 0
+            dasar_atas := by0 * kw * 4
+            dasar_bawah := by1 * kw * 4
+            off := (y * lebar + xa) * 4
+            x := xa
+            selama (x < xb) {
+                kol := mem::baca_u64(tabel, kolom_off + x * 8)
+                bx0 := bit::and(kol, 4294967295)
+                tx := bit::geser_kanan(kol, 32)
+                bx1 := bx0 + 1
+                kalau (bx1 > kw - 1) { bx1 = kw - 1 }
+                p00 := mem::baca_u32(kabur, dasar_atas + bx0 * 4)
+                p10 := mem::baca_u32(kabur, dasar_atas + bx1 * 4)
+                p01 := mem::baca_u32(kabur, dasar_bawah + bx0 * 4)
+                p11 := mem::baca_u32(kabur, dasar_bawah + bx1 * 4)
+                rb_atas := bit::and(p00, 16711935) * (256 - tx) + bit::and(p10, 16711935) * tx
+                rb_bawah := bit::and(p01, 16711935) * (256 - tx) + bit::and(p11, 16711935) * tx
+                r := bit::geser_kanan(bit::and(rb_atas, 65535) * (256 - ty) + bit::and(rb_bawah, 65535) * ty, 16)
+                g := bit::geser_kanan((bit::and(bit::geser_kanan(p00, 8), 255) * (256 - tx) + bit::and(bit::geser_kanan(p10, 8), 255) * tx) * (256 - ty) + (bit::and(bit::geser_kanan(p01, 8), 255) * (256 - tx) + bit::and(bit::geser_kanan(p11, 8), 255) * tx) * ty, 16)
+                b := bit::geser_kanan(bit::geser_kanan(rb_atas, 16) * (256 - ty) + bit::geser_kanan(rb_bawah, 16) * ty, 16)
+                kunci := bit::or(r, bit::or(bit::geser_kiri(g, 8), bit::geser_kiri(b, 16)))
+                hasil := hasil_lama
+                kalau (kunci != kunci_lama) {
+                    abu := bit::geser_kanan(r * 77 + g * 150 + b * 29, 8)
+                    r = u18_klem(abu + mem::baca_u64(tabel, beda_off + (r - abu + 255) * 8), 0, 255)
+                    g = u18_klem(abu + mem::baca_u64(tabel, beda_off + (g - abu + 255) * 8), 0, 255)
+                    b = u18_klem(abu + mem::baca_u64(tabel, beda_off + (b - abu + 255) * 8), 0, 255)
+                    r = bit::and(mem::baca_u64(tabel, terang_off + r * 8), 4294967295)
+                    g = bit::and(mem::baca_u64(tabel, terang_off + g * 8), 4294967295)
+                    b = bit::geser_kanan(mem::baca_u64(tabel, terang_off + b * 8), 32)
+                    ta := mem::baca_u64(tabel, ta_off + abu * 8)
+                    vr := (tr - r) * ta
+                    kalau (vr >= 0) { r = r + bit::geser_kanan(vr, 8) } kalau tidak { r = r - bit::geser_kanan(0 - vr, 8) }
+                    vg := (tg - g) * ta
+                    kalau (vg >= 0) { g = g + bit::geser_kanan(vg, 8) } kalau tidak { g = g - bit::geser_kanan(0 - vg, 8) }
+                    vb := (tb - b) * ta
+                    kalau (vb >= 0) { b = b + bit::geser_kanan(vb, 8) } kalau tidak { b = b - bit::geser_kanan(0 - vb, 8) }
+                    kalau (a_putih > 0) {
+                        ip := 256 - a_putih
+                        r = bit::geser_kanan(255 * a_putih + r * ip, 8)
+                        g = bit::geser_kanan(255 * a_putih + g * ip, 8)
+                        b = bit::geser_kanan(255 * a_putih + b * ip, 8)
+                    }
+                    hasil = bit::or(r, bit::or(bit::geser_kiri(g, 8), bit::geser_kiri(b, 16)))
+                    kunci_lama = kunci
+                    hasil_lama = hasil
+                }
+                dst := mem::baca_u32(fb, off)
+                w0 := mem::tulis_u32(fb, off, bit::or(bit::and(dst, 4278190080), hasil))
+                off = off + 4
+                x = x + 1
+            }
+        }
+        u := u18_kaca_tepi(k, y, xb, xx1, x0, y0, w, h, rad, tint, tint_alfa, bias, tabel)
+        y = y + 1
+    }
+    balik 1
+}
+
+// Indeks sentuh kisi hasil sama pindai balik hk_dalam_titik
+// kotak terakhir daftar yang memuat titik menang kotak yang
+// menutup lebih 64 sel atau keluar area masuk daftar besar
+// yang selalu diperiksa kotak lebar atau tinggi nol tidak
+// pernah kena sama hk_dalam_titik Kepala 96 byte isi
+// kapasitas jumlah lebar tinggi sel kolom baris kotak kepala
+// sel simpul jumlah simpul kapasitas simpul besar jumlah besar
+f u18_sentuh_buat(kapasitas: angka, lebar: angka, tinggi: angka, sel: angka) hasil angka {
+    kalau (kapasitas < 1 atau kapasitas > 65536) { balik 0 }
+    kalau (lebar < 1 atau lebar > 65536 atau tinggi < 1 atau tinggi > 65536) { balik 0 }
+    kalau (sel < 8 atau sel > 1024) { balik 0 }
+    kolom := (lebar + sel - 1) / sel
+    baris := (tinggi + sel - 1) / sel
+    kalau (kolom * baris > 1048576) { balik 0 }
+    kepala := mem::alok(104)
+    kalau (kepala == 0) { balik 0 }
+    ukuran_kotak := kapasitas * 32
+    ukuran_sel := kolom * baris * 8
+    kap_simpul := kapasitas * 16
+    ukuran_simpul := kap_simpul * 16
+    ukuran_besar := kapasitas * 8
+    kotak := mem::alok(ukuran_kotak)
+    kepala_sel := mem::alok(ukuran_sel)
+    simpul := mem::alok(ukuran_simpul)
+    besar := mem::alok(ukuran_besar)
+    kalau (kotak == 0 atau kepala_sel == 0 atau simpul == 0 atau besar == 0) {
+        kalau (kotak != 0) { b0 := mem::bebas(kotak, ukuran_kotak) }
+        kalau (kepala_sel != 0) { b1 := mem::bebas(kepala_sel, ukuran_sel) }
+        kalau (simpul != 0) { b2 := mem::bebas(simpul, ukuran_simpul) }
+        kalau (besar != 0) { b3 := mem::bebas(besar, ukuran_besar) }
+        b4 := mem::bebas(kepala, 104)
+        balik 0
+    }
+    i := 0
+    selama (i < kolom * baris) {
+        w0 := mem::tulis_u64(kepala_sel, i * 8, 0 - 1)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(kepala, 0, kapasitas)
+    w1 := mem::tulis_u64(kepala, 8, 0)
+    w2 := mem::tulis_u64(kepala, 16, lebar)
+    w3 := mem::tulis_u64(kepala, 24, tinggi)
+    w4 := mem::tulis_u64(kepala, 32, sel)
+    w5 := mem::tulis_u64(kepala, 40, kolom)
+    w6 := mem::tulis_u64(kepala, 48, baris)
+    w7 := mem::tulis_u64(kepala, 56, kotak)
+    w8 := mem::tulis_u64(kepala, 64, kepala_sel)
+    w9 := mem::tulis_u64(kepala, 72, simpul)
+    w10 := mem::tulis_u64(kepala, 80, 0)
+    w11 := mem::tulis_u64(kepala, 88, besar)
+    w12 := mem::tulis_u64(kepala, 96, 0)
+    balik kepala
+}
+f u18_sentuh_sah(s: angka) hasil angka {
+    kalau (s == 0) { balik 0 }
+    kapasitas := mem::baca_u64(s, 0)
+    jumlah := mem::baca_u64(s, 8)
+    kalau (kapasitas < 1 atau kapasitas > 65536) { balik 0 }
+    kalau (jumlah < 0 atau jumlah > kapasitas) { balik 0 }
+    ptr_kotak := mem::baca_u64(s, 56)
+    ptr_sel := mem::baca_u64(s, 64)
+    ptr_simpul := mem::baca_u64(s, 72)
+    ptr_besar := mem::baca_u64(s, 88)
+    kalau (ptr_kotak == 0 atau ptr_sel == 0) { balik 0 }
+    kalau (ptr_simpul == 0 atau ptr_besar == 0) { balik 0 }
+    balik 1
+}
+f u18_sentuh_jumlah(s: angka) hasil angka {
+    kalau (u18_sentuh_sah(s) == 0) { balik 0 - 1 }
+    balik mem::baca_u64(s, 8)
+}
+// Daftar kotak id urut 0 naik penuh atau rusak negatif satu
+f u18_sentuh_tambah(s: angka, x: angka, y: angka, w: angka, h: angka) hasil angka {
+    kalau (u18_sentuh_sah(s) == 0) { balik 0 - 1 }
+    kapasitas := mem::baca_u64(s, 0)
+    jumlah := mem::baca_u64(s, 8)
+    kalau (jumlah >= kapasitas) { balik 0 - 1 }
+    kalau (x < 0 - 1048576 atau x > 1048576 atau y < 0 - 1048576 atau y > 1048576) { balik 0 - 1 }
+    kalau (w < 0 - 1048576 atau w > 1048576 atau h < 0 - 1048576 atau h > 1048576) { balik 0 - 1 }
+    kotak := mem::baca_u64(s, 56)
+    w0 := mem::tulis_u64(kotak, jumlah * 32, x)
+    w1 := mem::tulis_u64(kotak, jumlah * 32 + 8, y)
+    w2 := mem::tulis_u64(kotak, jumlah * 32 + 16, w)
+    w3 := mem::tulis_u64(kotak, jumlah * 32 + 24, h)
+    id := jumlah
+    w4 := mem::tulis_u64(s, 8, jumlah + 1)
+    kalau (w <= 0 atau h <= 0) { balik id }
+    lebar := mem::baca_u64(s, 16)
+    tinggi := mem::baca_u64(s, 24)
+    sel := mem::baca_u64(s, 32)
+    kolom := mem::baca_u64(s, 40)
+    kepala_sel := mem::baca_u64(s, 64)
+    simpul := mem::baca_u64(s, 72)
+    jml_simpul := mem::baca_u64(s, 80)
+    besar := mem::baca_u64(s, 88)
+    ke_besar := 0
+    kalau (x < 0 atau y < 0 atau x + w > lebar atau y + h > tinggi) { ke_besar = 1 }
+    cx0 := 0
+    cx1 := 0
+    cy0 := 0
+    cy1 := 0
+    kalau (ke_besar == 0) {
+        cx0 = x / sel
+        cx1 = (x + w - 1) / sel
+        cy0 = y / sel
+        cy1 = (y + h - 1) / sel
+        kalau ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 64) { ke_besar = 1 }
+        kalau (jml_simpul + (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > kapasitas * 16) { ke_besar = 1 }
+    }
+    kalau (ke_besar == 1) {
+        jml_besar := mem::baca_u64(s, 96)
+        w5 := mem::tulis_u64(besar, jml_besar * 8, id)
+        w13 := mem::tulis_u64(s, 96, jml_besar + 1)
+        balik id
+    }
+    cy := cy0
+    selama (cy <= cy1) {
+        cx := cx0
+        selama (cx <= cx1) {
+            idx_sel := cy * kolom + cx
+            w6 := mem::tulis_u64(simpul, jml_simpul * 16, id)
+            w7 := mem::tulis_u64(simpul, jml_simpul * 16 + 8, mem::baca_u64(kepala_sel, idx_sel * 8))
+            w8 := mem::tulis_u64(kepala_sel, idx_sel * 8, jml_simpul)
+            jml_simpul = jml_simpul + 1
+            cx = cx + 1
+        }
+        cy = cy + 1
+    }
+    w9 := mem::tulis_u64(s, 80, jml_simpul)
+    balik id
+}
+f u18_sentuh_kena(s: angka, id: angka, px: angka, py: angka) hasil angka {
+    kotak := mem::baca_u64(s, 56)
+    x := mem::baca_u64(kotak, id * 32)
+    y := mem::baca_u64(kotak, id * 32 + 8)
+    w := mem::baca_u64(kotak, id * 32 + 16)
+    h := mem::baca_u64(kotak, id * 32 + 24)
+    kalau (w <= 0 atau h <= 0) { balik 0 }
+    kalau (px < x atau py < y) { balik 0 }
+    kalau (px - x >= w atau py - y >= h) { balik 0 }
+    balik 1
+}
+// Id kotak teratas memuat titik atau negatif satu bila miss
+// atau pegangan rusak sama pindai balik hk_dalam_titik lama
+f u18_sentuh_cari(s: angka, px: angka, py: angka) hasil angka {
+    kalau (u18_sentuh_sah(s) == 0) { balik 0 - 1 }
+    lebar := mem::baca_u64(s, 16)
+    tinggi := mem::baca_u64(s, 24)
+    sel := mem::baca_u64(s, 32)
+    kolom := mem::baca_u64(s, 40)
+    kepala_sel := mem::baca_u64(s, 64)
+    simpul := mem::baca_u64(s, 72)
+    besar := mem::baca_u64(s, 88)
+    jumlah := mem::baca_u64(s, 8)
+    terbaik := 0 - 1
+    kalau (px >= 0 dan py >= 0 dan px < lebar dan py < tinggi) {
+        idx_sel := (py / sel) * kolom + px / sel
+        simpul_ke := mem::baca_u64(kepala_sel, idx_sel * 8)
+        selama (simpul_ke >= 0) {
+            id := mem::baca_u64(simpul, simpul_ke * 16)
+            kalau (id > terbaik dan u18_sentuh_kena(s, id, px, py) == 1) { terbaik = id }
+            simpul_ke = mem::baca_u64(simpul, simpul_ke * 16 + 8)
+        }
+    }
+    jml_besar := mem::baca_u64(s, 96)
+    i := 0
+    selama (i < jml_besar) {
+        id_besar := mem::baca_u64(besar, i * 8)
+        kalau (id_besar > terbaik dan id_besar < jumlah) {
+            kalau (u18_sentuh_kena(s, id_besar, px, py) == 1) { terbaik = id_besar }
+        }
+        i = i + 1
+    }
+    balik terbaik
+}
+f u18_sentuh_bebas(s: angka) hasil angka {
+    kalau (u18_sentuh_sah(s) == 0) { balik 0 - 1 }
+    kapasitas := mem::baca_u64(s, 0)
+    kolom := mem::baca_u64(s, 40)
+    baris := mem::baca_u64(s, 48)
+    ptr_kotak := mem::baca_u64(s, 56)
+    ptr_sel := mem::baca_u64(s, 64)
+    ptr_simpul := mem::baca_u64(s, 72)
+    ptr_besar := mem::baca_u64(s, 88)
+    b0 := mem::bebas(ptr_kotak, kapasitas * 32)
+    b1 := mem::bebas(ptr_sel, kolom * baris * 8)
+    b2 := mem::bebas(ptr_simpul, kapasitas * 16 * 16)
+    b3 := mem::bebas(ptr_besar, kapasitas * 8)
+    b4 := mem::bebas(s, 104)
+    balik 0
+}
+
+// Jepit sama persis tl_jepit lama
+f u18_jepit_tata(v: angka) hasil angka {
+    kalau (v < 0 - 1000000) { balik 0 - 1000000 }
+    kalau (v > 1000000) { balik 1000000 }
+    balik v
+}
+// Tata baris batch satu lintasan keluar per item tiga u64
+// x bantalan y lebar bantalan sama tl_bantalan_x dan
+// tl_bantalan_w dan urutan y sama tl_tumpuk_v_next berulang
+// tinggi_ptr larik u64 tinggi tiap item balik y sesudah
+// item terakhir sama tl_tumpuk_v_next terakhir negatif satu
+// bila keluar atau tinggi_ptr nol atau jumlah di luar batas
+f u18_tata_baris(keluar: angka, jumlah: angka, x: angka, lebar: angka, pad: angka, y_awal: angka, tinggi_ptr: angka, spasi: angka) hasil angka {
+    kalau (keluar == 0 atau tinggi_ptr == 0) { balik 0 - 1 }
+    kalau (jumlah < 0 atau jumlah > 1000000) { balik 0 - 1 }
+    x_pad := u18_jepit_tata(x) + u18_jepit_tata(pad)
+    w_pad := u18_jepit_tata(lebar) - u18_jepit_tata(pad) * 2
+    kalau (w_pad < 0) { w_pad = 0 }
+    spasi_jepit := u18_jepit_tata(spasi)
+    cur := y_awal
+    i := 0
+    selama (i < jumlah) {
+        w0 := mem::tulis_u64(keluar, i * 24, x_pad)
+        w1 := mem::tulis_u64(keluar, i * 24 + 8, cur)
+        w2 := mem::tulis_u64(keluar, i * 24 + 16, w_pad)
+        tinggi_item := mem::baca_u64(tinggi_ptr, i * 8)
+        kalau (cur >= 0 - 1000000 dan cur <= 1000000 dan tinggi_item >= 0 - 1000000 dan tinggi_item <= 1000000) {
+            cur = cur + tinggi_item + spasi_jepit
+        } kalau tidak {
+            cur = u18_jepit_tata(cur) + u18_jepit_tata(tinggi_item) + spasi_jepit
+        }
+        i = i + 1
+    }
+    balik cur
+}
+// Jendela gulir batch keluar u64 awal akhir lalu offset tiap
+// item terlihat sama dg_indeks_awal dg_indeks_akhir dan
+// dg_offset_item lama balik jumlah terlihat negatif satu
+// bila keluar nol atau parameter di luar batas aman
+f u18_gulir_jendela(keluar: angka, offset_y: angka, tinggi_item: angka, tinggi_layar: angka, total_item: angka) hasil angka {
+    kalau (keluar == 0) { balik 0 - 1 }
+    kalau (total_item < 0 atau total_item > 1000000) { balik 0 - 1 }
+    kalau (tinggi_item < 0 - 1000000 atau tinggi_item > 1000000) { balik 0 - 1 }
+    awal := 0
+    kalau (tinggi_item > 0 dan offset_y > 0 dan total_item > 0) {
+        awal = offset_y / tinggi_item
+        kalau (awal >= total_item) { awal = total_item - 1 }
+    }
+    akhir := 0
+    kalau (total_item > 0 dan tinggi_item > 0) {
+        off := offset_y
+        kalau (off < 0) { off = 0 }
+        kalau (off > 1000000000) { off = 1000000000 }
+        layar := tinggi_layar
+        kalau (layar < 0) { layar = 0 }
+        kalau (layar > 1000000) { layar = 1000000 }
+        ti := tinggi_item
+        kalau (ti < 1) { ti = 1 }
+        kalau (ti > 1000000) { ti = 1000000 }
+        akhir = (off + layar + ti - 1) / ti
+        kalau (akhir > total_item) { akhir = total_item }
+        kalau (akhir < 0) { akhir = 0 }
+    }
+    w0 := mem::tulis_u64(keluar, 0, awal)
+    w1 := mem::tulis_u64(keluar, 8, akhir)
+    terlihat := akhir - awal
+    kalau (terlihat < 0) { terlihat = 0 }
+    ti2 := tinggi_item
+    kalau (ti2 < 0) { ti2 = 0 }
+    kalau (ti2 > 1000000) { ti2 = 1000000 }
+    off2 := offset_y
+    kalau (off2 < 0 - 1000000000) { off2 = 0 - 1000000000 }
+    kalau (off2 > 1000000000) { off2 = 1000000000 }
+    nilai_offset := awal * ti2 - off2
+    i := 0
+    selama (i < terlihat) {
+        w2 := mem::tulis_u64(keluar, 16 + i * 8, nilai_offset)
+        nilai_offset = nilai_offset + ti2
+        i = i + 1
+    }
+    balik terlihat
+}
+// Pegas batch larik u64 pos vel target jumlah sama persis
+// vel baru pegas_v_baru lama lalu pos tambah vel baru pegas
+// diam di target vel nol dilewati nilainya tetap sama balik
+// jumlah pegas yang bergerak negatif satu bila rusak
+f u18_pegas_batch(pos: angka, vel: angka, target: angka, jumlah: angka, kaku: angka, redam: angka) hasil angka {
+    kalau (pos == 0 atau vel == 0 atau target == 0) { balik 0 - 1 }
+    kalau (jumlah < 0 atau jumlah > 1000000) { balik 0 - 1 }
+    bergerak := 0
+    i := 0
+    selama (i < jumlah) {
+        x := mem::baca_u64(pos, i * 8)
+        v := mem::baca_u64(vel, i * 8)
+        t := mem::baca_u64(target, i * 8)
+        kalau (x != t atau v != 0) {
+            v1 := v + (t - x) * kaku / 1000
+            v_baru := v1 * redam / 1000
+            w0 := mem::tulis_u64(vel, i * 8, v_baru)
+            w1 := mem::tulis_u64(pos, i * 8, x + v_baru)
+            bergerak = bergerak + 1
+        }
+        i = i + 1
+    }
+    balik bergerak
+}
