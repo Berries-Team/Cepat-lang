@@ -1,16 +1,18 @@
-name: macOS compiler penuh Mach-O irisan pertama
+name: macOS compiler penuh Mach-O irisan kedua __TEXT multi-halaman
 
 permissions:
   contents: read
   actions: read
 
-# Bukti irisan pertama compiler penuh ke backend Mach-O:
-# helo dan percabangan resmi kalau/tidak kalau/lain nilai 1/2/3
-# dibangun Berries di Linux x86_64 dan ARM64 dari sumber branch ini,
-# lalu dijalankan di Mac: ARM64 native, x86_64 lewat Rosetta
-# (bukan bukti Intel native). Fixture di luar irisan wajib ditolak
-# fail-closed di kedua host Linux. Regresi ELF helo x86_64 wajib
-# hash persis baseline sebelum irisan ini.
+# Bukti irisan kedua compiler penuh ke backend Mach-O: murni tata
+# letak __TEXT multi-halaman, gerbang fitur irisan pertama tidak
+# melebar. helo, percabangan resmi kalau/tidak kalau/lain nilai
+# 1/2/3, dan fixture batas 800 arus::baris literal unik di cabang
+# yang tidak diambil dibangun Berries di Linux x86_64 dan ARM64
+# dari sumber branch ini, lalu dijalankan di Mac: ARM64 native,
+# x86_64 lewat Rosetta (bukan bukti Intel native). Fixture di luar
+# irisan wajib ditolak fail-closed di kedua host Linux. Regresi
+# ELF helo dan percabangan x86_64 wajib hash persis baseline.
 # Repo git SHA-256 tidak bisa di-checkout git runner SHA-1, jadi
 # sumber diambil sebagai tarball branch dari API GitHub publik.
 
@@ -80,6 +82,90 @@ jobs:
             cp "${dir}/expected.txt" "../artefak-${{ matrix.arch }}/${nama}.expected"
             file "../artefak-${{ matrix.arch }}/${nama}"
           done
+      - name: Fixture batas __TEXT multi-halaman
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          # Fixture batas terkunci irisan kedua: hanya fitur irisan
+          # pertama. nilai=2, cabang pertama yang tidak diambil
+          # berisi 800 arus::baris literal unik pola
+          # batas-NNNN-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (43 aksara),
+          # tidak kalau mencetak cabang kedua, lain mencetak cabang
+          # lain. 800 baris x 24 byte kode per baris di kedua
+          # arsitektur dan 44 byte data per baris membuat __text
+          # dan __cstring masing-masing melewati satu halaman
+          # terbesar (ARM64 16384) di kedua arsitektur. Sumber
+          # dihasilkan deterministik ke proyek sementara ini.
+          dir="uji/macos/compiler-penuh/batas-tmp"
+          rm -rf "${dir}"
+          mkdir -p "${dir}"
+          cp uji/macos/compiler-penuh/cabang-2/berries.vue "${dir}/berries.vue"
+          sed -i "s/arsitektur \"x86_64\"/arsitektur \"${{ matrix.arch }}\"/" "${dir}/berries.vue"
+          sed -i 's/nama "cabang_2"/nama "batas"/' "${dir}/berries.vue"
+          python3 - "${dir}/utama.vu" <<'PYEOF'
+          import sys
+          baris = ["masukan <arus>", "", "fu() hasil angka {",
+                   "    nilai := 2", "    kalau (nilai == 1) {"]
+          for i in range(1, 801):
+              baris.append('        arus::baris("batas-%04d-%s")' % (i, "a" * 32))
+          baris += ["    } tidak kalau (nilai == 2) {",
+                    '        arus::baris("cabang kedua")',
+                    "    } lain {",
+                    '        arus::baris("cabang lain")',
+                    "    }", "    balik 0", "}"]
+          open(sys.argv[1], "w").write("\n".join(baris) + "\n")
+          PYEOF
+          printf 'cabang kedua\n' > "${dir}/expected.txt"
+          (cd "${dir}" && timeout 600 ../../../../bin/br-baru bangun)
+          test ! -e "${dir}/sementara/backend-permintaan.txt"
+          cp "${dir}/hasil/app" "../artefak-${{ matrix.arch }}/batas"
+          cp "${dir}/expected.txt" "../artefak-${{ matrix.arch }}/batas.expected"
+          file "../artefak-${{ matrix.arch }}/batas"
+          ls -l "../artefak-${{ matrix.arch }}/batas"
+          python3 - "../artefak-${{ matrix.arch }}/batas" "${{ matrix.arch }}" <<'PYEOF'
+          import struct, sys
+          path, arch = sys.argv[1], sys.argv[2]
+          halaman = 16384 if arch == "arm64" else 4096
+          d = open(path, "rb").read()
+          magic, cputype, sub, ftype, ncmds, sizeofcmds, flags, res = struct.unpack_from("<IIIIIIII", d, 0)
+          assert magic == 0xFEEDFACF, hex(magic)
+          assert flags & 0x200000, "MH_PIE wajib"
+          segs, sects, main_off, sig = {}, {}, None, None
+          off = 32
+          for _ in range(ncmds):
+              cmd, size = struct.unpack_from("<II", d, off)
+              if cmd == 0x19:
+                  name = d[off+8:off+24].split(b"\0")[0].decode()
+                  vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", d, off+24)
+                  nsects = struct.unpack_from("<I", d, off+64)[0]
+                  segs[name] = (vmaddr, vmsize, fileoff, filesize)
+                  soff = off + 72
+                  for _ in range(nsects):
+                      sname = d[soff:soff+16].split(b"\0")[0].decode()
+                      addr, sz = struct.unpack_from("<QQ", d, soff+32)
+                      offset = struct.unpack_from("<I", d, soff+48)[0]
+                      sects[sname] = (addr, sz, offset)
+                      soff += 80
+              elif cmd == 0x80000028:
+                  main_off = struct.unpack_from("<Q", d, off+8)[0]
+              elif cmd == 0x1D:
+                  sig = struct.unpack_from("<II", d, off+8)
+              off += size
+          text = segs["__TEXT"]; link = segs["__LINKEDIT"]
+          print("batas %s: __TEXT filesize=%d (%d halaman %d) __text=%d __cstring=%d "
+                "__LINKEDIT fileoff=%d filesize=%d LC_MAIN entryoff=%s codesign=%s berkas=%d"
+                % (arch, text[3], text[3] // halaman, halaman, sects["__text"][1],
+                   sects["__cstring"][1], link[2], link[3], main_off, sig, len(d)))
+          assert text[3] > halaman and text[3] % halaman == 0
+          assert text[1] == text[3]
+          assert sects["__text"][1] > 16384, sects["__text"]
+          assert sects["__cstring"][1] > 16384, sects["__cstring"]
+          assert sects["__cstring"][2] == sects["__text"][2] + sects["__text"][1]
+          assert link[2] == text[2] + text[3], "LINKEDIT wajib sesudah TEXT"
+          assert main_off == sects["__text"][2] == 640
+          assert sig is not None and sig[0] == link[2] and sig[0] + sig[1] == len(d)
+          print("batas %s: asersi tata letak multi-halaman lulus" % arch)
+          PYEOF
       - name: Fixture di luar irisan ditolak fail-closed
         working-directory: repo
         run: |
@@ -96,7 +182,7 @@ jobs:
           test ! -e "${dir}/hasil/app"
           test ! -e "${dir}/sementara/backend-permintaan.txt"
           cat tolak.log
-      - name: Regresi ELF helo tidak berubah
+      - name: Regresi ELF helo dan percabangan tidak berubah
         if: matrix.arch == 'x86_64'
         working-directory: repo
         run: |
@@ -110,6 +196,13 @@ jobs:
           /tmp/elf-helo/sementara/v5_keluaran.elf > /tmp/elf-helo.out
           cmp /tmp/elf-helo.out uji/macos/compiler-penuh/helo/expected.txt
           echo "9d2d5a8cfe4b876bca13fb163701b9e47ab70f8f7d026b570a48ee6d9c3379bb  /tmp/elf-helo/sementara/v5_keluaran.elf" | sha256sum -c -
+          mkdir -p /tmp/elf-cabang/sementara
+          cp uji/macos/compiler-penuh/cabang-2/utama.vu /tmp/elf-cabang/sementara/v5_masukan.vu
+          rm -f /tmp/elf-cabang/sementara/backend-permintaan.txt
+          (cd /tmp/elf-cabang && "$GITHUB_WORKSPACE/repo/bin/vue-elf64-x86_64")
+          /tmp/elf-cabang/sementara/v5_keluaran.elf > /tmp/elf-cabang.out
+          cmp /tmp/elf-cabang.out uji/macos/compiler-penuh/cabang-2/expected.txt
+          echo "84d47d2ff72c4329692d968c31af0a38db13d365184bad20d6c4163fb6479bfb  /tmp/elf-cabang/sementara/v5_keluaran.elf" | sha256sum -c -
       - name: Bangun toolchain ARM64 untuk bin
         if: matrix.arch == 'arm64'
         working-directory: repo
@@ -158,6 +251,54 @@ jobs:
           file ../toolchain-arm64/bin/br-arm64 ../toolchain-arm64/bin/vue-elf64-arm64
           (cd ../toolchain-arm64 && sha256sum bin/br bin/br-arm64 bin/br-cli-arm64 \
             bin/vue-elf64-arm64 bin/vue-elf64-arm64.source.sha256 | tee SHA256SUMS)
+      - name: Bangun toolchain x86_64 untuk bin
+        if: matrix.arch == 'x86_64'
+        working-directory: repo
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Cermin langkah ARM64: biner x86_64 bin/ dibangun dari
+          # sumber branch ini dan diunggah sebagai artefak agar
+          # provenance commit binernya sama kuatnya.
+          mkdir -p ../toolchain-x86_64/bin
+          ./bin/br-baru versi | tee ../toolchain-x86_64/br-versi.txt
+          grep -q "3.3.0" ../toolchain-x86_64/br-versi.txt
+          grep -q "x86_64" ../toolchain-x86_64/br-versi.txt
+          cp bin/br-baru ../toolchain-x86_64/bin/br-x86_64
+          cp bin/br-baru ../toolchain-x86_64/bin/br-cli-x86_64
+          rm -f sementara/backend-permintaan.txt
+          timeout 600 ./bin/br-baru jalankan arsitek-vu/elf-x86_64.vu
+          cp sementara/v5_keluaran.elf ../toolchain-x86_64/bin/vue-elf64-x86_64
+          chmod +x ../toolchain-x86_64/bin/br-x86_64             ../toolchain-x86_64/bin/br-cli-x86_64 ../toolchain-x86_64/bin/vue-elf64-x86_64
+          sha256sum arsitek-vu/elf-x86_64.vu | awk '{print $1}' \
+            > ../toolchain-x86_64/bin/vue-elf64-x86_64.source.sha256
+          mkdir -p /tmp/elf-helo-x86/sementara
+          cp uji/macos/compiler-penuh/helo/utama.vu /tmp/elf-helo-x86/sementara/v5_masukan.vu
+          rm -f /tmp/elf-helo-x86/sementara/backend-permintaan.txt
+          (cd /tmp/elf-helo-x86 && "$GITHUB_WORKSPACE/toolchain-x86_64/bin/vue-elf64-x86_64")
+          chmod +x /tmp/elf-helo-x86/sementara/v5_keluaran.elf
+          /tmp/elf-helo-x86/sementara/v5_keluaran.elf > /tmp/elf-helo-x86.out
+          cmp /tmp/elf-helo-x86.out uji/macos/compiler-penuh/helo/expected.txt
+          echo "9d2d5a8cfe4b876bca13fb163701b9e47ab70f8f7d026b570a48ee6d9c3379bb  /tmp/elf-helo-x86/sementara/v5_keluaran.elf" | sha256sum -c -
+          {
+            echo "commit_sumber=${HEAD_SHA}"
+            echo "workflow_run=${{ github.run_id }}"
+            echo "workflow_run_attempt=${{ github.run_attempt }}"
+            echo "runner=${{ matrix.runner }}"
+            sha256sum arsitek-vu/elf-x86_64.vu arsitek-vu/br-cli.vu arsitek-vu/br-pipeline.vu
+            sha256sum /tmp/elf-helo-x86/sementara/v5_keluaran.elf
+          } | tee ../toolchain-x86_64/provenance.txt
+          file ../toolchain-x86_64/bin/br-x86_64 ../toolchain-x86_64/bin/vue-elf64-x86_64
+          (cd ../toolchain-x86_64 && sha256sum bin/br-x86_64 bin/br-cli-x86_64 \
+            bin/vue-elf64-x86_64 bin/vue-elf64-x86_64.source.sha256 | tee SHA256SUMS)
+      - name: Unggah artefak toolchain x86_64
+        if: matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-x86_64
+          path: toolchain-x86_64
+          if-no-files-found: error
       - name: Unggah artefak toolchain ARM64
         if: matrix.arch == 'arm64'
         uses: actions/upload-artifact@v4
@@ -185,7 +326,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = "arm64"
-          for nama in helo cabang-1 cabang-2 cabang-3; do
+          for nama in helo cabang-1 cabang-2 cabang-3 batas; do
             for arch in arm64 x86_64; do
               bin="artefak/macho-penuh-${arch}/${nama}"
               chmod +x "${bin}"
@@ -207,4 +348,4 @@ jobs:
             cmp keluar-x86.txt "artefak/macho-penuh-x86_64/${nama}.expected"
             echo "${nama}: ARM64 native dan x86_64 Rosetta stdout+kode keluar persis"
           done
-          echo "Batas ukuran irisan pertama: satu halaman __TEXT, ARM64 16384 byte, x86_64 4096 byte, kode mulai offset 640."
+          echo "Tata letak irisan kedua: __TEXT multi-halaman sejajar halaman arsitektur (ARM64 16384, x86_64 4096), kode mulai offset 640, __LINKEDIT sesudah __TEXT; fixture batas 800 baris membuktikan __text dan __cstring masing-masing melewati satu halaman terbesar di kedua arsitektur."
