@@ -1,16 +1,20 @@
 <div align="center">
 
-<img src="assets/logo.gif" alt="Cepat animated logo" width="720">
-
-# Cepat
+<img src="cepat-logo.png" alt="Cepat" width="520">
 
 ### A fast, fully Indonesian systems language — written in itself.
 
 **Web · Games · Apps · Servers · Systems**
 
-<img src="assets/icons/c.svg" width="42" alt="C"> <img src="assets/icons/v.svg" width="42" alt="V"> <img src="assets/icons/code.svg" width="42" alt="Code"> <img src="assets/icons/github.svg" width="42" alt="GitHub"> <img src="assets/icons/folder.svg" width="42" alt="Folder"> <img src="assets/icons/document.svg" width="42" alt="Document"> <img src="assets/icons/download.svg" width="42" alt="Download">
+[![Release](https://img.shields.io/badge/release-3.3.0-7C3AED?style=flat-square&labelColor=111827)](https://github.com/Berries-Team/Cepat-lang/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-7C3AED?style=flat-square&labelColor=111827)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-ARM64%20%7C%20x86__64-7C3AED?style=flat-square&labelColor=111827)](#verified-platform-status)
+[![Language](https://img.shields.io/badge/language-Indonesian-7C3AED?style=flat-square&labelColor=111827)](#what-is-cepat)
 
-**Release 3.3.0 · Apache-2.0 · ARM64 + x86_64 · macOS target · No GC · No LLVM · No seed**
+[![Perify](https://img.shields.io/badge/Perify-active-7C3AED?style=flat-square&labelColor=111827)](#security-model-honestly)
+[![GC](https://img.shields.io/badge/GC-none-7C3AED?style=flat-square&labelColor=111827)](#what-is-cepat)
+[![LLVM](https://img.shields.io/badge/LLVM-none-7C3AED?style=flat-square&labelColor=111827)](#what-is-cepat)
+[![Seed](https://img.shields.io/badge/seed-none-7C3AED?style=flat-square&labelColor=111827)](#what-is-cepat)
 
 [Learn](docs/LEARN.md) · [Documentation](docs/DOCS.md) · [Examples](contoh/) · [Security](SECURITY.md) · [AI guide](llms.txt) · [Robots](robots.txt)
 
@@ -37,14 +41,14 @@ fail-closed, while trusted programs keep deliberate low-level access such as
 
 ## Why Cepat?
 
-| | |
+| Area | What it means |
 |---|---|
-| <img src="assets/icons/code.svg" width="28" alt=""> | **One language, every level** — web (`situs`), games (Cherry Engine), apps, servers, and systems without a companion language. |
-| <img src="assets/icons/shield.svg" width="28" alt=""> | **Perify everywhere** — the security checker runs through build, test, package, cache, signing, and dispatch paths in Berries, fail-closed. |
-| <img src="assets/icons/chart.svg" width="28" alt=""> | **Speed is measured, not promised** — every performance claim below names its workload, scope, and limit. |
-| <img src="assets/icons/folder.svg" width="28" alt=""> | **Berries projects** — `berries.vue` declares the project; Berries is not limited to one project kind. |
-| <img src="assets/icons/star.svg" width="28" alt=""> | **Berry Cair UI** — the default liquid-glass style UI direction, rendered natively. |
-| <img src="assets/icons/heart.svg" width="28" alt=""> | **Fully Indonesian** — syntax you read like your own language: `masukan`, `kalau`, `tidak kalau`, `lain`, `selama`, `balik`. |
+| **One language, every level** | Web (`situs`), games (Cherry Engine), apps, servers, and systems without a companion language. |
+| **Perify everywhere** | The security checker runs through build, test, package, cache, signing, and dispatch paths in Berries, fail-closed. |
+| **Speed is measured, not promised** | Every performance claim below names its workload, scope, and limit. |
+| **Berries projects** | `berries.vue` declares the project; Berries is not limited to one project kind. |
+| **Berry Cair UI** | The default liquid-glass style UI direction, rendered natively. |
+| **Fully Indonesian** | Syntax you read like your own language: `masukan`, `kalau`, `tidak kalau`, `lain`, `selama`, `balik`. |
 
 ## Hello, Cepat
 
@@ -150,7 +154,7 @@ supported slice, without changing ELF output.
 
 ## Security model, honestly
 
-<img src="assets/icons/shield.svg" width="28" alt=""> Perify is part of the identity of Cepat, not an optional linter.
+**Perify is part of the identity of Cepat, not an optional linter.**
 
 - Perify runs in the official Berries flow and fails closed; there is no
   supported bypass flag.
@@ -180,7 +184,7 @@ security contact in `SECURITY.md` is not filled in yet.
 | **Perify** | Security checker present in every official path, strengthened continuously. |
 | **Cherry Engine** | Official 2D/3D game engine: `masukan <cherry>`, ordinary Cepat syntax, GLB/OBJ/STL/FBX import direction, Smart On-Demand Execution (available API ≠ active ≠ running every frame). |
 | **`situs`** | Web module: `masukan <situs>`, components with `::`, `@klik = fungsi`, no angle-bracket markup and no separate handwritten HTML/JS/CSS. |
-| **Berry Cair** | Default liquid UI direction with native rendering and hand-drawn icons/fonts. |
+| **Berry Cair** | Default liquid UI direction with native rendering. |
 
 ## Repository map
 
@@ -193,7 +197,7 @@ docs/          LEARN.md and DOCS.md
 uji/           test fixtures
 benchmark/     benchmarks
 bin/           architecture-labelled binaries
-assets/        logo and SVG icons
+cepat-logo.png  transparent Cepat wordmark shown at the top of this README
 llms.txt       complete guide for AI assistants
 robots.txt     crawler rules
 ```
@@ -207,19 +211,6 @@ Cepat APIs**. If an API is not in the docs, examples, or standard library,
 say it is unknown instead of guessing.
 
 Crawlers: see [robots.txt](robots.txt).
-
-## Icons
-
-<div align="center">
-
-<img src="assets/icons/upload.svg" width="42" alt="Upload"> <img src="assets/icons/gear.svg" width="42" alt="Settings"> <img src="assets/icons/play.svg" width="42" alt="Play"> <img src="assets/icons/pause.svg" width="42" alt="Pause"> <img src="assets/icons/stop.svg" width="42" alt="Stop"> <img src="assets/icons/search.svg" width="42" alt="Search"> <img src="assets/icons/home.svg" width="42" alt="Home">
-
-<img src="assets/icons/star.svg" width="42" alt="Star"> <img src="assets/icons/heart.svg" width="42" alt="Heart"> <img src="assets/icons/bell.svg" width="42" alt="Bell"> <img src="assets/icons/shield.svg" width="42" alt="Shield"> <img src="assets/icons/trash.svg" width="42" alt="Trash"> <img src="assets/icons/people.svg" width="42" alt="People"> <img src="assets/icons/chart.svg" width="42" alt="Chart">
-
-</div>
-
-All 21 icons in `assets/icons/` are hand-drawn SVG in the Cepat purple
-gradient, recreated from the project icon sheet.
 
 ## License
 
