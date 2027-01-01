@@ -1,3 +1,4 @@
+masukan "http.vu"
 f http_hex_byte_kecil(b: angka) hasil angka {
     kalau (b >= 48 dan b <= 57) {
         balik b - 48
@@ -14,54 +15,13 @@ f http_hex_byte_kecil(b: angka) hasil angka {
 }
 
 f http_decode_chunked(gadai baca raw: teks) hasil teks {
-
-
-    kalau (http_chunked_valid(gadai baca raw) == 0) {
-        balik ""
-    }
-    n := teks::panjang(gadai baca raw)
-    out := ""
-    pos := 0
-    selesai := 0
-    selama (selesai == 0) {
-        sz := 0
-        baca_sz := 1
-        selama (baca_sz == 1) {
-            b := teks::byte_di(gadai baca raw, pos)
-            hv := http_hex_byte_kecil(b)
-            kalau (hv >= 0) {
-                sz = sz * 16 + hv
-                pos = pos + 1
-            } kalau tidak {
-                baca_sz = 0
-            }
-        }
-        cari_cr := 1
-        selama (cari_cr == 1) {
-            bc := teks::byte_di(gadai baca raw, pos)
-            kalau (bc == 13) {
-                cari_cr = 0
-            } kalau tidak {
-                pos = pos + 1
-            }
-        }
-        pos = pos + 2
-        kalau (sz == 0) {
-            selesai = 1
-        } kalau tidak {
-            data_akhir := pos + sz
-            pot := teks::potong(gadai baca raw, pos, data_akhir)
-            out = out + pot
-            pos = data_akhir + 2
-        }
-        kalau (pos >= n) {
-            selesai = 1
-        }
-    }
-    balik out
+    balik http_chunked_urai(gadai baca raw)
 }
 
 f http_baca_timeout(fd: angka, timeout_ms: angka) hasil teks {
+    kalau (fd < 0 atau timeout_ms <= 0 atau timeout_ms > 60000) {
+        balik ""
+    }
     siap := jaringan::tunggu_siap(fd, timeout_ms)
     kalau (siap <= 0) {
         balik ""
@@ -71,95 +31,170 @@ f http_baca_timeout(fd: angka, timeout_ms: angka) hasil teks {
 }
 
 f http_baca_lengkap(fd: angka, timeout_ms: angka) hasil teks {
-
-
     kalau (fd < 0 atau timeout_ms <= 0 atau timeout_ms > 60000) {
         balik ""
     }
-    mulai := waktu::sekarang_ms()
+    tenggat := waktu::sekarang_ms() + timeout_ms
     buf := ""
-    nb := 0
-    hdr_akhir := 0 - 1
+    interim := 0
     putaran := 0
-    selama (hdr_akhir < 0 dan putaran < 64) {
-        ekstra := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
-        ne := teks::panjang(gadai baca ekstra)
-        kalau (ne == 0) {
+    selama (putaran < 256) {
+        sudah_baca := 0
+        nb := teks::panjang(gadai baca buf)
+        hdr_akhir := 0 - 1
+        kalau (nb > 0) {
+            hdr_akhir = http_akhir_header(gadai baca buf)
+        }
+        kalau (hdr_akhir < 0 dan nb > 16387) {
             balik ""
         }
-        buf = buf + ekstra
-        nb = teks::panjang(gadai baca buf)
-        kalau (nb > 1048576) {
-            balik ""
-        }
-        hdr_akhir = http_akhir_header(gadai baca buf)
-        putaran = putaran + 1
-    }
-    kalau (hdr_akhir < 0) {
-        balik ""
-    }
-    kalau (http_header_aman(gadai baca buf) == 0) {
-        balik ""
-    }
-    te_jml := http_hitung_header(gadai baca buf, "transfer-encoding")
-    cl := http_ambil_content_length(gadai baca buf)
-    kalau (cl < 0) {
-        balik ""
-    }
-    kalau (te_jml > 0) {
-        chunk_selesai := 0
-        selama (chunk_selesai == 0) {
-            body_teks := teks::potong(gadai baca buf, hdr_akhir, nb)
-            terpakai := http_chunked_terpakai(gadai baca body_teks)
-            kalau (terpakai >= 0) {
-                buf = teks::potong(gadai baca buf, 0, hdr_akhir + terpakai)
-                chunk_selesai = 1
-            } kalau tidak {
-                kalau (putaran >= 64) {
+        kalau (hdr_akhir >= 0) {
+            kalau (http_header_aman_hdr(gadai baca buf, hdr_akhir) == 0) {
+                balik ""
+            }
+            adalah_respons := http_seg_sama_ci(gadai baca buf, 0, 5, "http/")
+            kode_status := 0
+            kalau (adalah_respons == 1) {
+                kode_status = (teks::byte_di(gadai baca buf, 9) - 48) * 100 + (teks::byte_di(gadai baca buf, 10) - 48) * 10 + teks::byte_di(gadai baca buf, 11) - 48
+            }
+            te_jml := http_hitung_header(gadai baca buf, "transfer-encoding")
+            cl_jml := http_hitung_header(gadai baca buf, "content-length")
+            cl := http_ambil_content_length(gadai baca buf)
+            kalau (cl < 0 atau cl > 1048576) {
+                balik ""
+            }
+            kalau (adalah_respons == 1 dan kode_status >= 100 dan kode_status < 200 dan kode_status != 101) {
+                kalau (cl_jml != 0 atau te_jml != 0) {
                     balik ""
                 }
-                ekstra2 := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
-                ne2 := teks::panjang(gadai baca ekstra2)
-                kalau (ne2 == 0) {
+                interim = interim + 1
+                kalau (interim > 4) {
                     balik ""
                 }
-                buf = buf + ekstra2
-                nb = teks::panjang(gadai baca buf)
-                kalau (nb > 1048576) {
-                    balik ""
-                }
+                buf = teks::potong(gadai baca buf, hdr_akhir, nb)
                 putaran = putaran + 1
+            } kalau tidak {
+                kalau (te_jml > 0) {
+                    badan := teks::potong(gadai baca buf, hdr_akhir, nb)
+                    akhir_chunk := http_chunked_akhir(gadai baca badan)
+                    kalau (akhir_chunk == 0 - 1) {
+                        balik ""
+                    }
+                    kalau (akhir_chunk >= 0) {
+                        kalau (hdr_akhir + akhir_chunk != nb) {
+                            balik ""
+                        }
+                        total_chunk := http_chunked_panjang(gadai baca badan)
+                        kalau (total_chunk < 0 atau total_chunk > 1048576) {
+                            balik ""
+                        }
+                        balik buf
+                    }
+                    kalau (nb > 1048576 + 16387) {
+                        balik ""
+                    }
+                } kalau tidak {
+                    kalau (cl_jml > 0) {
+                        target := hdr_akhir + cl
+                        kalau (nb > target) {
+                            balik ""
+                        }
+                        kalau (nb == target) {
+                            balik buf
+                        }
+                    } kalau tidak {
+                        kalau (adalah_respons == 0) {
+                            kalau (nb != hdr_akhir) {
+                                balik ""
+                            }
+                            balik buf
+                        }
+                        kalau (kode_status == 204 atau kode_status == 304 atau kode_status == 101) {
+                            kalau (nb != hdr_akhir) {
+                                balik ""
+                            }
+                            balik buf
+                        }
+                        conn := http_ambil_header(gadai baca buf, "connection")
+                        nc := teks::panjang(gadai baca conn)
+                        tutup := 0
+                        kalau (nc > 0 dan http_seg_sama_ci(gadai baca conn, 0, nc, "close") == 1) {
+                            tutup = 1
+                        }
+                        kalau (http_seg_sama_ci(gadai baca buf, 0, 8, "http/1.0") == 1 dan nc == 0) {
+                            tutup = 1
+                        }
+                        kalau (tutup == 0) {
+                            balik ""
+                        }
+                        kalau (nb - hdr_akhir > 1048576) {
+                            balik ""
+                        }
+                        sisa_tutup_ms := tenggat - waktu::sekarang_ms()
+                        kalau (sisa_tutup_ms <= 0) {
+                            balik ""
+                        }
+                        tunggu_tutup := sisa_tutup_ms
+                        kalau (tunggu_tutup > 250) {
+                            tunggu_tutup = 250
+                        }
+                        siap_tutup := jaringan::tunggu_siap(fd, tunggu_tutup)
+                        kalau (siap_tutup <= 0) {
+                            sudah_baca = 1
+                            putaran = putaran + 1
+                        } kalau tidak {
+                            ekstra_tutup := jaringan::baca(fd)
+                            kalau (teks::panjang(gadai baca ekstra_tutup) == 0) {
+                                balik buf
+                            }
+                            buf = buf + ekstra_tutup
+                            sudah_baca = 1
+                            putaran = putaran + 1
+                        }
+                    }
+                }
+                expect_s := http_ambil_header(gadai baca buf, "expect")
+                kalau (adalah_respons == 0 dan teks::panjang(gadai baca expect_s) > 0 dan interim == 0) {
+                    nl := http_crlf()
+                    kirim100 := jaringan::kirim(fd, "HTTP/1.1 100 Continue" + nl + nl)
+                    kalau (kirim100 <= 0) {
+                        balik ""
+                    }
+                    interim = 1
+                }
             }
         }
-        balik buf
-    }
-    cl_jml := http_hitung_header(gadai baca buf, "content-length")
-    kalau (cl_jml > 0) {
-        kalau (cl > 1048576) {
+        kalau (sudah_baca == 1) {
+            kalau (waktu::sekarang_ms() >= tenggat) {
+                balik ""
+            }
+            sisa_ms := 0
+        } kalau tidak {
+        sisa_ms := tenggat - waktu::sekarang_ms()
+        kalau (sisa_ms <= 0) {
             balik ""
         }
-        target := hdr_akhir + cl
-        selama (nb < target) {
-            kalau (putaran >= 64) {
+        tunggu := sisa_ms
+        kalau (tunggu > 250) {
+            tunggu = 250
+        }
+        siap := jaringan::tunggu_siap(fd, tunggu)
+        kalau (siap <= 0) {
+            putaran = putaran + 1
+        } kalau tidak {
+            ekstra := jaringan::baca(fd)
+            kalau (teks::panjang(gadai baca ekstra) == 0) {
                 balik ""
             }
-            ekstra3 := http_baca_timeout(fd, timeout_ms - (waktu::sekarang_ms() - mulai))
-            ne3 := teks::panjang(gadai baca ekstra3)
-            kalau (ne3 == 0) {
+            buf = buf + ekstra
+            kalau (teks::panjang(gadai baca buf) > 1048576 + 16387) {
                 balik ""
             }
-            buf = buf + ekstra3
-            nb = teks::panjang(gadai baca buf)
             putaran = putaran + 1
         }
-        kalau (nb > target) {
-            balik teks::potong(gadai baca buf, 0, target)
         }
-        balik buf
     }
-
-
-    balik buf
+    balik ""
 }
 
 f http_ambil_auth_skema(gadai baca req: teks, gadai baca skema: teks) hasil teks {
@@ -240,14 +275,25 @@ f http_redirect_aman(gadai baca lokasi: teks) hasil teks {
     idx_c := 0
     selama (idx_c < n_raw) {
         bc := teks::byte_di(gadai baca lokasi, idx_c)
-        kalau (bc <= 32) {
+        kalau (bc < 32) {
             balik "/"
         }
         kalau (bc == 127) {
             balik "/"
         }
-        kalau (bc == 92) {
+        kalau (bc == 92 atau bc == 32 atau bc == 34 atau bc == 60 atau bc == 62) {
             balik "/"
+        }
+        kalau (bc == 37) {
+            kalau (idx_c + 2 >= n_raw) {
+                balik "/"
+            }
+            kalau (http_hex_byte_kecil(teks::byte_di(gadai baca lokasi, idx_c + 1)) < 0) {
+                balik "/"
+            }
+            kalau (http_hex_byte_kecil(teks::byte_di(gadai baca lokasi, idx_c + 2)) < 0) {
+                balik "/"
+            }
         }
         idx_c = idx_c + 1
     }
@@ -291,6 +337,9 @@ f rate_hitung_boleh(terakhir_ms: angka, skrg_ms: angka, jendela_ms: angka, hitun
 
 
     kalau (jendela_ms <= 0 atau batas <= 0 atau hitung < 0) {
+        balik 0
+    }
+    kalau (skrg_ms < terakhir_ms) {
         balik 0
     }
     selisih := skrg_ms - terakhir_ms

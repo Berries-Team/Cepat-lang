@@ -1,0 +1,64 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <kripto>
+masukan <jaringan>
+masukan "../stdlib/jaringan/klien.vu"
+masukan "../stdlib/jaringan/dns.vu"
+masukan "../stdlib/jaringan/dns_klien.vu"
+f b2(v: angka) hasil teks {
+    balik teks::dari_byte(v / 256) + teks::dari_byte(v % 256)
+}
+f b4(v: angka) hasil teks {
+    balik b2(v / 65536) + b2(v % 65536)
+}
+f paket(gadai baca jawaban: teks, an: angka) hasil teks {
+    p := b2(4660) + b2(33152) + b2(1) + b2(an) + b2(0) + b2(0)
+    p = p + dns_encode_nama("contoh.id") + b2(1) + b2(1)
+    balik p + jawaban
+}
+f rr(gadai baca owner: teks, tipe: angka, ttl: angka, gadai baca rdata: teks) hasil teks {
+    balik owner + b2(tipe) + b2(1) + b4(ttl) + b2(teks::panjang(gadai baca rdata)) + rdata
+}
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris("OK " + nama)
+        balik 0
+    }
+    arus::baris("GAGAL " + nama)
+    balik 1
+}
+fu() hasil angka {
+    gagal := 0
+    ptr := teks::dari_byte(192) + teks::dari_byte(12)
+    ip := teks::dari_byte(1) + teks::dari_byte(2) + teks::dari_byte(3) + teks::dari_byte(4)
+    baik := paket(rr(gadai baca ptr, 1, 300, gadai baca ip), 1)
+    gagal = gagal + cek("dns baik aman", dns_respons_aman(gadai baca baik, 4660, "contoh.id") == 1)
+    gagal = gagal + cek("dns baik ip", dns_baca_ip_a(gadai baca baik) == "1.2.3.4")
+    asing := paket(rr(dns_encode_nama("jahat.id"), 1, 300, gadai baca ip), 1)
+    gagal = gagal + cek("dns owner asing tolak", dns_respons_aman(gadai baca asing, 4660, "contoh.id") == 0)
+    gagal = gagal + cek("dns owner asing ip kosong", dns_baca_ip_a(gadai baca asing) == "")
+    ttl0 := paket(rr(gadai baca ptr, 1, 0, gadai baca ip), 1)
+    gagal = gagal + cek("dns ttl0 tolak", dns_respons_aman(gadai baca ttl0, 4660, "contoh.id") == 0)
+    gagal = gagal + cek("dns ttl0 ip kosong", dns_baca_ip_a(gadai baca ttl0) == "")
+    target := dns_encode_nama("target.id")
+    rantai := paket(rr(gadai baca ptr, 5, 300, gadai baca target) + rr(gadai baca target, 1, 300, gadai baca ip), 2)
+    gagal = gagal + cek("dns cname rantai aman", dns_respons_aman(gadai baca rantai, 4660, "contoh.id") == 1)
+    gagal = gagal + cek("dns cname rantai ip", dns_baca_ip_a(gadai baca rantai) == "1.2.3.4")
+    cname_asing := paket(rr(gadai baca ptr, 5, 300, gadai baca target) + rr(dns_encode_nama("lain.id"), 1, 300, gadai baca ip), 2)
+    gagal = gagal + cek("dns cname ip asing tolak", dns_respons_aman(gadai baca cname_asing, 4660, "contoh.id") == 0)
+    gagal = gagal + cek("dns cname ip asing kosong", dns_baca_ip_a(gadai baca cname_asing) == "")
+    kosong := teks::dari_byte(0)
+    cname_kosong := paket(rr(gadai baca ptr, 5, 300, gadai baca kosong) + rr(gadai baca kosong, 1, 300, gadai baca ip), 2)
+    gagal = gagal + cek("dns cname kosong tolak", dns_respons_aman(gadai baca cname_kosong, 4660, "contoh.id") == 0)
+    gagal = gagal + cek("dns cname kosong ip kosong", dns_baca_ip_a(gadai baca cname_kosong) == "")
+    cname_saja := paket(rr(gadai baca ptr, 5, 300, gadai baca target), 1)
+    gagal = gagal + cek("dns cname tanpa a ip kosong", dns_baca_ip_a(gadai baca cname_saja) == "")
+    putaran := paket(rr(gadai baca ptr, 5, 300, gadai baca target) + rr(gadai baca target, 5, 300, gadai baca ptr), 2)
+    gagal = gagal + cek("dns cname putaran tolak", dns_respons_aman(gadai baca putaran, 4660, "contoh.id") == 0)
+    kalau (gagal == 0) {
+        arus::baris("SEMUA OK")
+    }
+    balik gagal
+}

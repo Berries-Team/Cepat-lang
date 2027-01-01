@@ -74,16 +74,16 @@ f situs_ws_bingkai_total(gadai baca buf: teks, wajib_mask: angka, maks_payload: 
         balik 0 - 1
     }
     op_ok := 0
-    kalau (opcode == 0 atau opcode == 1 atau opcode == 2 atau opcode == 8) {
+    kalau (opcode == 0 atau opcode == 1 atau opcode == 2) {
         op_ok = 1
     }
-    kalau (opcode == 9 atau opcode == 10) {
+    kalau (opcode == 8 atau opcode == 9 atau opcode == 10) {
         op_ok = 1
+        kalau (fin == 0) {
+            balik 0 - 1
+        }
     }
     kalau (op_ok == 0) {
-        balik 0 - 1
-    }
-    kalau (opcode >= 8 dan fin == 0) {
         balik 0 - 1
     }
     kalau (n < 2) {
@@ -95,6 +95,9 @@ f situs_ws_bingkai_total(gadai baca buf: teks, wajib_mask: angka, maks_payload: 
     kalau (b1 >= 128) {
         masked = 1
         len = b1 - 128
+    }
+    kalau (wajib_mask != 0 dan wajib_mask != 1 dan wajib_mask != 2) {
+        balik 0 - 1
     }
     kalau (wajib_mask == 1 dan masked == 0) {
         balik 0 - 1
@@ -157,15 +160,31 @@ f situs_ws_bingkai_total(gadai baca buf: teks, wajib_mask: angka, maks_payload: 
 }
 
 
+f situs_ws_bingkai_fin(gadai baca frame: teks) hasil angka {
+    kalau (situs_ws_bingkai_total(gadai baca frame, 2, 1048576) != teks::panjang(gadai baca frame)) {
+        balik 0 - 1
+    }
+    balik ws_frame_fin(gadai baca frame)
+}
+
 f situs_ws_bingkai_opcode(gadai baca frame: teks) hasil angka {
+    kalau (situs_ws_bingkai_total(gadai baca frame, 2, 1048576) != teks::panjang(gadai baca frame)) {
+        balik 0 - 1
+    }
     balik ws_baca_opcode(gadai baca frame)
 }
 
-
-f situs_ws_bingkai_payload(gadai baca frame: teks) hasil teks {
-    muatan := ws_baca_payload(gadai baca frame)
+f situs_ws_bingkai_payload_mode(gadai baca frame: teks, mode_mask: angka) hasil teks {
+    wajib := mode_mask
+    kalau (mode_mask == 2) {
+        wajib = 2
+    }
+    kalau (situs_ws_bingkai_total(gadai baca frame, wajib, 1048576) != teks::panjang(gadai baca frame)) {
+        balik ""
+    }
+    muatan := ws_baca_payload_mode(gadai baca frame, mode_mask)
     op := ws_baca_opcode(gadai baca frame)
-    kalau (op == 1 dan ws_baca_fin(gadai baca frame) == 1 dan ws_utf8_valid(gadai baca muatan) == 0) {
+    kalau (op == 1 dan ws_frame_fin(gadai baca frame) == 1 dan ws_utf8_valid(gadai baca muatan) == 0) {
         balik ""
     }
     kalau (op == 8 dan teks::panjang(gadai baca muatan) >= 2) {
@@ -181,6 +200,154 @@ f situs_ws_bingkai_payload(gadai baca frame: teks) hasil teks {
     balik muatan
 }
 
+f situs_ws_bingkai_payload(gadai baca frame: teks) hasil teks {
+    balik situs_ws_bingkai_payload_mode(gadai baca frame, 2)
+}
+
+f situs_ws_bingkai_payload_klien(gadai baca frame: teks) hasil teks {
+    balik situs_ws_bingkai_payload_mode(gadai baca frame, 1)
+}
+
+f situs_ws_rakit_ajaib() hasil angka {
+    balik 1397969748
+}
+
+f situs_ws_rakit_buat(maks_pesan: angka) hasil angka {
+    kalau (maks_pesan < 1 atau maks_pesan > 1048576) {
+        balik 0
+    }
+    r := mem::alok(1048832)
+    kalau (r == 0) {
+        balik 0
+    }
+    i := 0
+    selama (i < 256) {
+        w := mem::tulis_u64(r, i, 0)
+        i = i + 8
+    }
+    w0 := mem::tulis_u64(r, 0, situs_ws_rakit_ajaib())
+    w1 := mem::tulis_u64(r, 24, maks_pesan)
+    balik r
+}
+
+f situs_ws_rakit_sah(r: angka) hasil angka {
+    kalau (r == 0 atau mem::baca_u64(r, 0) != situs_ws_rakit_ajaib()) {
+        balik 0
+    }
+    balik 1
+}
+
+f situs_ws_rakit_reset(r: angka) hasil angka {
+    kalau (situs_ws_rakit_sah(r) == 0) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(r, 8, 0)
+    w2 := mem::tulis_u64(r, 16, 0)
+    w3 := mem::tulis_u64(r, 32, 0)
+    balik 0
+}
+
+f situs_ws_rakit_bebas(r: angka) hasil angka {
+    kalau (situs_ws_rakit_sah(r) == 0) {
+        balik 0 - 1
+    }
+    pj := mem::baca_u64(r, 16)
+    i := 0
+    selama (i < pj) {
+        w := mem::tulis_u8(r, 256 + i, 0)
+        i = i + 1
+    }
+    w0 := mem::tulis_u64(r, 0, 0)
+    balik mem::bebas(r, 1048832)
+}
+
+f situs_ws_rakit_opcode(r: angka) hasil angka {
+    kalau (situs_ws_rakit_sah(r) == 0) {
+        balik 0 - 1
+    }
+    balik mem::baca_u64(r, 32)
+}
+
+f situs_ws_rakit_pesan(r: angka) hasil teks {
+    kalau (situs_ws_rakit_sah(r) == 0) {
+        balik ""
+    }
+    pj := mem::baca_u64(r, 16)
+    kalau (pj < 0 atau pj > mem::baca_u64(r, 24)) {
+        balik ""
+    }
+    kalau (pj == 0) {
+        balik ""
+    }
+    out := teks::dari_mem(r + 256, pj)
+    kalau (teks::panjang(gadai baca out) != pj) {
+        balik ""
+    }
+    balik out
+}
+
+f situs_ws_rakit_umpan(r: angka, gadai baca frame: teks) hasil angka {
+    kalau (situs_ws_rakit_sah(r) == 0) {
+        balik 0 - 1
+    }
+    maks := mem::baca_u64(r, 24)
+    kalau (situs_ws_bingkai_total(gadai baca frame, 1, maks) != teks::panjang(gadai baca frame)) {
+        reset := situs_ws_rakit_reset(r)
+        balik 0 - 1
+    }
+    op := ws_baca_opcode(gadai baca frame)
+    fin := ws_frame_fin(gadai baca frame)
+    muatan := situs_ws_bingkai_payload_klien(gadai baca frame)
+    pj_muatan := teks::panjang(gadai baca muatan)
+    kalau (op >= 8) {
+        kalau (op == 8 dan pj_muatan == 1) {
+            reset2 := situs_ws_rakit_reset(r)
+            balik 0 - 1
+        }
+        balik 2
+    }
+    keadaan_op := mem::baca_u64(r, 8)
+    terkumpul := mem::baca_u64(r, 16)
+    kalau (op == 1 atau op == 2) {
+        kalau (keadaan_op != 0) {
+            reset3 := situs_ws_rakit_reset(r)
+            balik 0 - 1
+        }
+        terkumpul = 0
+        w_op := mem::tulis_u64(r, 8, op)
+        w_selesai_op := mem::tulis_u64(r, 32, op)
+    } kalau tidak {
+        kalau (keadaan_op == 0) {
+            reset4 := situs_ws_rakit_reset(r)
+            balik 0 - 1
+        }
+    }
+    kalau (terkumpul + pj_muatan > maks) {
+        reset5 := situs_ws_rakit_reset(r)
+        balik 0 - 1
+    }
+    i := 0
+    selama (i < pj_muatan) {
+        w := mem::tulis_u8(r, 256 + terkumpul + i, teks::byte_di(gadai baca muatan, i))
+        i = i + 1
+    }
+    terkumpul = terkumpul + pj_muatan
+    w_pj := mem::tulis_u64(r, 16, terkumpul)
+    kalau (fin == 0) {
+        balik 0
+    }
+    pesan_op := mem::baca_u64(r, 8)
+    w_selesai := mem::tulis_u64(r, 32, pesan_op)
+    w_keadaan := mem::tulis_u64(r, 8, 0)
+    kalau (pesan_op == 1) {
+        pesan := situs_ws_rakit_pesan(r)
+        kalau (teks::panjang(gadai baca pesan) != terkumpul atau ws_utf8_valid(gadai baca pesan) == 0) {
+            reset6 := situs_ws_rakit_reset(r)
+            balik 0 - 1
+        }
+    }
+    balik 1
+}
 
 f situs_ws_sisa(gadai baca buf: teks, total: angka) hasil teks {
     n := teks::panjang(gadai baca buf)
@@ -193,6 +360,20 @@ f situs_ws_sisa(gadai baca buf: teks, total: angka) hasil teks {
 
 f situs_ws_bingkai_biner(gadai baca payload: teks) hasil teks {
     balik ws_frame_bangun(130, gadai baca payload)
+}
+
+f situs_ws_bingkai_fragmen(opcode: angka, fin: angka, gadai baca payload: teks) hasil teks {
+    kalau (opcode != 0 dan opcode != 1 dan opcode != 2) {
+        balik ""
+    }
+    kalau (fin != 0 dan fin != 1) {
+        balik ""
+    }
+    byte_op := opcode
+    kalau (fin == 1) {
+        byte_op = opcode + 128
+    }
+    balik ws_frame_bangun(byte_op, gadai baca payload)
 }
 
 f situs_ws_bingkai_teks(gadai baca pesan: teks) hasil teks {

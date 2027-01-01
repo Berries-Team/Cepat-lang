@@ -28,30 +28,17 @@ f rx3_buat(gadai baca pola: teks) hasil angka {
         balik 0
     }
     wk := mem::tulis_u64(kotak, 8, 0)
-    kalau (rx3_pola_aman(gadai baca pola) == 0) {
-        bk0 := mem::bebas(kotak, 16)
-        b0 := mem::bebas(h, total)
-        balik 0
-    }
-    r := rx3_kompilasi_alt(h, gadai baca pola, 0, n, kotak)
+    r := rx3_kompilasi_alt(h, gadai baca pola, 0, n, kotak, 0)
     pos := mem::baca_u64(kotak, 8)
     bk := mem::bebas(kotak, 16)
-    kalau (r < 0 atau pos != n atau mem::baca_u64(h, 80) != 0) {
+    kalau (r < 0 atau pos != n atau mem::baca_u64(h, 128) != 0) {
         b2 := mem::bebas(h, total)
         balik 0
     }
     mulai := mem::baca_u64(h, 40)
     outs := mem::baca_u64(h, 48)
     cocok_pc := rx3_emit(h, 9, 0)
-    kalau (cocok_pc < 0 atau mem::baca_u64(h, 80) != 0) {
-        b3 := mem::bebas(h, total)
-        balik 0
-    }
     p := rx3_patch(h, outs, cocok_pc)
-    kalau (p < 0) {
-        b4 := mem::bebas(h, total)
-        balik 0
-    }
     w8 := mem::tulis_u64(h, 56, mulai)
     balik h
 }
@@ -75,8 +62,8 @@ f rx3_bebas(h: angka) hasil angka {
 f rx3_emit(h: angka, op: angka, arg: angka) hasil angka {
     pc := mem::baca_u64(h, 8)
     kalau (pc >= 1024) {
-        wg := mem::tulis_u64(h, 80, 1)
-        balik 0 - 1
+        wg := mem::tulis_u64(h, 128, 1)
+        balik 1023
     }
     a := h + 1024 + pc * 32
     w0 := mem::tulis_u64(a, 0, op)
@@ -87,16 +74,12 @@ f rx3_emit(h: angka, op: angka, arg: angka) hasil angka {
     balik pc
 }
 f rx3_instr(h: angka, pc: angka) hasil angka {
-    kalau (pc < 0 atau pc >= 1024) {
-        wg := mem::tulis_u64(h, 80, 1)
-        balik h + 1024
-    }
     balik h + 1024 + pc * 32
 }
 f rx3_out_baru(h: angka, pc: angka, bidang: angka, berikut: angka) hasil angka {
     idx := mem::baca_u64(h, 16)
-    kalau (idx >= 2048 atau pc < 0 atau pc >= 1024) {
-        wg := mem::tulis_u64(h, 80, 1)
+    kalau (idx >= 2048) {
+        wg := mem::tulis_u64(h, 128, 1)
         balik 0 - 1
     }
     a := h + 33792 + idx * 24
@@ -107,18 +90,18 @@ f rx3_out_baru(h: angka, pc: angka, bidang: angka, berikut: angka) hasil angka {
     balik idx
 }
 f rx3_patch(h: angka, outs: angka, tujuan: angka) hasil angka {
-    kalau (tujuan < 0 atau tujuan >= 1024) {
-        wg := mem::tulis_u64(h, 80, 1)
-        balik 0 - 1
-    }
     kini := outs
     selama (kini >= 0) {
         kalau (kini >= 2048) {
-            wg2 := mem::tulis_u64(h, 80, 1)
+            wg := mem::tulis_u64(h, 128, 1)
             balik 0 - 1
         }
         a := h + 33792 + kini * 24
         pc := mem::baca_u64(a, 0)
+        kalau (pc < 0 atau pc >= 1024) {
+            wg2 := mem::tulis_u64(h, 128, 1)
+            balik 0 - 1
+        }
         bidang := mem::baca_u64(a, 8)
         berikut := mem::baca_u64(a, 16)
         ia := rx3_instr(h, pc)
@@ -139,7 +122,7 @@ f rx3_frag(h: angka, mulai: angka, outs: angka) hasil angka {
 f rx3_kelas_baru(h: angka, neg: angka) hasil angka {
     idx := mem::baca_u64(h, 24)
     kalau (idx >= 64) {
-        wg := mem::tulis_u64(h, 80, 1)
+        wg := mem::tulis_u64(h, 128, 1)
         balik 0 - 1
     }
     a := h + 82944 + idx * 144
@@ -149,14 +132,13 @@ f rx3_kelas_baru(h: angka, neg: angka) hasil angka {
     balik idx
 }
 f rx3_kelas_tambah(h: angka, kelas: angka, lo: angka, hi: angka) hasil angka {
-    kalau (kelas < 0 atau kelas >= 64 atau lo < 0 atau hi > 255 atau lo > hi) {
-        wg := mem::tulis_u64(h, 80, 1)
+    kalau (kelas < 0 atau kelas >= 64 atau lo > hi) {
+        wg := mem::tulis_u64(h, 128, 1)
         balik 0 - 1
     }
     a := h + 82944 + kelas * 144
     jml := mem::baca_u64(a, 8)
     kalau (jml >= 16) {
-        wg2 := mem::tulis_u64(h, 80, 1)
         balik 0 - 1
     }
     alamat := a + 16 + jml * 8
@@ -177,7 +159,10 @@ f rx3_kelas_isi(h: angka, kelas: angka, jenis: angka) hasil angka {
     r3 := rx3_kelas_tambah(h, kelas, 9, 13)
     balik rx3_kelas_tambah(h, kelas, 32, 32)
 }
-f rx3_kompilasi_alt(h: angka, gadai baca pola: teks, pos: angka, akhir: angka, kotak: angka) hasil angka {
+f rx3_kompilasi_alt(h: angka, gadai baca pola: teks, pos: angka, akhir: angka, kotak: angka, dalam: angka) hasil angka {
+    kalau (dalam > 128) {
+        balik 0 - 1
+    }
     r := rx3_kompilasi_rangkai(h, gadai baca pola, pos, akhir, kotak)
     kalau (r < 0) {
         balik 0 - 1
@@ -187,7 +172,7 @@ f rx3_kompilasi_alt(h: angka, gadai baca pola: teks, pos: angka, akhir: angka, k
     p := mem::baca_u64(kotak, 8)
     kalau (p < akhir dan teks::byte_di(gadai baca pola, p) == 124) {
         wk := mem::tulis_u64(kotak, 8, p + 1)
-        r2 := rx3_kompilasi_alt(h, gadai baca pola, p + 1, akhir, kotak)
+        r2 := rx3_kompilasi_alt(h, gadai baca pola, p + 1, akhir, kotak, dalam + 1)
         kalau (r2 < 0) {
             balik 0 - 1
         }
@@ -361,9 +346,6 @@ f rx3_teks_angka(gadai baca s: teks) hasil angka {
             balik 0 - 1
         }
         v = v * 10 + b - 48
-        kalau (v > 1000) {
-            balik 0 - 1
-        }
         i = i + 1
     }
     balik v
@@ -445,7 +427,7 @@ f rx3_kompilasi_atom(h: angka, gadai baca pola: teks, akhir: angka, kotak: angka
         wg := mem::tulis_u64(h, 64, grup)
         simpan_awal := rx3_emit(h, 6, grup * 2)
         wk := mem::tulis_u64(kotak, 8, p + 1)
-        r := rx3_kompilasi_alt(h, gadai baca pola, p + 1, akhir, kotak)
+        r := rx3_kompilasi_alt(h, gadai baca pola, p + 1, akhir, kotak, 0)
         kalau (r < 0) {
             balik 0 - 1
         }
@@ -508,13 +490,7 @@ f rx3_kompilasi_atom(h: angka, gadai baca pola: teks, akhir: angka, kotak: angka
             wk6 := mem::tulis_u64(kotak, 8, p + 2)
             balik 0
         }
-        kalau (e >= 48 dan e <= 57) {
-            balik 0 - 1
-        }
-        kalau (e >= 65 dan e <= 90 dan e != 68 dan e != 83 dan e != 87) {
-            balik 0 - 1
-        }
-        kalau (e >= 97 dan e <= 122 dan e != 100 dan e != 110 dan e != 114 dan e != 115 dan e != 116 dan e != 119) {
+        kalau (((e >= 48 dan e <= 57) atau (e >= 65 dan e <= 90) atau (e >= 97 dan e <= 122)) dan e != 110 dan e != 116 dan e != 114) {
             balik 0 - 1
         }
         nilai := e
@@ -570,6 +546,9 @@ f rx3_kompilasi_kelas(h: angka, gadai baca pola: teks, akhir: angka, kotak: angk
                 p = p + 2
                 lo = 0 - 1
             } kalau tidak {
+                kalau (((e >= 48 dan e <= 57) atau (e >= 65 dan e <= 90) atau (e >= 97 dan e <= 122)) dan e != 110 dan e != 116 dan e != 114) {
+                    balik 0 - 1
+                }
                 lo = e
                 langkah = 2
             }
@@ -577,25 +556,8 @@ f rx3_kompilasi_kelas(h: angka, gadai baca pola: teks, akhir: angka, kotak: angk
         kalau (lo >= 0) {
             kalau (p + langkah + 1 < akhir dan teks::byte_di(gadai baca pola, p + langkah) == 45 dan teks::byte_di(gadai baca pola, p + langkah + 1) != 93) {
                 hi := teks::byte_di(gadai baca pola, p + langkah + 1)
-                langkah_hi := 1
-                kalau (hi == 92) {
-                    kalau (p + langkah + 2 >= akhir) {
-                        balik 0 - 1
-                    }
-                    hi = teks::byte_di(gadai baca pola, p + langkah + 2)
-                    kalau (hi == 100 atau hi == 119 atau hi == 115 atau hi == 68 atau hi == 87 atau hi == 83) {
-                        balik 0 - 1
-                    }
-                    kalau (hi == 110) { hi = 10 }
-                    kalau (hi == 116) { hi = 9 }
-                    kalau (hi == 114) { hi = 13 }
-                    langkah_hi = 2
-                }
-                kalau (hi < lo) {
-                    balik 0 - 1
-                }
                 r2 := rx3_kelas_tambah(h, kelas, lo, hi)
-                p = p + langkah + 1 + langkah_hi
+                p = p + langkah + 2
             } kalau tidak {
                 r3 := rx3_kelas_tambah(h, kelas, lo, lo)
                 p = p + langkah
@@ -621,116 +583,250 @@ f rx3_grup_jumlah(h: angka) hasil angka {
 f rx3_tangkap_alamat(h: angka, slot: angka) hasil angka {
     balik h + 512 + slot * 8
 }
-f rx3_vm(h: angka, pc: angka, gadai baca s: teks, ti: angka, n: angka) hasil angka {
-    kalau (pc < 0 atau pc >= 1024 atau ti < 0 atau ti > n) {
+f rx3_tumpuk_pastikan(h: angka, perlu: angka) hasil angka {
+    kap := mem::baca_u64(h, 88)
+    kalau (kap >= perlu) {
+        balik 0
+    }
+    kap_baru := kap * 2
+    kalau (kap_baru < 256) {
+        kap_baru = 256
+    }
+    selama (kap_baru < perlu) {
+        kap_baru = kap_baru * 2
+    }
+    baru := mem::alok(kap_baru * 176)
+    kalau (baru == 0) {
         balik 0 - 1
     }
-    dalam := mem::baca_u64(h, 88)
-    kalau (dalam >= 8192) {
-        balik 0 - 2
+    lama := mem::baca_u64(h, 80)
+    jml := mem::baca_u64(h, 96)
+    i := 0
+    selama (i < jml * 22) {
+        w := mem::tulis_u64(baru, i * 8, mem::baca_u64(lama, i * 8))
+        i = i + 1
     }
-    w := mem::tulis_u64(h, 88, dalam + 1)
-    r := rx3_vm_inti(h, pc, gadai baca s, ti, n)
-    w2 := mem::tulis_u64(h, 88, dalam)
-    balik r
+    kalau (lama != 0) {
+        bb := mem::bebas(lama, kap * 176)
+    }
+    w0 := mem::tulis_u64(h, 80, baru)
+    w1 := mem::tulis_u64(h, 88, kap_baru)
+    balik 0
 }
-f rx3_vm_inti(h: angka, pc: angka, gadai baca s: teks, ti: angka, n: angka) hasil angka {
-    anggaran := mem::baca_u64(h, 32)
-    kalau (anggaran <= 0) {
-        balik 0 - 2
-    }
-    w0 := mem::tulis_u64(h, 32, anggaran - 1)
-    ia := h + 1024 + pc * 32
-    op := mem::baca_u64(ia, 0)
-    arg := mem::baca_u64(ia, 8)
-    x := mem::baca_u64(ia, 16)
-    y := mem::baca_u64(ia, 24)
-    kalau (op == 9) {
-        balik ti
-    }
-    kalau (op == 1) {
-        kalau (ti < n dan teks::byte_di(gadai baca s, ti) == arg) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
-        }
+f rx3_dorong(h: angka, pc: angka, ti: angka) hasil angka {
+    jml := mem::baca_u64(h, 96)
+    kalau (rx3_tumpuk_pastikan(h, jml + 1) < 0) {
         balik 0 - 1
     }
-    kalau (op == 2) {
-        kalau (ti < n dan teks::byte_di(gadai baca s, ti) != 10) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
-        }
+    basis := mem::baca_u64(h, 80) + jml * 176
+    w0 := mem::tulis_u64(basis, 0, pc)
+    w1 := mem::tulis_u64(basis, 8, ti)
+    i := 0
+    selama (i < 20) {
+        w := mem::tulis_u64(basis, 16 + i * 8, mem::baca_u64(rx3_tangkap_alamat(h, i), 0))
+        i = i + 1
+    }
+    w2 := mem::tulis_u64(h, 96, jml + 1)
+    balik 0
+}
+f rx3_kunjung_tumbuh(h: angka) hasil angka {
+    kap := mem::baca_u64(h, 112)
+    kap_baru := kap * 2
+    kalau (kap_baru < 1024) {
+        kap_baru = 1024
+    }
+    baru := mem::alok(kap_baru * 16)
+    kalau (baru == 0) {
         balik 0 - 1
     }
-    kalau (op == 3) {
-        kalau (ti >= n) {
-            balik 0 - 1
-        }
-        b := teks::byte_di(gadai baca s, ti)
-        ka := h + 82944 + arg * 144
-        neg := mem::baca_u64(ka, 0)
-        jml := mem::baca_u64(ka, 8)
-        cocok := 0
-        i := 0
-        selama (i < jml) {
-            alamat := ka + 16 + i * 8
-            pasangan := mem::baca_u64(alamat, 0)
-            lo := pasangan % 256
-            hi := pasangan / 256
-            kalau (arg < 0 atau arg >= 64) {
-            balik 0 - 1
-        }
-        kalau (b >= lo dan b <= hi) {
-                cocok = 1
-                i = jml
-            } kalau tidak {
-                i = i + 1
+    i := 0
+    selama (i < kap_baru * 2) {
+        w := mem::tulis_u64(baru, i * 8, 0)
+        i = i + 1
+    }
+    lama := mem::baca_u64(h, 104)
+    j := 0
+    selama (j < kap) {
+        pc1 := mem::baca_u64(lama, j * 16)
+        kalau (pc1 != 0) {
+            ti1 := mem::baca_u64(lama, j * 16 + 8)
+            slot := bit::and(pc1 * 2654435761 + ti1 * 40503, kap_baru - 1)
+            selama (mem::baca_u64(baru, slot * 16) != 0) {
+                slot = bit::and(slot + 1, kap_baru - 1)
             }
+            w0 := mem::tulis_u64(baru, slot * 16, pc1)
+            w1 := mem::tulis_u64(baru, slot * 16 + 8, ti1)
         }
-        kalau (neg == 1) {
-            cocok = 1 - cocok
-        }
-        kalau (cocok == 1) {
-            balik rx3_vm(h, x, gadai baca s, ti + 1, n)
-        }
-        balik 0 - 1
+        j = j + 1
     }
-    kalau (op == 5) {
-        balik rx3_vm(h, x, gadai baca s, ti, n)
+    kalau (lama != 0) {
+        bb := mem::bebas(lama, kap * 16)
     }
-    kalau (op == 7) {
-        kalau (ti == 0) {
-            balik rx3_vm(h, x, gadai baca s, ti, n)
+    w2 := mem::tulis_u64(h, 104, baru)
+    w3 := mem::tulis_u64(h, 112, kap_baru)
+    balik 0
+}
+f rx3_kunjung(h: angka, pc: angka, ti: angka) hasil angka {
+    kap := mem::baca_u64(h, 112)
+    jml := mem::baca_u64(h, 120)
+    kalau (kap == 0 atau jml * 10 >= kap * 7) {
+        kalau (rx3_kunjung_tumbuh(h) < 0) {
+            balik 0 - 1
         }
-        balik 0 - 1
+        kap = mem::baca_u64(h, 112)
     }
-    kalau (op == 8) {
-        kalau (ti == n) {
-            balik rx3_vm(h, x, gadai baca s, ti, n)
+    tabel := mem::baca_u64(h, 104)
+    slot := bit::and((pc + 1) * 2654435761 + (ti + 1) * 40503, kap - 1)
+    selama (1 == 1) {
+        pc1 := mem::baca_u64(tabel, slot * 16)
+        kalau (pc1 == 0) {
+            w0 := mem::tulis_u64(tabel, slot * 16, pc + 1)
+            w1 := mem::tulis_u64(tabel, slot * 16 + 8, ti + 1)
+            w2 := mem::tulis_u64(h, 120, jml + 1)
+            balik 0
         }
-        balik 0 - 1
+        kalau (pc1 == pc + 1 dan mem::baca_u64(tabel, slot * 16 + 8) == ti + 1) {
+            balik 1
+        }
+        slot = bit::and(slot + 1, kap - 1)
     }
-    kalau (op == 6) {
-        alamat := rx3_tangkap_alamat(h, arg)
-        lama := mem::baca_u64(alamat, 0)
-        w1 := mem::tulis_u64(alamat, 0, ti)
-        r := rx3_vm(h, x, gadai baca s, ti, n)
-        kalau (r < 0) {
-            w2 := mem::tulis_u64(alamat, 0, lama)
-        }
-        balik r
-    }
-    kalau (op == 4) {
-        r2 := rx3_vm(h, x, gadai baca s, ti, n)
-        kalau (r2 >= 0) {
-            balik r2
-        }
-        kalau (r2 == 0 - 2) {
+    balik 0
+}
+f rx3_vm(h: angka, pc_awal: angka, gadai baca s: teks, ti_awal: angka, n: angka) hasil angka {
+    pc := pc_awal
+    ti := ti_awal
+    w0 := mem::tulis_u64(h, 96, 0)
+    selama (1 == 1) {
+        anggaran := mem::baca_u64(h, 32)
+        kalau (anggaran <= 0) {
             balik 0 - 2
         }
-        balik rx3_vm(h, y, gadai baca s, ti, n)
+        w1 := mem::tulis_u64(h, 32, anggaran - 1)
+        gagal := 0
+        kalau (pc < 0 atau pc >= mem::baca_u64(h, 8)) {
+            gagal = 1
+        } kalau tidak {
+            ia := h + 1024 + pc * 32
+            op := mem::baca_u64(ia, 0)
+            arg := mem::baca_u64(ia, 8)
+            x := mem::baca_u64(ia, 16)
+            y := mem::baca_u64(ia, 24)
+            kalau (op == 9) {
+                balik ti
+            }
+            kalau (op == 1) {
+                kalau (ti < n dan teks::byte_di(gadai baca s, ti) == arg) {
+                    pc = x
+                    ti = ti + 1
+                } kalau tidak {
+                    gagal = 1
+                }
+            }
+            kalau (op == 2) {
+                kalau (ti < n dan teks::byte_di(gadai baca s, ti) != 10) {
+                    pc = x
+                    ti = ti + 1
+                } kalau tidak {
+                    gagal = 1
+                }
+            }
+            kalau (op == 3) {
+                kalau (ti >= n atau arg < 0 atau arg >= 64) {
+                    gagal = 1
+                } kalau tidak {
+                    b := teks::byte_di(gadai baca s, ti)
+                    ka := h + 82944 + arg * 144
+                    neg := mem::baca_u64(ka, 0)
+                    jml := mem::baca_u64(ka, 8)
+                    cocok := 0
+                    i := 0
+                    selama (i < jml) {
+                        pasangan := mem::baca_u64(ka + 16 + i * 8, 0)
+                        lo := pasangan % 256
+                        hi := pasangan / 256
+                        kalau (b >= lo dan b <= hi) {
+                            cocok = 1
+                            i = jml
+                        } kalau tidak {
+                            i = i + 1
+                        }
+                    }
+                    kalau (neg == 1) {
+                        cocok = 1 - cocok
+                    }
+                    kalau (cocok == 1) {
+                        pc = x
+                        ti = ti + 1
+                    } kalau tidak {
+                        gagal = 1
+                    }
+                }
+            }
+            kalau (op == 4 atau op == 5 atau op == 6 atau op == 7 atau op == 8) {
+                kunjung := rx3_kunjung(h, pc, ti)
+                kalau (kunjung < 0) {
+                    balik 0 - 2
+                }
+                kalau (kunjung == 1) {
+                    gagal = 1
+                } kalau tidak {
+                    kalau (op == 4) {
+                        kalau (rx3_dorong(h, y, ti) < 0) {
+                            balik 0 - 2
+                        }
+                        pc = x
+                    }
+                    kalau (op == 5) {
+                        pc = x
+                    }
+                    kalau (op == 7) {
+                        kalau (ti == 0) {
+                            pc = x
+                        } kalau tidak {
+                            gagal = 1
+                        }
+                    }
+                    kalau (op == 8) {
+                        kalau (ti == n) {
+                            pc = x
+                        } kalau tidak {
+                            gagal = 1
+                        }
+                    }
+                    kalau (op == 6) {
+                        kalau (arg < 0 atau arg >= 20) {
+                            gagal = 1
+                        } kalau tidak {
+                            alamat := rx3_tangkap_alamat(h, arg)
+                            w2 := mem::tulis_u64(alamat, 0, ti)
+                            pc = x
+                        }
+                    }
+                }
+            }
+            kalau (op < 1 atau op > 9) {
+                gagal = 1
+            }
+        }
+        kalau (gagal == 1) {
+            jml_tumpuk := mem::baca_u64(h, 96)
+            kalau (jml_tumpuk == 0) {
+                balik 0 - 1
+            }
+            basis := mem::baca_u64(h, 80) + (jml_tumpuk - 1) * 176
+            pc = mem::baca_u64(basis, 0)
+            ti = mem::baca_u64(basis, 8)
+            i2 := 0
+            selama (i2 < 20) {
+                w3 := mem::tulis_u64(rx3_tangkap_alamat(h, i2), 0, mem::baca_u64(basis, 16 + i2 * 8))
+                i2 = i2 + 1
+            }
+            w4 := mem::tulis_u64(h, 96, jml_tumpuk - 1)
+        }
     }
     balik 0 - 1
 }
-f rx3_cari(h: angka, gadai baca s: teks) hasil angka {
+f rx3_cari_inti(h: angka, gadai baca s: teks) hasil angka {
     kalau (rx3_sah(h) == 0) {
         balik 0 - 3
     }
@@ -798,6 +894,29 @@ f rx3_cari(h: angka, gadai baca s: teks) hasil angka {
     }
     balik 0 - 1
 }
+f rx3_cari(h: angka, gadai baca s: teks) hasil angka {
+    kalau (rx3_sah(h) == 0) {
+        balik 0 - 3
+    }
+    w0 := mem::tulis_u64(h, 80, 0)
+    w1 := mem::tulis_u64(h, 88, 0)
+    w2 := mem::tulis_u64(h, 96, 0)
+    w3 := mem::tulis_u64(h, 104, 0)
+    w4 := mem::tulis_u64(h, 112, 0)
+    w5 := mem::tulis_u64(h, 120, 0)
+    hasil := rx3_cari_inti(h, gadai baca s)
+    tumpuk := mem::baca_u64(h, 80)
+    kalau (tumpuk != 0) {
+        bb := mem::bebas(tumpuk, mem::baca_u64(h, 88) * 176)
+    }
+    kunjung := mem::baca_u64(h, 104)
+    kalau (kunjung != 0) {
+        bb2 := mem::bebas(kunjung, mem::baca_u64(h, 112) * 16)
+    }
+    w6 := mem::tulis_u64(h, 80, 0)
+    w7 := mem::tulis_u64(h, 104, 0)
+    balik hasil
+}
 f rx3_cocok_penuh(h: angka, gadai baca s: teks) hasil angka {
     awal := rx3_cari(h, gadai baca s)
     kalau (awal == 0 - 2) {
@@ -832,211 +951,5 @@ f rx3_sah_pola(gadai baca pola: teks) hasil angka {
         balik 0
     }
     b := rx3_bebas(h)
-    balik 1
-}
-
-f rx3_cek_atom(gadai baca pola: teks, akhir: angka, kotak: angka) hasil angka {
-    p := mem::baca_u64(kotak, 8)
-    kalau (p >= akhir) {
-        balik 0 - 1
-    }
-    b := teks::byte_di(gadai baca pola, p)
-    kalau (b == 40) {
-        wk := mem::tulis_u64(kotak, 8, p + 1)
-        r := rx3_cek_alt(gadai baca pola, akhir, kotak)
-        kalau (r < 0) {
-            balik 0 - 1
-        }
-        p2 := mem::baca_u64(kotak, 8)
-        kalau (p2 >= akhir atau teks::byte_di(gadai baca pola, p2) != 41) {
-            balik 0 - 1
-        }
-        wk2 := mem::tulis_u64(kotak, 8, p2 + 1)
-        balik r
-    }
-    kalau (b == 91) {
-        q := p + 1
-        kalau (q < akhir dan teks::byte_di(gadai baca pola, q) == 94) {
-            q = q + 1
-        }
-        pertama := 1
-        selama (q < akhir) {
-            c := teks::byte_di(gadai baca pola, q)
-            kalau (c == 93 dan pertama == 0) {
-                wk3 := mem::tulis_u64(kotak, 8, q + 1)
-                balik 0
-            }
-            pertama = 0
-            kalau (c == 92) {
-                q = q + 1
-            }
-            q = q + 1
-        }
-        balik 0 - 1
-    }
-    kalau (b == 94 atau b == 36) {
-        wk4 := mem::tulis_u64(kotak, 8, p + 1)
-        balik 2
-    }
-    kalau (b == 92) {
-        kalau (p + 1 >= akhir) {
-            balik 0 - 1
-        }
-        wk5 := mem::tulis_u64(kotak, 8, p + 2)
-        balik 0
-    }
-    kalau (b == 42 atau b == 43 atau b == 63 atau b == 124 atau b == 41) {
-        balik 0 - 1
-    }
-    wk6 := mem::tulis_u64(kotak, 8, p + 1)
-    balik 0
-}
-
-f rx3_cek_berkuantor(gadai baca pola: teks, akhir: angka, kotak: angka) hasil angka {
-    atom := rx3_cek_atom(gadai baca pola, akhir, kotak)
-    kalau (atom < 0) {
-        balik 0 - 1
-    }
-    p := mem::baca_u64(kotak, 8)
-    kalau (p >= akhir) {
-        kalau (atom == 2) {
-            balik 1
-        }
-        balik atom
-    }
-    q := teks::byte_di(gadai baca pola, p)
-    kalau (q != 42 dan q != 43 dan q != 63 dan q != 123) {
-        kalau (atom == 2) {
-            balik 1
-        }
-        balik atom
-    }
-    kalau (atom == 1 atau atom == 2) {
-        balik 0 - 1
-    }
-    min := 0
-    maks := 0 - 1
-    berikut := p + 1
-    kalau (q == 43) {
-        min = 1
-    }
-    kalau (q == 63) {
-        maks = 1
-    }
-    kalau (q == 123) {
-        tutup := p + 1
-        selama (tutup < akhir dan teks::byte_di(gadai baca pola, tutup) != 125) {
-            tutup = tutup + 1
-        }
-        kalau (tutup >= akhir) {
-            balik 0 - 1
-        }
-        isi := teks::potong(gadai baca pola, p + 1, tutup)
-        koma := 0 - 1
-        i := 0
-        selama (i < teks::panjang(gadai baca isi)) {
-            kalau (teks::byte_di(gadai baca isi, i) == 44) {
-                koma = i
-            }
-            i = i + 1
-        }
-        kalau (koma < 0) {
-            min = rx3_teks_angka(gadai baca isi)
-            maks = min
-        } kalau tidak {
-            kiri := teks::potong(gadai baca isi, 0, koma)
-            kanan := teks::potong(gadai baca isi, koma + 1, teks::panjang(gadai baca isi))
-            min = rx3_teks_angka(gadai baca kiri)
-            kalau (teks::panjang(gadai baca kanan) > 0) {
-                maks = rx3_teks_angka(gadai baca kanan)
-            }
-        }
-        kalau (min < 0 atau min > 1000) {
-            balik 0 - 1
-        }
-        kalau (maks >= 0 dan (maks < min atau maks > 1000)) {
-            balik 0 - 1
-        }
-        berikut = tutup + 1
-    }
-    wk := mem::tulis_u64(kotak, 8, berikut)
-    kalau (berikut < akhir) {
-        nb := teks::byte_di(gadai baca pola, berikut)
-        kalau (nb == 42 atau nb == 43 atau nb == 63) {
-            balik 0 - 1
-        }
-        kalau (nb == 123) {
-            balik 0 - 1
-        }
-    }
-    kalau (min == 0) {
-        balik 1
-    }
-    balik 0
-}
-
-f rx3_cek_rangkai(gadai baca pola: teks, akhir: angka, kotak: angka) hasil angka {
-    p := mem::baca_u64(kotak, 8)
-    kalau (p >= akhir) {
-        balik 0 - 1
-    }
-    b := teks::byte_di(gadai baca pola, p)
-    kalau (b == 124 atau b == 41) {
-        balik 0 - 1
-    }
-    semua_kosong := 1
-    selama (p < akhir) {
-        b2 := teks::byte_di(gadai baca pola, p)
-        kalau (b2 == 124 atau b2 == 41) {
-            balik semua_kosong
-        }
-        r := rx3_cek_berkuantor(gadai baca pola, akhir, kotak)
-        kalau (r < 0) {
-            balik 0 - 1
-        }
-        kalau (r == 0) {
-            semua_kosong = 0
-        }
-        p = mem::baca_u64(kotak, 8)
-    }
-    balik semua_kosong
-}
-
-f rx3_cek_alt(gadai baca pola: teks, akhir: angka, kotak: angka) hasil angka {
-    r := rx3_cek_rangkai(gadai baca pola, akhir, kotak)
-    kalau (r < 0) {
-        balik 0 - 1
-    }
-    p := mem::baca_u64(kotak, 8)
-    kalau (p < akhir dan teks::byte_di(gadai baca pola, p) == 124) {
-        wk := mem::tulis_u64(kotak, 8, p + 1)
-        r2 := rx3_cek_alt(gadai baca pola, akhir, kotak)
-        kalau (r2 < 0) {
-            balik 0 - 1
-        }
-        kalau (r == 1 atau r2 == 1) {
-            balik 1
-        }
-        balik 0
-    }
-    balik r
-}
-
-f rx3_pola_aman(gadai baca pola: teks) hasil angka {
-    n := teks::panjang(gadai baca pola)
-    kalau (n == 0 atau n > 4096) {
-        balik 0
-    }
-    kotak := mem::alok(16)
-    kalau (kotak == 0) {
-        balik 0
-    }
-    wk := mem::tulis_u64(kotak, 8, 0)
-    r := rx3_cek_alt(gadai baca pola, n, kotak)
-    pos := mem::baca_u64(kotak, 8)
-    bk := mem::bebas(kotak, 16)
-    kalau (r < 0 atau pos != n) {
-        balik 0
-    }
     balik 1
 }

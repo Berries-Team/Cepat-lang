@@ -210,7 +210,18 @@ f cari_sub(s: teks, sub: teks, mulai: angka) hasil angka {
     }
     batas := n - m
     selama (i <= batas) {
-        kalau (potong_aman(s, i, i + m) == sub) {
+        cocok := 1
+        j := 0
+        selama (j < m) {
+            kalau (teks::byte_di(s, i + j) != teks::byte_di(sub, j)) {
+                cocok = 0
+                j = m
+            }
+            kalau (j < m) {
+                j = j + 1
+            }
+        }
+        kalau (cocok == 1) {
             balik i
         }
         i = i + 1
@@ -1788,13 +1799,97 @@ f posisi_baris(s: teks, idx: angka) hasil angka {
     balik baris
 }
 
+f utf8_panjang_di(s: teks, i: angka) hasil angka {
+    n := teks::panjang(s)
+    kalau (i < 0 atau i >= n) {
+        balik 1
+    }
+    c := teks::byte_di(s, i)
+    kalau (c < 128) {
+        balik 1
+    }
+    perlu := 0
+    kalau (c >= 194 dan c <= 223) {
+        perlu = 2
+    }
+    kalau (c >= 224 dan c <= 239) {
+        perlu = 3
+    }
+    kalau (c >= 240 dan c <= 244) {
+        perlu = 4
+    }
+    kalau (perlu == 0 atau i + perlu > n) {
+        balik 1
+    }
+    j := 1
+    selama (j < perlu) {
+        cc := teks::byte_di(s, i + j)
+        kalau (cc < 128 atau cc > 191) {
+            balik 1
+        }
+        j = j + 1
+    }
+    balik perlu
+}
+
+f utf16_panjang_rentang(s: teks, awal: angka, akhir: angka) hasil angka {
+    n := teks::panjang(s)
+    a := awal
+    b := akhir
+    kalau (a < 0) {
+        a = 0
+    }
+    kalau (b > n) {
+        b = n
+    }
+    hitung := 0
+    i := a
+    selama (i < b) {
+        langkah := utf8_panjang_di(s, i)
+        kalau (langkah == 4) {
+            hitung = hitung + 2
+        }
+        kalau (langkah != 4) {
+            hitung = hitung + 1
+        }
+        i = i + langkah
+    }
+    balik hitung
+}
+
+f utf16_panjang(s: teks) hasil angka {
+    balik utf16_panjang_rentang(s, 0, teks::panjang(s))
+}
+
+f byte_dari_utf16(baris: teks, kolom16: angka) hasil angka {
+    n := teks::panjang(baris)
+    kalau (kolom16 <= 0) {
+        balik 0
+    }
+    hitung := 0
+    i := 0
+    selama (i < n) {
+        langkah := utf8_panjang_di(baris, i)
+        lebar := 1
+        kalau (langkah == 4) {
+            lebar = 2
+        }
+        kalau (hitung + lebar > kolom16) {
+            balik i
+        }
+        hitung = hitung + lebar
+        i = i + langkah
+        kalau (hitung == kolom16) {
+            balik i
+        }
+    }
+    balik n
+}
+
 f posisi_kolom(s: teks, idx: angka) hasil angka {
     awal := 0
     i := 0
     batas := idx
-    kalau (batas < 0) {
-        batas = 0
-    }
     kalau (batas > teks::panjang(s)) {
         batas = teks::panjang(s)
     }
@@ -1804,111 +1899,93 @@ f posisi_kolom(s: teks, idx: angka) hasil angka {
         }
         i = i + 1
     }
-    kolom := 0
-    j := awal
-    selama (j < batas) {
-        b := teks::byte_di(s, j)
-        kalau (b < 128) {
-            kolom = kolom + 1
-            j = j + 1
-        } kalau tidak {
-            kalau (b >= 240) {
-                kolom = kolom + 2
-                j = j + 4
-            } kalau tidak {
-                kalau (b >= 224) {
-                    kolom = kolom + 1
-                    j = j + 3
-                } kalau tidak {
-                    kolom = kolom + 1
-                    j = j + 2
-                }
-            }
-        }
-    }
-    balik kolom + 1
+    balik utf16_panjang_rentang(s, awal, batas) + 1
 }
 
 f buat_diag(s: teks, kode: teks, idx: angka, panjang: angka) hasil teks {
-    balik kode + "|" + angka_teks(posisi_baris(s, idx)) + "|" + angka_teks(posisi_kolom(s, idx)) + "|" + angka_teks(panjang) + nl_teks()
+    balik kode + "|" + angka_teks(posisi_baris(s, idx)) + "|" + angka_teks(posisi_kolom(s, idx)) + "|" + angka_teks(utf16_panjang_rentang(s, idx, idx + panjang)) + nl_teks()
 }
 
+
 f samarkan(sumber: teks) hasil teks {
-    hasil := ""
     n := teks::panjang(sumber)
+    kalau (n == 0) {
+        balik ""
+    }
+    buf := mem::alok(n)
+    kalau (buf == 0) {
+        balik sumber
+    }
     i := 0
     keadaan := 0
     selama (i < n) {
         c := teks::byte_di(sumber, i)
         sudah := 0
-        kalau (keadaan == 2) {
-            sudah = 1
-            kalau (c == 10) {
-                hasil = hasil + nl_teks()
-                keadaan = 0
-            }
-            kalau (c != 10) {
-                hasil = hasil + " "
-            }
-            i = i + 1
-        }
-        kalau (sudah == 0) {
-        kalau (keadaan == 1) {
-            sudah = 1
-            kalau (c == 92) {
-                hasil = hasil + "  "
-                i = i + 2
-            }
-            kalau (c != 92) {
-                kalau (c == 34) {
-                    hasil = hasil + " "
-                    keadaan = 0
-                }
-                kalau (c == 10) {
-                    hasil = hasil + nl_teks()
-                }
-                kalau (c != 34) {
-                    kalau (c != 10) {
-                        hasil = hasil + " "
-                    }
-                }
-                i = i + 1
-            }
-        }
-        }
-        kalau (sudah == 0) {
         kalau (keadaan == 0) {
-            mulai_cmt := 0
-            kalau (c == 47) {
-                kalau (i + 1 < n) {
-                    kalau (teks::byte_di(sumber, i + 1) == 47) {
-                        mulai_cmt = 1
-                    }
-                }
-            }
-            kalau (mulai_cmt == 1) {
-                hasil = hasil + "  "
+            sudah = 1
+            kalau (c == 47 dan i + 1 < n dan teks::byte_di(sumber, i + 1) == 47) {
+                w1 := mem::tulis_u8(buf, i, 32)
+                w2 := mem::tulis_u8(buf, i + 1, 32)
                 i = i + 2
                 keadaan = 2
             }
-            kalau (mulai_cmt == 0) {
-                kalau (c == 34) {
-                    hasil = hasil + " "
-                    keadaan = 1
-                    i = i + 1
-                }
-                kalau (c != 34) {
-                    hasil = hasil + teks::dari_byte(c)
-                    i = i + 1
-                }
+            kalau (keadaan == 0 dan c == 34) {
+                w3 := mem::tulis_u8(buf, i, 32)
+                i = i + 1
+                keadaan = 1
+            }
+            kalau (keadaan == 0 dan c != 34) {
+                w4 := mem::tulis_u8(buf, i, c)
+                i = i + 1
             }
         }
+        kalau (sudah == 0 dan keadaan == 1) {
+            sudah = 1
+            kalau (c == 92) {
+                w5 := mem::tulis_u8(buf, i, 32)
+                kalau (i + 1 < n) {
+                    w6 := mem::tulis_u8(buf, i + 1, 32)
+                }
+                i = i + 2
+                kalau (i > n) {
+                    i = n
+                }
+            }
+            kalau (c == 34) {
+                w7 := mem::tulis_u8(buf, i, 32)
+                i = i + 1
+                keadaan = 0
+            }
+            kalau (c == 10) {
+                w8 := mem::tulis_u8(buf, i, 10)
+                i = i + 1
+            }
+            kalau (c != 92 dan c != 34 dan c != 10) {
+                w9 := mem::tulis_u8(buf, i, 32)
+                i = i + 1
+            }
+        }
+        kalau (sudah == 0 dan keadaan == 2) {
+            kalau (c == 10) {
+                w10 := mem::tulis_u8(buf, i, 10)
+                i = i + 1
+                keadaan = 0
+            }
+            kalau (c != 10) {
+                w11 := mem::tulis_u8(buf, i, 32)
+                i = i + 1
+            }
         }
     }
+    hasil := teks::dari_mem(buf, n)
+    fb := mem::bebas(buf, n)
     balik hasil
 }
 
 f pindai_balik_teks(sumber: teks) hasil teks {
+    kalau (cari_sub(sumber, "hasil angka", 0) < 0) {
+        balik ""
+    }
     bersih := samarkan(sumber)
     n := teks::panjang(bersih)
     hasil := ""
@@ -1920,86 +1997,51 @@ f pindai_balik_teks(sumber: teks) hasil teks {
         }
         kalau (idx >= 0) {
             j := idx + 11
-            lanjut_j := 1
-            selama (lanjut_j == 1) {
-                kalau (j >= n) {
-                    lanjut_j = 0
-                }
-                kalau (lanjut_j == 1) {
-                    kalau (adalah_spasi(teks::byte_di(bersih, j)) == 1) {
-                        j = j + 1
-                    }
-                    kalau (j < n) {
-                        kalau (adalah_spasi(teks::byte_di(bersih, j)) == 0) {
-                            lanjut_j = 0
-                        }
-                    }
-                }
+            selama (j < n dan adalah_spasi(teks::byte_di(bersih, j)) == 1) {
+                j = j + 1
             }
-            kalau (j < n) {
-                kalau (teks::byte_di(bersih, j) == 123) {
-                    kedalaman := 1
-                    k := j + 1
-                    selama (k < n) {
-                        kalau (kedalaman > 0) {
-                            ck := teks::byte_di(bersih, k)
-                            kalau (ck == 123) {
-                                kedalaman = kedalaman + 1
-                            }
-                            kalau (ck == 125) {
-                                kedalaman = kedalaman - 1
-                            }
-                            k = k + 1
-                        }
-                        kalau (kedalaman == 0) {
-                            k = n
-                        }
+            kalau (j >= n atau teks::byte_di(bersih, j) != 123) {
+                i = idx + 11
+            }
+            kalau (j < n dan teks::byte_di(bersih, j) == 123) {
+                kedalaman := 1
+                k := j + 1
+                badan_akhir := n
+                selama (k < n dan kedalaman > 0) {
+                    ck := teks::byte_di(bersih, k)
+                    kalau (ck == 123) {
+                        kedalaman = kedalaman + 1
                     }
-                    badan_awal := j + 1
-                    badan_akhir := k
-                    pos := badan_awal
-                    lanjut_b := 1
-                    selama (lanjut_b == 1) {
-                        bidx := cari_sub(sumber, "balik", pos)
-                        kalau (bidx < 0) {
-                            lanjut_b = 0
-                        }
-                        kalau (bidx >= badan_akhir) {
-                            lanjut_b = 0
-                        }
-                        kalau (lanjut_b == 1) {
-                            sesudah := bidx + 5
-                            lanjut_s := 1
-                            selama (lanjut_s == 1) {
-                                kalau (sesudah >= n) {
-                                    lanjut_s = 0
-                                }
-                                kalau (lanjut_s == 1) {
-                                    cs := teks::byte_di(sumber, sesudah)
-                                    kalau (cs == 32) {
-                                        sesudah = sesudah + 1
-                                    }
-                                    kalau (cs == 9) {
-                                        sesudah = sesudah + 1
-                                    }
-                                    kalau (cs != 32) {
-                                        kalau (cs != 9) {
-                                            lanjut_s = 0
-                                        }
-                                    }
-                                }
-                            }
-                            kalau (sesudah < n) {
-                                kalau (teks::byte_di(sumber, sesudah) == 34) {
-                                    hasil = hasil + buat_diag(sumber, "VUE011", bidx, 5)
-                                }
-                            }
-                            pos = bidx + 5
-                        }
+                    kalau (ck == 125) {
+                        kedalaman = kedalaman - 1
+                    }
+                    k = k + 1
+                    kalau (kedalaman == 0) {
+                        badan_akhir = k
                     }
                 }
+                pos := j + 1
+                lanjut_b := 1
+                selama (lanjut_b == 1) {
+                    bidx := cari_sub(bersih, "balik", pos)
+                    kalau (bidx < 0 atau bidx >= badan_akhir) {
+                        lanjut_b = 0
+                    }
+                    kalau (lanjut_b == 1) {
+                        sesudah := bidx + 5
+                        selama (sesudah < n dan (teks::byte_di(sumber, sesudah) == 32 atau teks::byte_di(sumber, sesudah) == 9)) {
+                            sesudah = sesudah + 1
+                        }
+                        kalau (sesudah < n dan teks::byte_di(sumber, sesudah) == 34) {
+                            kalau (teks::panjang(hasil) < 8192) {
+                                hasil = hasil + buat_diag(sumber, "VUE011", bidx, 5)
+                            }
+                        }
+                        pos = bidx + 5
+                    }
+                }
+                i = badan_akhir
             }
-            i = idx + 11
         }
     }
     balik hasil
@@ -2136,40 +2178,29 @@ f json_escape(s: teks) hasil teks {
     hasil := ""
     n := teks::panjang(s)
     i := 0
+    seg_awal := 0
     selama (i < n) {
         c := teks::byte_di(s, i)
-        tangani := 0
-        kalau (c == 34) {
-            hasil = hasil + teks::dari_byte(92) + kutip_teks()
-            tangani = 1
+        khusus := ""
+        kalau (c == 34) { khusus = teks::dari_byte(92) + kutip_teks() }
+        kalau (c == 92) { khusus = teks::dari_byte(92) + teks::dari_byte(92) }
+        kalau (c == 10) { khusus = teks::dari_byte(92) + "n" }
+        kalau (c == 13) { khusus = teks::dari_byte(92) + "r" }
+        kalau (c == 9) { khusus = teks::dari_byte(92) + "t" }
+        kalau (khusus == "" dan c < 32) {
+            digit := "0123456789abcdef"
+            khusus = teks::dari_byte(92) + "u00" + potong_aman(digit, c / 16, c / 16 + 1) + potong_aman(digit, c % 16, c % 16 + 1)
         }
-        kalau (c == 92) {
-            hasil = hasil + teks::dari_byte(92) + teks::dari_byte(92)
-            tangani = 1
+        kalau (khusus != "") {
+            hasil = hasil + potong_aman(s, seg_awal, i) + khusus
+            i = i + 1
+            seg_awal = i
         }
-        kalau (c == 10) {
-            hasil = hasil + teks::dari_byte(92) + "n"
-            tangani = 1
+        kalau (khusus == "") {
+            i = i + 1
         }
-        kalau (c == 13) {
-            hasil = hasil + teks::dari_byte(92) + "r"
-            tangani = 1
-        }
-        kalau (c == 9) {
-            hasil = hasil + teks::dari_byte(92) + "t"
-            tangani = 1
-        }
-        kalau (tangani == 0) {
-            kalau (c < 32) {
-                hex := kripto::hex_encode(teks::dari_byte(c))
-                hasil = hasil + teks::dari_byte(92) + "u00" + hex
-            }
-            kalau (c >= 32) {
-                hasil = hasil + teks::dari_byte(c)
-            }
-        }
-        i = i + 1
     }
+    hasil = hasil + potong_aman(s, seg_awal, n)
     balik hasil
 }
 
@@ -2239,78 +2270,74 @@ f json_urai_teks(s: teks, i: angka) hasil teks {
     n := teks::panjang(s)
     j := i + 1
     hasil := ""
+    seg_awal := j
     selama (j < n) {
         c := teks::byte_di(s, j)
         kalau (c == 34) {
-            balik hasil
+            balik hasil + potong_aman(s, seg_awal, j)
         }
         kalau (c == 92) {
-            kalau (j + 1 < n) {
-                e := teks::byte_di(s, j + 1)
-                tangani := 0
-                kalau (e == 110) { hasil = hasil + nl_teks(); tangani = 1 }
-                kalau (e == 114) { hasil = hasil + cr_teks(); tangani = 1 }
-                kalau (e == 116) { hasil = hasil + tab_teks(); tangani = 1 }
-                kalau (e == 98) { hasil = hasil + teks::dari_byte(8); tangani = 1 }
-                kalau (e == 102) { hasil = hasil + teks::dari_byte(12); tangani = 1 }
-                kalau (e == 117) {
-                    tangani = 1
-                    kode := 0
-                    k := 0
-                    selama (k < 4) {
-                        kalau (j + 2 + k < n) {
-                            v := nilai_hex(teks::byte_di(s, j + 2 + k))
-                            kalau (v < 0) {
-                                v = 0
-                            }
-                            kode = (kode * 16) + v
-                        }
-                        k = k + 1
-                    }
-                    j = j + 4
-                    kalau (kode >= 55296) {
-                        kalau (kode <= 56319) {
-                            kalau (j + 7 < n) {
-                                kalau (teks::byte_di(s, j + 2) == 92) {
-                                    kalau (teks::byte_di(s, j + 3) == 117) {
-                                        kode2 := 0
-                                        k2 := 0
-                                        selama (k2 < 4) {
-                                            v2 := nilai_hex(teks::byte_di(s, j + 4 + k2))
-                                            kalau (v2 < 0) {
-                                                v2 = 0
-                                            }
-                                            kode2 = (kode2 * 16) + v2
-                                            k2 = k2 + 1
-                                        }
-                                        kalau (kode2 >= 56320) {
-                                            kalau (kode2 <= 57343) {
-                                                kode = 65536 + ((kode - 55296) * 1024) + (kode2 - 56320)
-                                                j = j + 6
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    hasil = hasil + utf8_dari_kode(kode)
-                }
-                kalau (tangani == 0) {
-                    hasil = hasil + teks::dari_byte(e)
-                }
-                j = j + 2
-            }
+            hasil = hasil + potong_aman(s, seg_awal, j)
             kalau (j + 1 >= n) {
-                j = n
+                balik hasil
             }
+            e := teks::byte_di(s, j + 1)
+            tangani := 0
+            kalau (e == 110) { hasil = hasil + nl_teks(); tangani = 1 }
+            kalau (e == 114) { hasil = hasil + cr_teks(); tangani = 1 }
+            kalau (e == 116) { hasil = hasil + tab_teks(); tangani = 1 }
+            kalau (e == 98) { hasil = hasil + teks::dari_byte(8); tangani = 1 }
+            kalau (e == 102) { hasil = hasil + teks::dari_byte(12); tangani = 1 }
+            kalau (e == 117) {
+                tangani = 1
+                kode := 0
+                k := 0
+                selama (k < 4) {
+                    v := 0 - 1
+                    kalau (j + 2 + k < n) {
+                        v = nilai_hex(teks::byte_di(s, j + 2 + k))
+                    }
+                    kalau (v < 0) {
+                        v = 0
+                    }
+                    kode = (kode * 16) + v
+                    k = k + 1
+                }
+                j = j + 4
+                kalau (kode >= 55296 dan kode <= 56319) {
+                    kalau (j + 7 < n dan teks::byte_di(s, j + 2) == 92 dan teks::byte_di(s, j + 3) == 117) {
+                        kode2 := 0
+                        k2 := 0
+                        selama (k2 < 4) {
+                            v2 := nilai_hex(teks::byte_di(s, j + 4 + k2))
+                            kalau (v2 < 0) {
+                                v2 = 0
+                            }
+                            kode2 = (kode2 * 16) + v2
+                            k2 = k2 + 1
+                        }
+                        kalau (kode2 >= 56320 dan kode2 <= 57343) {
+                            kode = 65536 + ((kode - 55296) * 1024) + (kode2 - 56320)
+                            j = j + 6
+                        }
+                    }
+                }
+                kalau (kode >= 55296 dan kode <= 57343) {
+                    kode = 65533
+                }
+                hasil = hasil + utf8_dari_kode(kode)
+            }
+            kalau (tangani == 0) {
+                hasil = hasil + teks::dari_byte(e)
+            }
+            j = j + 2
+            seg_awal = j
         }
         kalau (c != 92) {
-            hasil = hasil + teks::dari_byte(c)
             j = j + 1
         }
     }
-    balik hasil
+    balik hasil + potong_aman(s, seg_awal, n)
 }
 
 f json_lewati_nilai(s: teks, i: angka) hasil angka {
@@ -2457,31 +2484,147 @@ f json_ambil_teks(obj: teks, kunci: teks) hasil teks {
 
 f json_ambil_angka(obj: teks, kunci: teks) hasil angka {
     mentah := pangkas(json_ambil_mentah(obj, kunci))
-    kalau (mentah == "") {
-        balik 0
-    }
     n := teks::panjang(mentah)
+    kalau (n == 0 atau n > 10) {
+        balik 0 - 1
+    }
     i := 0
     neg := 0
     kalau (teks::byte_di(mentah, 0) == 45) {
         neg = 1
         i = 1
+        kalau (n == 1) {
+            balik 0 - 1
+        }
     }
     v := 0
     selama (i < n) {
         c := teks::byte_di(mentah, i)
         kalau (adalah_digit(c) == 0) {
-            i = n
+            balik 0 - 1
         }
-        kalau (i < n) {
-            v = (v * 10) + (c - 48)
-            i = i + 1
-        }
+        v = (v * 10) + (c - 48)
+        i = i + 1
+    }
+    kalau (v > 100000000) {
+        balik 0 - 1
     }
     kalau (neg == 1) {
         balik 0 - v
     }
     balik v
+}
+
+f json_posisi_kunci(s: teks, awal: angka, akhir: angka, kunci: teks) hasil angka {
+    i := json_lewati_spasi(s, awal)
+    kalau (i >= akhir atau teks::byte_di(s, i) != 123) {
+        balik 0 - 1
+    }
+    i = i + 1
+    lanjut_i := 1
+    selama (lanjut_i == 1) {
+        i = json_lewati_spasi(s, i)
+        kalau (i >= akhir) {
+            lanjut_i = 0
+        }
+        kalau (lanjut_i == 1 dan teks::byte_di(s, i) == 125) {
+            lanjut_i = 0
+        }
+        kalau (lanjut_i == 1 dan teks::byte_di(s, i) == 34) {
+            nama := json_urai_teks(s, i)
+            i = json_akhir_teks(s, i)
+            i = json_lewati_spasi(s, i)
+            kalau (i < akhir dan teks::byte_di(s, i) == 58) {
+                i = i + 1
+            }
+            i = json_lewati_spasi(s, i)
+            akhir_nilai := json_lewati_nilai(s, i)
+            kalau (nama == kunci) {
+                balik i * 16777216 + akhir_nilai
+            }
+            i = json_lewati_spasi(s, akhir_nilai)
+            kalau (i < akhir dan teks::byte_di(s, i) == 44) {
+                i = i + 1
+            }
+        }
+        kalau (lanjut_i == 1 dan i < akhir dan teks::byte_di(s, i) != 34 dan teks::byte_di(s, i) != 125) {
+            i = i + 1
+        }
+    }
+    balik 0 - 1
+}
+
+f json_urai_posisi(s: teks, kode: angka) hasil teks {
+    kalau (kode < 0) {
+        balik ""
+    }
+    awal := kode / 16777216
+    kalau (awal >= teks::panjang(s) atau teks::byte_di(s, awal) != 34) {
+        balik ""
+    }
+    balik json_urai_teks(s, awal)
+}
+
+f json_teks_dokumen(pesan: teks, kunci: teks) hasil teks {
+    p1 := json_posisi_kunci(pesan, 0, teks::panjang(pesan), "params")
+    kalau (p1 < 0) {
+        balik ""
+    }
+    p2 := json_posisi_kunci(pesan, p1 / 16777216, p1 % 16777216, "textDocument")
+    kalau (p2 < 0) {
+        balik ""
+    }
+    p3 := json_posisi_kunci(pesan, p2 / 16777216, p2 % 16777216, kunci)
+    balik json_urai_posisi(pesan, p3)
+}
+
+f json_teks_params(pesan: teks, kunci: teks) hasil teks {
+    p1 := json_posisi_kunci(pesan, 0, teks::panjang(pesan), "params")
+    kalau (p1 < 0) {
+        balik ""
+    }
+    p2 := json_posisi_kunci(pesan, p1 / 16777216, p1 % 16777216, kunci)
+    balik json_urai_posisi(pesan, p2)
+}
+
+f json_ada_params(pesan: teks, kunci: teks) hasil angka {
+    p1 := json_posisi_kunci(pesan, 0, teks::panjang(pesan), "params")
+    kalau (p1 < 0) {
+        balik 0
+    }
+    kalau (json_posisi_kunci(pesan, p1 / 16777216, p1 % 16777216, kunci) < 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f json_teks_perubahan_terakhir(pesan: teks) hasil teks {
+    p1 := json_posisi_kunci(pesan, 0, teks::panjang(pesan), "params")
+    kalau (p1 < 0) {
+        balik ""
+    }
+    p2 := json_posisi_kunci(pesan, p1 / 16777216, p1 % 16777216, "contentChanges")
+    kalau (p2 < 0) {
+        balik ""
+    }
+    awal := p2 / 16777216
+    akhir := p2 % 16777216
+    i := awal
+    terakhir := 0 - 1
+    selama (i < akhir) {
+        kalau (teks::byte_di(pesan, i) == 123) {
+            akhir_obj := json_lewati_nilai(pesan, i)
+            pt := json_posisi_kunci(pesan, i, akhir_obj, "text")
+            kalau (pt >= 0) {
+                terakhir = pt
+            }
+            i = akhir_obj
+        }
+        kalau (i < akhir dan teks::byte_di(pesan, i) != 123) {
+            i = i + 1
+        }
+    }
+    balik json_urai_posisi(pesan, terakhir)
 }
 
 f json_teks_terkutip(s: teks) hasil teks {
@@ -2558,6 +2701,9 @@ f pangkas_kanan(s: teks) hasil teks {
 }
 
 f ringkas_spasi_kode(s: teks) hasil teks {
+    kalau (cari_sub(s, "  ", 0) < 0 dan cari_sub(s, tab_teks(), 0) < 0) {
+        balik s
+    }
     hasil := ""
     n := teks::panjang(s)
     i := 0
@@ -2609,6 +2755,9 @@ f ringkas_spasi_kode(s: teks) hasil teks {
 }
 
 f ganti_di_luar_teks(s: teks, dari: teks, ke: teks) hasil teks {
+    kalau (cari_sub(s, dari, 0) < 0) {
+        balik s
+    }
     hasil := ""
     n := teks::panjang(s)
     m := teks::panjang(dari)
@@ -2693,6 +2842,9 @@ f rapikan_kode(kode: teks) hasil teks {
 }
 
 f kurawal_buka_spasi(s: teks) hasil teks {
+    kalau (cari_sub(s, "{", 0) < 0) {
+        balik s
+    }
     hasil := ""
     n := teks::panjang(s)
     i := 0
@@ -2748,6 +2900,9 @@ f kurawal_buka_spasi(s: teks) hasil teks {
 }
 
 f kurawal_tutup_spasi(s: teks) hasil teks {
+    kalau (cari_sub(s, "}", 0) < 0) {
+        balik s
+    }
     hasil := ""
     n := teks::panjang(s)
     i := 0
@@ -2795,17 +2950,30 @@ f kurawal_tutup_spasi(s: teks) hasil teks {
 }
 
 f delta_kurawal(kode: teks) hasil angka {
-    bersih := samarkan(kode)
-    n := teks::panjang(bersih)
+    n := teks::panjang(kode)
     delta := 0
     i := 0
+    dalam_str := 0
     selama (i < n) {
-        c := teks::byte_di(bersih, i)
-        kalau (c == 123) {
-            delta = delta + 1
+        c := teks::byte_di(kode, i)
+        kalau (dalam_str == 1) {
+            kalau (c == 92) {
+                i = i + 1
+            }
+            kalau (c == 34) {
+                dalam_str = 0
+            }
         }
-        kalau (c == 125) {
-            delta = delta - 1
+        kalau (dalam_str == 0) {
+            kalau (c == 34) {
+                dalam_str = 1
+            }
+            kalau (c == 123) {
+                delta = delta + 1
+            }
+            kalau (c == 125) {
+                delta = delta - 1
+            }
         }
         i = i + 1
     }
@@ -2813,34 +2981,37 @@ f delta_kurawal(kode: teks) hasil angka {
 }
 
 f format_sumber(sumber: teks) hasil teks {
+    kalau (teks::panjang(sumber) > 262144) {
+        balik sumber
+    }
     keluar := ""
+    batch := ""
     kedalaman := 0
     kosong_beruntun := 0
-    jumlah := jumlah_baris(sumber)
-    idx := 0
-    selama (idx < jumlah) {
-        mentah := ambil_baris(sumber, idx)
+    n := teks::panjang(sumber)
+    pos := 0
+    selama (pos <= n) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(sumber, akhir) != 10) {
+            akhir = akhir + 1
+        }
+        mentah := potong_aman(sumber, pos, akhir)
+        kalau (berakhir_dengan(mentah, cr_teks()) == 1) {
+            mentah = potong_aman(mentah, 0, teks::panjang(mentah) - 1)
+        }
+        kalau (teks::panjang(mentah) > 8192) {
+            balik sumber
+        }
         kode_mentah := pisah_komentar(mentah, 0)
         komentar := pisah_komentar(mentah, 1)
         kode := rapikan_kode(kode_mentah)
-        kalau (kode == "") {
-            kalau (komentar == "") {
-                kosong_beruntun = kosong_beruntun + 1
-                kalau (kosong_beruntun <= 1) {
-                    kalau (keluar != "") {
-                        keluar = keluar + nl_teks()
-                    }
-                }
+        kalau (kode == "" dan komentar == "") {
+            kosong_beruntun = kosong_beruntun + 1
+            kalau (kosong_beruntun <= 1 dan (keluar != "" atau batch != "")) {
+                batch = batch + nl_teks()
             }
         }
-        tangani := 0
-        kalau (kode != "") {
-            tangani = 1
-        }
-        kalau (komentar != "") {
-            tangani = 1
-        }
-        kalau (tangani == 1) {
+        kalau (kode != "" atau komentar != "") {
             kosong_beruntun = 0
             tingkat := kedalaman
             kalau (mulai_dengan(kode, "}") == 1) {
@@ -2850,36 +3021,41 @@ f format_sumber(sumber: teks) hasil teks {
                 }
             }
             isi := kode
-            kalau (komentar != "") {
-                kalau (kode != "") {
-                    isi = kode + "  " + komentar
-                }
-                kalau (kode == "") {
-                    isi = komentar
-                }
+            kalau (komentar != "" dan kode != "") {
+                isi = kode + "  " + komentar
+            }
+            kalau (komentar != "" dan kode == "") {
+                isi = komentar
             }
             indent := ""
             t := 0
-            selama (t < tingkat) {
+            selama (t < tingkat dan t < 128) {
                 indent = indent + "    "
                 t = t + 1
             }
-            keluar = keluar + indent + isi + nl_teks()
+            batch = batch + indent + isi + nl_teks()
+            kalau (teks::panjang(batch) >= 65536) {
+                keluar = keluar + batch
+                batch = ""
+            }
             kedalaman = kedalaman + delta_kurawal(kode)
             kalau (kedalaman < 0) {
                 kedalaman = 0
             }
+            kalau (kedalaman > 128) {
+                kedalaman = 128
+            }
         }
-        idx = idx + 1
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
-    lanjut_potong := 1
-    selama (lanjut_potong == 1) {
-        kalau (berakhir_dengan(keluar, nl_teks() + nl_teks()) == 1) {
-            keluar = potong_aman(keluar, 0, teks::panjang(keluar) - 1)
-        }
-        kalau (berakhir_dengan(keluar, nl_teks() + nl_teks()) == 0) {
-            lanjut_potong = 0
-        }
+    keluar = keluar + batch
+    selama (berakhir_dengan(keluar, nl_teks() + nl_teks()) == 1) {
+        keluar = potong_aman(keluar, 0, teks::panjang(keluar) - 1)
     }
     kalau (keluar == "") {
         balik nl_teks()
@@ -2889,15 +3065,32 @@ f format_sumber(sumber: teks) hasil teks {
 
 
 
+f huruf_kecil_teks(s: teks) hasil teks {
+    hasil := ""
+    n := teks::panjang(s)
+    i := 0
+    seg_awal := 0
+    selama (i < n) {
+        c := teks::byte_di(s, i)
+        kalau (c >= 65 dan c <= 90) {
+            hasil = hasil + potong_aman(s, seg_awal, i) + teks::dari_byte(c + 32)
+            seg_awal = i + 1
+        }
+        i = i + 1
+    }
+    balik hasil + potong_aman(s, seg_awal, n)
+}
+
 f uri_ke_jalur(uri: teks) hasil teks {
-    kalau (teks::panjang(uri) > 8192) {
+    n_uri := teks::panjang(uri)
+    kalau (n_uri < 8 atau n_uri > 4096) {
         balik ""
     }
-    kalau (mulai_dengan(uri, "file://") == 0) {
+    kalau (huruf_kecil_teks(potong_aman(uri, 0, 7)) != "file://") {
         balik ""
     }
-    sisa := potong_aman(uri, 7, teks::panjang(uri))
-    kalau (mulai_dengan(sisa, "localhost/") == 1) {
+    sisa := potong_aman(uri, 7, n_uri)
+    kalau (huruf_kecil_teks(potong_aman(sisa, 0, 10)) == "localhost/") {
         sisa = potong_aman(sisa, 9, teks::panjang(sisa))
     }
     kalau (mulai_dengan(sisa, "/") == 0) {
@@ -2906,12 +3099,12 @@ f uri_ke_jalur(uri: teks) hasil teks {
     hasil := ""
     n := teks::panjang(sisa)
     i := 0
+    seg_awal := 0
     selama (i < n) {
         c := teks::byte_di(sisa, i)
-        kalau (c == 0) {
+        kalau (c <= 32 atau c == 127 atau c == 34 atau c == 35 atau c == 60 atau c == 62 atau c == 63 atau c == 92 atau c == 94 atau c == 96 atau c == 123 atau c == 124 atau c == 125) {
             balik ""
         }
-        tangani := 0
         kalau (c == 37) {
             kalau (i + 2 >= n) {
                 balik ""
@@ -2922,58 +3115,163 @@ f uri_ke_jalur(uri: teks) hasil teks {
                 balik ""
             }
             v := (hi * 16) + lo
-            kalau (v == 0) {
+            kalau (v < 32 atau v == 127 atau v == 47 atau v == 92) {
                 balik ""
             }
-            hasil = hasil + teks::dari_byte(v)
+            hasil = hasil + potong_aman(sisa, seg_awal, i) + teks::dari_byte(v)
             i = i + 3
-            tangani = 1
+            seg_awal = i
         }
-        kalau (tangani == 0) {
-            hasil = hasil + teks::dari_byte(c)
+        kalau (c != 37) {
             i = i + 1
         }
     }
+    hasil = hasil + potong_aman(sisa, seg_awal, n)
     kalau (teks::panjang(hasil) > 4095) {
         balik ""
     }
     balik hasil
 }
 
+f uri_sah(uri: teks) hasil angka {
+    n := teks::panjang(uri)
+    kalau (n == 0 atau n > 4096) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(uri, i)
+        kalau (c <= 32 atau c == 127) {
+            balik 0
+        }
+        i = i + 1
+    }
+    kalau (huruf_kecil_teks(potong_aman(uri, 0, 7)) == "file://") {
+        kalau (uri_ke_jalur(uri) == "") {
+            balik 0
+        }
+    }
+    balik 1
+}
+
 f jalur_ke_uri(path: teks) hasil teks {
     hasil := "file://"
     n := teks::panjang(path)
     i := 0
+    seg_awal := 0
     selama (i < n) {
         c := teks::byte_di(path, i)
         aman := adalah_alfanum(c)
-        kalau (c == 47) { aman = 1 }
-        kalau (c == 46) { aman = 1 }
-        kalau (c == 95) { aman = 1 }
-        kalau (c == 45) { aman = 1 }
-        kalau (c == 126) { aman = 1 }
-        kalau (aman == 1) {
-            hasil = hasil + teks::dari_byte(c)
+        kalau (c == 47 atau c == 46 atau c == 95 atau c == 45 atau c == 126) {
+            aman = 1
         }
         kalau (aman == 0) {
-            hex := kripto::hex_encode(teks::dari_byte(c))
-            hasil = hasil + "%" + hex
+            digit := "0123456789abcdef"
+            hasil = hasil + potong_aman(path, seg_awal, i) + "%" + potong_aman(digit, c / 16, c / 16 + 1) + potong_aman(digit, c % 16, c % 16 + 1)
+            seg_awal = i + 1
         }
         i = i + 1
     }
-    balik hasil
+    balik hasil + potong_aman(path, seg_awal, n)
 }
 
 
+f doc_stat(store: teks, uri: teks) hasil teks {
+    n := teks::panjang(store)
+    i := 0
+    jumlah := 0
+    total := 0
+    lama := 0 - 1
+    selama (i < n) {
+        titik := cari_sub(store, ":", i)
+        kalau (titik < 0) {
+            i = n
+        }
+        kalau (titik >= 0) {
+            panjang_uri := urai_angka(potong_aman(store, i, titik))
+            j := titik + 1 + panjang_uri
+            titik2 := cari_sub(store, ":", j)
+            kalau (titik2 < 0) {
+                i = n
+            }
+            kalau (titik2 >= 0) {
+                panjang_isi := urai_angka(potong_aman(store, j, titik2))
+                jumlah = jumlah + 1
+                total = total + panjang_isi
+                kalau (panjang_uri == teks::panjang(uri) dan potong_aman(store, titik + 1, j) == uri) {
+                    lama = panjang_isi
+                }
+                i = titik2 + 1 + panjang_isi
+            }
+        }
+    }
+    balik angka_teks(jumlah) + "|" + angka_teks(total) + "|" + angka_teks(lama)
+}
+
+f doc_boleh_simpan(store: teks, uri: teks, isi: teks) hasil angka {
+    kalau (uri_sah(uri) == 0) {
+        balik 0
+    }
+    kalau (teks::panjang(isi) > 8388608) {
+        balik 0
+    }
+    stat := doc_stat(store, uri)
+    jumlah := urai_angka(bidang_simbol(stat, 0))
+    total := urai_angka(bidang_simbol(stat, 1))
+    lama := urai_angka(bidang_simbol(stat, 2))
+    kalau (lama < 0 dan jumlah >= 256) {
+        balik 0
+    }
+    total_baru := total + teks::panjang(isi)
+    kalau (lama >= 0) {
+        total_baru = total_baru - lama
+    }
+    kalau (total_baru > 16777216) {
+        balik 0
+    }
+    balik 1
+}
+
 f doc_simpan(store: teks, uri: teks, isi: teks) hasil teks {
-    kalau (teks::panjang(uri) > 4096 atau teks::panjang(isi) > 4194304) {
-        balik store
+    kalau (doc_boleh_simpan(store, uri, isi) == 0) {
+        balik doc_hapus(store, uri)
+    }
+    entri := angka_teks(teks::panjang(uri)) + ":" + uri + angka_teks(teks::panjang(isi)) + ":" + isi
+    n := teks::panjang(store)
+    i := 0
+    awal_terakhir := 0 - 1
+    uri_terakhir := ""
+    selama (i < n) {
+        titik := cari_sub(store, ":", i)
+        kalau (titik < 0) {
+            i = n
+        }
+        kalau (titik >= 0) {
+            panjang_uri := urai_angka(potong_aman(store, i, titik))
+            j := titik + 1 + panjang_uri
+            titik2 := cari_sub(store, ":", j)
+            kalau (titik2 < 0) {
+                i = n
+            }
+            kalau (titik2 >= 0) {
+                panjang_isi := urai_angka(potong_aman(store, j, titik2))
+                awal_terakhir = i
+                uri_terakhir = potong_aman(store, titik + 1, j)
+                i = titik2 + 1 + panjang_isi
+            }
+        }
+    }
+    kalau (awal_terakhir == 0 dan uri_terakhir == uri) {
+        balik entri
+    }
+    kalau (awal_terakhir > 0 dan uri_terakhir == uri) {
+        balik potong_aman(store, 0, awal_terakhir) + entri
     }
     bersih := doc_hapus(store, uri)
-    kalau (teks::panjang(bersih) + teks::panjang(uri) + teks::panjang(isi) > 16777216) {
-        balik bersih
+    kalau (bersih == "") {
+        balik entri
     }
-    balik bersih + angka_teks(teks::panjang(uri)) + ":" + uri + angka_teks(teks::panjang(isi)) + ":" + isi
+    balik bersih + entri
 }
 
 f doc_ambil(store: teks, uri: teks) hasil teks {
@@ -2985,16 +3283,14 @@ f doc_ambil(store: teks, uri: teks) hasil teks {
             balik ""
         }
         panjang_uri := urai_angka(potong_aman(store, i, titik))
-        uri_ini := potong_aman(store, titik + 1, titik + 1 + panjang_uri)
         j := titik + 1 + panjang_uri
         titik2 := cari_sub(store, ":", j)
         kalau (titik2 < 0) {
             balik ""
         }
         panjang_isi := urai_angka(potong_aman(store, j, titik2))
-        isi_ini := potong_aman(store, titik2 + 1, titik2 + 1 + panjang_isi)
-        kalau (uri_ini == uri) {
-            balik isi_ini
+        kalau (panjang_uri == teks::panjang(uri) dan potong_aman(store, titik + 1, j) == uri) {
+            balik potong_aman(store, titik2 + 1, titik2 + 1 + panjang_isi)
         }
         i = titik2 + 1 + panjang_isi
     }
@@ -3010,14 +3306,13 @@ f doc_ada(store: teks, uri: teks) hasil angka {
             balik 0
         }
         panjang_uri := urai_angka(potong_aman(store, i, titik))
-        uri_ini := potong_aman(store, titik + 1, titik + 1 + panjang_uri)
         j := titik + 1 + panjang_uri
         titik2 := cari_sub(store, ":", j)
         kalau (titik2 < 0) {
             balik 0
         }
         panjang_isi := urai_angka(potong_aman(store, j, titik2))
-        kalau (uri_ini == uri) {
+        kalau (panjang_uri == teks::panjang(uri) dan potong_aman(store, titik + 1, j) == uri) {
             balik 1
         }
         i = titik2 + 1 + panjang_isi
@@ -3026,6 +3321,9 @@ f doc_ada(store: teks, uri: teks) hasil angka {
 }
 
 f doc_hapus(store: teks, uri: teks) hasil teks {
+    kalau (doc_ada(store, uri) == 0) {
+        balik store
+    }
     hasil := ""
     n := teks::panjang(store)
     i := 0
@@ -3035,7 +3333,6 @@ f doc_hapus(store: teks, uri: teks) hasil teks {
             balik hasil
         }
         panjang_uri := urai_angka(potong_aman(store, i, titik))
-        uri_ini := potong_aman(store, titik + 1, titik + 1 + panjang_uri)
         j := titik + 1 + panjang_uri
         titik2 := cari_sub(store, ":", j)
         kalau (titik2 < 0) {
@@ -3043,7 +3340,11 @@ f doc_hapus(store: teks, uri: teks) hasil teks {
         }
         panjang_isi := urai_angka(potong_aman(store, j, titik2))
         akhir := titik2 + 1 + panjang_isi
-        kalau (uri_ini != uri) {
+        cocok := 0
+        kalau (panjang_uri == teks::panjang(uri) dan potong_aman(store, titik + 1, j) == uri) {
+            cocok = 1
+        }
+        kalau (cocok == 0) {
             hasil = hasil + potong_aman(store, i, akhir)
         }
         i = akhir
@@ -3117,10 +3418,17 @@ f kolom_nama(baris: teks, nama: teks) hasil angka {
 f simbol_dokumen(sumber: teks) hasil teks {
     bersih := samarkan(sumber)
     hasil := ""
-    jumlah := jumlah_baris(bersih)
+    batch := ""
+    n := teks::panjang(bersih)
+    pos := 0
     idx := 0
-    selama (idx < jumlah) {
-        baris := ambil_baris(bersih, idx)
+    jumlah_simbol := 0
+    selama (pos <= n dan jumlah_simbol < 10000) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(bersih, akhir) != 10) {
+            akhir = akhir + 1
+        }
+        baris := potong_aman(bersih, pos, akhir)
         rapi := pangkas(baris)
         nama := ""
         jenis := 12
@@ -3128,61 +3436,78 @@ f simbol_dokumen(sumber: teks) hasil teks {
             nama = nama_setelah(rapi, "bentuk")
             jenis = 23
         }
-        kalau (nama == "") {
-            kalau (mulai_dengan(rapi, "f ") == 1) {
-                nama = nama_setelah(rapi, "f")
-                jenis = 12
-            }
+        kalau (nama == "" dan mulai_dengan(rapi, "f ") == 1) {
+            nama = nama_setelah(rapi, "f")
+            jenis = 12
         }
-        kalau (nama == "") {
-            kalau (mulai_dengan(rapi, "fu(") == 1) {
-                nama = "fu"
-                jenis = 12
-            }
-            kalau (mulai_dengan(rapi, "fu (") == 1) {
-                nama = "fu"
-                jenis = 12
-            }
+        kalau (nama == "" dan (mulai_dengan(rapi, "fu(") == 1 atau mulai_dengan(rapi, "fu (") == 1)) {
+            nama = "fu"
+            jenis = 12
         }
         kalau (nama != "") {
             detail := ""
             buka := cari_sub(rapi, "(", 0)
             tutup := cari_sub(rapi, ")", 0)
-            kalau (buka >= 0) {
-                kalau (tutup > buka) {
-                    detail = potong_aman(rapi, buka, tutup + 1)
-                }
+            kalau (buka >= 0 dan tutup > buka) {
+                detail = potong_aman(rapi, buka, tutup + 1)
             }
             hidx := cari_sub(rapi, "hasil ", 0)
             kalau (hidx >= 0) {
-                sisa_h := potong_aman(rapi, hidx + 6, teks::panjang(rapi))
-                tipe_h := kata_awal_baris(sisa_h)
+                tipe_h := kata_awal_baris(potong_aman(rapi, hidx + 6, teks::panjang(rapi)))
                 kalau (tipe_h != "") {
                     detail = detail + " hasil " + tipe_h
                 }
             }
-            hasil = hasil + nama + "|" + angka_teks(jenis) + "|" + angka_teks(idx) + "|" + angka_teks(kolom_nama(baris, nama)) + "|" + pangkas(detail) + nl_teks()
+            kolom_byte := kolom_nama(baris, nama)
+            kolom16 := utf16_panjang_rentang(baris, 0, kolom_byte)
+            batch = batch + nama + "|" + angka_teks(jenis) + "|" + angka_teks(idx) + "|" + angka_teks(kolom16) + "|" + pangkas(detail) + nl_teks()
+            jumlah_simbol = jumlah_simbol + 1
+            kalau (teks::panjang(batch) >= 65536) {
+                hasil = hasil + batch
+                batch = ""
+            }
         }
         idx = idx + 1
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
-    balik hasil
+    balik hasil + batch
 }
 
 f deklarasi_variabel(sumber: teks, nama: teks) hasil teks {
+    kalau (nama == "") {
+        balik ""
+    }
     bersih := samarkan(sumber)
-    jumlah := jumlah_baris(bersih)
+    n := teks::panjang(bersih)
+    pos := 0
     idx := 0
-    selama (idx < jumlah) {
-        baris := ambil_baris(bersih, idx)
+    selama (pos <= n) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(bersih, akhir) != 10) {
+            akhir = akhir + 1
+        }
+        baris := potong_aman(bersih, pos, akhir)
         rapi := pangkas(baris)
         calon := kata_awal_baris(rapi)
         kalau (calon == nama) {
             sisa := pangkas(potong_aman(rapi, teks::panjang(calon), teks::panjang(rapi)))
             kalau (mulai_dengan(sisa, ":=") == 1) {
-                balik angka_teks(idx) + "|" + angka_teks(kolom_nama(baris, nama))
+                kolom_byte := kolom_nama(baris, nama)
+                balik angka_teks(idx) + "|" + angka_teks(utf16_panjang_rentang(baris, 0, kolom_byte))
             }
         }
         idx = idx + 1
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
     balik ""
 }
@@ -3254,54 +3579,45 @@ f cari_definisi_modul(ars: angka, path: teks, nama: teks, dikunjungi: teks, keda
         balik ""
     }
     simbol := simbol_dokumen(isi)
-    jumlah := jumlah_baris(simbol)
-    idx := 0
-    selama (idx < jumlah) {
-        baris := ambil_baris(simbol, idx)
-        pisah1 := cari_sub(baris, "|", 0)
-        kalau (pisah1 > 0) {
-            nm := potong_aman(baris, 0, pisah1)
-            kalau (nm == nama) {
-                sisa := potong_aman(baris, pisah1 + 1, teks::panjang(baris))
-                p2 := cari_sub(sisa, "|", 0)
-                sisa2 := potong_aman(sisa, p2 + 1, teks::panjang(sisa))
-                p3 := cari_sub(sisa2, "|", 0)
-                baris_no := potong_aman(sisa2, 0, p3)
-                sisa3 := potong_aman(sisa2, p3 + 1, teks::panjang(sisa2))
-                p4 := cari_sub(sisa3, "|", 0)
-                kolom_no := potong_aman(sisa3, 0, p4)
-                balik jalur_ke_uri(norm) + "|" + baris_no + "|" + kolom_no
-            }
-        }
-        idx = idx + 1
+    baris_s := simbol_cari(simbol, nama)
+    kalau (baris_s != "") {
+        balik jalur_ke_uri(norm) + "|" + bidang_simbol(baris_s, 2) + "|" + bidang_simbol(baris_s, 3)
     }
     dikunjungi2 := dikunjungi + norm + nl_teks()
-    jumlah_b := jumlah_baris(isi)
-    bidx := 0
-    selama (bidx < jumlah_b) {
-        baris_b := ambil_baris(isi, bidx)
-        rapi := pangkas(baris_b)
+    n := teks::panjang(isi)
+    pos := 0
+    selama (pos <= n) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(isi, akhir) != 10) {
+            akhir = akhir + 1
+        }
+        rapi := pangkas(potong_aman(isi, pos, akhir))
         kalau (mulai_dengan(rapi, "masukan") == 1) {
             q1 := cari_sub(rapi, kutip_teks(), 0)
             kalau (q1 >= 0) {
                 q2 := cari_sub(rapi, kutip_teks(), q1 + 1)
                 kalau (q2 > q1) {
                     rel := potong_aman(rapi, q1 + 1, q2)
-                    kalau (mulai_dengan(rel, "/") == 1 atau berakhir_dengan(rel, ".vu") == 0) {
-                        rel = ""
-                    }
                     target := ""
-                    kalau (rel != "") {
+                    kalau (mulai_dengan(rel, "/") == 0 dan berakhir_dengan(rel, ".vu") == 1) {
                         target = gabung_jalur(dir_dari(norm), rel)
                     }
-                    ketemu := cari_definisi_modul(ars, target, nama, dikunjungi2, kedalaman + 1)
+                    ketemu := ""
+                    kalau (target != "") {
+                        ketemu = cari_definisi_modul(ars, target, nama, dikunjungi2, kedalaman + 1)
+                    }
                     kalau (ketemu != "") {
                         balik ketemu
                     }
                 }
             }
         }
-        bidx = bidx + 1
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
     balik ""
 }
@@ -3333,11 +3649,14 @@ f terbitkan_diagnostik(ars: angka, uri: teks, sumber: teks, perify_disk: angka) 
                 rc_p := perify_cek(ars, path, out_p)
                 kalau (rc_p != 0) {
                     kalau (adalah_reguler(ars, out_p) == 1) {
-                        isi_p := baca_atau_kosong(ars, out_p, 67108864)
+                        isi_p := baca_atau_kosong(ars, out_p, 65536)
                         pesan_perify = pangkas(isi_p)
                     }
                     kalau (pesan_perify == "") {
                         pesan_perify = pesan_diag("VUE900")
+                    }
+                    kalau (teks::panjang(pesan_perify) > 8192) {
+                        pesan_perify = potong_aman(pesan_perify, 0, 8192)
                     }
                 }
                 u := unlink_jalur(ars, out_p, 0)
@@ -3345,40 +3664,35 @@ f terbitkan_diagnostik(ars: angka, uri: teks, sumber: teks, perify_disk: angka) 
         }
     }
     daftar := ""
-    jumlah := jumlah_baris(diags)
-    idx := 0
+    n := teks::panjang(diags)
+    pos := 0
     pertama := 1
-    selama (idx < jumlah) {
-        baris := ambil_baris(diags, idx)
-        p1 := cari_sub(baris, "|", 0)
-        kode := potong_aman(baris, 0, p1)
-        sisa := potong_aman(baris, p1 + 1, teks::panjang(baris))
-        p2 := cari_sub(sisa, "|", 0)
-        baris_no := urai_angka(potong_aman(sisa, 0, p2))
-        sisa2 := potong_aman(sisa, p2 + 1, teks::panjang(sisa))
-        p3 := cari_sub(sisa2, "|", 0)
-        kolom_no := urai_angka(potong_aman(sisa2, 0, p3))
-        panjang_d := urai_angka(potong_aman(sisa2, p3 + 1, teks::panjang(sisa2)))
-        kalau (pertama == 0) {
-            daftar = daftar + ","
+    selama (pos < n) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(diags, akhir) != 10) {
+            akhir = akhir + 1
         }
-        pertama = 0
-        pesan := pesan_diag(kode) + nl_teks() + "saran: " + saran_diag(kode)
-        daftar = daftar + diag_json(baris_no - 1, kolom_no - 1, panjang_d, kode, pesan)
-        idx = idx + 1
-    }
-    kalau (pesan_perify != "") {
-        sudah_ada := 0
-        kalau (ada_sub(diags, "VUE900") == 1) {
-            sudah_ada = 1
-        }
-        kalau (sudah_ada == 0) {
+        baris := potong_aman(diags, pos, akhir)
+        kalau (baris != "") {
+            kode := bidang_simbol(baris, 0)
+            baris_no := urai_angka(bidang_simbol(baris, 1))
+            kolom_no := urai_angka(bidang_simbol(baris, 2))
+            panjang_d := urai_angka(bidang_simbol(baris, 3))
             kalau (pertama == 0) {
                 daftar = daftar + ","
             }
-            pesan9 := pesan_perify + nl_teks() + "saran: " + saran_diag("VUE900")
-            daftar = daftar + diag_json(0, 0, 1, "VUE900", pesan9)
+            pertama = 0
+            pesan := pesan_diag(kode) + nl_teks() + "saran: " + saran_diag(kode)
+            daftar = daftar + diag_json(baris_no - 1, kolom_no - 1, panjang_d, kode, pesan)
         }
+        pos = akhir + 1
+    }
+    kalau (pesan_perify != "" dan ada_sub(diags, "VUE900") == 0) {
+        kalau (pertama == 0) {
+            daftar = daftar + ","
+        }
+        pesan9 := pesan_perify + nl_teks() + "saran: " + saran_diag("VUE900")
+        daftar = daftar + diag_json(0, 0, 1, "VUE900", pesan9)
     }
     q := kutip_teks()
     obj := "{" + q + "jsonrpc" + q + ":" + q + "2.0" + q + "," + q + "method" + q + ":" + q + "textDocument/publishDiagnostics" + q + "," + q + "params" + q + ":{" + q + "uri" + q + ":" + json_teks_terkutip(uri) + "," + q + "diagnostics" + q + ":[" + daftar + "]}}"
@@ -3392,72 +3706,91 @@ f diag_json(baris0: angka, kolom0: angka, panjang_d: angka, kode: teks, pesan: t
 }
 
 f kata_di(sumber: teks, baris_no: angka, kolom_no: angka) hasil teks {
-    jumlah := jumlah_baris(sumber)
-    kalau (baris_no >= jumlah) {
+    kalau (baris_no < 0 atau kolom_no < 0) {
         balik ""
     }
-    baris := ambil_baris(sumber, baris_no)
-    n := teks::panjang(baris)
-    kol := kolom_no
-    kalau (kol > n) {
-        kol = n
+    n := teks::panjang(sumber)
+    pos := 0
+    kini := 0
+    baris := ""
+    ketemu := 0
+    selama (pos <= n dan ketemu == 0) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(sumber, akhir) != 10) {
+            akhir = akhir + 1
+        }
+        kalau (kini == baris_no) {
+            baris = potong_aman(sumber, pos, akhir)
+            ketemu = 1
+        }
+        kini = kini + 1
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
+    kalau (ketemu == 0) {
+        balik ""
+    }
+    kalau (berakhir_dengan(baris, cr_teks()) == 1) {
+        baris = potong_aman(baris, 0, teks::panjang(baris) - 1)
+    }
+    nb := teks::panjang(baris)
+    kol := byte_dari_utf16(baris, kolom_no)
     awal := kol
     lanjut_a := 1
-    selama (lanjut_a == 1) {
-        kalau (awal <= 0) {
+    selama (lanjut_a == 1 dan awal > 0) {
+        c := teks::byte_di(baris, awal - 1)
+        ok := adalah_alfanum(c)
+        kalau (c == 95) {
+            ok = 1
+        }
+        kalau (ok == 1) {
+            awal = awal - 1
+        }
+        kalau (ok == 0) {
             lanjut_a = 0
         }
-        kalau (lanjut_a == 1) {
-            c := teks::byte_di(baris, awal - 1)
-            ok := adalah_alfanum(c)
-            kalau (c == 95) {
-                ok = 1
-            }
-            kalau (ok == 1) {
-                awal = awal - 1
-            }
-            kalau (ok == 0) {
-                lanjut_a = 0
-            }
-        }
     }
-    akhir := kol
+    akhir_k := kol
     lanjut_b := 1
-    selama (lanjut_b == 1) {
-        kalau (akhir >= n) {
+    selama (lanjut_b == 1 dan akhir_k < nb) {
+        c2 := teks::byte_di(baris, akhir_k)
+        ok2 := adalah_alfanum(c2)
+        kalau (c2 == 95) {
+            ok2 = 1
+        }
+        kalau (ok2 == 1) {
+            akhir_k = akhir_k + 1
+        }
+        kalau (ok2 == 0) {
             lanjut_b = 0
         }
-        kalau (lanjut_b == 1) {
-            c2 := teks::byte_di(baris, akhir)
-            ok2 := adalah_alfanum(c2)
-            kalau (c2 == 95) {
-                ok2 = 1
-            }
-            kalau (ok2 == 1) {
-                akhir = akhir + 1
-            }
-            kalau (ok2 == 0) {
-                lanjut_b = 0
-            }
-        }
     }
-    balik potong_aman(baris, awal, akhir)
+    balik potong_aman(baris, awal, akhir_k)
 }
 
 f simbol_cari(simbol: teks, nama: teks) hasil teks {
-    jumlah := jumlah_baris(simbol)
-    idx := 0
-    selama (idx < jumlah) {
-        baris := ambil_baris(simbol, idx)
-        p1 := cari_sub(baris, "|", 0)
-        kalau (p1 > 0) {
-            nm := potong_aman(baris, 0, p1)
-            kalau (nm == nama) {
-                balik baris
-            }
+    n := teks::panjang(simbol)
+    pos := 0
+    selama (pos <= n) {
+        akhir := pos
+        selama (akhir < n dan teks::byte_di(simbol, akhir) != 10) {
+            akhir = akhir + 1
         }
-        idx = idx + 1
+        baris := potong_aman(simbol, pos, akhir)
+        p1 := cari_sub(baris, "|", 0)
+        kalau (p1 > 0 dan potong_aman(baris, 0, p1) == nama) {
+            balik baris
+        }
+        kalau (akhir >= n) {
+            pos = n + 1
+        }
+        kalau (akhir < n) {
+            pos = akhir + 1
+        }
     }
     balik ""
 }
@@ -3480,6 +3813,63 @@ f bidang_simbol(baris: teks, nomor: angka) hasil teks {
     balik potong_aman(sisa, 0, p2)
 }
 
+f cari_pemisah_kepala(buf: angka, terisi: angka) hasil angka {
+    i := 0
+    selama (i < terisi) {
+        c := mem::baca_u8(buf, i)
+        kalau (c == 13 dan i + 3 < terisi) {
+            kalau (mem::baca_u8(buf, i + 1) == 10 dan mem::baca_u8(buf, i + 2) == 13 dan mem::baca_u8(buf, i + 3) == 10) {
+                balik i * 10 + 4
+            }
+        }
+        kalau (c == 10 dan i + 1 < terisi) {
+            kalau (mem::baca_u8(buf, i + 1) == 10) {
+                balik i * 10 + 2
+            }
+        }
+        i = i + 1
+    }
+    balik 0 - 1
+}
+
+f geser_sisa(buf: angka, dari: angka, jumlah: angka) hasil angka {
+    i := 0
+    selama (i < jumlah) {
+        w := mem::tulis_u8(buf, i, mem::baca_u8(buf, dari + i))
+        i = i + 1
+    }
+    balik jumlah
+}
+
+f id_sah_mentah(id_mentah: teks) hasil angka {
+    s := pangkas(id_mentah)
+    n := teks::panjang(s)
+    kalau (n == 0) {
+        balik 0
+    }
+    c := teks::byte_di(s, 0)
+    kalau (c == 34) {
+        balik 1
+    }
+    kalau (s == "null") {
+        balik 1
+    }
+    i := 0
+    kalau (c == 45) {
+        i = 1
+    }
+    kalau (i >= n) {
+        balik 0
+    }
+    selama (i < n) {
+        kalau (adalah_digit(teks::byte_di(s, i)) == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
 fu() hasil angka {
     kalau (sistem::arg_jumlah() > 1) {
         kalau (sistem::arg_jumlah() == 2 dan (arg_ke(1) == "--help" atau arg_ke(1) == "bantuan")) {
@@ -3494,359 +3884,432 @@ fu() hasil angka {
         balik 1
     }
     store := ""
+    sudah_init := 0
     selesai := 0
-    sisa_buf := ""
-    buf := mem::alok(262144)
+    buf := mem::alok(8404996)
     kalau (buf == 0) {
         balik 1
     }
+    terisi := 0
+    butuh := 0 - 1
+    kepala_akhir := 0 - 1
+    pemisah := 0
     jalan_terus := 1
     selama (jalan_terus == 1) {
-        kepala_akhir := cari_sub(sisa_buf, cr_teks() + nl_teks() + cr_teks() + nl_teks(), 0)
-        pemisah := 4
-        kalau (kepala_akhir < 0) {
-            kepala_akhir = cari_sub(sisa_buf, nl_teks() + nl_teks(), 0)
-            pemisah = 2
-        }
-        kalau (kepala_akhir < 0) {
-            n := sys::panggil3(nr_sys(ars, 1), 0, buf, 262144)
-            kalau (n <= 0) {
-                jalan_terus = 0
-            }
-            kalau (n > 0) {
-                potongan := mem_ke_teks(buf, n)
-                sisa_buf = sisa_buf + potongan
-                kalau (teks::panjang(sisa_buf) > 16384) {
+        kalau (butuh < 0) {
+            kode_pemisah := cari_pemisah_kepala(buf, terisi)
+            kalau (kode_pemisah >= 0) {
+                pemisah = kode_pemisah % 10
+                kepala_akhir = kode_pemisah / 10
+                kalau (kepala_akhir > 16384) {
                     arus::salah("[eror] kepala LSP melewati batas 16 KiB")
-                    fb_cap := mem::bebas(buf, 262144)
+                    fb_cap := mem::bebas(buf, 8404996)
+                    balik 2
+                }
+                kepala := mem_ke_teks(buf, kepala_akhir)
+                panjang_isi := 0 - 1
+                galat_kepala := ""
+                nk := teks::panjang(kepala)
+                pos_k := 0
+                selama (pos_k <= nk dan galat_kepala == "") {
+                    akhir_k := pos_k
+                    selama (akhir_k < nk dan teks::byte_di(kepala, akhir_k) != 10) {
+                        akhir_k = akhir_k + 1
+                    }
+                    baris_k := potong_aman(kepala, pos_k, akhir_k)
+                    kalau (berakhir_dengan(baris_k, cr_teks()) == 1) {
+                        baris_k = potong_aman(baris_k, 0, teks::panjang(baris_k) - 1)
+                    }
+                    kalau (baris_k != "") {
+                        titik_k := cari_sub(baris_k, ":", 0)
+                        kalau (titik_k < 0) {
+                            galat_kepala = "[eror] baris kepala LSP tidak valid"
+                        }
+                        kalau (titik_k >= 0 dan huruf_kecil_teks(potong_aman(baris_k, 0, titik_k)) == "content-length") {
+                            tmp_cl := pangkas(potong_aman(baris_k, titik_k + 1, teks::panjang(baris_k)))
+                            sah_cl := 1
+                            kalau (teks::panjang(tmp_cl) == 0 atau teks::panjang(tmp_cl) > 7) {
+                                sah_cl = 0
+                            }
+                            dcl := 0
+                            selama (dcl < teks::panjang(tmp_cl)) {
+                                kalau (adalah_digit(teks::byte_di(tmp_cl, dcl)) == 0) {
+                                    sah_cl = 0
+                                }
+                                dcl = dcl + 1
+                            }
+                            kalau (sah_cl == 0) {
+                                galat_kepala = "[eror] Content-Length LSP tidak valid"
+                            }
+                            kalau (sah_cl == 1) {
+                                nilai_cl := urai_angka(tmp_cl)
+                                kalau (nilai_cl > 8388608) {
+                                    galat_kepala = "[eror] Content-Length LSP melewati batas 8 MiB"
+                                }
+                                kalau (panjang_isi >= 0 dan panjang_isi != nilai_cl) {
+                                    galat_kepala = "[eror] Content-Length LSP ganda tidak sama"
+                                }
+                                panjang_isi = nilai_cl
+                            }
+                        }
+                    }
+                    kalau (akhir_k >= nk) {
+                        pos_k = nk + 1
+                    }
+                    kalau (akhir_k < nk) {
+                        pos_k = akhir_k + 1
+                    }
+                }
+                kalau (galat_kepala != "") {
+                    arus::salah(galat_kepala)
+                    fb_cl := mem::bebas(buf, 8404996)
+                    balik 2
+                }
+                kalau (panjang_isi < 0) {
+                    arus::salah("[eror] Content-Length LSP hilang")
+                    fb_cl2 := mem::bebas(buf, 8404996)
+                    balik 2
+                }
+                butuh = kepala_akhir + pemisah + panjang_isi
+            }
+        }
+        kalau (butuh < 0) {
+            kalau (terisi >= 16388) {
+                arus::salah("[eror] kepala LSP melewati batas 16 KiB")
+                fb_cap2 := mem::bebas(buf, 8404996)
+                balik 2
+            }
+            n := sys::panggil3(nr_sys(ars, 1), 0, buf + terisi, 16388 - terisi)
+            kalau (n <= 0) {
+                kalau (terisi == 0) {
+                    jalan_terus = 0
+                }
+                kalau (terisi > 0) {
+                    arus::salah("[eror] pesan LSP terpotong di tengah jalan (EOF)")
+                    fb_eof := mem::bebas(buf, 8404996)
                     balik 2
                 }
             }
+            kalau (n > 0) {
+                terisi = terisi + n
+            }
         }
-        kalau (kepala_akhir >= 0) {
-            kepala := potong_aman(sisa_buf, 0, kepala_akhir)
-            kalau (teks::panjang(kepala) > 16384) {
-                arus::salah("[eror] kepala LSP melewati batas 16 KiB")
-                fb_cap2 := mem::bebas(buf, 262144)
+        kalau (butuh >= 0 dan terisi < butuh) {
+            mau := butuh - terisi
+            kalau (mau > 262144) {
+                mau = 262144
+            }
+            n2 := sys::panggil3(nr_sys(ars, 1), 0, buf + terisi, mau)
+            kalau (n2 <= 0) {
+                arus::salah("[eror] pesan LSP terpotong di tengah jalan (EOF)")
+                fb_eof2 := mem::bebas(buf, 8404996)
                 balik 2
             }
-            panjang_isi := 0 - 1
-            jumlah_k := jumlah_baris(kepala)
-            kidx := 0
-            selama (kidx < jumlah_k) {
-                baris_k := ambil_baris(kepala, kidx)
-                nama_kepala := ""
-                kalau (mulai_dengan(baris_k, "Content-Length:") == 1) {
-                    nama_kepala = "Content-Length:"
-                }
-                kalau (mulai_dengan(baris_k, "content-length:") == 1) {
-                    nama_kepala = "content-length:"
-                }
-                kalau (nama_kepala != "") {
-                    tmp_cl := pangkas(potong_aman(baris_k, 15, teks::panjang(baris_k)))
-                    sah_cl := 1
-                    kalau (teks::panjang(tmp_cl) == 0 atau teks::panjang(tmp_cl) > 7) {
-                        sah_cl = 0
-                    }
-                    dcl := 0
-                    selama (dcl < teks::panjang(tmp_cl)) {
-                        kalau (adalah_digit(teks::byte_di(tmp_cl, dcl)) == 0) {
-                            sah_cl = 0
-                        }
-                        dcl = dcl + 1
-                    }
-                    kalau (sah_cl == 0) {
-                        arus::salah("[eror] Content-Length LSP tidak valid")
-                        fb_cl := mem::bebas(buf, 262144)
-                        balik 2
-                    }
-                    nilai_cl := urai_angka(tmp_cl)
-                    kalau (nilai_cl > 8388608) {
-                        arus::salah("[eror] Content-Length LSP melewati batas 8 MiB")
-                        fb_cl2 := mem::bebas(buf, 262144)
-                        balik 2
-                    }
-                    kalau (panjang_isi >= 0 dan panjang_isi != nilai_cl) {
-                        arus::salah("[eror] Content-Length LSP ganda tidak sama")
-                        fb_cl3 := mem::bebas(buf, 262144)
-                        balik 2
-                    }
-                    panjang_isi = nilai_cl
-                }
-                kidx = kidx + 1
+            terisi = terisi + n2
+        }
+        kalau (butuh >= 0 dan terisi >= butuh) {
+            pesan := mem_ke_teks(buf + kepala_akhir + pemisah, butuh - kepala_akhir - pemisah)
+            sisa_pesan := terisi - butuh
+            kalau (sisa_pesan > 0) {
+                terisi = geser_sisa(buf, butuh, sisa_pesan)
             }
-            kalau (panjang_isi < 0) {
-                arus::salah("[eror] Content-Length LSP hilang")
-                fb_cl4 := mem::bebas(buf, 262144)
-                balik 2
+            kalau (sisa_pesan <= 0) {
+                terisi = 0
             }
-            kalau (panjang_isi >= 0) {
-                total_butuh := kepala_akhir + pemisah + panjang_isi
-                kalau (teks::panjang(sisa_buf) < total_butuh) {
-                    n2 := sys::panggil3(nr_sys(ars, 1), 0, buf, 262144)
-                    kalau (n2 <= 0) {
-                        jalan_terus = 0
-                    }
-                    kalau (n2 > 0) {
-                        potongan2 := mem_ke_teks(buf, n2)
-                        sisa_buf = sisa_buf + potongan2
-                        kalau (teks::panjang(sisa_buf) > 8404992) {
-                            arus::salah("[eror] pesan LSP melewati batas")
-                            fb_cap3 := mem::bebas(buf, 262144)
-                            balik 2
-                        }
+            butuh = 0 - 1
+            kepala_akhir = 0 - 1
+            pemisah = 0
+            metode := json_ambil_teks(pesan, "method")
+            id_mentah := json_ambil_mentah(pesan, "id")
+            ada_id := json_ada_kunci(pesan, "id")
+            par := ""
+            kalau (metode != "textDocument/didOpen" dan metode != "textDocument/didChange" dan metode != "textDocument/didSave") {
+                par = json_ambil_mentah(pesan, "params")
+            }
+            kalau (env_ada(ars, "VUE_LSP_LOG") == 1) {
+                arus::salah("[lsp] " + metode)
+            }
+            tangani := 0
+            kalau (ada_id == 1 dan id_sah_mentah(id_mentah) == 0) {
+                tangani = 1
+                r_id := balas_galat("null", 0 - 32600, "id permintaan tidak valid")
+            }
+            kalau (tangani == 0 dan metode == "exit") {
+                tangani = 1
+                fb := mem::bebas(buf, 8404996)
+                kalau (selesai == 0) {
+                    balik 1
+                }
+                balik 0
+            }
+            kalau (tangani == 0 dan metode == "") {
+                tangani = 1
+                kalau (ada_id == 0) {
+                    r_parse := balas_galat("null", 0 - 32700, "pesan JSON tidak valid")
+                }
+                kalau (ada_id == 1 dan json_ada_kunci(pesan, "result") == 0 dan json_ada_kunci(pesan, "error") == 0) {
+                    r_inv := balas_galat(id_mentah, 0 - 32600, "permintaan tidak valid")
+                }
+            }
+            kalau (tangani == 0 dan selesai == 1) {
+                tangani = 1
+                kalau (ada_id == 1) {
+                    r_shut := balas_galat(id_mentah, 0 - 32600, "server sudah shutdown")
+                }
+            }
+            kalau (tangani == 0 dan sudah_init == 0 dan metode != "initialize") {
+                tangani = 1
+                kalau (ada_id == 1) {
+                    r_init := balas_galat(id_mentah, 0 - 32002, "server belum initialize")
+                }
+            }
+            kalau (tangani == 0 dan metode == "initialize") {
+                tangani = 1
+                kalau (sudah_init == 1) {
+                    kalau (ada_id == 1) {
+                        r_init2 := balas_galat(id_mentah, 0 - 32600, "initialize hanya boleh sekali")
                     }
                 }
-                kalau (teks::panjang(sisa_buf) >= total_butuh) {
-                    pesan := potong_aman(sisa_buf, kepala_akhir + pemisah, total_butuh)
-                    tmp_sisa := potong_aman(sisa_buf, total_butuh, teks::panjang(sisa_buf))
-                    sisa_buf = tmp_sisa
-                    metode := json_ambil_teks(pesan, "method")
-                    id_mentah := json_ambil_mentah(pesan, "id")
-                    ada_id := json_ada_kunci(pesan, "id")
-                    par := json_ambil_mentah(pesan, "params")
-                    kalau (env_ada(ars, "VUE_LSP_LOG") == 1) {
-                        arus::salah("[lsp] " + metode)
-                    }
-                    tangani := 0
-                    kalau (metode == "initialize") {
-                        tangani = 1
+                kalau (sudah_init == 0) {
+                    sudah_init = 1
+                    kalau (ada_id == 1) {
                         q := kutip_teks()
-                        hasil_init := "{" + q + "capabilities" + q + ":{" + q + "textDocumentSync" + q + ":1," + q + "hoverProvider" + q + ":true," + q + "definitionProvider" + q + ":true," + q + "documentSymbolProvider" + q + ":true," + q + "documentFormattingProvider" + q + ":true}," + q + "serverInfo" + q + ":{" + q + "name" + q + ":" + q + "vue-lang-lsp" + q + "," + q + "version" + q + ":" + q + "3.1" + q + "}}"
+                        hasil_init := "{" + q + "capabilities" + q + ":{" + q + "positionEncoding" + q + ":" + q + "utf-16" + q + "," + q + "textDocumentSync" + q + ":{" + q + "openClose" + q + ":true," + q + "change" + q + ":1," + q + "save" + q + ":{" + q + "includeText" + q + ":true}}," + q + "hoverProvider" + q + ":true," + q + "definitionProvider" + q + ":true," + q + "documentSymbolProvider" + q + ":true," + q + "documentFormattingProvider" + q + ":true}," + q + "serverInfo" + q + ":{" + q + "name" + q + ":" + q + "vue-lang-lsp" + q + "," + q + "version" + q + ":" + q + "3.3.0" + q + "}}"
                         r := balas(id_mentah, hasil_init)
                     }
-                    kalau (metode == "shutdown") {
-                        tangani = 1
-                        selesai = 1
-                        r2 := balas(id_mentah, "null")
+                }
+            }
+            kalau (tangani == 0 dan metode == "initialized") {
+                tangani = 1
+            }
+            kalau (tangani == 0 dan metode == "shutdown") {
+                tangani = 1
+                selesai = 1
+                kalau (ada_id == 1) {
+                    r2 := balas(id_mentah, "null")
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/didOpen") {
+                tangani = 1
+                uri := json_teks_dokumen(pesan, "uri")
+                isi := json_teks_dokumen(pesan, "text")
+                store = doc_simpan(store, uri, isi)
+                kalau (uri_sah(uri) == 1) {
+                    rd := terbitkan_diagnostik(ars, uri, isi, 1)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/didChange") {
+                tangani = 1
+                uri2 := json_teks_dokumen(pesan, "uri")
+                isi2 := json_teks_perubahan_terakhir(pesan)
+                store = doc_simpan(store, uri2, isi2)
+                kalau (uri_sah(uri2) == 1) {
+                    rd2 := terbitkan_diagnostik(ars, uri2, isi2, 0)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/didSave") {
+                tangani = 1
+                uri3 := json_teks_dokumen(pesan, "uri")
+                kalau (json_ada_params(pesan, "text") == 1) {
+                    isi3 := json_teks_params(pesan, "text")
+                    store = doc_simpan(store, uri3, isi3)
+                }
+                kalau (uri_sah(uri3) == 1) {
+                    sumber3 := doc_ambil(store, uri3)
+                    rd3 := terbitkan_diagnostik(ars, uri3, sumber3, 1)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/didClose") {
+                tangani = 1
+                dok4 := json_ambil_mentah(par, "textDocument")
+                uri4 := json_ambil_teks(dok4, "uri")
+                store = doc_hapus(store, uri4)
+                kalau (uri_sah(uri4) == 1) {
+                    q4 := kutip_teks()
+                    obj4 := "{" + q4 + "jsonrpc" + q4 + ":" + q4 + "2.0" + q4 + "," + q4 + "method" + q4 + ":" + q4 + "textDocument/publishDiagnostics" + q4 + "," + q4 + "params" + q4 + ":{" + q4 + "uri" + q4 + ":" + json_teks_terkutip(uri4) + "," + q4 + "diagnostics" + q4 + ":[]}}"
+                    r4 := kirim_pesan(obj4)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/hover" dan ada_id == 1) {
+                tangani = 1
+                dok5 := json_ambil_mentah(par, "textDocument")
+                uri5 := json_ambil_teks(dok5, "uri")
+                posisi := json_ambil_mentah(par, "position")
+                sumber5 := doc_ambil(store, uri5)
+                baris_pos := json_ambil_angka(posisi, "line")
+                kolom_pos := json_ambil_angka(posisi, "character")
+                kata := kata_di(sumber5, baris_pos, kolom_pos)
+                isi_hover := kata_kunci_hover(kata)
+                kalau (isi_hover == "" dan kata != "") {
+                    simbol5 := simbol_dokumen(sumber5)
+                    baris_simbol := simbol_cari(simbol5, kata)
+                    kalau (baris_simbol != "") {
+                        detail := bidang_simbol(baris_simbol, 4)
+                        isi_hover = "f " + kata + detail
                     }
-                    kalau (metode == "exit") {
-                        tangani = 1
-                        jalan_terus = 0
-                        kalau (selesai == 0) {
-                            fb := mem::bebas(buf, 262144)
-                            balik 1
+                }
+                kalau (isi_hover == "" dan kata != "") {
+                    kalau (deklarasi_variabel(sumber5, kata) != "") {
+                        isi_hover = "variabel " + kata
+                    }
+                }
+                kalau (isi_hover == "") {
+                    r5 := balas(id_mentah, "null")
+                }
+                kalau (isi_hover != "") {
+                    q5 := kutip_teks()
+                    nilai_hover := "```vue" + nl_teks() + isi_hover + nl_teks() + "```"
+                    hasil_hover := "{" + q5 + "contents" + q5 + ":{" + q5 + "kind" + q5 + ":" + q5 + "markdown" + q5 + "," + q5 + "value" + q5 + ":" + json_teks_terkutip(nilai_hover) + "}}"
+                    r6 := balas(id_mentah, hasil_hover)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/definition" dan ada_id == 1) {
+                tangani = 1
+                dok6 := json_ambil_mentah(par, "textDocument")
+                uri6 := json_ambil_teks(dok6, "uri")
+                posisi6 := json_ambil_mentah(par, "position")
+                sumber6 := doc_ambil(store, uri6)
+                baris_pos6 := json_ambil_angka(posisi6, "line")
+                kolom_pos6 := json_ambil_angka(posisi6, "character")
+                kata6 := kata_di(sumber6, baris_pos6, kolom_pos6)
+                ketemu := ""
+                kalau (kata6 != "") {
+                    simbol6 := simbol_dokumen(sumber6)
+                    baris_s6 := simbol_cari(simbol6, kata6)
+                    kalau (baris_s6 != "") {
+                        ketemu = uri6 + "|" + bidang_simbol(baris_s6, 2) + "|" + bidang_simbol(baris_s6, 3)
+                    }
+                    kalau (ketemu == "") {
+                        var6 := deklarasi_variabel(sumber6, kata6)
+                        kalau (var6 != "") {
+                            ketemu = uri6 + "|" + var6
                         }
-                        fb2 := mem::bebas(buf, 262144)
-                        balik 0
                     }
-                    kalau (metode == "textDocument/didOpen") {
-                        tangani = 1
-                        dok := json_ambil_mentah(par, "textDocument")
-                        uri := json_ambil_teks(dok, "uri")
-                        isi := json_ambil_teks(dok, "text")
-                        store = doc_simpan(store, uri, isi)
-                        rd := terbitkan_diagnostik(ars, uri, isi, 1)
-                    }
-                    kalau (metode == "textDocument/didChange") {
-                        tangani = 1
-                        dok2 := json_ambil_mentah(par, "textDocument")
-                        uri2 := json_ambil_teks(dok2, "uri")
-                        perubahan := json_ambil_mentah(par, "contentChanges")
-                        isi2 := isi_perubahan_terakhir(perubahan)
-                        store = doc_simpan(store, uri2, isi2)
-                        rd2 := terbitkan_diagnostik(ars, uri2, isi2, 0)
-                    }
-                    kalau (metode == "textDocument/didSave") {
-                        tangani = 1
-                        dok3 := json_ambil_mentah(par, "textDocument")
-                        uri3 := json_ambil_teks(dok3, "uri")
-                        kalau (json_ada_kunci(par, "text") == 1) {
-                            isi3 := json_ambil_teks(par, "text")
-                            store = doc_simpan(store, uri3, isi3)
-                        }
-                        sumber3 := doc_ambil(store, uri3)
-                        rd3 := terbitkan_diagnostik(ars, uri3, sumber3, 1)
-                    }
-                    kalau (metode == "textDocument/didClose") {
-                        tangani = 1
-                        dok4 := json_ambil_mentah(par, "textDocument")
-                        uri4 := json_ambil_teks(dok4, "uri")
-                        store = doc_hapus(store, uri4)
-                        q4 := kutip_teks()
-                        obj4 := "{" + q4 + "jsonrpc" + q4 + ":" + q4 + "2.0" + q4 + "," + q4 + "method" + q4 + ":" + q4 + "textDocument/publishDiagnostics" + q4 + "," + q4 + "params" + q4 + ":{" + q4 + "uri" + q4 + ":" + json_teks_terkutip(uri4) + "," + q4 + "diagnostics" + q4 + ":[]}}"
-                        r4 := kirim_pesan(obj4)
-                    }
-                    kalau (metode == "textDocument/hover") {
-                        tangani = 1
-                        dok5 := json_ambil_mentah(par, "textDocument")
-                        uri5 := json_ambil_teks(dok5, "uri")
-                        posisi := json_ambil_mentah(par, "position")
-                        sumber5 := doc_ambil(store, uri5)
-                        baris_pos := json_ambil_angka(posisi, "line")
-                        kolom_pos := json_ambil_angka(posisi, "character")
-                        kata := kata_di(sumber5, baris_pos, kolom_pos)
-                        isi_hover := kata_kunci_hover(kata)
-                        kalau (isi_hover == "") {
-                            simbol5 := simbol_dokumen(sumber5)
-                            baris_simbol := simbol_cari(simbol5, kata)
-                            kalau (baris_simbol != "") {
-                                detail := bidang_simbol(baris_simbol, 4)
-                                isi_hover = "f " + kata + detail
-                            }
-                        }
-                        kalau (isi_hover == "") {
-                            kalau (deklarasi_variabel(sumber5, kata) != "") {
-                                isi_hover = "variabel " + kata
-                            }
-                        }
-                        kalau (isi_hover == "") {
-                            r5 := balas(id_mentah, "null")
-                        }
-                        kalau (isi_hover != "") {
-                            q5 := kutip_teks()
-                            nilai_hover := "```vue" + nl_teks() + isi_hover + nl_teks() + "```"
-                            hasil_hover := "{" + q5 + "contents" + q5 + ":{" + q5 + "kind" + q5 + ":" + q5 + "markdown" + q5 + "," + q5 + "value" + q5 + ":" + json_teks_terkutip(nilai_hover) + "}}"
-                            r6 := balas(id_mentah, hasil_hover)
-                        }
-                    }
-                    kalau (metode == "textDocument/definition") {
-                        tangani = 1
-                        dok6 := json_ambil_mentah(par, "textDocument")
-                        uri6 := json_ambil_teks(dok6, "uri")
-                        posisi6 := json_ambil_mentah(par, "position")
-                        sumber6 := doc_ambil(store, uri6)
-                        baris_pos6 := json_ambil_angka(posisi6, "line")
-                        kolom_pos6 := json_ambil_angka(posisi6, "character")
-                        kata6 := kata_di(sumber6, baris_pos6, kolom_pos6)
-                        ketemu := ""
-                        kalau (kata6 != "") {
-                            simbol6 := simbol_dokumen(sumber6)
-                            baris_s6 := simbol_cari(simbol6, kata6)
-                            kalau (baris_s6 != "") {
-                                ketemu = uri6 + "|" + bidang_simbol(baris_s6, 2) + "|" + bidang_simbol(baris_s6, 3)
-                            }
-                            kalau (ketemu == "") {
-                                var6 := deklarasi_variabel(sumber6, kata6)
-                                kalau (var6 != "") {
-                                    ketemu = uri6 + "|" + var6
-                                }
-                            }
-                            kalau (ketemu == "") {
-                                path6 := uri_ke_jalur(uri6)
-                                kalau (path6 != "") {
-                                    isi6 := baca_berkas_aman(ars, path6, 16777216)
-                                    kalau (adalah_gagal(isi6) == 0) {
-                                        jumlah_b6 := jumlah_baris(isi6)
-                                        b6 := 0
-                                        selama (b6 < jumlah_b6) {
-                                            baris_b6 := ambil_baris(isi6, b6)
-                                            rapi6 := pangkas(baris_b6)
-                                            kalau (mulai_dengan(rapi6, "masukan") == 1) {
-                                                q1 := cari_sub(rapi6, kutip_teks(), 0)
-                                                kalau (q1 >= 0) {
-                                                    q2 := cari_sub(rapi6, kutip_teks(), q1 + 1)
-                                                    kalau (q2 > q1) {
-                                                        rel6 := potong_aman(rapi6, q1 + 1, q2)
-                                                        target6 := ""
-                                                        kalau (mulai_dengan(rel6, "/") == 0 dan berakhir_dengan(rel6, ".vu") == 1) {
-                                                            target6 = gabung_jalur(dir_dari(path6), rel6)
-                                                        }
-                                                        k6 := cari_definisi_modul(ars, target6, kata6, nl_teks(), 0)
-                                                        kalau (k6 != "") {
-                                                            ketemu = k6
-                                                            b6 = jumlah_b6
-                                                        }
-                                                    }
+                    kalau (ketemu == "") {
+                        path6 := uri_ke_jalur(uri6)
+                        kalau (path6 != "") {
+                            isi6 := baca_berkas_aman(ars, path6, 16777216)
+                            kalau (adalah_gagal(isi6) == 0) {
+                                n6 := teks::panjang(isi6)
+                                pos6 := 0
+                                selama (pos6 <= n6 dan ketemu == "") {
+                                    akhir6 := pos6
+                                    selama (akhir6 < n6 dan teks::byte_di(isi6, akhir6) != 10) {
+                                        akhir6 = akhir6 + 1
+                                    }
+                                    rapi6 := pangkas(potong_aman(isi6, pos6, akhir6))
+                                    kalau (mulai_dengan(rapi6, "masukan") == 1) {
+                                        q1 := cari_sub(rapi6, kutip_teks(), 0)
+                                        kalau (q1 >= 0) {
+                                            q2 := cari_sub(rapi6, kutip_teks(), q1 + 1)
+                                            kalau (q2 > q1) {
+                                                rel6 := potong_aman(rapi6, q1 + 1, q2)
+                                                target6 := ""
+                                                kalau (mulai_dengan(rel6, "/") == 0 dan berakhir_dengan(rel6, ".vu") == 1) {
+                                                    target6 = gabung_jalur(dir_dari(path6), rel6)
+                                                }
+                                                kalau (target6 != "") {
+                                                    ketemu = cari_definisi_modul(ars, target6, kata6, nl_teks(), 0)
                                                 }
                                             }
-                                            b6 = b6 + 1
                                         }
+                                    }
+                                    kalau (akhir6 >= n6) {
+                                        pos6 = n6 + 1
+                                    }
+                                    kalau (akhir6 < n6) {
+                                        pos6 = akhir6 + 1
                                     }
                                 }
                             }
                         }
-                        kalau (ketemu == "") {
-                            r7 := balas(id_mentah, "null")
-                        }
-                        kalau (ketemu != "") {
-                            uri_k := bidang_simbol(ketemu, 0)
-                            baris_k := urai_angka(bidang_simbol(ketemu, 1))
-                            kolom_k := urai_angka(bidang_simbol(ketemu, 2))
-                            q6 := kutip_teks()
-                            hasil_def := "{" + q6 + "uri" + q6 + ":" + json_teks_terkutip(uri_k) + "," + q6 + "range" + q6 + ":{" + q6 + "start" + q6 + ":{" + q6 + "line" + q6 + ":" + angka_teks(baris_k) + "," + q6 + "character" + q6 + ":" + angka_teks(kolom_k) + "}," + q6 + "end" + q6 + ":{" + q6 + "line" + q6 + ":" + angka_teks(baris_k) + "," + q6 + "character" + q6 + ":" + angka_teks(kolom_k + teks::panjang(kata6)) + "}}}"
-                            r8 := balas(id_mentah, hasil_def)
-                        }
-                    }
-                    kalau (metode == "textDocument/documentSymbol") {
-                        tangani = 1
-                        dok7 := json_ambil_mentah(par, "textDocument")
-                        uri7 := json_ambil_teks(dok7, "uri")
-                        sumber7 := doc_ambil(store, uri7)
-                        simbol7 := simbol_dokumen(sumber7)
-                        daftar7 := ""
-                        jumlah7 := jumlah_baris(simbol7)
-                        i7 := 0
-                        pertama7 := 1
-                        selama (i7 < jumlah7) {
-                            baris7 := ambil_baris(simbol7, i7)
-                            nama7 := bidang_simbol(baris7, 0)
-                            jenis7 := bidang_simbol(baris7, 1)
-                            baris_no7 := urai_angka(bidang_simbol(baris7, 2))
-                            kolom7 := urai_angka(bidang_simbol(baris7, 3))
-                            detail7 := bidang_simbol(baris7, 4)
-                            kalau (pertama7 == 0) {
-                                daftar7 = daftar7 + ","
-                            }
-                            pertama7 = 0
-                            q7 := kutip_teks()
-                            rentang7 := "{" + q7 + "start" + q7 + ":{" + q7 + "line" + q7 + ":" + angka_teks(baris_no7) + "," + q7 + "character" + q7 + ":" + angka_teks(kolom7) + "}," + q7 + "end" + q7 + ":{" + q7 + "line" + q7 + ":" + angka_teks(baris_no7) + "," + q7 + "character" + q7 + ":" + angka_teks(kolom7 + teks::panjang(nama7)) + "}}"
-                            daftar7 = daftar7 + "{" + q7 + "name" + q7 + ": " + json_teks_terkutip(nama7) + "," + q7 + "detail" + q7 + ":" + json_teks_terkutip(detail7) + "," + q7 + "kind" + q7 + ":" + jenis7 + "," + q7 + "range" + q7 + ":" + rentang7 + "," + q7 + "selectionRange" + q7 + ":" + rentang7 + "}"
-                            i7 = i7 + 1
-                        }
-                        r9 := balas(id_mentah, "[" + daftar7 + "]")
-                    }
-                    kalau (metode == "textDocument/formatting") {
-                        tangani = 1
-                        dok8 := json_ambil_mentah(par, "textDocument")
-                        uri8 := json_ambil_teks(dok8, "uri")
-                        sumber8 := doc_ambil(store, uri8)
-                        hasil8 := format_sumber(sumber8)
-                        kalau (hasil8 == sumber8) {
-                            r10 := balas(id_mentah, "[]")
-                        }
-                        kalau (hasil8 != sumber8) {
-                            jumlah8 := jumlah_baris(sumber8)
-                            akhir_baris8 := ""
-                            kalau (jumlah8 > 0) {
-                                tmp_akhir8 := ambil_baris(sumber8, jumlah8 - 1)
-                            akhir_baris8 = tmp_akhir8
-                            }
-                            q8 := kutip_teks()
-                            edit8 := "[{" + q8 + "range" + q8 + ":{" + q8 + "start" + q8 + ":{" + q8 + "line" + q8 + ":0," + q8 + "character" + q8 + ":0}," + q8 + "end" + q8 + ":{" + q8 + "line" + q8 + ":" + angka_teks(jumlah8) + "," + q8 + "character" + q8 + ":" + angka_teks(teks::panjang(akhir_baris8)) + "}}," + q8 + "newText" + q8 + ":" + json_teks_terkutip(hasil8) + "}]"
-                            r11 := balas(id_mentah, edit8)
-                        }
-                    }
-                    kalau (tangani == 0) {
-                        kalau (ada_id == 1) {
-                            r12 := balas_galat(id_mentah, 0 - 32601, "metode belum didukung: " + metode)
-                        }
                     }
                 }
+                kalau (ketemu == "") {
+                    r7 := balas(id_mentah, "null")
+                }
+                kalau (ketemu != "") {
+                    uri_k := bidang_simbol(ketemu, 0)
+                    baris_k := urai_angka(bidang_simbol(ketemu, 1))
+                    kolom_k := urai_angka(bidang_simbol(ketemu, 2))
+                    q6 := kutip_teks()
+                    hasil_def := "{" + q6 + "uri" + q6 + ":" + json_teks_terkutip(uri_k) + "," + q6 + "range" + q6 + ":{" + q6 + "start" + q6 + ":{" + q6 + "line" + q6 + ":" + angka_teks(baris_k) + "," + q6 + "character" + q6 + ":" + angka_teks(kolom_k) + "}," + q6 + "end" + q6 + ":{" + q6 + "line" + q6 + ":" + angka_teks(baris_k) + "," + q6 + "character" + q6 + ":" + angka_teks(kolom_k + utf16_panjang(kata6)) + "}}}"
+                    r8 := balas(id_mentah, hasil_def)
+                }
+            }
+            kalau (tangani == 0 dan metode == "textDocument/documentSymbol" dan ada_id == 1) {
+                tangani = 1
+                dok7 := json_ambil_mentah(par, "textDocument")
+                uri7 := json_ambil_teks(dok7, "uri")
+                sumber7 := doc_ambil(store, uri7)
+                simbol7 := simbol_dokumen(sumber7)
+                daftar7 := ""
+                batch7 := ""
+                n7 := teks::panjang(simbol7)
+                pos7 := 0
+                pertama7 := 1
+                selama (pos7 < n7) {
+                    akhir7 := pos7
+                    selama (akhir7 < n7 dan teks::byte_di(simbol7, akhir7) != 10) {
+                        akhir7 = akhir7 + 1
+                    }
+                    baris7 := potong_aman(simbol7, pos7, akhir7)
+                    kalau (baris7 != "") {
+                        nama7 := bidang_simbol(baris7, 0)
+                        jenis7 := bidang_simbol(baris7, 1)
+                        baris_no7 := urai_angka(bidang_simbol(baris7, 2))
+                        kolom7 := urai_angka(bidang_simbol(baris7, 3))
+                        detail7 := bidang_simbol(baris7, 4)
+                        kalau (pertama7 == 0) {
+                            batch7 = batch7 + ","
+                        }
+                        pertama7 = 0
+                        q7 := kutip_teks()
+                        rentang7 := "{" + q7 + "start" + q7 + ":{" + q7 + "line" + q7 + ":" + angka_teks(baris_no7) + "," + q7 + "character" + q7 + ":" + angka_teks(kolom7) + "}," + q7 + "end" + q7 + ":{" + q7 + "line" + q7 + ":" + angka_teks(baris_no7) + "," + q7 + "character" + q7 + ":" + angka_teks(kolom7 + utf16_panjang(nama7)) + "}}"
+                        batch7 = batch7 + "{" + q7 + "name" + q7 + ": " + json_teks_terkutip(nama7) + "," + q7 + "detail" + q7 + ":" + json_teks_terkutip(detail7) + "," + q7 + "kind" + q7 + ":" + jenis7 + "," + q7 + "range" + q7 + ":" + rentang7 + "," + q7 + "selectionRange" + q7 + ":" + rentang7 + "}"
+                        kalau (teks::panjang(batch7) >= 65536) {
+                            daftar7 = daftar7 + batch7
+                            batch7 = ""
+                        }
+                    }
+                    pos7 = akhir7 + 1
+                }
+                r9 := balas(id_mentah, "[" + daftar7 + batch7 + "]")
+            }
+            kalau (tangani == 0 dan metode == "textDocument/formatting" dan ada_id == 1) {
+                tangani = 1
+                dok8 := json_ambil_mentah(par, "textDocument")
+                uri8 := json_ambil_teks(dok8, "uri")
+                sumber8 := doc_ambil(store, uri8)
+                hasil8 := format_sumber(sumber8)
+                kalau (hasil8 == sumber8) {
+                    r10 := balas(id_mentah, "[]")
+                }
+                kalau (hasil8 != sumber8) {
+                    n8 := teks::panjang(sumber8)
+                    jumlah8 := 0
+                    awal_akhir8 := 0
+                    i8 := 0
+                    selama (i8 < n8) {
+                        kalau (teks::byte_di(sumber8, i8) == 10) {
+                            jumlah8 = jumlah8 + 1
+                            awal_akhir8 = i8 + 1
+                        }
+                        i8 = i8 + 1
+                    }
+                    akhir_baris8 := potong_aman(sumber8, awal_akhir8, n8)
+                    q8 := kutip_teks()
+                    edit8 := "[{" + q8 + "range" + q8 + ":{" + q8 + "start" + q8 + ":{" + q8 + "line" + q8 + ":0," + q8 + "character" + q8 + ":0}," + q8 + "end" + q8 + ":{" + q8 + "line" + q8 + ":" + angka_teks(jumlah8) + "," + q8 + "character" + q8 + ":" + angka_teks(utf16_panjang(akhir_baris8)) + "}}," + q8 + "newText" + q8 + ":" + json_teks_terkutip(hasil8) + "}]"
+                    r11 := balas(id_mentah, edit8)
+                }
+            }
+            kalau (tangani == 0 dan ada_id == 1) {
+                r12 := balas_galat(id_mentah, 0 - 32601, "metode belum didukung: " + metode)
             }
         }
     }
-    fb3 := mem::bebas(buf, 262144)
+    fb3 := mem::bebas(buf, 8404996)
     balik 0
 }
 
-f isi_perubahan_terakhir(perubahan: teks) hasil teks {
-    n := teks::panjang(perubahan)
-    i := 0
-    terakhir := ""
-    selama (i < n) {
-        c := teks::byte_di(perubahan, i)
-        kalau (c == 123) {
-            akhir := json_lewati_nilai(perubahan, i)
-            obj := potong_aman(perubahan, i, akhir)
-            kalau (json_ada_kunci(obj, "text") == 1) {
-                terakhir = json_ambil_teks(obj, "text")
-            }
-            i = akhir
-        }
-        kalau (c != 123) {
-            i = i + 1
-        }
-    }
-    balik terakhir
-}
+

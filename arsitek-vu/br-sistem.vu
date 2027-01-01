@@ -331,6 +331,18 @@ f sis_daftar_ambil(daftar: teks, idx: angka) hasil teks {
 }
 
 
+f sis_daftar_ambil_dari(daftar: teks, awal: angka) hasil teks {
+    n := teks::panjang(daftar)
+    kalau (awal < 0 atau awal > n) {
+        balik ""
+    }
+    i := awal
+    selama (i < n dan teks::byte_di(daftar, i) != 10) {
+        i = i + 1
+    }
+    balik teks::potong(daftar, awal, i)
+}
+
 f sis_daftar_ada(daftar: teks, item: teks) hasil angka {
     kalau (daftar == "") {
         balik 0
@@ -708,6 +720,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
         kalau (kode == 35) { balik 101 }
         kalau (kode == 36) { balik 172 }
         kalau (kode == 37) { balik 25 }
+        kalau (kode == 38) { balik 73 }
         balik 0 - 1
     }
     kalau (kode == 1) { balik 0 }
@@ -747,6 +760,7 @@ f sis_nr(gadai ubah k: BrKeadaan, kode: angka) hasil angka {
     kalau (kode == 35) { balik 35 }
     kalau (kode == 36) { balik 39 }
     kalau (kode == 37) { balik 72 }
+    kalau (kode == 38) { balik 7 }
     balik 0 - 1
 }
 
@@ -1064,6 +1078,31 @@ f sis_tidur_ms(gadai ubah k: BrKeadaan, ms: angka) hasil angka {
     w2 := mem::tulis_u64(buf, 8, (ms % 1000) * 1000000)
     nr := sis_nr(gadai ubah k, 35)
     rc := sys::panggil3(nr, buf, 0, 0)
+    rb := mem::bebas(buf, 32)
+    balik rc
+}
+
+f sis_tunggu_fd(gadai ubah k: BrKeadaan, fd: angka, ms: angka) hasil angka {
+    buf := mem::alok(32)
+    kalau (buf == 0) {
+        balik sis_tidur_ms(gadai ubah k, ms)
+    }
+    i := 0
+    selama (i < 32) {
+        rz := mem::tulis_u8(buf, i, 0)
+        i = i + 1
+    }
+    w1 := mem::tulis_u32(buf, 0, fd)
+    w2 := mem::tulis_u8(buf, 4, 1)
+    nr := sis_nr(gadai ubah k, 38)
+    rc := 0 - 1
+    kalau (k.ars == 1) {
+        w3 := mem::tulis_u64(buf, 8, ms / 1000)
+        w4 := mem::tulis_u64(buf, 16, (ms % 1000) * 1000000)
+        rc = sys::panggil6(nr, buf, 1, buf + 8, 0, 8, 0)
+    } kalau tidak {
+        rc = sys::panggil3(nr, buf, 1, ms)
+    }
     rb := mem::bebas(buf, 32)
     balik rc
 }
@@ -1673,9 +1712,12 @@ f sis_hapus_rekursif(gadai ubah k: BrKeadaan, jalur: teks, kedalaman: angka) has
     }
     jml := sis_daftar_jumlah(isi)
     i := 0
+    pos_isi := 0
     gagal := 0
     selama (i < jml) {
-        anak := jalur + "/" + sis_daftar_ambil(isi, i)
+        nama_anak := sis_daftar_ambil_dari(isi, pos_isi)
+        pos_isi = pos_isi + teks::panjang(nama_anak) + 1
+        anak := jalur + "/" + nama_anak
         rc := sis_hapus_rekursif(gadai ubah k, anak, kedalaman + 1)
         kalau (rc != 0) {
             gagal = 1
@@ -2897,6 +2939,9 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
             kalau (nb == 0) {
                 eof = 1
             }
+            kalau (nb < 0 dan nb != 0 - 11 dan nb != 0 - 4) {
+                eof = 1
+            }
             kalau (nb > 0) {
                 kalau (k.buf_pakai + nb > 8388608) {
                     rc_paksa = 125
@@ -2954,7 +2999,11 @@ f sis_jalan_tangkap(gadai ubah k: BrKeadaan, argv_enc: teks, env_tambahan: teks)
                 }
                 eof = 1
             } kalau tidak {
-                tidur := sis_tidur_ms(gadai ubah k, 5)
+                fd_tunggu := fd_r
+                kalau (eof == 1) {
+                    fd_tunggu = 0 - 1
+                }
+                tunggu := sis_tunggu_fd(gadai ubah k, fd_tunggu, 5)
             }
         }
     }

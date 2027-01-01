@@ -1,0 +1,143 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/data/sqlite_dasar.vu"
+f nol(n: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < n) {
+        out = out + teks::dari_byte(0)
+        i = i + 1
+    }
+    balik out
+}
+f setb(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    balik teks::potong(gadai baca s, 0, pos) + teks::dari_byte(v) + teks::potong(gadai baca s, pos + 1, teks::panjang(gadai baca s))
+}
+f set2(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    out := setb(gadai baca s, pos, v / 256)
+    balik setb(gadai baca out, pos + 1, v % 256)
+}
+f set4(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    out := set2(gadai baca s, pos, v / 65536)
+    balik set2(gadai baca out, pos + 2, v % 65536)
+}
+f set_teks(gadai baca s: teks, pos: angka, gadai baca t: teks) hasil teks {
+    balik teks::potong(gadai baca s, 0, pos) + t + teks::potong(gadai baca s, pos + teks::panjang(gadai baca t), teks::panjang(gadai baca s))
+}
+f utf16le(gadai baca s: teks) hasil teks {
+    out := ""
+    i := 0
+    selama (i < teks::panjang(gadai baca s)) {
+        out = out + teks::dari_byte(teks::byte_di(gadai baca s, i)) + teks::dari_byte(0)
+        i = i + 1
+    }
+    balik out
+}
+f record_master(gadai baca sql: teks, sandi: angka) hasil teks {
+    nama := "t"
+    jenis := "table"
+    sql_b := sql
+    kalau (sandi == 2) {
+        nama = utf16le(gadai baca nama)
+        jenis = utf16le(gadai baca jenis)
+        sql_b = utf16le(gadai baca sql)
+    }
+    kepala := teks::dari_byte(13 + teks::panjang(gadai baca jenis) * 2)
+    kepala = kepala + teks::dari_byte(13 + teks::panjang(gadai baca nama) * 2)
+    kepala = kepala + teks::dari_byte(13 + teks::panjang(gadai baca nama) * 2)
+    kepala = kepala + teks::dari_byte(1)
+    ns := teks::panjang(gadai baca sql_b)
+    tipe_sql := 13 + ns * 2
+    kalau (tipe_sql < 128) {
+        kepala = kepala + teks::dari_byte(tipe_sql)
+    } kalau tidak {
+        kepala = kepala + teks::dari_byte(128 + tipe_sql / 128) + teks::dari_byte(tipe_sql % 128)
+    }
+    isi := jenis + nama + nama + teks::dari_byte(2) + sql_b
+    balik teks::dari_byte(teks::panjang(gadai baca kepala) + 1) + kepala + isi
+}
+f record_baris(gadai baca a: teks, b: angka, sandi: angka) hasil teks {
+    a_b := a
+    kalau (sandi == 2) {
+        a_b = utf16le(gadai baca a)
+    }
+    kepala := teks::dari_byte(13 + teks::panjang(gadai baca a_b) * 2) + teks::dari_byte(1)
+    balik teks::dari_byte(3) + kepala + a_b + teks::dari_byte(b)
+}
+f buat_db(ukuran: angka, sandi: angka, reserved: angka, jenis_daun: angka, gadai baca sql: teks, gadai baca record: teks) hasil teks {
+    usable := ukuran - reserved
+    db := nol(ukuran * 2)
+    db = set_teks(gadai baca db, 0, "SQLite format 3")
+    db = set2(gadai baca db, 16, ukuran)
+    db = setb(gadai baca db, 18, 1)
+    db = setb(gadai baca db, 19, 1)
+    db = setb(gadai baca db, 20, reserved)
+    db = setb(gadai baca db, 21, 64)
+    db = setb(gadai baca db, 22, 32)
+    db = setb(gadai baca db, 23, 32)
+    db = set4(gadai baca db, 24, 1)
+    db = set4(gadai baca db, 28, 2)
+    db = set4(gadai baca db, 40, 1)
+    db = set4(gadai baca db, 44, 4)
+    db = set4(gadai baca db, 56, sandi)
+    db = set4(gadai baca db, 92, 1)
+    db = set4(gadai baca db, 96, 3045000)
+    master := record_master(gadai baca sql, sandi)
+    sel_master := teks::dari_byte(teks::panjang(gadai baca master)) + teks::dari_byte(1) + master
+    pos_master := usable - teks::panjang(gadai baca sel_master)
+    db = setb(gadai baca db, 100, 13)
+    db = set2(gadai baca db, 103, 1)
+    db = set2(gadai baca db, 105, pos_master)
+    db = set2(gadai baca db, 108, pos_master)
+    db = set_teks(gadai baca db, pos_master, gadai baca sel_master)
+    sel := ""
+    kalau (jenis_daun == 13) {
+        sel = teks::dari_byte(teks::panjang(gadai baca record)) + teks::dari_byte(1) + record
+    } kalau tidak {
+        sel = teks::dari_byte(teks::panjang(gadai baca record)) + record
+    }
+    pos_sel := usable - teks::panjang(gadai baca sel)
+    db = setb(gadai baca db, ukuran, jenis_daun)
+    db = set2(gadai baca db, ukuran + 3, 1)
+    db = set2(gadai baca db, ukuran + 5, pos_sel)
+    db = set2(gadai baca db, ukuran + 8, pos_sel)
+    db = set_teks(gadai baca db, ukuran + pos_sel, gadai baca sel)
+    balik db
+}
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris("OK " + nama)
+        balik 0
+    }
+    arus::baris("GAGAL " + nama)
+    balik 1
+}
+fu() hasil angka {
+    gagal := 0
+    sql := "CREATE TABLE t (a TEXT, b INTEGER)"
+    rec := record_baris("halo", 42, 1)
+    db1 := sql3_buka_teks(buat_db(512, 1, 0, 13, gadai baca sql, gadai baca rec))
+    gagal = gagal + cek("page512", db1 != 0 dan sql3_sel_teks(db1, sql3_cari_tabel(db1, "t"), 0, 0) == "halo")
+    rec16 := record_baris("halo", 42, 2)
+    db2 := sql3_buka_teks(buat_db(4096, 2, 0, 13, gadai baca sql, gadai baca rec16))
+    gagal = gagal + cek("utf16le", db2 != 0 dan sql3_sel_teks(db2, sql3_cari_tabel(db2, "t"), 0, 0) == "halo" dan sql3_sel_angka(db2, sql3_cari_tabel(db2, "t"), 0, 1) == 42)
+    sql_wor := "CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID"
+    db3 := sql3_buka_teks(buat_db(4096, 1, 0, 10, gadai baca sql_wor, gadai baca rec))
+    gagal = gagal + cek("without rowid", db3 != 0 dan sql3_jumlah_baris(db3, sql3_cari_tabel(db3, "t")) == 1 dan sql3_sel_angka(db3, sql3_cari_tabel(db3, "t"), 0, 1) == 42)
+    db4 := sql3_buka_teks(buat_db(4096, 1, 20, 13, gadai baca sql, gadai baca rec))
+    gagal = gagal + cek("reserved", db4 != 0 dan sql3_sel_teks(db4, sql3_cari_tabel(db4, "t"), 0, 0) == "halo")
+    kepala_f := teks::dari_byte(21) + teks::dari_byte(7)
+    isi_f := "halo" + teks::dari_byte(63) + teks::dari_byte(248) + nol(6)
+    rec_f := teks::dari_byte(3) + kepala_f + isi_f
+    sql_f := "CREATE TABLE t (a TEXT, b REAL)"
+    db5 := sql3_buka_teks(buat_db(4096, 1, 0, 13, gadai baca sql_f, gadai baca rec_f))
+    ti5 := sql3_cari_tabel(db5, "t")
+    gagal = gagal + cek("float teks", db5 != 0 dan sql3_sel_teks(db5, ti5, 0, 1) == "1.5")
+    gagal = gagal + cek("float jenis angka", sql3_sel_jenis(db5, ti5, 0, 1) == 3 dan sql3_sel_angka(db5, ti5, 0, 1) == 1)
+    kalau (gagal == 0) {
+        arus::baris("SEMUA OK")
+    }
+    balik gagal
+}

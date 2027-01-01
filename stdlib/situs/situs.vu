@@ -7,19 +7,45 @@ f situs_ajaib() hasil angka {
     balik 1397969747
 }
 
+f situs_ukuran() hasil angka {
+    balik 131072
+}
+
+f situs_sesi_kapasitas() hasil angka {
+    balik 512
+}
+
+f situs_sesi_awal() hasil angka {
+    balik 16384
+}
+
+f situs_sisa_awal() hasil angka {
+    balik 49152
+}
+
+f situs_sisa_kapasitas() hasil angka {
+    balik 65536
+}
+
+f situs_sekarang_ms() hasil angka {
+    balik waktu::sekarang_ms()
+}
+
 f situs_buat() hasil angka {
-    s := mem::alok(32768)
+    s := mem::alok(situs_ukuran())
     kalau (s == 0) {
         balik 0
     }
     i := 0
-    selama (i < 32768) {
-        w := mem::tulis_u8(s, i, 0)
-        i = i + 1
+    selama (i < situs_ukuran()) {
+        w := mem::tulis_u64(s, i, 0)
+        i = i + 8
     }
     w0 := mem::tulis_u64(s, 0, situs_ajaib())
     w1 := mem::tulis_u64(s, 16, 0 - 1)
     w2 := mem::tulis_u64(s, 24, 0 - 1)
+    w3 := mem::tulis_u64(s, 80, 86400000)
+    w4 := mem::tulis_u64(s, 88, 3000)
     balik s
 }
 
@@ -45,16 +71,30 @@ f situs_bebas(s: angka) hasil angka {
     kalau (klien >= 0) {
         t2 := jaringan::tutup(klien)
     }
-
     i := 1024
-    selama (i < 24832) {
-        w := mem::tulis_u8(s, i, 0)
-        i = i + 1
+    selama (i < 114688) {
+        w := mem::tulis_u64(s, i, 0)
+        i = i + 8
     }
     w0 := mem::tulis_u64(s, 0, 0)
-    balik mem::bebas(s, 32768)
+    balik mem::bebas(s, situs_ukuran())
 }
 
+f situs_sesi_umur_atur(s: angka, umur_ms: angka) hasil angka {
+    kalau (situs_sah(s) == 0 atau umur_ms < 1 atau umur_ms > 2592000000) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(s, 80, umur_ms)
+    balik 0
+}
+
+f situs_batas_baca_atur(s: angka, batas_ms: angka) hasil angka {
+    kalau (situs_sah(s) == 0 atau batas_ms < 100 atau batas_ms > 30000) {
+        balik 0 - 1
+    }
+    w := mem::tulis_u64(s, 88, batas_ms)
+    balik 0
+}
 
 f situs_rahasia_atur(s: angka, gadai baca rahasia: teks) hasil angka {
     kalau (situs_sah(s) == 0) {
@@ -102,19 +142,326 @@ f situs_rahasia_teks(s: angka) hasil teks {
 }
 
 
+f situs_jumlah_segmen(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n == 0) {
+        balik 0
+    }
+    i := 0
+    kalau (teks::byte_di(gadai baca s, 0) == 47) {
+        i = 1
+    }
+    kalau (i == n) {
+        balik 0
+    }
+    cnt := 1
+    selama (i < n) {
+        kalau (teks::byte_di(gadai baca s, i) == 47) {
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    balik cnt
+}
+
+f situs_segmen_ke(gadai baca s: teks, target: angka) hasil teks {
+    n := teks::panjang(gadai baca s)
+    i := 0
+    idx := 0
+    awal := 0
+    kalau (n > 0 dan teks::byte_di(gadai baca s, 0) == 47) {
+        i = 1
+        awal = 1
+    }
+    selama (i <= n) {
+        ada_slash := 0
+        kalau (i < n dan teks::byte_di(gadai baca s, i) == 47) {
+            ada_slash = 1
+        }
+        kalau (i == n atau ada_slash == 1) {
+            kalau (idx == target) {
+                balik teks::potong(gadai baca s, awal, i)
+            }
+            idx = idx + 1
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik ""
+}
+
+f situs_nama_param_sah(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1 atau n > 64) {
+        balik 0
+    }
+    b0 := teks::byte_di(gadai baca s, 0)
+    ok0 := 0
+    kalau (b0 >= 65 dan b0 <= 90) { ok0 = 1 }
+    kalau (b0 >= 97 dan b0 <= 122) { ok0 = 1 }
+    kalau (b0 == 95) { ok0 = 1 }
+    kalau (ok0 == 0) {
+        balik 0
+    }
+    i := 1
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        ok := 0
+        kalau (b >= 65 dan b <= 90) { ok = 1 }
+        kalau (b >= 97 dan b <= 122) { ok = 1 }
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b == 95) { ok = 1 }
+        kalau (ok == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f situs_pola_sah(gadai baca pola: teks) hasil angka {
+    n := teks::panjang(gadai baca pola)
+    kalau (n < 1 atau n > 103 atau teks::byte_di(gadai baca pola, 0) != 47) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca pola, i)
+        kalau (b < 33 atau b > 126 atau b == 63 atau b == 35 atau b == 92) {
+            balik 0
+        }
+        i = i + 1
+    }
+    jp := situs_jumlah_segmen(gadai baca pola)
+    k := 0
+    selama (k < jp) {
+        sp := situs_segmen_ke(gadai baca pola, k)
+        nsp := teks::panjang(gadai baca sp)
+        kalau (nsp == 0) {
+            kalau (k + 1 != jp) {
+                balik 0
+            }
+        } kalau tidak {
+            kalau (sp == "*") {
+                kalau (k + 1 != jp) {
+                    balik 0
+                }
+            } kalau tidak {
+                kalau (teks::byte_di(gadai baca sp, 0) == 58) {
+                    nama_param := teks::potong(gadai baca sp, 1, nsp)
+                    kalau (situs_nama_param_sah(gadai baca nama_param) == 0) {
+                        balik 0
+                    }
+                    cek := 0
+                    selama (cek < k) {
+                        kalau (situs_segmen_ke(gadai baca pola, cek) == sp) {
+                            balik 0
+                        }
+                        cek = cek + 1
+                    }
+                } kalau tidak {
+                    j := 0
+                    selama (j < nsp) {
+                        bj := teks::byte_di(gadai baca sp, j)
+                        kalau (bj == 42 atau bj == 58) {
+                            balik 0
+                        }
+                        j = j + 1
+                    }
+                    kalau (sp == "." atau sp == "..") {
+                        balik 0
+                    }
+                }
+            }
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
+f situs_jalur_sah(gadai baca jalur: teks) hasil angka {
+    n := teks::panjang(gadai baca jalur)
+    kalau (n < 1 atau n > 8192 atau teks::byte_di(gadai baca jalur, 0) != 47) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca jalur, i)
+        kalau (b < 33 atau b > 126 atau b == 63 atau b == 35 atau b == 92) {
+            balik 0
+        }
+        kalau (b == 37) {
+            kalau (i + 2 >= n) {
+                balik 0
+            }
+            hi := http_hex_nilai(teks::byte_di(gadai baca jalur, i + 1))
+            lo := http_hex_nilai(teks::byte_di(gadai baca jalur, i + 2))
+            kalau (hi < 0 atau lo < 0) {
+                balik 0
+            }
+            nilai := hi * 16 + lo
+            kalau (nilai == 47 atau nilai == 92 atau nilai == 0) {
+                balik 0
+            }
+            i = i + 3
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    jt := situs_jumlah_segmen(gadai baca jalur)
+    k := 0
+    selama (k < jt) {
+        st := situs_segmen_ke(gadai baca jalur, k)
+        kalau (teks::panjang(gadai baca st) == 0 dan k + 1 != jt) {
+            balik 0
+        }
+        kalau (st == "." atau st == "..") {
+            balik 0
+        }
+        kecil := ""
+        j := 0
+        nst := teks::panjang(gadai baca st)
+        selama (j < nst) {
+            bj := teks::byte_di(gadai baca st, j)
+            kalau (bj >= 65 dan bj <= 90) { bj = bj + 32 }
+            kecil = kecil + teks::dari_byte(bj)
+            j = j + 1
+        }
+        kalau (kecil == "%2e" atau kecil == ".%2e" atau kecil == "%2e." atau kecil == "%2e%2e") {
+            balik 0
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
+f situs_pola_cocok(gadai baca pola: teks, gadai baca jalur: teks) hasil angka {
+    kalau (situs_pola_sah(gadai baca pola) == 0 atau situs_jalur_sah(gadai baca jalur) == 0) {
+        balik 0
+    }
+    jp := situs_jumlah_segmen(gadai baca pola)
+    jt := situs_jumlah_segmen(gadai baca jalur)
+    kalau (jp == 0) {
+        kalau (jt == 0) {
+            balik 1
+        }
+        balik 0
+    }
+    ada_bintang := 0
+    kalau (situs_segmen_ke(gadai baca pola, jp - 1) == "*") {
+        ada_bintang = 1
+    }
+    kalau (ada_bintang == 1) {
+        kalau (jt < jp) {
+            balik 0
+        }
+    } kalau tidak {
+        kalau (jt != jp) {
+            balik 0
+        }
+    }
+    k := 0
+    selama (k < jp) {
+        sp := situs_segmen_ke(gadai baca pola, k)
+        kalau (sp == "*") {
+            balik 1
+        }
+        st := situs_segmen_ke(gadai baca jalur, k)
+        nsp := teks::panjang(gadai baca sp)
+        kalau (nsp > 0 dan teks::byte_di(gadai baca sp, 0) == 58) {
+            kalau (teks::panjang(gadai baca st) == 0) {
+                balik 0
+            }
+        } kalau tidak {
+            kalau (sp != st) {
+                balik 0
+            }
+        }
+        k = k + 1
+    }
+    balik 1
+}
+
+f situs_rute_param(gadai baca pola: teks, gadai baca jalur: teks, gadai baca nama: teks) hasil teks {
+    kalau (teks::panjang(gadai baca nama) == 0 atau situs_pola_cocok(gadai baca pola, gadai baca jalur) == 0) {
+        balik ""
+    }
+    jp := situs_jumlah_segmen(gadai baca pola)
+    jt := situs_jumlah_segmen(gadai baca jalur)
+    k := 0
+    selama (k < jp) {
+        sp := situs_segmen_ke(gadai baca pola, k)
+        kalau (sp == "*") {
+            kalau (nama == "sisa") {
+                out := ""
+                m := k
+                selama (m < jt) {
+                    seg := situs_segmen_ke(gadai baca jalur, m)
+                    kalau (m > k) {
+                        out = out + "/"
+                    }
+                    out = out + seg
+                    m = m + 1
+                }
+                balik out
+            }
+            balik ""
+        }
+        nsp := teks::panjang(gadai baca sp)
+        kalau (nsp > 1 dan teks::byte_di(gadai baca sp, 0) == 58) {
+            kn := teks::potong(gadai baca sp, 1, nsp)
+            kalau (kn == nama) {
+                balik situs_segmen_ke(gadai baca jalur, k)
+            }
+        }
+        k = k + 1
+    }
+    balik ""
+}
+
+f situs_baca_slot_teks(s: angka, awal: angka, pj: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < pj) {
+        b := mem::baca_u8(s, awal + i)
+        out = out + teks::dari_byte(b + 0)
+        i = i + 1
+    }
+    balik out
+}
+
 f situs_rute_daftar(s: angka, gadai baca metode: teks, gadai baca pola: teks) hasil angka {
     kalau (situs_sah(s) == 0) {
         balik 0 - 1
     }
     nm := teks::panjang(gadai baca metode)
     np := teks::panjang(gadai baca pola)
-    kalau (nm < 1 atau nm > 15 atau np < 1 atau np > 103) {
+    kalau (nm < 1 atau nm > 15 atau situs_pola_sah(gadai baca pola) == 0) {
         balik 0 - 1
     }
-    kalau (teks::byte_di(gadai baca pola, 0) != 47) {
-        balik 0 - 1
+    im := 0
+    selama (im < nm) {
+        bm := teks::byte_di(gadai baca metode, im)
+        okm := 0
+        kalau (bm >= 65 dan bm <= 90) { okm = 1 }
+        kalau (bm >= 48 dan bm <= 57) { okm = 1 }
+        kalau (bm == 45 atau bm == 95) { okm = 1 }
+        kalau (okm == 0) {
+            balik 0 - 1
+        }
+        im = im + 1
     }
     jml := mem::baca_u64(s, 8)
+    cek := 0
+    selama (cek < jml) {
+        slot_cek := 2048 + cek * 144
+        m_lama := situs_baca_slot_teks(s, slot_cek, mem::baca_u64(s, slot_cek + 120))
+        p_lama := situs_baca_slot_teks(s, slot_cek + 16, mem::baca_u64(s, slot_cek + 128))
+        kalau (m_lama == metode dan p_lama == pola) {
+            balik cek
+        }
+        cek = cek + 1
+    }
     kalau (jml >= 32) {
         balik 0 - 1
     }
@@ -141,110 +488,6 @@ f situs_rute_ambil(s: angka, gadai baca pola: teks) hasil angka {
 
 f situs_rute_kirim(s: angka, gadai baca pola: teks) hasil angka {
     balik situs_rute_daftar(s, "POST", gadai baca pola)
-}
-
-f situs_baca_slot_teks(s: angka, awal: angka, pj: angka) hasil teks {
-    out := ""
-    i := 0
-    selama (i < pj) {
-        b := mem::baca_u8(s, awal + i)
-        out = out + teks::dari_byte(b + 0)
-        i = i + 1
-    }
-    balik out
-}
-
-
-f situs_pola_cocok(gadai baca pola: teks, gadai baca jalur: teks) hasil angka {
-    np := teks::panjang(gadai baca pola)
-    nj := teks::panjang(gadai baca jalur)
-    ip := 0
-    ij := 0
-    selama (ip < np) {
-        bp := teks::byte_di(gadai baca pola, ip)
-        kalau (bp == 42) {
-            kalau (ip == 0 atau teks::byte_di(gadai baca pola, ip - 1) != 47) {
-                balik 0
-            }
-            kalau (ip != np - 1) {
-                balik 0
-            }
-            balik 1
-        }
-        kalau (bp == 58) {
-            kalau (ip == 0 atau teks::byte_di(gadai baca pola, ip - 1) != 47) {
-                balik 0
-            }
-            awal_nama := ip + 1
-            ip = awal_nama
-            selama (ip < np dan teks::byte_di(gadai baca pola, ip) != 47) {
-                nb := teks::byte_di(gadai baca pola, ip)
-                sah := (nb >= 65 dan nb <= 90) atau (nb >= 97 dan nb <= 122) atau (nb >= 48 dan nb <= 57) atau nb == 95
-                kalau (sah == 0) {
-                    balik 0
-                }
-                ip = ip + 1
-            }
-            kalau (ip == awal_nama) {
-                balik 0
-            }
-            kalau (ij >= nj) {
-                balik 0
-            }
-            mulai := ij
-            selama (ij < nj dan teks::byte_di(gadai baca jalur, ij) != 47) {
-                ij = ij + 1
-            }
-            kalau (ij == mulai) {
-                balik 0
-            }
-        } kalau tidak {
-            kalau (ij >= nj) {
-                balik 0
-            }
-            kalau (teks::byte_di(gadai baca jalur, ij) != bp) {
-                balik 0
-            }
-            ip = ip + 1
-            ij = ij + 1
-        }
-    }
-    kalau (ij == nj) {
-        balik 1
-    }
-    balik 0
-}
-
-f situs_rute_param(gadai baca pola: teks, gadai baca jalur: teks, gadai baca nama: teks) hasil teks {
-    kalau (situs_pola_cocok(gadai baca pola, gadai baca jalur) == 0) {
-        balik ""
-    }
-    np := teks::panjang(gadai baca pola)
-    nj := teks::panjang(gadai baca jalur)
-    ip := 0
-    ij := 0
-    selama (ip < np) {
-        bp := teks::byte_di(gadai baca pola, ip)
-        kalau (bp == 58) {
-            awal_nama := ip + 1
-            ip = awal_nama
-            selama (ip < np dan teks::byte_di(gadai baca pola, ip) != 47) {
-                ip = ip + 1
-            }
-            nama_seg := teks::potong(gadai baca pola, awal_nama, ip)
-            awal_nilai := ij
-            selama (ij < nj dan teks::byte_di(gadai baca jalur, ij) != 47) {
-                ij = ij + 1
-            }
-            kalau (nama_seg == nama) {
-                balik teks::potong(gadai baca jalur, awal_nilai, ij)
-            }
-        } kalau tidak {
-            ip = ip + 1
-            ij = ij + 1
-        }
-    }
-    balik ""
 }
 
 f situs_rute_cocok(s: angka, gadai baca metode: teks, gadai baca jalur: teks) hasil angka {
@@ -278,7 +521,6 @@ f situs_rute_pola(s: angka, id: angka) hasil teks {
     balik situs_baca_slot_teks(s, slot + 16, np)
 }
 
-
 f situs_status_teks(kode: angka) hasil teks {
     kalau (kode == 200) { balik "200 OK" }
     kalau (kode == 201) { balik "201 Created" }
@@ -293,73 +535,70 @@ f situs_status_teks(kode: angka) hasil teks {
 }
 
 
-f situs_nama_kepala_terlarang(gadai baca nama: teks) hasil angka {
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "content-length") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "connection") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "set-cookie") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "transfer-encoding") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "content-type") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "host") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "trailer") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "upgrade") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "x-content-type-options") == 1) { balik 1 }
-    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "referrer-policy") == 1) { balik 1 }
+f situs_kepala_nama_terlarang(gadai baca kepala: teks, awal: angka, akhir: angka) hasil angka {
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "content-length") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "transfer-encoding") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "connection") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "content-type") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "host") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "trailer") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "expect") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "upgrade") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "te") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "x-content-type-options") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca kepala, awal, akhir, "referrer-policy") == 1) { balik 1 }
     balik 0
 }
 
-f situs_kepala_ekstra_sah(gadai baca kepala: teks) hasil angka {
-    n := teks::panjang(gadai baca kepala)
-    kalau (n == 0 atau n > 2048) {
+f situs_set_cookie_nilai_sah(gadai baca kepala: teks, awal: angka, akhir: angka) hasil angka {
+    pos := awal
+    selama (pos < akhir dan (teks::byte_di(gadai baca kepala, pos) == 32 atau teks::byte_di(gadai baca kepala, pos) == 9)) {
+        pos = pos + 1
+    }
+    nama_awal := pos
+    selama (pos < akhir dan http_token_byte(teks::byte_di(gadai baca kepala, pos)) == 1) {
+        pos = pos + 1
+    }
+    kalau (pos == nama_awal atau pos >= akhir atau teks::byte_di(gadai baca kepala, pos) != 61) {
         balik 0
     }
-    terlihat := teks::dari_byte(10)
-    i := 0
-    selama (i < n) {
-        awal_nama := i
-        selama (i < n dan http_token_byte(teks::byte_di(gadai baca kepala, i)) == 1) {
-            i = i + 1
-        }
-        nama_pj := i - awal_nama
-        kalau (nama_pj < 1 atau nama_pj > 64) {
+    pos = pos + 1
+    nilai_awal := pos
+    selama (pos < akhir dan teks::byte_di(gadai baca kepala, pos) != 59) {
+        kalau (http_cookie_octet(teks::byte_di(gadai baca kepala, pos)) == 0) {
             balik 0
         }
-        kalau (i >= n atau teks::byte_di(gadai baca kepala, i) != 58) {
+        pos = pos + 1
+    }
+    kalau (pos - nilai_awal > 4096) {
+        balik 0
+    }
+    selama (pos < akhir) {
+        kalau (teks::byte_di(gadai baca kepala, pos) != 59) {
             balik 0
         }
-        nama := teks::potong(gadai baca kepala, awal_nama, i)
-        kalau (situs_nama_kepala_terlarang(gadai baca nama) == 1) {
+        pos = pos + 1
+        selama (pos < akhir dan (teks::byte_di(gadai baca kepala, pos) == 32 atau teks::byte_di(gadai baca kepala, pos) == 9)) {
+            pos = pos + 1
+        }
+        attr_awal := pos
+        selama (pos < akhir dan http_token_byte(teks::byte_di(gadai baca kepala, pos)) == 1) {
+            pos = pos + 1
+        }
+        kalau (pos == attr_awal) {
             balik 0
         }
-        kecil := ""
-        ki := 0
-        selama (ki < nama_pj) {
-            kecil = kecil + teks::dari_byte(http_kecil_byte(teks::byte_di(gadai baca nama, ki)))
-            ki = ki + 1
-        }
-        penanda := teks::dari_byte(10) + kecil + teks::dari_byte(10)
-        kalau (situs_mengandung_ci(gadai baca terlihat, gadai baca penanda, teks::panjang(gadai baca terlihat)) == 1) {
-            balik 0
-        }
-        terlihat = terlihat + kecil + teks::dari_byte(10)
-        i = i + 1
-        nilai_pj := 0
-        selama (i < n dan teks::byte_di(gadai baca kepala, i) != 13) {
-            b2 := teks::byte_di(gadai baca kepala, i)
-            kalau ((b2 < 32 dan b2 != 9) atau b2 > 126) {
-                balik 0
+        kalau (pos < akhir dan teks::byte_di(gadai baca kepala, pos) == 61) {
+            pos = pos + 1
+            nilai_attr_awal := pos
+            selama (pos < akhir dan teks::byte_di(gadai baca kepala, pos) != 59) {
+                b := teks::byte_di(gadai baca kepala, pos)
+                kalau (b < 33 atau b > 126) {
+                    balik 0
+                }
+                pos = pos + 1
             }
-            nilai_pj = nilai_pj + 1
-            i = i + 1
-        }
-        kalau (nilai_pj < 1) {
-            balik 0
-        }
-        kalau (i < n) {
-            kalau (i + 1 >= n atau teks::byte_di(gadai baca kepala, i + 1) != 10) {
-                balik 0
-            }
-            i = i + 2
-            kalau (i >= n) {
+            kalau (pos == nilai_attr_awal) {
                 balik 0
             }
         }
@@ -367,11 +606,168 @@ f situs_kepala_ekstra_sah(gadai baca kepala: teks) hasil angka {
     balik 1
 }
 
+f situs_kepala_ekstra_sah(gadai baca kepala: teks) hasil angka {
+    n := teks::panjang(gadai baca kepala)
+    kalau (n == 0 atau n > 8192) {
+        balik 0
+    }
+    pos := 0
+    jumlah := 0
+    selama (pos < n) {
+        ls := pos
+        le := pos
+        selama (le < n dan teks::byte_di(gadai baca kepala, le) != 13) {
+            b := teks::byte_di(gadai baca kepala, le)
+            kalau (b == 10 atau b == 0 atau b == 127) {
+                balik 0
+            }
+            kalau (b < 32 dan b != 9) {
+                balik 0
+            }
+            le = le + 1
+        }
+        kalau (le == ls) {
+            balik 0
+        }
+        colon := 0 - 1
+        k := ls
+        selama (k < le) {
+            kalau (teks::byte_di(gadai baca kepala, k) == 58 dan colon < 0) {
+                colon = k
+            }
+            k = k + 1
+        }
+        kalau (colon <= ls atau colon - ls > 64) {
+            balik 0
+        }
+        kn := ls
+        selama (kn < colon) {
+            kalau (http_token_byte(teks::byte_di(gadai baca kepala, kn)) == 0) {
+                balik 0
+            }
+            kn = kn + 1
+        }
+        kalau (situs_kepala_nama_terlarang(gadai baca kepala, ls, colon) == 1) {
+            balik 0
+        }
+        vs := colon + 1
+        selama (vs < le dan (teks::byte_di(gadai baca kepala, vs) == 32 atau teks::byte_di(gadai baca kepala, vs) == 9)) {
+            vs = vs + 1
+        }
+        ve := le
+        selama (ve > vs dan (teks::byte_di(gadai baca kepala, ve - 1) == 32 atau teks::byte_di(gadai baca kepala, ve - 1) == 9)) {
+            ve = ve - 1
+        }
+        kalau (ve <= vs) {
+            balik 0
+        }
+        adalah_set_cookie := http_seg_sama_ci(gadai baca kepala, ls, colon, "set-cookie")
+        kalau (adalah_set_cookie == 1) {
+            kalau (situs_set_cookie_nilai_sah(gadai baca kepala, vs, ve) == 0) {
+                balik 0
+            }
+        } kalau tidak {
+            cek := 0
+            selama (cek < ls) {
+                cls := cek
+                cle := cek
+                selama (cle < ls dan teks::byte_di(gadai baca kepala, cle) != 13) {
+                    cle = cle + 1
+                }
+                ccolon := 0 - 1
+                ck := cls
+                selama (ck < cle) {
+                    kalau (teks::byte_di(gadai baca kepala, ck) == 58 dan ccolon < 0) {
+                        ccolon = ck
+                    }
+                    ck = ck + 1
+                }
+                kalau (ccolon > cls dan ccolon - cls == colon - ls) {
+                    sama := 1
+                    m := 0
+                    selama (m < colon - ls) {
+                        kalau (http_kecil_byte(teks::byte_di(gadai baca kepala, cls + m)) != http_kecil_byte(teks::byte_di(gadai baca kepala, ls + m))) {
+                            sama = 0
+                            m = colon - ls
+                        } kalau tidak {
+                            m = m + 1
+                        }
+                    }
+                    kalau (sama == 1) {
+                        balik 0
+                    }
+                }
+                cek = cle + 2
+            }
+        }
+        jumlah = jumlah + 1
+        kalau (jumlah > 32) {
+            balik 0
+        }
+        kalau (le == n) {
+            pos = n
+        } kalau tidak {
+            kalau (le + 1 >= n atau teks::byte_di(gadai baca kepala, le + 1) != 10) {
+                balik 0
+            }
+            pos = le + 2
+            kalau (pos >= n) {
+                balik 0
+            }
+        }
+    }
+    balik 1
+}
+
+f situs_tipe_isi_sah(gadai baca tipe: teks) hasil angka {
+    n := teks::panjang(gadai baca tipe)
+    kalau (n < 3 atau n > 255) {
+        balik 0
+    }
+    ada_garis := 0
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca tipe, i)
+        kalau (b < 32 atau b > 126) {
+            balik 0
+        }
+        kalau (b == 58 atau b == 40 atau b == 41 atau b == 60 atau b == 62) {
+            balik 0
+        }
+        kalau (b == 64 atau b == 44 atau b == 92 atau b == 34 atau b == 91) {
+            balik 0
+        }
+        kalau (b == 93 atau b == 63 atau b == 123 atau b == 125) {
+            balik 0
+        }
+        kalau (b == 47) {
+            ada_garis = ada_garis + 1
+        }
+        i = i + 1
+    }
+    kalau (ada_garis != 1) {
+        balik 0
+    }
+    balik 1
+}
+
 f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks, ka: angka) hasil teks {
     nl := http_crlf()
-    r := "HTTP/1.1 " + situs_status_teks(kode) + nl
-    r = r + "Content-Type: " + http_bersih_header(gadai baca tipe) + nl
-    r = r + "Content-Length: " + http_angka_teks(teks::panjang(gadai baca isi)) + nl
+    kode_aman := kode
+    kalau (kode < 200 atau kode > 599) {
+        kode_aman = 500
+    }
+    isi_aman := isi
+    kalau (kode_aman == 204 atau kode_aman == 304) {
+        isi_aman = ""
+    }
+    tipe_aman := tipe
+    kalau (situs_tipe_isi_sah(gadai baca tipe) == 0) {
+        tipe_aman = "application/octet-stream"
+    }
+    r := "HTTP/1.1 " + situs_status_teks(kode_aman) + nl
+    r = r + "Content-Type: " + tipe_aman + nl
+    r = r + "Content-Length: " + http_angka_teks(teks::panjang(gadai baca isi_aman)) + nl
     r = r + "X-Content-Type-Options: nosniff" + nl
     r = r + "Referrer-Policy: no-referrer" + nl
     kalau (teks::panjang(gadai baca kepala_ekstra) > 0) {
@@ -380,13 +776,12 @@ f situs_respons_ka(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gad
         }
     }
     kalau (ka == 1) {
-        r = r + "Connection: keep-alive" + nl + nl + isi
+        r = r + "Connection: keep-alive" + nl + nl + isi_aman
     } kalau tidak {
-        r = r + "Connection: close" + nl + nl + isi
+        r = r + "Connection: close" + nl + nl + isi_aman
     }
     balik r
 }
-
 
 f situs_respons(kode: angka, gadai baca tipe: teks, gadai baca isi: teks, gadai baca kepala_ekstra: teks) hasil teks {
     balik situs_respons_ka(kode, gadai baca tipe, gadai baca isi, gadai baca kepala_ekstra, 0)
@@ -404,13 +799,12 @@ f situs_html(kode: angka, gadai baca isi: teks) hasil teks {
     balik situs_respons(kode, "text/html; charset=utf-8", gadai baca isi, "")
 }
 
-
 f situs_json_satu(gadai baca kunci: teks, gadai baca nilai: teks) hasil teks {
     balik "{" + json_pasangan_teks(gadai baca kunci, gadai baca nilai) + "}"
 }
 
 
-f situs_sesi_bersihkan_slot(s: angka, slot: angka) hasil angka {
+f situs_sesi_slot_bersihkan(s: angka, slot: angka) hasil angka {
     j := 0
     selama (j < 64) {
         w := mem::tulis_u8(s, slot + j, 0)
@@ -431,38 +825,48 @@ f situs_sesi_buat(s: angka) hasil teks {
     kalau (teks::panjang(gadai baca id) != 32) {
         balik ""
     }
-    sekarang := waktu::sekarang_ms() / 1000
-    pilih := 0 - 1
-    i := 0
-    selama (i < 256) {
-        slot := 8448 + i * 64
-        kalau (mem::baca_u64(s, slot + 56) != 32) {
-            pilih = i
-            i = 256
-        } kalau tidak {
-            dibuat := mem::baca_u64(s, slot + 32)
-            kalau (dibuat <= 0 atau sekarang - dibuat >= 86400) {
-                pilih = i
-                i = 256
-            } kalau tidak {
-                i = i + 1
-            }
-        }
-    }
-    kalau (pilih < 0) {
+    sekarang := situs_sekarang_ms()
+    umur := mem::baca_u64(s, 80)
+    kalau (umur < 1 atau umur > 2592000000) {
         balik ""
     }
-    slot_pilih := 8448 + pilih * 64
-    bersih := situs_sesi_bersihkan_slot(s, slot_pilih)
+    slot_pilih := 0 - 1
+    i := 0
+    selama (i < situs_sesi_kapasitas()) {
+        slot := situs_sesi_awal() + i * 64
+        kalau (mem::baca_u64(s, slot + 56) == 32) {
+            kalau (mem::baca_u64(s, slot + 32) <= sekarang) {
+                bersih := situs_sesi_slot_bersihkan(s, slot)
+                kalau (slot_pilih < 0) {
+                    slot_pilih = slot
+                }
+            } kalau tidak {
+                tersimpan := situs_baca_slot_teks(s, slot, 32)
+                kalau (kripto::banding_aman(gadai baca tersimpan, gadai baca id) == 1) {
+                    balik ""
+                }
+            }
+        } kalau tidak {
+            kalau (slot_pilih < 0) {
+                slot_pilih = slot
+            }
+        }
+        i = i + 1
+    }
+    kalau (slot_pilih < 0) {
+        balik ""
+    }
     j := 0
     selama (j < 32) {
         w := mem::tulis_u8(s, slot_pilih + j, teks::byte_di(gadai baca id, j))
         j = j + 1
     }
-    w2 := mem::tulis_u64(s, slot_pilih + 32, sekarang)
-    w3 := mem::tulis_u64(s, slot_pilih + 56, 32)
+    w2 := mem::tulis_u64(s, slot_pilih + 32, sekarang + umur)
+    w3 := mem::tulis_u64(s, slot_pilih + 40, sekarang)
+    w4 := mem::tulis_u64(s, slot_pilih + 48, umur)
+    w5 := mem::tulis_u64(s, slot_pilih + 56, 32)
     jml := mem::baca_u64(s, 40)
-    w4 := mem::tulis_u64(s, 40, jml + 1)
+    w6 := mem::tulis_u64(s, 40, jml + 1)
     balik id
 }
 
@@ -470,59 +874,123 @@ f situs_sesi_sah(s: angka, gadai baca id: teks) hasil angka {
     kalau (situs_sah(s) == 0 atau teks::panjang(gadai baca id) != 32) {
         balik 0
     }
-    sekarang := waktu::sekarang_ms() / 1000
-    hasil := 0
+    sekarang := situs_sekarang_ms()
+    ketemu := 0
     i := 0
-    selama (i < 256) {
-        slot := 8448 + i * 64
+    selama (i < situs_sesi_kapasitas()) {
+        slot := situs_sesi_awal() + i * 64
         kalau (mem::baca_u64(s, slot + 56) == 32) {
-            tersimpan := situs_baca_slot_teks(s, slot, 32)
-            cocok := kripto::banding_aman(gadai baca tersimpan, gadai baca id)
-            dibuat := mem::baca_u64(s, slot + 32)
-            segar := 0
-            kalau (dibuat > 0 dan sekarang - dibuat < 86400 dan sekarang >= dibuat) {
-                segar = 1
-            }
-            kalau (cocok == 1 dan segar == 1) {
-                hasil = 1
-            }
-            kalau (cocok == 1 dan segar == 0) {
-                bersih := situs_sesi_bersihkan_slot(s, slot)
+            kalau (mem::baca_u64(s, slot + 32) <= sekarang) {
+                bersih := situs_sesi_slot_bersihkan(s, slot)
+            } kalau tidak {
+                tersimpan := situs_baca_slot_teks(s, slot, 32)
+                kalau (kripto::banding_aman(gadai baca tersimpan, gadai baca id) == 1) {
+                    ketemu = 1
+                }
             }
         }
         i = i + 1
     }
-    balik hasil
+    balik ketemu
+}
+
+f situs_sesi_jumlah(s: angka) hasil angka {
+    kalau (situs_sah(s) == 0) {
+        balik 0 - 1
+    }
+    sekarang := situs_sekarang_ms()
+    jumlah := 0
+    i := 0
+    selama (i < situs_sesi_kapasitas()) {
+        slot := situs_sesi_awal() + i * 64
+        kalau (mem::baca_u64(s, slot + 56) == 32) {
+            kalau (mem::baca_u64(s, slot + 32) <= sekarang) {
+                bersih := situs_sesi_slot_bersihkan(s, slot)
+            } kalau tidak {
+                jumlah = jumlah + 1
+            }
+        }
+        i = i + 1
+    }
+    balik jumlah
 }
 
 f situs_sesi_hapus(s: angka, gadai baca id: teks) hasil angka {
-    hasil := 0 - 1
+    kalau (situs_sah(s) == 0 atau teks::panjang(gadai baca id) != 32) {
+        balik 0 - 1
+    }
+    ketemu := 0 - 1
     i := 0
-    selama (i < 256) {
-        slot := 8448 + i * 64
+    selama (i < situs_sesi_kapasitas()) {
+        slot := situs_sesi_awal() + i * 64
         kalau (mem::baca_u64(s, slot + 56) == 32) {
             tersimpan := situs_baca_slot_teks(s, slot, 32)
             kalau (kripto::banding_aman(gadai baca tersimpan, gadai baca id) == 1) {
-                bersih := situs_sesi_bersihkan_slot(s, slot)
-                hasil = 0
+                bersih := situs_sesi_slot_bersihkan(s, slot)
+                ketemu = 0
             }
         }
         i = i + 1
     }
-    balik hasil
+    balik ketemu
 }
 
-f situs_sesi_cookie(gadai baca id: teks, aman: angka) hasil teks {
-    r := "Set-Cookie: sesi_vue=" + web_cookie_nilai_aman(gadai baca id)
-    r = r + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
+f situs_sesi_id_sah(gadai baca id: teks) hasil angka {
+    kalau (teks::panjang(gadai baca id) != 32) {
+        balik 0
+    }
+    i := 0
+    selama (i < 32) {
+        b := teks::byte_di(gadai baca id, i)
+        ok := 0
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b >= 97 dan b <= 102) { ok = 1 }
+        kalau (ok == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f situs_sesi_cookie_umur(gadai baca id: teks, aman: angka, umur_detik: angka) hasil teks {
+    kalau (situs_sesi_id_sah(gadai baca id) == 0) {
+        balik ""
+    }
+    kalau (aman != 0 dan aman != 1) {
+        balik ""
+    }
+    kalau (umur_detik < 1 atau umur_detik > 2592000) {
+        balik ""
+    }
+    r := "Set-Cookie: sesi_vue=" + id
+    r = r + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + http_angka_teks(umur_detik)
     kalau (aman == 1) {
         r = r + "; Secure"
     }
     balik r
 }
 
+f situs_sesi_cookie(gadai baca id: teks, aman: angka) hasil teks {
+    balik situs_sesi_cookie_umur(gadai baca id, aman, 86400)
+}
+
+f situs_sesi_cookie_s(s: angka, gadai baca id: teks, aman: angka) hasil teks {
+    kalau (situs_sah(s) == 0 atau situs_sesi_sah(s, gadai baca id) == 0) {
+        balik ""
+    }
+    umur_detik := mem::baca_u64(s, 80) / 1000
+    kalau (umur_detik < 1) {
+        umur_detik = 1
+    }
+    balik situs_sesi_cookie_umur(gadai baca id, aman, umur_detik)
+}
+
 f situs_sesi_dari_cookie(s: angka, gadai baca kepala_cookie: teks) hasil teks {
     id := http_ambil_cookie(gadai baca kepala_cookie, "sesi_vue")
+    kalau (situs_sesi_id_sah(gadai baca id) == 0) {
+        balik ""
+    }
     kalau (situs_sesi_sah(s, gadai baca id) == 1) {
         balik id
     }
@@ -563,88 +1031,152 @@ f situs_dengar(s: angka, port: angka) hasil angka {
 }
 
 
-f situs_baca_request_s(s: angka, fd: angka) hasil teks {
-    kalau (situs_sah(s) == 1) {
-        w_sisa := mem::tulis_u64(s, 64, 0)
+f situs_sisa_simpan(s: angka, gadai baca sisa: teks) hasil angka {
+    n := teks::panjang(gadai baca sisa)
+    kalau (n > situs_sisa_kapasitas()) {
+        w := mem::tulis_u64(s, 64, 0)
+        w2 := mem::tulis_u64(s, 72, 1)
+        balik 0 - 1
     }
-    buf := ""
-    mulai := waktu::sekarang_ms()
+    i := 0
+    selama (i < n) {
+        w3 := mem::tulis_u8(s, situs_sisa_awal() + i, teks::byte_di(gadai baca sisa, i))
+        i = i + 1
+    }
+    w4 := mem::tulis_u64(s, 64, n)
+    w5 := mem::tulis_u64(s, 72, 0)
+    balik 0
+}
+
+f situs_sisa_ambil(s: angka) hasil teks {
+    n := mem::baca_u64(s, 64)
+    kalau (n < 0 atau n > situs_sisa_kapasitas()) {
+        w := mem::tulis_u64(s, 64, 0)
+        balik ""
+    }
+    out := situs_baca_slot_teks(s, situs_sisa_awal(), n)
+    w2 := mem::tulis_u64(s, 64, 0)
+    balik out
+}
+
+f situs_sisa_bersihkan(s: angka) hasil angka {
+    w := mem::tulis_u64(s, 64, 0)
+    w2 := mem::tulis_u64(s, 72, 0)
+    balik 0
+}
+
+f situs_baca_request_s(s: angka, fd: angka) hasil teks {
+    kalau (situs_sah(s) == 0 atau fd < 0) {
+        balik ""
+    }
+    batas_ms := mem::baca_u64(s, 88)
+    kalau (batas_ms < 100 atau batas_ms > 30000) {
+        batas_ms = 3000
+    }
+    tenggat := situs_sekarang_ms() + batas_ms
+    buf := situs_sisa_ambil(s)
+    kepala_dicek := 0
+    expect_terkirim := 0
     putaran := 0
-    selama (putaran < 64) {
-        sisa_ms := 5000 - (waktu::sekarang_ms() - mulai)
-        kalau (sisa_ms <= 0) {
-            balik ""
-        }
-        tunggu := sisa_ms
-        kalau (tunggu > 1000) {
-            tunggu = 1000
-        }
-        siap := jaringan::tunggu_siap(fd, tunggu)
-        kalau (siap <= 0) {
-            balik ""
-        }
-        ekstra := jaringan::baca(fd)
-        kalau (teks::panjang(gadai baca ekstra) == 0) {
-            balik ""
-        }
-        buf = buf + ekstra
+    selama (putaran < 128) {
         nb := teks::panjang(gadai baca buf)
-        kalau (nb > 65536) {
+        hdr_akhir := 0 - 1
+        kalau (nb > 0) {
+            hdr_akhir = http_akhir_header(gadai baca buf)
+        }
+        kalau (hdr_akhir < 0 dan nb > 16387) {
             balik ""
         }
-        hdr_akhir := http_akhir_header(gadai baca buf)
         kalau (hdr_akhir >= 0) {
+            kalau (kepala_dicek == 0) {
+                kalau (http_header_aman_hdr(gadai baca buf, hdr_akhir) == 0) {
+                    balik ""
+                }
+                kepala_dicek = 1
+            }
             cl_s := http_ambil_header(gadai baca buf, "content-length")
             te_s := http_ambil_header(gadai baca buf, "transfer-encoding")
-            kalau (teks::panjang(gadai baca cl_s) == 0 dan teks::panjang(gadai baca te_s) == 0) {
-                pot := teks::potong(gadai baca buf, 0, hdr_akhir)
-                kalau (http_framing_aman_hdr(gadai baca pot, hdr_akhir) == 1) {
-                    kalau (nb > hdr_akhir dan situs_sah(s) == 1) {
-                        w2 := mem::tulis_u64(s, 64, 1)
-                    }
-                    balik pot
-                }
-                balik ""
+            ada_cl := teks::panjang(gadai baca cl_s)
+            ada_te := teks::panjang(gadai baca te_s)
+            kalau (ada_cl == 0 dan ada_te == 0) {
+                req := teks::potong(gadai baca buf, 0, hdr_akhir)
+                simpan := situs_sisa_simpan(s, teks::potong(gadai baca buf, hdr_akhir, nb))
+                balik req
             }
-            kalau (teks::panjang(gadai baca cl_s) > 0) {
+            kalau (ada_cl > 0) {
                 cl := http_parse_cl_ketat(gadai baca cl_s)
                 kalau (cl < 0 atau cl > 49152) {
                     balik ""
                 }
                 target := hdr_akhir + cl
                 kalau (nb >= target) {
-                    pot2 := teks::potong(gadai baca buf, 0, target)
-                    kalau (http_framing_aman_hdr(gadai baca pot2, hdr_akhir) == 1) {
-                        kalau (nb > target dan situs_sah(s) == 1) {
-                            w3 := mem::tulis_u64(s, 64, 1)
-                        }
-                        balik pot2
+                    req2 := teks::potong(gadai baca buf, 0, target)
+                    kalau (http_framing_aman_hdr(gadai baca req2, hdr_akhir) == 0) {
+                        balik ""
                     }
-                    balik ""
+                    simpan2 := situs_sisa_simpan(s, teks::potong(gadai baca buf, target, nb))
+                    balik req2
                 }
             } kalau tidak {
                 badan := teks::potong(gadai baca buf, hdr_akhir, nb)
-                terpakai := http_chunked_terpakai(gadai baca badan)
-                kalau (terpakai >= 0) {
-                    target2 := hdr_akhir + terpakai
-                    pot3 := teks::potong(gadai baca buf, 0, target2)
-                    kalau (http_framing_aman_hdr(gadai baca pot3, hdr_akhir) == 1) {
-                        kalau (nb > target2 dan situs_sah(s) == 1) {
-                            w4 := mem::tulis_u64(s, 64, 1)
-                        }
-                        balik pot3
+                akhir_chunk := http_chunked_akhir(gadai baca badan)
+                kalau (akhir_chunk == 0 - 1) {
+                    balik ""
+                }
+                kalau (akhir_chunk >= 0) {
+                    total_chunk := http_chunked_panjang(teks::potong(gadai baca badan, 0, akhir_chunk))
+                    kalau (total_chunk < 0 atau total_chunk > 49152) {
+                        balik ""
                     }
+                    target2 := hdr_akhir + akhir_chunk
+                    req3 := teks::potong(gadai baca buf, 0, target2)
+                    kalau (http_framing_aman_hdr(gadai baca req3, hdr_akhir) == 0) {
+                        balik ""
+                    }
+                    simpan3 := situs_sisa_simpan(s, teks::potong(gadai baca buf, target2, nb))
+                    balik req3
+                }
+                kalau (nb - hdr_akhir > 65536) {
                     balik ""
                 }
             }
+            expect_s := http_ambil_header(gadai baca buf, "expect")
+            kalau (teks::panjang(gadai baca expect_s) > 0 dan expect_terkirim == 0) {
+                nl := http_crlf()
+                kirim100 := jaringan::kirim(fd, "HTTP/1.1 100 Continue" + nl + nl)
+                kalau (kirim100 <= 0) {
+                    balik ""
+                }
+                expect_terkirim = 1
+            }
         }
-        putaran = putaran + 1
+        sisa_ms := tenggat - situs_sekarang_ms()
+        kalau (sisa_ms <= 0) {
+            balik ""
+        }
+        tunggu := sisa_ms
+        kalau (tunggu > 250) {
+            tunggu = 250
+        }
+        siap := jaringan::tunggu_siap(fd, tunggu)
+        kalau (siap <= 0) {
+            kalau (situs_sekarang_ms() >= tenggat) {
+                balik ""
+            }
+            putaran = putaran + 1
+        } kalau tidak {
+            ekstra := jaringan::baca(fd)
+            kalau (teks::panjang(gadai baca ekstra) == 0) {
+                balik ""
+            }
+            buf = buf + ekstra
+            kalau (teks::panjang(gadai baca buf) > 131072) {
+                balik ""
+            }
+            putaran = putaran + 1
+        }
     }
     balik ""
-}
-
-f situs_baca_request(fd: angka) hasil teks {
-    balik situs_baca_request_s(0, fd)
 }
 
 f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka) hasil angka {
@@ -688,23 +1220,41 @@ f situs_mengandung_ci(gadai baca s: teks, gadai baca target: teks, batas: angka)
     balik 0
 }
 
+f situs_conn_token_ada(gadai baca conn: teks, gadai baca token: teks) hasil angka {
+    n := teks::panjang(gadai baca conn)
+    pos := 0
+    selama (pos < n) {
+        selama (pos < n dan (teks::byte_di(gadai baca conn, pos) == 32 atau teks::byte_di(gadai baca conn, pos) == 9 atau teks::byte_di(gadai baca conn, pos) == 44)) {
+            pos = pos + 1
+        }
+        awal := pos
+        selama (pos < n dan http_token_byte(teks::byte_di(gadai baca conn, pos)) == 1) {
+            pos = pos + 1
+        }
+        kalau (pos > awal dan http_seg_sama_ci(gadai baca conn, awal, pos, gadai baca token) == 1) {
+            balik 1
+        }
+    }
+    balik 0
+}
 
 f situs_minta_keep(gadai baca req: teks) hasil angka {
+    kalau (http_hitung_header(gadai baca req, "connection") > 1) {
+        balik 0
+    }
     conn := http_ambil_header(gadai baca req, "connection")
     nc := teks::panjang(gadai baca conn)
-    kalau (nc == 10 dan http_seg_sama_ci(gadai baca conn, 0, nc, "keep-alive") == 1) {
-        balik 1
+    kalau (nc > 0) {
+        kalau (http_connection_seg_sah(gadai baca conn, 0, nc) == 0) {
+            balik 0
+        }
+        kalau (situs_conn_token_ada(gadai baca conn, "close") == 1) {
+            balik 0
+        }
+        kalau (situs_conn_token_ada(gadai baca conn, "keep-alive") == 1) {
+            balik 1
+        }
     }
-    kalau (nc == 5 dan http_seg_sama_ci(gadai baca conn, 0, nc, "close") == 1) {
-        balik 0
-    }
-    kalau (situs_mengandung_ci(gadai baca conn, "close", nc) == 1) {
-        balik 0
-    }
-    kalau (situs_mengandung_ci(gadai baca conn, "keep-alive", nc) == 1) {
-        balik 1
-    }
-
     n := teks::panjang(gadai baca req)
     akhir_baris := n
     i := 0
@@ -722,17 +1272,18 @@ f situs_minta_keep(gadai baca req: teks) hasil angka {
     balik 1
 }
 
-
 f situs_atur_keep(s: angka, gadai baca req: teks) hasil angka {
     hitung := mem::baca_u64(s, 56)
     ka := 0
-    kalau (situs_minta_keep(gadai baca req) == 1 dan hitung + 1 < 16 dan mem::baca_u64(s, 64) == 0) {
+    kalau (situs_minta_keep(gadai baca req) == 1 dan hitung + 1 < 16) {
         ka = 1
+    }
+    kalau (mem::baca_u64(s, 72) == 1) {
+        ka = 0
     }
     w := mem::tulis_u64(s, 48, ka)
     balik ka
 }
-
 
 f situs_terima(s: angka, batas_ms: angka) hasil teks {
     kalau (situs_sah(s) == 0) {
@@ -744,7 +1295,13 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
     }
     klien_lama := mem::baca_u64(s, 24)
     kalau (klien_lama >= 0) {
-        siap_lama := jaringan::tunggu_siap(klien_lama, 5)
+        ada_sisa := mem::baca_u64(s, 64)
+        siap_lama := 0
+        kalau (ada_sisa > 0) {
+            siap_lama = 1
+        } kalau tidak {
+            siap_lama = jaringan::tunggu_siap(klien_lama, 5)
+        }
         kalau (siap_lama > 0) {
             req_lama := situs_baca_request_s(s, klien_lama)
             kalau (teks::panjang(gadai baca req_lama) > 0) {
@@ -756,6 +1313,7 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
         w_lama := mem::tulis_u64(s, 24, 0 - 1)
         w_hitung := mem::tulis_u64(s, 56, 0)
         w_ka := mem::tulis_u64(s, 48, 0)
+        bersih := situs_sisa_bersihkan(s)
     }
     siap := jaringan::tunggu_siap(srv, batas_ms)
     kalau (siap <= 0) {
@@ -768,6 +1326,7 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
     req := situs_baca_request_s(s, klien)
     kalau (teks::panjang(gadai baca req) == 0) {
         t := jaringan::tutup(klien)
+        bersih2 := situs_sisa_bersihkan(s)
         balik ""
     }
     w := mem::tulis_u64(s, 24, klien)
@@ -775,7 +1334,6 @@ f situs_terima(s: angka, batas_ms: angka) hasil teks {
     ka := situs_atur_keep(s, gadai baca req)
     balik req
 }
-
 
 f situs_kirim_mentah(s: angka, gadai baca respons: teks, ka: angka) hasil angka {
     klien := mem::baca_u64(s, 24)
@@ -792,15 +1350,26 @@ f situs_kirim_mentah(s: angka, gadai baca respons: teks, ka: angka) hasil angka 
     t := jaringan::tutup(klien)
     w2 := mem::tulis_u64(s, 24, 0 - 1)
     w3 := mem::tulis_u64(s, 56, 0)
+    bersih := situs_sisa_bersihkan(s)
     balik hasil
 }
 
 f situs_kirim(s: angka, gadai baca respons: teks) hasil angka {
-
-
-    nr := teks::panjang(gadai baca respons)
+    kalau (situs_sah(s) == 0 atau http_framing_aman(gadai baca respons) == 0) {
+        klien := mem::baca_u64(s, 24)
+        kalau (klien >= 0) {
+            t := jaringan::tutup(klien)
+            w := mem::tulis_u64(s, 24, 0 - 1)
+            w2 := mem::tulis_u64(s, 56, 0)
+            w3 := mem::tulis_u64(s, 48, 0)
+            bersih := situs_sisa_bersihkan(s)
+        }
+        balik 0 - 1
+    }
     ka := mem::baca_u64(s, 48)
-    kalau (situs_mengandung_ci(gadai baca respons, "connection: close", nr) == 1) {
+    conn := http_ambil_header(gadai baca respons, "connection")
+    nc := teks::panjang(gadai baca conn)
+    kalau (nc > 0 dan situs_conn_token_ada(gadai baca conn, "close") == 1) {
         ka = 0
     }
     balik situs_kirim_mentah(s, gadai baca respons, ka)
@@ -826,7 +1395,6 @@ f situs_kirim_json_cookie(s: angka, kode: angka, gadai baca isi: teks, gadai bac
     resp := situs_respons_ka(kode, "application/json; charset=utf-8", gadai baca isi, gadai baca set_cookie, ka)
     balik situs_kirim_mentah(s, gadai baca resp, ka)
 }
-
 
 f situs_akhir_cocok(gadai baca jalur: teks, gadai baca ekst: teks) hasil angka {
     nj := teks::panjang(gadai baca jalur)
@@ -950,4 +1518,32 @@ f situs_param_query(gadai baca req: teks, gadai baca kunci: teks) hasil teks {
 f situs_form(gadai baca req: teks, gadai baca kunci: teks) hasil teks {
     b := http_ambil_body(gadai baca req)
     balik http_ambil_param(gadai baca b, gadai baca kunci)
+}
+
+f situs_baca_request(fd: angka) hasil teks {
+    s := situs_buat()
+    kalau (s == 0) {
+        balik ""
+    }
+    req := situs_baca_request_s(s, fd)
+    bebas := situs_bebas(s)
+    balik req
+}
+
+f situs_sesi_bersihkan_slot(s: angka, slot: angka) hasil angka {
+    balik situs_sesi_slot_bersihkan(s, slot)
+}
+
+f situs_nama_kepala_terlarang(gadai baca nama: teks) hasil angka {
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "content-length") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "connection") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "set-cookie") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "transfer-encoding") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "content-type") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "host") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "trailer") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "upgrade") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "x-content-type-options") == 1) { balik 1 }
+    kalau (http_seg_sama_ci(gadai baca nama, 0, teks::panjang(gadai baca nama), "referrer-policy") == 1) { balik 1 }
+    balik 0
 }

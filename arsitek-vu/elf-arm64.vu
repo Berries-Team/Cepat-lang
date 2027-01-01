@@ -169,8 +169,10 @@ bentuk KeadaanELF {
   var_ht_off: angka
   var_ht_val: angka
   var_ht_tanda: angka
+  var_ht_kap: angka
   var_gen: angka
   tipe_slot: angka
+  tipe_kap: angka
   hitung_tmp: angka
   unik_daftar: teks
   badan_mulai: angka
@@ -1011,8 +1013,91 @@ f cari_slot_linear(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil angka 
 }
 
 
+f hash_nama_lebar(gadai baca nama: teks) hasil angka {
+  h := 2166136261
+  n := teks::panjang(gadai baca nama)
+  i := 0
+  selama (i < n) {
+    c := teks::byte_di(gadai baca nama, i)
+    h = h * 1099511628211 + c
+    i = i + 1
+  }
+  h = bit::xor(h, bit::geser_kanan(h, 33))
+  h = h * 1099511628211
+  h = bit::xor(h, bit::geser_kanan(h, 29))
+  balik bit::and(h, 1073741823)
+}
+
+f var_ht_tumbuh(gadai ubah k: KeadaanELF) hasil logika {
+  kap_baru := k.var_ht_kap * 2
+  kalau (kap_baru < 16384) {
+    kap_baru = 16384
+  }
+  selama (kap_baru <= k.nvars + k.nvars / 3 dan kap_baru < 1048576) {
+    kap_baru = kap_baru * 2
+  }
+  kalau (kap_baru > 1048576 atau kap_baru <= k.nvars) {
+    balik salah
+  }
+  off_baru := larik::baru(kap_baru)
+  val_baru := larik::baru(kap_baru)
+  tanda_baru := larik::baru(kap_baru)
+  kalau (off_baru == 0 atau val_baru == 0 atau tanda_baru == 0) {
+    balik salah
+  }
+  nv := teks::panjang(gadai baca k.vars)
+  i := 0
+  slot := 0
+  selama (i < nv) {
+    j := i
+    selama (j < nv dan teks::byte_di(gadai baca k.vars, j) != 44) {
+      j = j + 1
+    }
+    nama := teks::potong(gadai baca k.vars, i, j)
+    idx := hash_nama_lebar(gadai baca nama) % kap_baru
+    selama (larik::ambil(tanda_baru, idx) == k.var_gen) {
+      idx = (idx + 1) % kap_baru
+    }
+    larik::ubah(off_baru, idx, i)
+    larik::ubah(val_baru, idx, slot + 1)
+    larik::ubah(tanda_baru, idx, k.var_gen)
+    slot = slot + 1
+    i = j + 1
+  }
+  k.var_ht_off = off_baru
+  k.var_ht_val = val_baru
+  k.var_ht_tanda = tanda_baru
+  k.var_ht_kap = kap_baru
+  balik benar
+}
+
+f tipe_slot_tumbuh(gadai ubah k: KeadaanELF, perlu: angka) hasil logika {
+  kalau (k.tipe_slot == 0 atau k.tipe_kap <= 0) {
+    balik salah
+  }
+  kap_baru := k.tipe_kap * 2
+  selama (kap_baru <= perlu dan kap_baru < 4194304) {
+    kap_baru = kap_baru * 2
+  }
+  kalau (kap_baru <= perlu) {
+    balik salah
+  }
+  baru := larik::baru(kap_baru)
+  kalau (baru == 0) {
+    balik salah
+  }
+  i := 0
+  selama (i < k.tipe_kap) {
+    larik::ubah(baru, i, larik::ambil(k.tipe_slot, i))
+    i = i + 1
+  }
+  k.tipe_slot = baru
+  k.tipe_kap = kap_baru
+  balik benar
+}
+
 f cari_slot(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil angka {
-  kalau (k.var_ht_val == 0) {
+  kalau (k.var_ht_val == 0 atau k.var_ht_kap <= 0) {
     balik cari_slot_linear(gadai baca k, gadai baca nama)
   }
   nn := teks::panjang(gadai baca nama)
@@ -1020,7 +1105,7 @@ f cari_slot(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil angka {
   ht_off := k.var_ht_off
   ht_val := k.var_ht_val
   ht_tanda := k.var_ht_tanda
-  idx := hash_nama_8192(gadai baca nama) % 8192
+  idx := hash_nama_lebar(gadai baca nama) % k.var_ht_kap
   step := 0
   selama (step < 512) {
     kalau (larik::ambil(ht_tanda, idx) != k.var_gen) {
@@ -1032,7 +1117,7 @@ f cari_slot(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil angka {
         balik larik::ambil(ht_val, idx) - 1
       }
     }
-    idx = (idx + 1) % 8192
+    idx = (idx + 1) % k.var_ht_kap
     step = step + 1
   }
   balik cari_slot_linear(gadai baca k, gadai baca nama)
@@ -1050,26 +1135,35 @@ f daftar_slot(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil angka {
   nama_off := teks::panjang(gadai baca k.vars)
   k.vars = k.vars + nama + ","
   k.nvars = k.nvars + 1
-  kalau (k.var_ht_val != 0) {
-    ht_off2 := k.var_ht_off
-    ht_val2 := k.var_ht_val
-    ht_tanda2 := k.var_ht_tanda
-    idx := hash_nama_8192(gadai baca nama) % 8192
-    step := 0
-    masuk := salah
-    selama (step < 512 dan masuk == salah) {
-      kalau (larik::ambil(ht_tanda2, idx) != k.var_gen) {
-        larik::ubah(ht_off2, idx, nama_off)
-        larik::ubah(ht_val2, idx, slot + 1)
-        larik::ubah(ht_tanda2, idx, k.var_gen)
-        masuk = benar
-      } kalau tidak {
-        idx = (idx + 1) % 8192
-        step = step + 1
-      }
+  kalau (slot >= k.tipe_kap) {
+    tumbuh_tipe := tipe_slot_tumbuh(gadai ubah k, slot)
+  }
+  kalau (k.var_ht_val != 0 dan k.var_ht_kap > 0) {
+    sudah := salah
+    kalau (k.nvars > k.var_ht_kap - k.var_ht_kap / 4) {
+      sudah = var_ht_tumbuh(gadai ubah k)
     }
-    kalau (masuk == salah) {
-      k.var_ht_val = 0
+    kalau (sudah == salah) {
+      ht_off2 := k.var_ht_off
+      ht_val2 := k.var_ht_val
+      ht_tanda2 := k.var_ht_tanda
+      idx := hash_nama_lebar(gadai baca nama) % k.var_ht_kap
+      step := 0
+      masuk := salah
+      selama (step < 512 dan masuk == salah) {
+        kalau (larik::ambil(ht_tanda2, idx) != k.var_gen) {
+          larik::ubah(ht_off2, idx, nama_off)
+          larik::ubah(ht_val2, idx, slot + 1)
+          larik::ubah(ht_tanda2, idx, k.var_gen)
+          masuk = benar
+        } kalau tidak {
+          idx = (idx + 1) % k.var_ht_kap
+          step = step + 1
+        }
+      }
+      kalau (masuk == salah dan var_ht_tumbuh(gadai ubah k) == salah) {
+        k.var_ht_val = 0
+      }
     }
   }
   balik slot
@@ -1081,8 +1175,8 @@ f reset_var_arm(gadai ubah k: KeadaanELF) hasil nol {
     ts_reset := k.tipe_slot
     i := 0
     batas := k.nvars
-    kalau (batas > 16384) {
-      batas = 16384
+    kalau (batas > k.tipe_kap) {
+      batas = k.tipe_kap
     }
     selama (i < batas) {
       larik::ubah(ts_reset, i, 0)
@@ -1099,7 +1193,7 @@ f reset_var_arm(gadai ubah k: KeadaanELF) hasil nol {
   kalau (k.var_gen > 1000000000) {
     ht_tanda3 := k.var_ht_tanda
     i2 := 0
-    selama (i2 < 8192) {
+    selama (i2 < k.var_ht_kap) {
       larik::ubah(ht_tanda3, i2, 0)
       i2 = i2 + 1
     }
@@ -2222,15 +2316,14 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           balik jp_end
         }
         kalau (mn == "byte_di" dan slv >= 0 dan cepat_ok) {
-          emit_op(gadai ubah k, 2847888371)
           emit_ldr_slot(gadai ubah k, 19, slv + 0)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc := ev
           selama (jc < n dan teks::byte_di(gadai baca s, jc) != 44) {
             jc = jc + 1
           }
           j_after := emit_op_kecil(gadai ubah k, gadai baca s, n + 0, jc + 1)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -2238,7 +2331,6 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           emit_mov_imm64(gadai ubah k, 0, 0)
           emit_op(gadai ubah k, 335544322)
           emit_op(gadai ubah k, 945842496)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, j_after + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -2257,23 +2349,23 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           balik jp_end
         }
         kalau (mn == "potong") {
-          emit_op(gadai ubah k, 2847888371)
           j_src_p := emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, jp + 0)
           emit_op(gadai ubah k, 2852127731)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc1_p := lewati_h(gadai baca s, n + 0, j_src_p + 0)
           kalau (jc1_p < n dan teks::byte_di(gadai baca s, jc1_p) == 44) {
             jc1_p = jc1_p + 1
           }
           pa_p := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc1_p + 0)
           emit_op(gadai ubah k, 2852127732)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785268)
           jc2_p := lewati_h(gadai baca s, n + 0, pa_p + 0)
           kalau (jc2_p < n dan teks::byte_di(gadai baca s, jc2_p) == 44) {
             jc2_p = jc2_p + 1
           }
           pb_p := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc2_p + 0)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011444)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -2281,8 +2373,6 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           emit_op(gadai ubah k, 3407085570)
           emit_op(gadai ubah k, 2333344065)
           emit_buat_teks_header(gadai ubah k)
-          emit_op(gadai ubah k, 2831242227)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, pb_p + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -2290,16 +2380,15 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           balik jp_end
         }
         kalau (mn == "byte_di" dan (slv < 0 atau cepat_ok == salah)) {
-          emit_op(gadai ubah k, 2847888371)
           j_src := emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, jp + 0)
           emit_op(gadai ubah k, 2852127731)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc := lewati_h(gadai baca s, n + 0, j_src + 0)
           kalau (jc < n dan teks::byte_di(gadai baca s, jc) == 44) {
             jc = jc + 1
           }
           j_after := emit_op_kecil(gadai ubah k, gadai baca s, n + 0, jc + 0)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -2307,7 +2396,6 @@ f emit_op_kecil(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: a
           emit_mov_imm64(gadai ubah k, 0, 0)
           emit_op(gadai ubah k, 335544322)
           emit_op(gadai ubah k, 945842496)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, j_after + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -3787,7 +3875,7 @@ f emit_mem_bebas_arm(gadai ubah k: KeadaanELF) hasil nol {
 
 f tandai_desimal(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil nol {
   sl := cari_slot(gadai baca k, gadai baca nama)
-  kalau (sl >= 0 dan sl < 16384 dan k.tipe_slot != 0) {
+  kalau (sl >= 0 dan sl < k.tipe_kap dan k.tipe_slot != 0) {
     ts_d := k.tipe_slot
     f := larik::ambil(ts_d, sl)
     kalau ((f / 2) % 2 == 0) {
@@ -3800,7 +3888,7 @@ f tandai_desimal(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil nol {
 
 f apakah_desimal(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
   sl := cari_slot(gadai baca k, gadai baca nama)
-  kalau (sl >= 0 dan sl < 16384 dan k.tipe_slot != 0) {
+  kalau (sl >= 0 dan sl < k.tipe_kap dan k.tipe_slot != 0) {
     ts_d2 := k.tipe_slot
     balik (larik::ambil(ts_d2, sl) / 2) % 2 == 1
   }
@@ -4052,10 +4140,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         fn_la := teks::potong(gadai baca s, e_la + 1, ef_la)
         sn_la := cari_var_bentuk(gadai baca k, gadai baca n_la)
         fidx_la = cari_field_idx(gadai baca k, gadai baca sn_la, gadai baca fn_la)
-        kalau (fidx_la < 0) {
-          diag_cetak(gadai baca s, j_la + 0, "VUE015", "field tidak dikenal: " + n_la + "." + fn_la, "periksa nama variabel bentuk dan field-nya.")
-          k.galat = k.galat + 1
-        }
         e_la = ef_la
       }
       kalau (mn_l == "panjang") {
@@ -4071,21 +4155,19 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         balik j_le
       }
       kalau (mn_l == "ambil") {
-        emit_op(gadai ubah k, 2847888371)
         emit_ldr_slot(gadai ubah k, 19, sl_la + 0)
         kalau (fidx_la >= 0) {
           emit_ldr_field(gadai ubah k, 19, 19, fidx_la + 0)
         }
-        emit_op(gadai ubah k, 2847888371)
+        emit_op(gadai ubah k, 4162785267)
         j_lc := e_la
         selama (j_lc < n dan teks::byte_di(gadai baca s, j_lc) != 44) {
           j_lc = j_lc + 1
         }
         j_le2 := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, j_lc + 1)
-        emit_op(gadai ubah k, 2831242227)
+        emit_op(gadai ubah k, 4165011443)
         emit_op(gadai ubah k, 4181721706)
         emit_op(gadai ubah k, 4167072064)
-        emit_op(gadai ubah k, 2831242227)
         j_le2 = lewati_h(gadai baca s, n + 0, j_le2 + 0)
         kalau (j_le2 < n dan teks::byte_di(gadai baca s, j_le2) == 41) {
           j_le2 = j_le2 + 1
@@ -4095,18 +4177,18 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
       kalau (mn_l == "ubah") {
 
 
-        emit_op(gadai ubah k, 2847888371)
         emit_ldr_slot(gadai ubah k, 19, sl_la + 0)
         kalau (fidx_la >= 0) {
           emit_ldr_field(gadai ubah k, 19, 19, fidx_la + 0)
         }
-        emit_op(gadai ubah k, 2847888371)
+        emit_op(gadai ubah k, 4162785267)
         j_uc1 := e_la
         selama (j_uc1 < n dan teks::byte_di(gadai baca s, j_uc1) != 44) {
           j_uc1 = j_uc1 + 1
         }
         j_uidx := lewati_h(gadai baca s, n + 0, j_uc1 + 1)
         pos_uidx := emit_tambah(gadai ubah k, gadai baca s, n + 0, j_uidx + 0)
+        emit_op(gadai ubah k, 4165011443)
         emit_op(gadai ubah k, 2852127732)
         j_uc2 := pos_uidx
         selama (j_uc2 < n dan teks::byte_di(gadai baca s, j_uc2) != 44) {
@@ -4119,8 +4201,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         emit_cek_batas_larik_x20(gadai ubah k)
         emit_op(gadai ubah k, 4181721706)
         emit_op(gadai ubah k, 4164188480)
-        emit_op(gadai ubah k, 2831242227)
-        emit_op(gadai ubah k, 2831242227)
         p_uend = lewati_h(gadai baca s, n + 0, p_uend + 0)
         kalau (p_uend < n dan teks::byte_di(gadai baca s, p_uend) == 41) {
           p_uend = p_uend + 1
@@ -4143,22 +4223,18 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
       e_lba := baca_kata(gadai baca s, n + 0, j_lb + 0)
       n_lba := teks::potong(gadai baca s, j_lb, e_lba)
       sl_lba := cari_slot(gadai ubah k, gadai baca n_lba)
-      fidx_lb := 0 - 1
+      fidx_lba := 0 - 1
       kalau (e_lba < n dan teks::byte_di(gadai baca s, e_lba) == 46) {
-        ef_lb := baca_kata(gadai baca s, n + 0, e_lba + 1)
-        fn_lb := teks::potong(gadai baca s, e_lba + 1, ef_lb)
-        sn_lb := cari_var_bentuk(gadai baca k, gadai baca n_lba)
-        fidx_lb = cari_field_idx(gadai baca k, gadai baca sn_lb, gadai baca fn_lb)
-        kalau (fidx_lb < 0) {
-          diag_cetak(gadai baca s, j_lb + 0, "VUE015", "field tidak dikenal: " + n_lba + "." + fn_lb, "periksa nama variabel bentuk dan field-nya.")
-          k.galat = k.galat + 1
-        }
-        e_lba = ef_lb
+        ef_lba := baca_kata(gadai baca s, n + 0, e_lba + 1)
+        fn_lba := teks::potong(gadai baca s, e_lba + 1, ef_lba)
+        sn_lba := cari_var_bentuk(gadai baca k, gadai baca n_lba)
+        fidx_lba = cari_field_idx(gadai baca k, gadai baca sn_lba, gadai baca fn_lba)
+        e_lba = ef_lba
       }
       kalau (mn_lb == "panjang") {
         emit_ldr_slot(gadai ubah k, 0, sl_lba + 0)
-        kalau (fidx_lb >= 0) {
-          emit_ldr_field(gadai ubah k, 0, 0, fidx_lb + 0)
+        kalau (fidx_lba >= 0) {
+          emit_ldr_field(gadai ubah k, 0, 0, fidx_lba + 0)
         }
         emit_op(gadai ubah k, 4181722112)
         j_lbe := lewati_h(gadai baca s, n + 0, e_lba + 0)
@@ -4168,21 +4244,19 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         balik j_lbe
       }
       kalau (mn_lb == "ambil") {
-        emit_op(gadai ubah k, 2847888371)
         emit_ldr_slot(gadai ubah k, 19, sl_lba + 0)
-        kalau (fidx_lb >= 0) {
-          emit_ldr_field(gadai ubah k, 19, 19, fidx_lb + 0)
+        kalau (fidx_lba >= 0) {
+          emit_ldr_field(gadai ubah k, 19, 19, fidx_lba + 0)
         }
-        emit_op(gadai ubah k, 2847888371)
+        emit_op(gadai ubah k, 4162785267)
         j_lbc := e_lba
         selama (j_lbc < n dan teks::byte_di(gadai baca s, j_lbc) != 44) {
           j_lbc = j_lbc + 1
         }
         j_lbe2 := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, j_lbc + 1)
-        emit_op(gadai ubah k, 2831242227)
+        emit_op(gadai ubah k, 4165011443)
         emit_op(gadai ubah k, 4181721706)
         emit_op(gadai ubah k, 945842496)
-        emit_op(gadai ubah k, 2831242227)
         j_lbe2 = lewati_h(gadai baca s, n + 0, j_lbe2 + 0)
         kalau (j_lbe2 < n dan teks::byte_di(gadai baca s, j_lbe2) == 41) {
           j_lbe2 = j_lbe2 + 1
@@ -4190,18 +4264,18 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         balik j_lbe2
       }
       kalau (mn_lb == "ubah") {
-        emit_op(gadai ubah k, 2847888371)
         emit_ldr_slot(gadai ubah k, 19, sl_lba + 0)
-        kalau (fidx_lb >= 0) {
-          emit_ldr_field(gadai ubah k, 19, 19, fidx_lb + 0)
+        kalau (fidx_lba >= 0) {
+          emit_ldr_field(gadai ubah k, 19, 19, fidx_lba + 0)
         }
-        emit_op(gadai ubah k, 2847888371)
+        emit_op(gadai ubah k, 4162785267)
         j_ubc1 := e_lba
         selama (j_ubc1 < n dan teks::byte_di(gadai baca s, j_ubc1) != 44) {
           j_ubc1 = j_ubc1 + 1
         }
         j_ubidx := lewati_h(gadai baca s, n + 0, j_ubc1 + 1)
         pos_ubidx := emit_tambah(gadai ubah k, gadai baca s, n + 0, j_ubidx + 0)
+        emit_op(gadai ubah k, 4165011443)
         emit_op(gadai ubah k, 2852127732)
         j_ubc2 := pos_ubidx
         selama (j_ubc2 < n dan teks::byte_di(gadai baca s, j_ubc2) != 44) {
@@ -4214,8 +4288,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         emit_cek_batas_larik_x20(gadai ubah k)
         emit_op(gadai ubah k, 4181721706)
         emit_op(gadai ubah k, 942958912)
-        emit_op(gadai ubah k, 2831242227)
-        emit_op(gadai ubah k, 2831242227)
         p_ubend = lewati_h(gadai baca s, n + 0, p_ubend + 0)
         kalau (p_ubend < n dan teks::byte_di(gadai baca s, p_ubend) == 41) {
           p_ubend = p_ubend + 1
@@ -5303,11 +5375,16 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
       kalau (mn_bt == "xatau" atau mn_bt == "xor") {
         emit_op(gadai ubah k, 3388997664)
       }
-      kalau (mn_bt == "geser_kiri") {
-        emit_op(gadai ubah k, 2596282400)
-      }
-      kalau (mn_bt == "geser_kanan") {
-        emit_op(gadai ubah k, 2596283424)
+      kalau (mn_bt == "geser_kiri" atau mn_bt == "geser_kanan") {
+        emit_op(gadai ubah k, 4043373599)
+        emit_op(gadai ubah k, 1409286248)
+        kalau (mn_bt == "geser_kiri") {
+          emit_op(gadai ubah k, 2596282400)
+        } kalau tidak {
+          emit_op(gadai ubah k, 2596283424)
+        }
+        emit_op(gadai ubah k, 335544322)
+        emit_op(gadai ubah k, 3531603968)
       }
       j_bt = lewati_h(gadai baca s, n + 0, j_bt + 0)
       kalau (j_bt < n dan teks::byte_di(gadai baca s, j_bt) == 41) {
@@ -5662,179 +5739,32 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
       kalau (j_j < n dan teks::byte_di(gadai baca s, j_j) == 40) {
         j_j = j_j + 1
       }
-      kalau (mn_j == "ambil_angka") {
-        j_j = emit_expr_arg(gadai ubah k, gadai baca s, n + 0, j_j + 0)
+      kalau (mn_j == "ambil_angka" atau mn_j == "ambil_teks") {
+        j_j = emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, j_j + 0)
         emit_op(gadai ubah k, 4162785248)
         j_j = lewati_h(gadai baca s, n + 0, j_j + 0)
         kalau (j_j < n dan teks::byte_di(gadai baca s, j_j) == 44) {
           j_j = j_j + 1
         }
-        j_j = emit_expr_arg(gadai ubah k, gadai baca s, n + 0, j_j + 0)
+        j_j = emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, j_j + 0)
         emit_op(gadai ubah k, 2852127713)
         emit_op(gadai ubah k, 4165011424)
         j_j = lewati_h(gadai baca s, n + 0, j_j + 0)
         kalau (j_j < n dan teks::byte_di(gadai baca s, j_j) == 41) {
           j_j = j_j + 1
         }
-        emit_op(gadai ubah k, 4181721098)
-        emit_op(gadai ubah k, 4181722121)
-        emit_op(gadai ubah k, 4181721132)
-        emit_op(gadai ubah k, 4181722155)
-        emit_op(gadai ubah k, 3531603981)
-        emit_op(gadai ubah k, 3943236031)
-        emit_op(gadai ubah k, 1409288106)
-        emit_op(gadai ubah k, 946694478)
-        emit_op(gadai ubah k, 2432697773)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1426063201)
-        emit_op(gadai ubah k, 3531603982)
-        emit_op(gadai ubah k, 3943367135)
-        emit_op(gadai ubah k, 1409286474)
-        emit_op(gadai ubah k, 2332950959)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287786)
-        emit_op(gadai ubah k, 946825536)
-        emit_op(gadai ubah k, 946760065)
-        emit_op(gadai ubah k, 3942711327)
-        emit_op(gadai ubah k, 1426062881)
-        emit_op(gadai ubah k, 2432697806)
-        emit_op(gadai ubah k, 402653174)
-        emit_op(gadai ubah k, 2332754351)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287498)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1426062625)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287306)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043342303)
-        emit_op(gadai ubah k, 1409286252)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653178)
-        emit_op(gadai ubah k, 4043368927)
-        emit_op(gadai ubah k, 1426062305)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409286986)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043342303)
-        emit_op(gadai ubah k, 1409286252)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653178)
-        emit_op(gadai ubah k, 3531603968)
-        emit_op(gadai ubah k, 3531603980)
-        emit_op(gadai ubah k, 4043355615)
-        emit_op(gadai ubah k, 1409286241)
-        emit_op(gadai ubah k, 3531604012)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409286442)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 3506487758)
-        emit_op(gadai ubah k, 4043318751)
-        emit_op(gadai ubah k, 1409286312)
-        emit_op(gadai ubah k, 3531604289)
-        emit_op(gadai ubah k, 2600548352)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653175)
-        emit_op(gadai ubah k, 4043309471)
-        emit_op(gadai ubah k, 1409286272)
-        emit_op(gadai ubah k, 3405775840)
-        emit_op(gadai ubah k, 335544322)
-        emit_op(gadai ubah k, 3531603968)
-        balik j_j
-      }
-      kalau (mn_j == "ambil_teks") {
-        j_j = emit_expr_arg(gadai ubah k, gadai baca s, n + 0, j_j + 0)
-        emit_op(gadai ubah k, 4162785248)
-        j_j = lewati_h(gadai baca s, n + 0, j_j + 0)
-        kalau (j_j < n dan teks::byte_di(gadai baca s, j_j) == 44) {
-          j_j = j_j + 1
+        kalau (mn_j == "ambil_teks") {
+          emit_mov_imm64(gadai ubah k, 2, 1)
+          k.pakai_heap = benar
+        } kalau tidak {
+          emit_mov_imm64(gadai ubah k, 2, 0)
         }
-        j_j = emit_expr_arg(gadai ubah k, gadai baca s, n + 0, j_j + 0)
-        emit_op(gadai ubah k, 2852127713)
-        emit_op(gadai ubah k, 4165011424)
-        j_j = lewati_h(gadai baca s, n + 0, j_j + 0)
-        kalau (j_j < n dan teks::byte_di(gadai baca s, j_j) == 41) {
-          j_j = j_j + 1
-        }
-        emit_op(gadai ubah k, 4181721098)
-        emit_op(gadai ubah k, 4181722121)
-        emit_op(gadai ubah k, 4181721132)
-        emit_op(gadai ubah k, 4181722155)
-        emit_op(gadai ubah k, 3531603981)
-        emit_op(gadai ubah k, 3943236031)
-        emit_op(gadai ubah k, 1409287914)
-        emit_op(gadai ubah k, 946694478)
-        emit_op(gadai ubah k, 2432697773)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1426063201)
-        emit_op(gadai ubah k, 3531603982)
-        emit_op(gadai ubah k, 3943367135)
-        emit_op(gadai ubah k, 1409286474)
-        emit_op(gadai ubah k, 2332950959)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287594)
-        emit_op(gadai ubah k, 946825536)
-        emit_op(gadai ubah k, 946760065)
-        emit_op(gadai ubah k, 3942711327)
-        emit_op(gadai ubah k, 1426062881)
-        emit_op(gadai ubah k, 2432697806)
-        emit_op(gadai ubah k, 402653174)
-        emit_op(gadai ubah k, 2332754351)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287306)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1426062625)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409287114)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043342303)
-        emit_op(gadai ubah k, 1409286252)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653178)
-        emit_op(gadai ubah k, 4043368927)
-        emit_op(gadai ubah k, 1426062305)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409286794)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043342303)
-        emit_op(gadai ubah k, 1409286252)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653178)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1409286561)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 2432696811)
-        emit_op(gadai ubah k, 3943236095)
-        emit_op(gadai ubah k, 1409286442)
-        emit_op(gadai ubah k, 946825550)
-        emit_op(gadai ubah k, 4043344351)
-        emit_op(gadai ubah k, 1409286240)
-        emit_op(gadai ubah k, 2432697839)
-        emit_op(gadai ubah k, 402653178)
-        emit_op(gadai ubah k, 3406496236)
-        emit_op(gadai ubah k, 2332754253)
-        emit_op(gadai ubah k, 335544323)
-        emit_op(gadai ubah k, 3531603980)
-        emit_op(gadai ubah k, 3531603981)
-        emit_op(gadai ubah k, 2847881196)
-        emit_op(gadai ubah k, 3531603968)
-        emit_op(gadai ubah k, 3531735041)
-        emit_op(gadai ubah k, 3531604066)
-        emit_op(gadai ubah k, 3531605059)
-        emit_op(gadai ubah k, 2457862148)
-        emit_op(gadai ubah k, 3531603973)
-        emit_op(gadai ubah k, 3531611080)
-        emit_op(gadai ubah k, 3556769793)
-        emit_op(gadai ubah k, 2831235052)
-        emit_op(gadai ubah k, 4177526797)
-        emit_op(gadai ubah k, 4177527820)
+        j_lompat_j := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 0)
+        awal_bantu_j := kode_panjang(gadai baca k)
+        emit_rt_json_ambil_arm(gadai ubah k)
+        patch_u32(gadai ubah k, j_lompat_j + 0, enc_b((kode_panjang(gadai baca k) - j_lompat_j) / 4))
+        emit_op(gadai ubah k, enc_bl((awal_bantu_j - kode_panjang(gadai baca k)) / 4))
         balik j_j
       }
     }
@@ -6060,6 +5990,9 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
         }
         emit_op(gadai ubah k, 4043309087)
         emit_op(gadai ubah k, 3665863680)
+        emit_op(gadai ubah k, 4043309087)
+        emit_op(gadai ubah k, 1409286218)
+        emit_op(gadai ubah k, 3506439168)
         balik j_m
       }
       kalau (mn_m == "min" atau mn_m == "max") {
@@ -6200,25 +6133,25 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           cepat_ok = benar
         }
         kalau (mn == "potong" dan slv >= 0 dan cepat_ok) {
-          emit_op(gadai ubah k, 2847888371)
           emit_ldr_slot(gadai ubah k, 19, slv + 0)
           kalau (fidx_t >= 0) {
             emit_ldr_field(gadai ubah k, 19, 19, fidx_t + 0)
           }
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc1 := ev
           selama (jc1 < n dan teks::byte_di(gadai baca s, jc1) != 44) {
             jc1 = jc1 + 1
           }
           pa := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc1 + 1)
           emit_op(gadai ubah k, 2852127732)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785268)
           jc2 := pa
           selama (jc2 < n dan teks::byte_di(gadai baca s, jc2) != 44) {
             jc2 = jc2 + 1
           }
           pb := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc2 + 1)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011444)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -6226,8 +6159,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           emit_op(gadai ubah k, 3407085570)
           emit_op(gadai ubah k, 2333344065)
           emit_buat_teks_header(gadai ubah k)
-          emit_op(gadai ubah k, 2831242227)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, pb + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -6286,18 +6217,17 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           balik jp_end
         }
         kalau (mn == "byte_di" dan slv >= 0 dan cepat_ok) {
-          emit_op(gadai ubah k, 2847888371)
           emit_ldr_slot(gadai ubah k, 19, slv + 0)
           kalau (fidx_t >= 0) {
             emit_ldr_field(gadai ubah k, 19, 19, fidx_t + 0)
           }
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc := ev
           selama (jc < n dan teks::byte_di(gadai baca s, jc) != 44) {
             jc = jc + 1
           }
           j_after := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc + 1)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -6305,7 +6235,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           emit_mov_imm64(gadai ubah k, 0, 0)
           emit_op(gadai ubah k, 335544322)
           emit_op(gadai ubah k, 945842496)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, j_after + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -6324,23 +6253,23 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           balik jp_end
         }
         kalau (mn == "potong" dan (slv < 0 atau cepat_ok == salah)) {
-          emit_op(gadai ubah k, 2847888371)
           j_src := emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, jp + 0)
           emit_op(gadai ubah k, 2852127731)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc1 := lewati_h(gadai baca s, n + 0, j_src + 0)
           kalau (jc1 < n dan teks::byte_di(gadai baca s, jc1) == 44) {
             jc1 = jc1 + 1
           }
           pa := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc1 + 0)
           emit_op(gadai ubah k, 2852127732)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785268)
           jc2 := lewati_h(gadai baca s, n + 0, pa + 0)
           kalau (jc2 < n dan teks::byte_di(gadai baca s, jc2) == 44) {
             jc2 = jc2 + 1
           }
           pb := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc2 + 0)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011444)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -6348,8 +6277,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           emit_op(gadai ubah k, 3407085570)
           emit_op(gadai ubah k, 2333344065)
           emit_buat_teks_header(gadai ubah k)
-          emit_op(gadai ubah k, 2831242227)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, pb + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -6357,16 +6284,15 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           balik jp_end
         }
         kalau (mn == "byte_di" dan (slv < 0 atau cepat_ok == salah)) {
-          emit_op(gadai ubah k, 2847888371)
           j_src := emit_arg_campuran(gadai ubah k, gadai baca s, n + 0, jp + 0)
           emit_op(gadai ubah k, 2852127731)
-          emit_op(gadai ubah k, 2847888371)
+          emit_op(gadai ubah k, 4162785267)
           jc := lewati_h(gadai baca s, n + 0, j_src + 0)
           kalau (jc < n dan teks::byte_di(gadai baca s, jc) == 44) {
             jc = jc + 1
           }
           j_after := emit_tambah_dasar(gadai ubah k, gadai baca s, n + 0, jc + 0)
-          emit_op(gadai ubah k, 2831242227)
+          emit_op(gadai ubah k, 4165011443)
           emit_op(gadai ubah k, 4181721706)
           emit_op(gadai ubah k, 4181722731)
           emit_op(gadai ubah k, 3943366687)
@@ -6374,7 +6300,6 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           emit_mov_imm64(gadai ubah k, 0, 0)
           emit_op(gadai ubah k, 335544322)
           emit_op(gadai ubah k, 945842496)
-          emit_op(gadai ubah k, 2831242227)
           jp_end := lewati_h(gadai baca s, n + 0, j_after + 0)
           kalau (jp_end < n dan teks::byte_di(gadai baca s, jp_end) == 41) {
             jp_end = jp_end + 1
@@ -7245,6 +7170,25 @@ f patch_u32(gadai ubah k: KeadaanELF, byte_pos: angka, op: angka) hasil nol {
   }
 }
 
+f patch_u32_buf(gadai ubah k: KeadaanELF, byte_pos: angka, op: angka) hasil nol {
+  dasar := teks::panjang(gadai baca k.kode)
+  kalau (byte_pos >= dasar dan byte_pos + 4 <= dasar + k.kode_buf_n) {
+    data := mem::baca_u64(k.kode_buf, 0)
+    x := op % 4294967296
+    kalau (x < 0) {
+      x = x + 4294967296
+    }
+    i := 0
+    selama (i < 4) {
+      w := mem::tulis_u8(data, byte_pos - dasar + i, x % 256)
+      x = x / 256
+      i = i + 1
+    }
+    balik
+  }
+  patch_u32(gadai ubah k, byte_pos + 0, op + 0)
+}
+
 f dorong_cf(gadai ubah k: KeadaanELF, tipe: angka, p1: angka, p2: angka, cc: angka) hasil nol {
   d := k.dalam
   kalau (d < 0 atau d >= 24) {
@@ -8048,8 +7992,20 @@ f patch_pasangan_arm(gadai ubah k: KeadaanELF) hasil nol {
   kalau (k.nvars == 0) {
     patch_u32(gadai ubah k, k.fn_awal_arm + 12, nop_arm + 0)
   }
+  frame_arm := 4080
+  kalau (k.nvars > 509) {
+    frame_arm = ((k.nvars * 8 + 4095) / 4096) * 4096
+    kalau (frame_arm > 32768) {
+      frame_arm = 32768
+    }
+    patch_u32(gadai ubah k, k.fn_awal_arm + 24, 3510632448 + ((frame_arm / 4096) * 1024) + 1023)
+  }
   epi_i := 0
   selama (epi_i < k.nepi_arm) {
+    kalau (frame_arm > 4080) {
+      ep_frame := baca_u32le(gadai baca k.epi_arm, epi_i * 4)
+      patch_u32(gadai ubah k, ep_frame + 32, 2436890624 + ((frame_arm / 4096) * 1024) + 1023)
+    }
     ep := baca_u32le(gadai baca k.epi_arm, epi_i * 4)
     kalau (k.nvars <= 4) {
       patch_u32(gadai ubah k, ep + 36, nop_arm + 0)
@@ -8148,7 +8104,7 @@ f apakah_teks(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
 
 
   sl := cari_slot(gadai baca k, gadai baca nama)
-  kalau (sl >= 0 dan sl < 16384 dan k.tipe_slot != 0) {
+  kalau (sl >= 0 dan sl < k.tipe_kap dan k.tipe_slot != 0) {
     ts_t := k.tipe_slot
     balik larik::ambil(ts_t, sl) % 2 == 1
   }
@@ -8158,6 +8114,695 @@ f apakah_teks(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
   balik cari_entri(gadai baca k.teks_vars, gadai baca nama, 124) >= 0
 }
 
+
+f emit_rt_json_ambil_arm(gadai ubah k: KeadaanELF) hasil nol {
+  emit_op(gadai ubah k, 2847888371)
+  emit_op(gadai ubah k, 2847890421)
+  emit_op(gadai ubah k, 2847892471)
+  emit_op(gadai ubah k, 2847894521)
+  emit_op(gadai ubah k, 2847897595)
+  emit_op(gadai ubah k, 2847899646)
+  emit_op(gadai ubah k, 3507094527)
+  emit_op(gadai ubah k, 2432697341)
+  emit_op(gadai ubah k, 4181721107)
+  emit_op(gadai ubah k, 4181722132)
+  emit_op(gadai ubah k, 4181721144)
+  emit_op(gadai ubah k, 4181722169)
+  emit_op(gadai ubah k, 2852258807)
+  emit_op(gadai ubah k, 2457862166)
+  emit_op(gadai ubah k, 3531603989)
+  emit_op(gadai ubah k, 2483028056)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409288386)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895951391)
+  emit_op(gadai ubah k, 1409288289)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 2483028049)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409288162)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895953439)
+  emit_op(gadai ubah k, 1409287200)
+  emit_op(gadai ubah k, 2483028043)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287970)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1409287873)
+  emit_op(gadai ubah k, 2483028052)
+  emit_op(gadai ubah k, 3036677762)
+  emit_op(gadai ubah k, 2483028264)
+  emit_op(gadai ubah k, 4177535904)
+  emit_op(gadai ubah k, 2483028033)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287650)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895884831)
+  emit_op(gadai ubah k, 1409287553)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 2483028026)
+  emit_op(gadai ubah k, 4177536949)
+  emit_op(gadai ubah k, 2483028450)
+  emit_op(gadai ubah k, 3036677346)
+  emit_op(gadai ubah k, 4181730208)
+  emit_op(gadai ubah k, 3019898944)
+  emit_op(gadai ubah k, 4181731254)
+  emit_op(gadai ubah k, 2483028019)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287202)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895870495)
+  emit_op(gadai ubah k, 1409287040)
+  emit_op(gadai ubah k, 1895953439)
+  emit_op(gadai ubah k, 1409287041)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 2483028010)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286913)
+  emit_op(gadai ubah k, 4043309791)
+  emit_op(gadai ubah k, 1409286859)
+  emit_op(gadai ubah k, 2853569525)
+  emit_op(gadai ubah k, 3036676471)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895871519)
+  emit_op(gadai ubah k, 1409286304)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286659)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409286600)
+  emit_op(gadai ubah k, 2483028276)
+  emit_op(gadai ubah k, 3036676482)
+  emit_op(gadai ubah k, 335544338)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1409286465)
+  emit_op(gadai ubah k, 2483028005)
+  emit_op(gadai ubah k, 3036676354)
+  emit_op(gadai ubah k, 2483028244)
+  emit_op(gadai ubah k, 335544331)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653126)
+  emit_op(gadai ubah k, 3036676215)
+  emit_op(gadai ubah k, 3531603968)
+  emit_op(gadai ubah k, 335544326)
+  emit_op(gadai ubah k, 2853962720)
+  emit_op(gadai ubah k, 2432713601)
+  emit_op(gadai ubah k, 4177527681)
+  emit_op(gadai ubah k, 4177528735)
+  emit_op(gadai ubah k, 2432713628)
+  emit_op(gadai ubah k, 2433352703)
+  emit_op(gadai ubah k, 2831253502)
+  emit_op(gadai ubah k, 2831251451)
+  emit_op(gadai ubah k, 2831248377)
+  emit_op(gadai ubah k, 2831246327)
+  emit_op(gadai ubah k, 2831244277)
+  emit_op(gadai ubah k, 2831242227)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286562)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895858207)
+  emit_op(gadai ubah k, 1409286400)
+  emit_op(gadai ubah k, 1895834655)
+  emit_op(gadai ubah k, 1409286336)
+  emit_op(gadai ubah k, 1895835679)
+  emit_op(gadai ubah k, 1409286272)
+  emit_op(gadai ubah k, 1895838751)
+  emit_op(gadai ubah k, 1409286208)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653171)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2432698042)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409288578)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1409288352)
+  emit_op(gadai ubah k, 1895858207)
+  emit_op(gadai ubah k, 1409288419)
+  emit_op(gadai ubah k, 1895919647)
+  emit_op(gadai ubah k, 1409286240)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653174)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409288194)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1409286720)
+  emit_op(gadai ubah k, 1895919647)
+  emit_op(gadai ubah k, 1409286656)
+  emit_op(gadai ubah k, 1895873567)
+  emit_op(gadai ubah k, 1409286592)
+  emit_op(gadai ubah k, 1895925791)
+  emit_op(gadai ubah k, 1409286528)
+  emit_op(gadai ubah k, 1895929887)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 1895938079)
+  emit_op(gadai ubah k, 1409286400)
+  emit_op(gadai ubah k, 1895942175)
+  emit_op(gadai ubah k, 1409286336)
+  emit_op(gadai ubah k, 1895944223)
+  emit_op(gadai ubah k, 1409286272)
+  emit_op(gadai ubah k, 1895945247)
+  emit_op(gadai ubah k, 1409286272)
+  emit_op(gadai ubah k, 335544364)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653149)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2483028010)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036677314)
+  emit_op(gadai ubah k, 3533373441)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1426062019)
+  emit_op(gadai ubah k, 3533406177)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286920)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287106)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895919647)
+  emit_op(gadai ubah k, 1409287009)
+  emit_op(gadai ubah k, 2432698017)
+  emit_op(gadai ubah k, 3943956543)
+  emit_op(gadai ubah k, 1409286914)
+  emit_op(gadai ubah k, 945908320)
+  emit_op(gadai ubah k, 1895945247)
+  emit_op(gadai ubah k, 1409286817)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2483027988)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036676610)
+  emit_op(gadai ubah k, 3533406209)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286563)
+  emit_op(gadai ubah k, 3533438945)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286472)
+  emit_op(gadai ubah k, 402653116)
+  emit_op(gadai ubah k, 3533438945)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286345)
+  emit_op(gadai ubah k, 402653112)
+  emit_op(gadai ubah k, 2853503995)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3531603970)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3531603968)
+  emit_op(gadai ubah k, 3531604099)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286978)
+  emit_op(gadai ubah k, 947219041)
+  emit_op(gadai ubah k, 1895874623)
+  emit_op(gadai ubah k, 1409286883)
+  emit_op(gadai ubah k, 1895883839)
+  emit_op(gadai ubah k, 1409286569)
+  emit_op(gadai ubah k, 1895924799)
+  emit_op(gadai ubah k, 1409286307)
+  emit_op(gadai ubah k, 1895929919)
+  emit_op(gadai ubah k, 1409286696)
+  emit_op(gadai ubah k, 1359043617)
+  emit_op(gadai ubah k, 335544328)
+  emit_op(gadai ubah k, 1895892031)
+  emit_op(gadai ubah k, 1409286563)
+  emit_op(gadai ubah k, 1895897151)
+  emit_op(gadai ubah k, 1409286504)
+  emit_op(gadai ubah k, 1359010849)
+  emit_op(gadai ubah k, 335544322)
+  emit_op(gadai ubah k, 1359003681)
+  emit_op(gadai ubah k, 3548179456)
+  emit_op(gadai ubah k, 2332098560)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3506439267)
+  emit_op(gadai ubah k, 3053452547)
+  emit_op(gadai ubah k, 3531603970)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895919647)
+  emit_op(gadai ubah k, 1409287073)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 1895945247)
+  emit_op(gadai ubah k, 1409287040)
+  emit_op(gadai ubah k, 1895938079)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 1895944223)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 1895942175)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 1895925791)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 1895929887)
+  emit_op(gadai ubah k, 1409286464)
+  emit_op(gadai ubah k, 335544330)
+  emit_op(gadai ubah k, 1384120640)
+  emit_op(gadai ubah k, 335544328)
+  emit_op(gadai ubah k, 1384120608)
+  emit_op(gadai ubah k, 335544326)
+  emit_op(gadai ubah k, 1384120736)
+  emit_op(gadai ubah k, 335544324)
+  emit_op(gadai ubah k, 1384120576)
+  emit_op(gadai ubah k, 335544322)
+  emit_op(gadai ubah k, 1384120704)
+  emit_op(gadai ubah k, 956384160)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 956384160)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3506439861)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136763)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3533373441)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286691)
+  emit_op(gadai ubah k, 3533406177)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286600)
+  emit_op(gadai ubah k, 2852127716)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136752)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3533406209)
+  emit_op(gadai ubah k, 3405840384)
+  emit_op(gadai ubah k, 3533373441)
+  emit_op(gadai ubah k, 3405840516)
+  emit_op(gadai ubah k, 3547780228)
+  emit_op(gadai ubah k, 2332295168)
+  emit_op(gadai ubah k, 3533701153)
+  emit_op(gadai ubah k, 2332098560)
+  emit_op(gadai ubah k, 4043440159)
+  emit_op(gadai ubah k, 1426062371)
+  emit_op(gadai ubah k, 4045406239)
+  emit_op(gadai ubah k, 1409286787)
+  emit_op(gadai ubah k, 3533701153)
+  emit_op(gadai ubah k, 3942711327)
+  emit_op(gadai ubah k, 1409286947)
+  emit_op(gadai ubah k, 3545431041)
+  emit_op(gadai ubah k, 285458465)
+  emit_op(gadai ubah k, 956384161)
+  emit_op(gadai ubah k, 3545037825)
+  emit_op(gadai ubah k, 301995041)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956385185)
+  emit_op(gadai ubah k, 3544644609)
+  emit_op(gadai ubah k, 301995041)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956386209)
+  emit_op(gadai ubah k, 301995009)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956387233)
+  emit_op(gadai ubah k, 3531604098)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3544644609)
+  emit_op(gadai ubah k, 285409313)
+  emit_op(gadai ubah k, 956384161)
+  emit_op(gadai ubah k, 301995009)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956385185)
+  emit_op(gadai ubah k, 3531604034)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3545037825)
+  emit_op(gadai ubah k, 285442081)
+  emit_op(gadai ubah k, 956384161)
+  emit_op(gadai ubah k, 3544644609)
+  emit_op(gadai ubah k, 301995041)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956385185)
+  emit_op(gadai ubah k, 301995009)
+  emit_op(gadai ubah k, 285343777)
+  emit_op(gadai ubah k, 956386209)
+  emit_op(gadai ubah k, 3531604066)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2847898613)
+  emit_op(gadai ubah k, 2853831669)
+  emit_op(gadai ubah k, 3531603977)
+  emit_op(gadai ubah k, 3944415935)
+  emit_op(gadai ubah k, 1409286626)
+  emit_op(gadai ubah k, 2550136726)
+  emit_op(gadai ubah k, 3531603978)
+  emit_op(gadai ubah k, 3942777183)
+  emit_op(gadai ubah k, 1426063202)
+  emit_op(gadai ubah k, 3944284479)
+  emit_op(gadai ubah k, 1409286594)
+  emit_op(gadai ubah k, 946432768)
+  emit_op(gadai ubah k, 2432779169)
+  emit_op(gadai ubah k, 946497569)
+  emit_op(gadai ubah k, 1795227679)
+  emit_op(gadai ubah k, 1409286433)
+  emit_op(gadai ubah k, 2432697641)
+  emit_op(gadai ubah k, 2432697674)
+  emit_op(gadai ubah k, 402653173)
+  emit_op(gadai ubah k, 3944284479)
+  emit_op(gadai ubah k, 1409286273)
+  emit_op(gadai ubah k, 2831252469)
+  emit_op(gadai ubah k, 3531604000)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2831252469)
+  emit_op(gadai ubah k, 3531603968)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2847898613)
+  emit_op(gadai ubah k, 2853831669)
+  emit_op(gadai ubah k, 2432713611)
+  emit_op(gadai ubah k, 3531603977)
+  emit_op(gadai ubah k, 3944415935)
+  emit_op(gadai ubah k, 1409286498)
+  emit_op(gadai ubah k, 2550136698)
+  emit_op(gadai ubah k, 3531603978)
+  emit_op(gadai ubah k, 3942777183)
+  emit_op(gadai ubah k, 1426063202)
+  emit_op(gadai ubah k, 2432779169)
+  emit_op(gadai ubah k, 946497568)
+  emit_op(gadai ubah k, 942238048)
+  emit_op(gadai ubah k, 2432697641)
+  emit_op(gadai ubah k, 2432697674)
+  emit_op(gadai ubah k, 402653177)
+  emit_op(gadai ubah k, 2853962720)
+  emit_op(gadai ubah k, 4177527691)
+  emit_op(gadai ubah k, 4177528713)
+  emit_op(gadai ubah k, 2432728353)
+  emit_op(gadai ubah k, 2457660449)
+  emit_op(gadai ubah k, 2332099484)
+  emit_op(gadai ubah k, 2831252469)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531603976)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895871519)
+  emit_op(gadai ubah k, 1409286241)
+  emit_op(gadai ubah k, 3531604008)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409290082)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409289987)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409289928)
+  emit_op(gadai ubah k, 2657551328)
+  emit_op(gadai ubah k, 3531603977)
+  emit_op(gadai ubah k, 3531603978)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286241)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 335544333)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286498)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286403)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409286344)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2483028072)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653173)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286946)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895872543)
+  emit_op(gadai ubah k, 1409286849)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409289058)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409288963)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409288904)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286530)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286435)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409286376)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2483028047)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 2432697641)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653172)
+  emit_op(gadai ubah k, 3531603979)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287554)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895928863)
+  emit_op(gadai ubah k, 1409286240)
+  emit_op(gadai ubah k, 1895896095)
+  emit_op(gadai ubah k, 1409287393)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3531603980)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409288098)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895871519)
+  emit_op(gadai ubah k, 1409286273)
+  emit_op(gadai ubah k, 3531604012)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 335544324)
+  emit_op(gadai ubah k, 1895869471)
+  emit_op(gadai ubah k, 1409286209)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287746)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409287651)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409287592)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409286626)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286531)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409286472)
+  emit_op(gadai ubah k, 1476401601)
+  emit_op(gadai ubah k, 3942711679)
+  emit_op(gadai ubah k, 1409286306)
+  emit_op(gadai ubah k, 3531604289)
+  emit_op(gadai ubah k, 2600566123)
+  emit_op(gadai ubah k, 1359003648)
+  emit_op(gadai ubah k, 2332033387)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653169)
+  emit_op(gadai ubah k, 3019898956)
+  emit_op(gadai ubah k, 3406496747)
+  emit_op(gadai ubah k, 2332688736)
+  emit_op(gadai ubah k, 3406364672)
+  emit_op(gadai ubah k, 3531604289)
+  emit_op(gadai ubah k, 2657222690)
+  emit_op(gadai ubah k, 4043309087)
+  emit_op(gadai ubah k, 1409286656)
+  emit_op(gadai ubah k, 1409286444)
+  emit_op(gadai ubah k, 3405775840)
+  emit_op(gadai ubah k, 4043718687)
+  emit_op(gadai ubah k, 1409286217)
+  emit_op(gadai ubah k, 3531616768)
+  emit_op(gadai ubah k, 509745152)
+  emit_op(gadai ubah k, 3506439168)
+  emit_op(gadai ubah k, 3053453248)
+  emit_op(gadai ubah k, 335544327)
+  emit_op(gadai ubah k, 4043718687)
+  emit_op(gadai ubah k, 1409286217)
+  emit_op(gadai ubah k, 3531616768)
+  emit_op(gadai ubah k, 509741056)
+  emit_op(gadai ubah k, 3506439168)
+  emit_op(gadai ubah k, 3053453248)
+  emit_op(gadai ubah k, 3019898952)
+  emit_op(gadai ubah k, 509689856)
+  emit_op(gadai ubah k, 2658664448)
+  emit_op(gadai ubah k, 3531603970)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 1476400417)
+  emit_op(gadai ubah k, 2657550369)
+  emit_op(gadai ubah k, 509681664)
+  emit_op(gadai ubah k, 1409286434)
+  emit_op(gadai ubah k, 3531604289)
+  emit_op(gadai ubah k, 2657222690)
+  emit_op(gadai ubah k, 509741056)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1359003648)
+  emit_op(gadai ubah k, 509739010)
+  emit_op(gadai ubah k, 509749248)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 2432697674)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409287106)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1426050080)
+  emit_op(gadai ubah k, 1895951391)
+  emit_op(gadai ubah k, 1409287552)
+  emit_op(gadai ubah k, 1895918623)
+  emit_op(gadai ubah k, 1409287488)
+  emit_op(gadai ubah k, 1895871519)
+  emit_op(gadai ubah k, 1426058368)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286243)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1426058249)
+  emit_op(gadai ubah k, 1895944223)
+  emit_op(gadai ubah k, 1409286336)
+  emit_op(gadai ubah k, 1895929887)
+  emit_op(gadai ubah k, 1409286368)
+  emit_op(gadai ubah k, 1895938079)
+  emit_op(gadai ubah k, 1409286400)
+  emit_op(gadai ubah k, 335544330)
+  emit_op(gadai ubah k, 268439489)
+  emit_op(gadai ubah k, 3531604098)
+  emit_op(gadai ubah k, 335544329)
+  emit_op(gadai ubah k, 268439425)
+  emit_op(gadai ubah k, 3531604130)
+  emit_op(gadai ubah k, 335544326)
+  emit_op(gadai ubah k, 805310273)
+  emit_op(gadai ubah k, 3531604098)
+  emit_op(gadai ubah k, 335544323)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531603971)
+  emit_op(gadai ubah k, 3942776959)
+  emit_op(gadai ubah k, 1409286466)
+  emit_op(gadai ubah k, 2332230304)
+  emit_op(gadai ubah k, 3943956511)
+  emit_op(gadai ubah k, 1409286466)
+  emit_op(gadai ubah k, 945842784)
+  emit_op(gadai ubah k, 946038820)
+  emit_op(gadai ubah k, 1795424287)
+  emit_op(gadai ubah k, 1409286337)
+  emit_op(gadai ubah k, 2432697443)
+  emit_op(gadai ubah k, 402653174)
+  emit_op(gadai ubah k, 2332164789)
+  emit_op(gadai ubah k, 3531603970)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 4177540031)
+  emit_op(gadai ubah k, 3943957183)
+  emit_op(gadai ubah k, 1409289154)
+  emit_op(gadai ubah k, 947219040)
+  emit_op(gadai ubah k, 1895858207)
+  emit_op(gadai ubah k, 1409287232)
+  emit_op(gadai ubah k, 1895834655)
+  emit_op(gadai ubah k, 1409287168)
+  emit_op(gadai ubah k, 1895835679)
+  emit_op(gadai ubah k, 1409287104)
+  emit_op(gadai ubah k, 1895838751)
+  emit_op(gadai ubah k, 1409287040)
+  emit_op(gadai ubah k, 1895860255)
+  emit_op(gadai ubah k, 1409287040)
+  emit_op(gadai ubah k, 1895951391)
+  emit_op(gadai ubah k, 1409287136)
+  emit_op(gadai ubah k, 1895918623)
+  emit_op(gadai ubah k, 1409287136)
+  emit_op(gadai ubah k, 1895920671)
+  emit_op(gadai ubah k, 1409287392)
+  emit_op(gadai ubah k, 1895953439)
+  emit_op(gadai ubah k, 1409287328)
+  emit_op(gadai ubah k, 1895870495)
+  emit_op(gadai ubah k, 1409286656)
+  emit_op(gadai ubah k, 1895884831)
+  emit_op(gadai ubah k, 1409286592)
+  emit_op(gadai ubah k, 1895871519)
+  emit_op(gadai ubah k, 1409287520)
+  emit_op(gadai ubah k, 1895874591)
+  emit_op(gadai ubah k, 1409286243)
+  emit_op(gadai ubah k, 1895883807)
+  emit_op(gadai ubah k, 1409287401)
+  emit_op(gadai ubah k, 1895944223)
+  emit_op(gadai ubah k, 1409287488)
+  emit_op(gadai ubah k, 1895929887)
+  emit_op(gadai ubah k, 1409287648)
+  emit_op(gadai ubah k, 1895938079)
+  emit_op(gadai ubah k, 1409287808)
+  emit_op(gadai ubah k, 335544378)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653145)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136329)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036677762)
+  emit_op(gadai ubah k, 402653140)
+  emit_op(gadai ubah k, 1384124320)
+  emit_op(gadai ubah k, 335544322)
+  emit_op(gadai ubah k, 1384123296)
+  emit_op(gadai ubah k, 4181734306)
+  emit_op(gadai ubah k, 4043833439)
+  emit_op(gadai ubah k, 1409287586)
+  emit_op(gadai ubah k, 2432828321)
+  emit_op(gadai ubah k, 941778976)
+  emit_op(gadai ubah k, 2432697410)
+  emit_op(gadai ubah k, 4177540002)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 402653128)
+  emit_op(gadai ubah k, 4181734306)
+  emit_op(gadai ubah k, 3019900066)
+  emit_op(gadai ubah k, 3506439234)
+  emit_op(gadai ubah k, 2432828321)
+  emit_op(gadai ubah k, 945973281)
+  emit_op(gadai ubah k, 1795227679)
+  emit_op(gadai ubah k, 1409287169)
+  emit_op(gadai ubah k, 4177540002)
+  emit_op(gadai ubah k, 2432698037)
+  emit_op(gadai ubah k, 3053451202)
+  emit_op(gadai ubah k, 3531603970)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136565)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036676834)
+  emit_op(gadai ubah k, 402653111)
+  emit_op(gadai ubah k, 268436193)
+  emit_op(gadai ubah k, 3531604098)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136737)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036676610)
+  emit_op(gadai ubah k, 402653104)
+  emit_op(gadai ubah k, 268436001)
+  emit_op(gadai ubah k, 3531604130)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136730)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036676386)
+  emit_op(gadai ubah k, 402653097)
+  emit_op(gadai ubah k, 805306721)
+  emit_op(gadai ubah k, 3531604098)
+  emit_op(gadai ubah k, 4162785278)
+  emit_op(gadai ubah k, 2550136723)
+  emit_op(gadai ubah k, 4165011454)
+  emit_op(gadai ubah k, 3036676162)
+  emit_op(gadai ubah k, 402653090)
+  emit_op(gadai ubah k, 3531604002)
+  emit_op(gadai ubah k, 3596551104)
+  emit_op(gadai ubah k, 1702195828)
+  emit_op(gadai ubah k, 1936482662)
+  emit_op(gadai ubah k, 1819635301)
+  emit_op(gadai ubah k, 108)
+  emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 100000)
+  emit_op(gadai ubah k, 0)
+  emit_op(gadai ubah k, 3353430774)
+  emit_op(gadai ubah k, 1152724226)
+}
 
 f emit_teks_sama_reg(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 2847885296)
@@ -8229,6 +8874,33 @@ f emit_teks_sama_reg(gadai ubah k: KeadaanELF) hasil nol {
   emit_op(gadai ubah k, 335544323)
   emit_op(gadai ubah k, 2831239152)
   emit_op(gadai ubah k, 3531603968)
+}
+
+f emit_teks_banding_reg(gadai ubah k: KeadaanELF) hasil nol {
+  emit_op(gadai ubah k, 2847885296)
+  emit_op(gadai ubah k, 4181721420)
+  emit_op(gadai ubah k, 4181722445)
+  emit_op(gadai ubah k, 4181721454)
+  emit_op(gadai ubah k, 4181722479)
+  emit_op(gadai ubah k, 3019899277)
+  emit_op(gadai ubah k, 3019899343)
+  emit_op(gadai ubah k, 960496016)
+  emit_op(gadai ubah k, 960496081)
+  emit_op(gadai ubah k, 1796276767)
+  emit_op(gadai ubah k, 1409286403)
+  emit_op(gadai ubah k, 1409286440)
+  emit_op(gadai ubah k, 2432697740)
+  emit_op(gadai ubah k, 2432697806)
+  emit_op(gadai ubah k, 3506439597)
+  emit_op(gadai ubah k, 3506439663)
+  emit_op(gadai ubah k, 402653173)
+  emit_op(gadai ubah k, 3019899055)
+  emit_op(gadai ubah k, 2457862144)
+  emit_op(gadai ubah k, 335544324)
+  emit_op(gadai ubah k, 3531604000)
+  emit_op(gadai ubah k, 335544322)
+  emit_op(gadai ubah k, 3531603968)
+  emit_op(gadai ubah k, 2831239152)
 }
 
 f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil HasilCari {
@@ -8344,10 +9016,8 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
       k.galat = k.galat + 1
     }
     lakukan_teks := salah
-    kalau (op_eq > 0) {
-      kalau (lhs_teks == benar atau rhs_teks == benar) {
-        lakukan_teks = benar
-      }
+    kalau (lhs_teks == benar atau rhs_teks == benar) {
+      lakukan_teks = benar
     }
     kalau (lakukan_teks == benar) {
       emit_op(gadai ubah k, 4162785248)
@@ -8360,13 +9030,18 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
       }
       emit_op(gadai ubah k, 2852127723)
       emit_op(gadai ubah k, 4165011434)
-      emit_teks_sama_reg(gadai ubah k)
-      kalau (op_eq == 2) {
-        emit_mov_imm64(gadai ubah k, 1, 1)
-        emit_op(gadai ubah k, 3405774880)
+      kalau (op_eq > 0) {
+        emit_teks_sama_reg(gadai ubah k)
+        kalau (op_eq == 2) {
+          emit_mov_imm64(gadai ubah k, 1, 1)
+          emit_op(gadai ubah k, 3405774880)
+        }
+        emit_op(gadai ubah k, 4043309087)
+        inv_cc = 0
+      } kalau tidak {
+        emit_teks_banding_reg(gadai ubah k)
+        emit_op(gadai ubah k, 4043309087)
       }
-      emit_op(gadai ubah k, 4043309087)
-      inv_cc = 0
     } kalau tidak {
       hc_lit := baca_lit_imm(gadai baca s, n + 0, i + lewat)
       kn := lewati_h(gadai baca s, n + 0, hc_lit.indeks + 0)
@@ -8586,17 +9261,28 @@ f emit_banding_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
 }
 
 f apakah_grup_banding(gadai baca s: teks, n: angka, pos: angka) hasil logika {
+  kalau (pos < 0 atau pos >= n atau teks::byte_di(gadai baca s, pos) != 40) {
+    balik salah
+  }
   j := pos + 1
   dalam := 1
   selama (j < n dan dalam > 0) {
     bj := teks::byte_di(gadai baca s, j)
-    kalau (bj == 40) {
-      dalam = dalam + 1
+    kalau (bj == 34) {
+      j = akhir_literal_teks(gadai baca s, n + 0, j + 0) + 1
+    } kalau tidak {
+      kalau (bj == 47 dan j + 1 < n dan teks::byte_di(gadai baca s, j + 1) == 47) {
+        j = lewati_baris(gadai baca s, n + 0, j + 2)
+      } kalau tidak {
+        kalau (bj == 40) {
+          dalam = dalam + 1
+        }
+        kalau (bj == 41) {
+          dalam = dalam - 1
+        }
+        j = j + 1
+      }
     }
-    kalau (bj == 41) {
-      dalam = dalam - 1
-    }
-    j = j + 1
   }
   kalau (dalam != 0) {
     balik salah
@@ -8704,6 +9390,9 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
         lagi_dan0 = salah
       } kalau tidak {
         emit_op(gadai ubah k, 4162785248)
+        emit_op(gadai ubah k, 4043309087)
+        lompat_dan0 := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 0)
         rh := HasilCari {
           indeks: jr,
           slot: 0
@@ -8734,6 +9423,15 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
         emit_op(gadai ubah k, 2852127713)
         emit_op(gadai ubah k, 4165011424)
         emit_op(gadai ubah k, 2315321344)
+        selesai_dan0 := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 0)
+        lewati_dan0 := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 4165011424)
+        akhir_dan0 := kode_panjang(gadai baca k)
+        cek_jarak_bcond(gadai ubah k, (lewati_dan0 - lompat_dan0) / 4)
+        patch_u32_buf(gadai ubah k, lompat_dan0 + 0, enc_bcond((lewati_dan0 - lompat_dan0) / 4, 0))
+        cek_jarak_b(gadai ubah k, (akhir_dan0 - selesai_dan0) / 4)
+        patch_u32_buf(gadai ubah k, selesai_dan0 + 0, enc_b((akhir_dan0 - selesai_dan0) / 4))
         pos_now = rh.indeks + 0
       }
     } kalau tidak {
@@ -8773,6 +9471,9 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
       } kalau tidak {
 
         emit_op(gadai ubah k, 4162785248)
+        emit_op(gadai ubah k, 4043309087)
+        lompat_or := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 0)
         rh2 := HasilCari {
           indeks: jr2,
           slot: 0
@@ -8833,6 +9534,9 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
               lagi_dan_r = salah
             } kalau tidak {
               emit_op(gadai ubah k, 4162785248)
+              emit_op(gadai ubah k, 4043309087)
+              lompat_dan_r := kode_panjang(gadai baca k)
+              emit_op(gadai ubah k, 0)
               rhd := HasilCari {
                 indeks: jd_r,
                 slot: 0
@@ -8863,6 +9567,15 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
               emit_op(gadai ubah k, 2852127713)
               emit_op(gadai ubah k, 4165011424)
               emit_op(gadai ubah k, 2315321344)
+              selesai_dan_r := kode_panjang(gadai baca k)
+              emit_op(gadai ubah k, 0)
+              lewati_dan_r := kode_panjang(gadai baca k)
+              emit_op(gadai ubah k, 4165011424)
+              akhir_dan_r := kode_panjang(gadai baca k)
+              cek_jarak_bcond(gadai ubah k, (lewati_dan_r - lompat_dan_r) / 4)
+              patch_u32_buf(gadai ubah k, lompat_dan_r + 0, enc_bcond((lewati_dan_r - lompat_dan_r) / 4, 0))
+              cek_jarak_b(gadai ubah k, (akhir_dan_r - selesai_dan_r) / 4)
+              patch_u32_buf(gadai ubah k, selesai_dan_r + 0, enc_b((akhir_dan_r - selesai_dan_r) / 4))
               pos_now = rhd.indeks + 0
             }
           } kalau tidak {
@@ -8874,6 +9587,15 @@ f emit_banding_arm_d(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mul
         emit_op(gadai ubah k, 2852127713)
         emit_op(gadai ubah k, 4165011424)
         emit_op(gadai ubah k, 2852192256)
+        selesai_or := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 0)
+        lewati_or := kode_panjang(gadai baca k)
+        emit_op(gadai ubah k, 4165011424)
+        akhir_or := kode_panjang(gadai baca k)
+        cek_jarak_bcond(gadai ubah k, (lewati_or - lompat_or) / 4)
+        patch_u32_buf(gadai ubah k, lompat_or + 0, enc_bcond((lewati_or - lompat_or) / 4, 1))
+        cek_jarak_b(gadai ubah k, (akhir_or - selesai_or) / 4)
+        patch_u32_buf(gadai ubah k, selesai_or + 0, enc_b((akhir_or - selesai_or) / 4))
       }
     } kalau tidak {
       lagi_or = salah
@@ -8950,6 +9672,9 @@ f patch_rantai_akhir(gadai ubah k: KeadaanELF, kepala: angka, end_pos: angka) ha
 
 
 f grup_isinya_banding(gadai baca s: teks, n: angka, pos: angka) hasil logika {
+  kalau (pos < 0 atau pos >= n atau teks::byte_di(gadai baca s, pos) != 40) {
+    balik salah
+  }
   dalam := 1
   i := pos + 1
   selama (i < n dan dalam > 0) {
@@ -9340,7 +10065,7 @@ f tandai_teks(gadai ubah k: KeadaanELF, gadai baca nama: teks) hasil nol {
     balik
   }
   sl := cari_slot(gadai baca k, gadai baca nama)
-  kalau (sl >= 0 dan sl < 16384 dan k.tipe_slot != 0) {
+  kalau (sl >= 0 dan sl < k.tipe_kap dan k.tipe_slot != 0) {
     ts_t2 := k.tipe_slot
     f := larik::ambil(ts_t2, sl)
     kalau (f % 2 == 0) {
@@ -10837,7 +11562,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     kalau (k.macho == salah) {
       emit_op(gadai ubah k, 3573752927)
     }
-    emit_op(gadai ubah k, 3510617087)
+    emit_op(gadai ubah k, 3510641663)
     emit_op(gadai ubah k, 2432697341)
     kalau (k.macho == salah) {
       emit_canary_init(gadai ubah k)
@@ -11118,24 +11843,20 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       fn_arr := teks::potong(gadai baca s, e_arr + 1, ef_arr)
       sn_arr := cari_var_bentuk(gadai baca k, gadai baca n_arr)
       fidx_arr = cari_field_idx(gadai baca k, gadai baca sn_arr, gadai baca fn_arr)
-      kalau (fidx_arr < 0) {
-        diag_cetak(gadai baca s, j_p + 0, "VUE015", "field tidak dikenal: " + n_arr + "." + fn_arr, "periksa nama variabel bentuk dan field-nya.")
-        k.galat = k.galat + 1
-      }
       e_arr = ef_arr
     }
-    emit_op(gadai ubah k, 2847888371)
     emit_ldr_slot(gadai ubah k, 19, sl_arr + 0)
     kalau (fidx_arr >= 0) {
       emit_ldr_field(gadai ubah k, 19, 19, fidx_arr + 0)
     }
-    emit_op(gadai ubah k, 2847888371)
+    emit_op(gadai ubah k, 4162785267)
     j_c1 := e_arr
     selama (j_c1 < n dan teks::byte_di(gadai baca s, j_c1) != 44) {
       j_c1 = j_c1 + 1
     }
     j_idx := lewati_h(gadai baca s, n + 0, j_c1 + 1)
     pos_after_idx := emit_tambah(gadai ubah k, gadai baca s, n + 0, j_idx + 0)
+    emit_op(gadai ubah k, 4165011443)
     emit_op(gadai ubah k, 2852127732)
     j_c2 := pos_after_idx
     selama (j_c2 < n dan teks::byte_di(gadai baca s, j_c2) != 44) {
@@ -11149,8 +11870,6 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     emit_cek_batas_larik_x20(gadai ubah k)
     emit_op(gadai ubah k, 4181721706)
     emit_op(gadai ubah k, 4164188480)
-    emit_op(gadai ubah k, 2831242227)
-    emit_op(gadai ubah k, 2831242227)
     sudah = benar
   }
   kalau (sudah == salah dan kata == "larik_byte" dan akhir + 1 < n dan teks::byte_di(gadai baca s, akhir) == 58 dan teks::byte_di(gadai baca s, akhir + 1) == 58) {
@@ -11168,24 +11887,20 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
       fn_arr := teks::potong(gadai baca s, e_arr + 1, ef_arr)
       sn_arr := cari_var_bentuk(gadai baca k, gadai baca n_arr)
       fidx_arr = cari_field_idx(gadai baca k, gadai baca sn_arr, gadai baca fn_arr)
-      kalau (fidx_arr < 0) {
-        diag_cetak(gadai baca s, j_p + 0, "VUE015", "field tidak dikenal: " + n_arr + "." + fn_arr, "periksa nama variabel bentuk dan field-nya.")
-        k.galat = k.galat + 1
-      }
       e_arr = ef_arr
     }
-    emit_op(gadai ubah k, 2847888371)
     emit_ldr_slot(gadai ubah k, 19, sl_arr + 0)
     kalau (fidx_arr >= 0) {
       emit_ldr_field(gadai ubah k, 19, 19, fidx_arr + 0)
     }
-    emit_op(gadai ubah k, 2847888371)
+    emit_op(gadai ubah k, 4162785267)
     j_c1 := e_arr
     selama (j_c1 < n dan teks::byte_di(gadai baca s, j_c1) != 44) {
       j_c1 = j_c1 + 1
     }
     j_idx := lewati_h(gadai baca s, n + 0, j_c1 + 1)
     pos_after_idx := emit_tambah(gadai ubah k, gadai baca s, n + 0, j_idx + 0)
+    emit_op(gadai ubah k, 4165011443)
     emit_op(gadai ubah k, 2852127732)
     j_c2 := pos_after_idx
     selama (j_c2 < n dan teks::byte_di(gadai baca s, j_c2) != 44) {
@@ -11199,8 +11914,6 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
     emit_cek_batas_larik_x20(gadai ubah k)
     emit_op(gadai ubah k, 4181721706)
     emit_op(gadai ubah k, 942958912)
-    emit_op(gadai ubah k, 2831242227)
-    emit_op(gadai ubah k, 2831242227)
     sudah = benar
   }
   j_galat := lewati_h(gadai baca s, n + 0, akhir + 0)
@@ -11264,7 +11977,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
           k.galat = k.galat + 1
         }
       }
-      p_end := emit_teks_ekspresi(gadai ubah k, gadai baca s, n + 0, jm_b + 0)
+      p_end = emit_teks_ekspresi(gadai ubah k, gadai baca s, n + 0, jm_b + 0)
     } kalau tidak {
       p_end = emit_nilai_arm(gadai ubah k, gadai baca s, n + 0, jm_b + 0)
     }
@@ -11385,7 +12098,7 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
         mn_u := teks::potong(gadai baca s, jm_u, em_u)
         p_end := 0
         kalau ((rk == "teks" dan mn_u != "panjang" dan mn_u != "byte_di") atau (rk == "json" dan mn_u == "ambil_teks")) {
-          p_end := emit_teks_ekspresi(gadai ubah k, gadai baca s, n + 0, j + 2)
+          p_end = emit_teks_ekspresi(gadai ubah k, gadai baca s, n + 0, j + 2)
           tandai_teks(gadai ubah k, gadai baca kata)
         } kalau tidak {
           p_end = emit_nilai_assign(gadai ubah k, gadai baca s, n + 0, j + 2)
@@ -11567,22 +12280,18 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
               e_arr := baca_kata(gadai baca s, n + 0, j_arg + 0)
               n_arr := teks::potong(gadai baca s, j_arg, e_arr)
               sl_arr := cari_slot(gadai ubah k, gadai baca n_arr)
-              fidx_rhs := 0 - 1
+              fidx_arr2 := 0 - 1
               kalau (e_arr < n dan teks::byte_di(gadai baca s, e_arr) == 46) {
-                ef_rhs := baca_kata(gadai baca s, n + 0, e_arr + 1)
-                fn_rhs := teks::potong(gadai baca s, e_arr + 1, ef_rhs)
-                sn_rhs := cari_var_bentuk(gadai baca k, gadai baca n_arr)
-                fidx_rhs = cari_field_idx(gadai baca k, gadai baca sn_rhs, gadai baca fn_rhs)
-                kalau (fidx_rhs < 0) {
-                  diag_cetak(gadai baca s, j_arg + 0, "VUE015", "field tidak dikenal: " + n_arr + "." + fn_rhs, "periksa nama variabel bentuk dan field-nya.")
-                  k.galat = k.galat + 1
-                }
-                e_arr = ef_rhs
+                ef_arr2 := baca_kata(gadai baca s, n + 0, e_arr + 1)
+                fn_arr2 := teks::potong(gadai baca s, e_arr + 1, ef_arr2)
+                sn_arr2 := cari_var_bentuk(gadai baca k, gadai baca n_arr)
+                fidx_arr2 = cari_field_idx(gadai baca k, gadai baca sn_arr2, gadai baca fn_arr2)
+                e_arr = ef_arr2
               }
               kalau (mnama == "panjang") {
                 emit_ldr_slot(gadai ubah k, 0, sl_arr + 0)
-                kalau (fidx_rhs >= 0) {
-                  emit_ldr_field(gadai ubah k, 0, 0, fidx_rhs + 0)
+                kalau (fidx_arr2 >= 0) {
+                  emit_ldr_field(gadai ubah k, 0, 0, fidx_arr2 + 0)
                 }
                 emit_op(gadai ubah k, 4181722112)
                 j_la_end := lewati_h(gadai baca s, n + 0, e_arr + 0)
@@ -11628,18 +12337,17 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                   k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, j_la_end + 0)
                 }
               } kalau tidak {
-                emit_op(gadai ubah k, 2847888371)
                 emit_ldr_slot(gadai ubah k, 19, sl_arr + 0)
-                kalau (fidx_rhs >= 0) {
-                  emit_ldr_field(gadai ubah k, 19, 19, fidx_rhs + 0)
+                kalau (fidx_arr2 >= 0) {
+                  emit_ldr_field(gadai ubah k, 19, 19, fidx_arr2 + 0)
                 }
-                emit_op(gadai ubah k, 2847888371)
+                emit_op(gadai ubah k, 4162785267)
                 j_c := e_arr
                 selama (j_c < n dan teks::byte_di(gadai baca s, j_c) != 44) {
                   j_c = j_c + 1
                 }
                 p_end := emit_tambah(gadai ubah k, gadai baca s, n + 0, j_c + 1)
-                emit_op(gadai ubah k, 2831242227)
+                emit_op(gadai ubah k, 4165011443)
                 emit_cek_batas_larik_x0(gadai ubah k, 4181722731)
                 emit_op(gadai ubah k, 4181721706)
                 kalau (is_lb) {
@@ -11647,7 +12355,6 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                 } kalau tidak {
                   emit_op(gadai ubah k, 4167072064)
                 }
-                emit_op(gadai ubah k, 2831242227)
                 j_lb_end := lewati_h(gadai baca s, n + 0, p_end + 0)
                 kalau (j_lb_end < n dan teks::byte_di(gadai baca s, j_lb_end) == 41) {
                   j_lb_end = j_lb_end + 1
@@ -11924,18 +12631,17 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                   }
                 } kalau tidak {
                   kalau (mnama == "byte_di") {
-                    emit_op(gadai ubah k, 2847888371)
                     emit_ldr_slot(gadai ubah k, 19, sl1 + 0)
                     kalau (fidx_p >= 0) {
                       emit_ldr_field(gadai ubah k, 19, 19, fidx_p + 0)
                     }
-                    emit_op(gadai ubah k, 2847888371)
+                    emit_op(gadai ubah k, 4162785267)
                     jc := ep1
                     selama (jc < n dan teks::byte_di(gadai baca s, jc) != 44) {
                       jc = jc + 1
                     }
                     p_end := emit_tambah(gadai ubah k, gadai baca s, n + 0, jc + 1)
-                    emit_op(gadai ubah k, 2831242227)
+                    emit_op(gadai ubah k, 4165011443)
                     emit_op(gadai ubah k, 4181721706)
                     emit_op(gadai ubah k, 4181722731)
                     emit_op(gadai ubah k, 3943366687)
@@ -11943,7 +12649,6 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                     emit_mov_imm64(gadai ubah k, 0, 0)
                     emit_op(gadai ubah k, 335544322)
                     emit_op(gadai ubah k, 945842496)
-                    emit_op(gadai ubah k, 2831242227)
                     j_b_end := lewati_h(gadai baca s, n + 0, p_end + 0)
                     kalau (j_b_end < n dan teks::byte_di(gadai baca s, j_b_end) == 41) {
                       j_b_end = j_b_end + 1
@@ -11988,26 +12693,26 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                     }
                   } kalau tidak {
                     kalau (mnama == "potong") {
-                      emit_op(gadai ubah k, 2847888371)
                       emit_ldr_slot(gadai ubah k, 19, sl1 + 0)
                       kalau (fidx_p >= 0) {
                         emit_ldr_field(gadai ubah k, 19, 19, fidx_p + 0)
                       }
-                      emit_op(gadai ubah k, 2847888371)
+                      emit_op(gadai ubah k, 4162785267)
                       jc1 := ep1
                       selama (jc1 < n dan teks::byte_di(gadai baca s, jc1) != 44) {
                         jc1 = jc1 + 1
                       }
                       pa := emit_tambah(gadai ubah k, gadai baca s, n + 0, jc1 + 1)
                       emit_op(gadai ubah k, 2852127732)
-                      emit_op(gadai ubah k, 2847888371)
+                      emit_op(gadai ubah k, 4162785268)
                       jc2 := pa
                       selama (jc2 < n dan teks::byte_di(gadai baca s, jc2) != 44) {
                         jc2 = jc2 + 1
                       }
                       p_end := emit_tambah(gadai ubah k, gadai baca s, n + 0, jc2 + 1)
+                      emit_op(gadai ubah k, 4165011444)
+                      emit_op(gadai ubah k, 4165011443)
                       k.indeks = lewati_akhir_stmt(gadai baca s, n + 0, p_end + 0)
-                      emit_op(gadai ubah k, 2831242227)
                       emit_op(gadai ubah k, 4181721706)
                       emit_op(gadai ubah k, 4181722731)
                       emit_op(gadai ubah k, 3943367327)
@@ -12022,8 +12727,6 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
                       emit_op(gadai ubah k, 2333344065)
                       emit_op(gadai ubah k, 3407085570)
                       emit_buat_teks_header(gadai ubah k)
-                      emit_op(gadai ubah k, 2831242227)
-                      emit_op(gadai ubah k, 2831242227)
                       tandai_teks(gadai ubah k, gadai baca kata)
                     } kalau tidak {
                       k.galat = k.galat + 1
@@ -13136,8 +13839,10 @@ fu() hasil angka {
     var_ht_off: var_off_init,
     var_ht_val: var_val_init,
     var_ht_tanda: var_tanda_init,
+    var_ht_kap: 8192,
     var_gen: 1,
     tipe_slot: tipe_slot_init,
+    tipe_kap: 16384,
     hitung_tmp: hitung_tmp_init,
     unik_daftar: "",
     badan_mulai: 0,
@@ -13178,30 +13883,6 @@ fu() hasil angka {
             ef := baca_kata(gadai baca s, n + 0, jf + 0)
             kalau (ef > jf) {
               k.fn_semua = k.fn_semua + teks::potong(gadai baca s, jf, ef) + ","
-              jp_ps := lewati_h(gadai baca s, n + 0, ef + 0)
-              kalau (jp_ps < n dan teks::byte_di(gadai baca s, jp_ps) == 40) {
-                dalam_ps := 1
-                jp_ps = jp_ps + 1
-                selama (jp_ps < n dan dalam_ps > 0) {
-                  bp_ps := teks::byte_di(gadai baca s, jp_ps)
-                  kalau (bp_ps == 40) {
-                    dalam_ps = dalam_ps + 1
-                  }
-                  kalau (bp_ps == 41) {
-                    dalam_ps = dalam_ps - 1
-                  }
-                  jp_ps = jp_ps + 1
-                }
-                jr_ps := lewati_h(gadai baca s, n + 0, jp_ps + 0)
-                er_ps := baca_kata(gadai baca s, n + 0, jr_ps + 0)
-                kalau (teks::potong(gadai baca s, jr_ps, er_ps) == "hasil") {
-                  jt_ps := lewati_h(gadai baca s, n + 0, er_ps + 0)
-                  et_ps := baca_kata(gadai baca s, n + 0, jt_ps + 0)
-                  kalau (et_ps > jt_ps) {
-                    daftar_fn_ret(gadai ubah k, gadai baca teks::potong(gadai baca s, jf, ef), gadai baca teks::potong(gadai baca s, jt_ps, et_ps))
-                  }
-                }
-              }
             }
           }
           pscan = ep

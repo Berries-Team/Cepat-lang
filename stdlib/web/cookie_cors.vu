@@ -51,25 +51,41 @@ f web_bersihkan_header(gadai baca s: teks) hasil teks {
 
 f web_cookie_nama_valid(gadai baca s: teks) hasil angka {
     n := teks::panjang(gadai baca s)
-    kalau (n <= 0) {
+    kalau (n <= 0 atau n > 128) {
         balik 0
     }
     i := 0
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
         ok := 0
-        kalau (b >= 65 dan b <= 90) {
-            ok = 1
+        kalau (b >= 65 dan b <= 90) { ok = 1 }
+        kalau (b >= 97 dan b <= 122) { ok = 1 }
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b == 33 atau b == 35 atau b == 36 atau b == 37 atau b == 38) { ok = 1 }
+        kalau (b == 39 atau b == 42 atau b == 43 atau b == 45 atau b == 46) { ok = 1 }
+        kalau (b == 94 atau b == 95 atau b == 96 atau b == 124 atau b == 126) { ok = 1 }
+        kalau (ok == 0) {
+            balik 0
         }
-        kalau (b >= 97 dan b <= 122) {
-            ok = 1
-        }
-        kalau (b >= 48 dan b <= 57) {
-            ok = 1
-        }
-        kalau (b == 95 atau b == 45) {
-            ok = 1
-        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f web_cookie_nilai_valid(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n > 4096) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        ok := 0
+        kalau (b == 33) { ok = 1 }
+        kalau (b >= 35 dan b <= 43) { ok = 1 }
+        kalau (b >= 45 dan b <= 58) { ok = 1 }
+        kalau (b >= 60 dan b <= 91) { ok = 1 }
+        kalau (b >= 93 dan b <= 126) { ok = 1 }
         kalau (ok == 0) {
             balik 0
         }
@@ -79,110 +95,171 @@ f web_cookie_nama_valid(gadai baca s: teks) hasil angka {
 }
 
 f web_cookie_nilai_aman(gadai baca s: teks) hasil teks {
-    n := teks::panjang(gadai baca s)
-    out := ""
-    i := 0
-    selama (i < n) {
-        b := teks::byte_di(gadai baca s, i)
-        kalau (b != 13 dan b != 10 dan b != 0 dan b != 59) {
-            out = out + teks::dari_byte(b + 0)
-        }
-        i = i + 1
+    kalau (web_cookie_nilai_valid(gadai baca s) == 0) {
+        balik ""
     }
-    balik out
+    balik s
 }
 
 f http_set_cookie(gadai baca nama: teks, gadai baca nilai: teks, max_age: angka) hasil teks {
-    nama_ok := web_cookie_nama_valid(gadai baca nama)
-    kalau (nama_ok == 0) {
+    kalau (web_cookie_nama_valid(gadai baca nama) == 0) {
         balik ""
     }
-    nv := web_cookie_nilai_aman(gadai baca nilai)
-    ma := max_age
-    kalau (ma < 0) {
-        ma = 0
+    kalau (web_cookie_nilai_valid(gadai baca nilai) == 0) {
+        balik ""
     }
-    ms := web_angka_teks(ma)
+    kalau (max_age < 0 atau max_age > 31536000) {
+        balik ""
+    }
     r := "Set-Cookie: " + nama
     r = r + "="
-    r = r + nv
+    r = r + nilai
     r = r + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age="
-    r = r + ms
+    r = r + web_angka_teks(max_age)
     balik r
 }
 
 f http_ambil_cookie(gadai baca hdr: teks, gadai baca nama: teks) hasil teks {
     n := teks::panjang(gadai baca hdr)
     nn := teks::panjang(gadai baca nama)
-    i := 0
-    selama (i < n) {
-        i_ok := i
-        selama (i < n) {
-            bi := teks::byte_di(gadai baca hdr, i)
-            kalau (bi == 32 atau bi == 9 atau bi == 59) {
-                i = i + 1
-                i_ok = i
-            } kalau tidak {
-                i = n
-            }
+    kalau (n == 0 atau n > 8192 atau web_cookie_nama_valid(gadai baca nama) == 0) {
+        balik ""
+    }
+    hasil := ""
+    ketemu := 0
+    pos := 0
+    selama (pos < n) {
+        selama (pos < n dan (teks::byte_di(gadai baca hdr, pos) == 32 atau teks::byte_di(gadai baca hdr, pos) == 9)) {
+            pos = pos + 1
         }
-        i = i_ok
-        kalau (i >= n) {
+        nama_awal := pos
+        selama (pos < n dan teks::byte_di(gadai baca hdr, pos) != 61 dan teks::byte_di(gadai baca hdr, pos) != 59) {
+            pos = pos + 1
+        }
+        nama_akhir := pos
+        kalau (nama_akhir == nama_awal atau pos >= n atau teks::byte_di(gadai baca hdr, pos) != 61) {
             balik ""
         }
-        j := i
-        eq := 0 - 1
-        semi := n
-        selama (j < n) {
-            bj := teks::byte_di(gadai baca hdr, j)
-            kalau (bj == 59) {
-                semi = j
-                j = n
-            } kalau tidak {
-                kalau (bj == 61 dan eq < 0) {
-                    eq = j
-                }
-                j = j + 1
+        nama_seg := teks::potong(gadai baca hdr, nama_awal, nama_akhir)
+        kalau (web_cookie_nama_valid(gadai baca nama_seg) == 0) {
+            balik ""
+        }
+        pos = pos + 1
+        nilai_awal := pos
+        nilai_akhir := pos
+        kalau (pos < n dan teks::byte_di(gadai baca hdr, pos) == 34) {
+            pos = pos + 1
+            nilai_awal = pos
+            selama (pos < n dan teks::byte_di(gadai baca hdr, pos) != 34) {
+                pos = pos + 1
+            }
+            kalau (pos >= n) {
+                balik ""
+            }
+            nilai_akhir = pos
+            pos = pos + 1
+        } kalau tidak {
+            selama (pos < n dan teks::byte_di(gadai baca hdr, pos) != 59) {
+                pos = pos + 1
+            }
+            nilai_akhir = pos
+            kalau (nilai_akhir == nilai_awal) {
+                balik ""
             }
         }
-        kalau (eq >= 0) {
-            kl := eq - i
-            kalau (kl == nn) {
-                sama := 1
-                k := 0
-                selama (k < nn) {
-                    ik := i + k
-                    b1 := teks::byte_di(gadai baca hdr, ik)
-                    b2 := teks::byte_di(gadai baca nama, k)
-                    kalau (b1 != b2) {
-                        sama = 0
-                        k = nn
-                    } kalau tidak {
-                        k = k + 1
+        nilai_seg := teks::potong(gadai baca hdr, nilai_awal, nilai_akhir)
+        kalau (web_cookie_nilai_valid(gadai baca nilai_seg) == 0) {
+            balik ""
+        }
+        kalau (nama_seg == nama) {
+            kalau (ketemu == 1) {
+                balik ""
+            }
+            hasil = nilai_seg
+            ketemu = 1
+        } kalau tidak {
+            cek := 0
+            selama (cek < nama_awal) {
+                selama (cek < nama_awal dan (teks::byte_di(gadai baca hdr, cek) == 32 atau teks::byte_di(gadai baca hdr, cek) == 9 atau teks::byte_di(gadai baca hdr, cek) == 59)) {
+                    cek = cek + 1
+                }
+                cek_awal := cek
+                selama (cek < nama_awal dan teks::byte_di(gadai baca hdr, cek) != 61 dan teks::byte_di(gadai baca hdr, cek) != 59) {
+                    cek = cek + 1
+                }
+                kalau (cek - cek_awal == nama_akhir - nama_awal dan cek > cek_awal) {
+                    kalau (teks::potong(gadai baca hdr, cek_awal, cek) == nama_seg) {
+                        balik ""
                     }
                 }
-                kalau (sama == 1) {
-                    vs := eq + 1
-                    out := teks::potong(gadai baca hdr, vs, semi)
-                    balik out
+                selama (cek < nama_awal dan teks::byte_di(gadai baca hdr, cek) != 59) {
+                    cek = cek + 1
+                }
+                kalau (cek < nama_awal) {
+                    cek = cek + 1
                 }
             }
         }
-        i = semi + 1
+        selama (pos < n dan (teks::byte_di(gadai baca hdr, pos) == 32 atau teks::byte_di(gadai baca hdr, pos) == 9)) {
+            pos = pos + 1
+        }
+        kalau (pos < n) {
+            kalau (teks::byte_di(gadai baca hdr, pos) != 59) {
+                balik ""
+            }
+            pos = pos + 1
+            kalau (pos >= n) {
+                balik ""
+            }
+        }
     }
-    balik ""
+    balik hasil
+}
+
+f web_origin_sah(gadai baca s: teks) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 8 atau n > 300) {
+        balik 0
+    }
+    skema_akhir := 0 - 1
+    i := 0
+    selama (i + 2 < n) {
+        kalau (teks::byte_di(gadai baca s, i) == 58 dan teks::byte_di(gadai baca s, i + 1) == 47 dan teks::byte_di(gadai baca s, i + 2) == 47) {
+            skema_akhir = i
+            i = n
+        } kalau tidak {
+            i = i + 1
+        }
+    }
+    kalau (skema_akhir <= 0) {
+        balik 0
+    }
+    skema := teks::potong(gadai baca s, 0, skema_akhir)
+    kalau (skema != "http" dan skema != "https") {
+        balik 0
+    }
+    host := teks::potong(gadai baca s, skema_akhir + 3, n)
+    nh := teks::panjang(gadai baca host)
+    kalau (nh == 0) {
+        balik 0
+    }
+    j := 0
+    selama (j < nh) {
+        b := teks::byte_di(gadai baca host, j)
+        kalau (b < 33 atau b > 126 atau b == 47 atau b == 63 atau b == 35 atau b == 64 atau b == 92) {
+            balik 0
+        }
+        j = j + 1
+    }
+    balik 1
 }
 
 f http_cors_header_izin(gadai baca asal: teks, gadai baca diizinkan: teks) hasil teks {
     nl := web_crlf()
-    asal_bersih := web_bersihkan_header(gadai baca asal)
-    izin_bersih := web_bersihkan_header(gadai baca diizinkan)
-    ab_len := teks::panjang(gadai baca asal_bersih)
-    iz_len := teks::panjang(gadai baca izin_bersih)
     out_origin := "null"
-    kalau (ab_len > 0 dan iz_len > 0) {
-        kalau (asal_bersih == izin_bersih) {
-            out_origin = izin_bersih
+    kalau (web_origin_sah(gadai baca asal) == 1 dan web_origin_sah(gadai baca diizinkan) == 1) {
+        kalau (asal == diizinkan) {
+            out_origin = diizinkan
         }
     }
     r := "Access-Control-Allow-Origin: " + out_origin
@@ -232,14 +309,45 @@ f sse_header_respons() hasil teks {
 }
 
 f sse_event(gadai baca nama: teks, gadai baca data: teks) hasil teks {
-    lf := teks::dari_byte(10 + 0)
-    nama_a := web_bersihkan_header(gadai baca nama)
-    data_a := web_bersihkan_header(gadai baca data)
-    r := "event: " + nama_a
-    r = r + lf
-    r = r + "data: "
-    r = r + data_a
-    r = r + lf
+    nn := teks::panjang(gadai baca nama)
+    nd := teks::panjang(gadai baca data)
+    kalau (nn == 0 atau nn > 64 atau nd > 65536) {
+        balik ""
+    }
+    i := 0
+    selama (i < nn) {
+        b := teks::byte_di(gadai baca nama, i)
+        ok := 0
+        kalau (b >= 65 dan b <= 90) { ok = 1 }
+        kalau (b >= 97 dan b <= 122) { ok = 1 }
+        kalau (b >= 48 dan b <= 57) { ok = 1 }
+        kalau (b == 95 atau b == 45 atau b == 46) { ok = 1 }
+        kalau (ok == 0) {
+            balik ""
+        }
+        i = i + 1
+    }
+    lf := teks::dari_byte(10)
+    r := "event: " + nama + lf
+    awal := 0
+    pos := 0
+    selama (pos <= nd) {
+        kalau (pos == nd atau teks::byte_di(gadai baca data, pos) == 10) {
+            baris := teks::potong(gadai baca data, awal, pos)
+            nb := teks::panjang(gadai baca baris)
+            j := 0
+            selama (j < nb) {
+                bj := teks::byte_di(gadai baca baris, j)
+                kalau (bj == 13 atau bj == 0) {
+                    balik ""
+                }
+                j = j + 1
+            }
+            r = r + "data: " + baris + lf
+            awal = pos + 1
+        }
+        pos = pos + 1
+    }
     r = r + lf
     balik r
 }

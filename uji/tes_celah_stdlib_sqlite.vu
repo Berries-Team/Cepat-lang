@@ -1,0 +1,94 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/data/sqlite_dasar.vu"
+f setb(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    balik teks::potong(gadai baca s, 0, pos) + teks::dari_byte(v) + teks::potong(gadai baca s, pos + 1, teks::panjang(gadai baca s))
+}
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris("OK " + nama)
+        balik 0
+    }
+    arus::baris("GAGAL " + nama)
+    balik 1
+}
+f buat_db() hasil teks {
+    db := sql3_buat()
+    ti := sql3_tabel_buat(db, "t", "a:teks,b:angka")
+    i := 0
+    selama (i < 300) {
+        r0 := sql3_sisip_mulai(db, ti)
+        nama := "baris-" + sql3_angka_teks(i)
+        r1 := sql3_sisip_teks(db, ti, gadai baca nama)
+        r2 := sql3_sisip_angka(db, ti, i)
+        rid := sql3_sisip_selesai(db, ti)
+        i = i + 1
+    }
+    kotak := mem::alok(16)
+    isi := sql3_simpan_teks(db, kotak)
+    bk := mem::bebas(kotak, 16)
+    bb := sql3_bebas(db)
+    balik isi
+}
+fu() hasil angka {
+    gagal := 0
+    isi := buat_db()
+    arus::baris(teks::panjang(gadai baca isi))
+    db0 := sql3_buka_teks(gadai baca isi)
+    gagal = gagal + cek("sqlite valid", db0 != 0 dan sql3_jumlah_baris(db0, sql3_cari_tabel(db0, "t")) == 300)
+    arus::baris("kasus interior ncell ffff")
+    m1 := setb(gadai baca isi, 4096 + 3, 255)
+    m1 = setb(gadai baca m1, 4096 + 4, 255)
+    gagal = gagal + cek("interior ncell ffff tolak", sql3_buka_teks(gadai baca m1) == 0)
+    arus::baris("kasus interior loop")
+    m2 := setb(gadai baca isi, 4096 + 8, 0)
+    m2 = setb(gadai baca m2, 4096 + 9, 0)
+    m2 = setb(gadai baca m2, 4096 + 10, 0)
+    m2 = setb(gadai baca m2, 4096 + 11, 2)
+    gagal = gagal + cek("interior loop kanan tolak", sql3_buka_teks(gadai baca m2) == 0)
+    arus::baris("kasus terpotong")
+    m3 := teks::potong(gadai baca isi, 0, teks::panjang(gadai baca isi) - 100)
+    gagal = gagal + cek("terpotong tolak", sql3_buka_teks(gadai baca m3) == 0)
+    m3b := teks::potong(gadai baca isi, 0, 4096)
+    gagal = gagal + cek("terpotong satu halaman tolak", sql3_buka_teks(gadai baca m3b) == 0)
+    arus::baris("kasus header")
+    m4 := setb(gadai baca isi, 15, 88)
+    gagal = gagal + cek("header nul sihir tolak", sql3_buka_teks(gadai baca m4) == 0)
+    m5 := setb(gadai baca isi, 16, 3)
+    m5 = setb(gadai baca m5, 17, 0)
+    gagal = gagal + cek("header ukuran bukan pangkat2 tolak", sql3_buka_teks(gadai baca m5) == 0)
+    m6 := setb(gadai baca isi, 18, 2)
+    m6 = setb(gadai baca m6, 19, 2)
+    gagal = gagal + cek("wal tanpa samping tolak", sql3_buka_teks(gadai baca m6) == 0)
+    m7 := setb(gadai baca isi, 56, 0)
+    m7 = setb(gadai baca m7, 57, 0)
+    m7 = setb(gadai baca m7, 58, 0)
+    m7 = setb(gadai baca m7, 59, 9)
+    gagal = gagal + cek("encoding asing tolak", sql3_buka_teks(gadai baca m7) == 0)
+    m8 := setb(gadai baca isi, 20, 200)
+    gagal = gagal + cek("reserved besar tolak", sql3_buka_teks(gadai baca m8) == 0)
+    arus::baris("kasus daun ncell ffff")
+    m9 := setb(gadai baca isi, 100 + 3, 255)
+    m9 = setb(gadai baca m9, 100 + 4, 255)
+    gagal = gagal + cek("master ncell ffff tolak", sql3_buka_teks(gadai baca m9) == 0)
+    arus::baris("kasus payload varint")
+    sel_ptr := teks::byte_di(gadai baca isi, 108) * 256 + teks::byte_di(gadai baca isi, 109)
+    m10 := setb(gadai baca isi, sel_ptr, 129)
+    gagal = gagal + cek("payload varint besar tolak", sql3_buka_teks(gadai baca m10) == 0)
+    m11 := setb(gadai baca isi, sel_ptr, 1)
+    gagal = gagal + cek("payload 1 byte tolak", sql3_buka_teks(gadai baca m11) == 0)
+    arus::baris("kasus sesudah valid")
+    i := 0
+    selama (i < 5) {
+        dbv := sql3_buka_teks(gadai baca isi)
+        gagal = gagal + cek("valid berulang", dbv != 0)
+        i = i + 1
+    }
+    gagal = gagal + cek("rusak sesudah valid tolak", sql3_buka_teks(gadai baca m11) == 0)
+    kalau (gagal == 0) {
+        arus::baris("SEMUA OK")
+    }
+    balik gagal
+}

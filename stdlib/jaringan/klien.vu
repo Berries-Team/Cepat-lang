@@ -175,55 +175,15 @@ f klien_crlf() hasil teks {
 
 f klien_bersih_header(gadai baca s: teks) hasil teks {
     n := teks::panjang(gadai baca s)
-    out := ""
     i := 0
     selama (i < n) {
         b := teks::byte_di(gadai baca s, i)
-        kalau (b != 13 dan b != 10 dan b != 0) {
-            ch := teks::dari_byte(b + 0)
-            out = out + ch
+        kalau (b < 32 atau b == 127) {
+            balik ""
         }
         i = i + 1
     }
-    balik out
-}
-
-f klien_token_sah(gadai baca s: teks, maks: angka) hasil angka {
-    n := teks::panjang(gadai baca s)
-    kalau (n < 1 atau n > maks) {
-        balik 0
-    }
-    i := 0
-    selama (i < n) {
-        b := teks::byte_di(gadai baca s, i)
-        sah := (b >= 65 dan b <= 90) atau (b >= 97 dan b <= 122) atau (b >= 48 dan b <= 57)
-        kalau (b == 33 atau b == 35 atau b == 36 atau b == 37 atau b == 38 atau b == 39 atau b == 42 atau b == 43 atau b == 45 atau b == 46 atau b == 94 atau b == 95 atau b == 96 atau b == 124 atau b == 126) {
-            sah = 1
-        }
-        kalau (sah == 0) {
-            balik 0
-        }
-        i = i + 1
-    }
-    balik 1
-}
-
-f klien_metode_sah(gadai baca metode: teks) hasil angka {
-    n := teks::panjang(gadai baca metode)
-    kalau (n < 1 atau n > 16) {
-        balik 0
-    }
-    i := 0
-    selama (i < n) {
-        b := teks::byte_di(gadai baca metode, i)
-        kalau (b < 65 atau b > 90) {
-            kalau (b != 45) {
-                balik 0
-            }
-        }
-        i = i + 1
-    }
-    balik 1
+    balik s
 }
 
 f klien_host_sah(gadai baca host: teks) hasil angka {
@@ -231,28 +191,106 @@ f klien_host_sah(gadai baca host: teks) hasil angka {
     kalau (n < 1 atau n > 255) {
         balik 0
     }
+    kalau (teks::byte_di(gadai baca host, 0) == 91) {
+        tutup := 0 - 1
+        ada_titikdua := 0
+        i := 1
+        selama (i < n) {
+            b := teks::byte_di(gadai baca host, i)
+            kalau (b == 93) {
+                tutup = i
+                i = n
+            } kalau tidak {
+                kalau (b == 58) {
+                    ada_titikdua = 1
+                } kalau tidak {
+                    hex_ok := 0
+                    kalau (b >= 48 dan b <= 57) { hex_ok = 1 }
+                    kalau (b >= 65 dan b <= 70) { hex_ok = 1 }
+                    kalau (b >= 97 dan b <= 102) { hex_ok = 1 }
+                    kalau (b == 46) { hex_ok = 1 }
+                    kalau (hex_ok == 0) {
+                        balik 0
+                    }
+                }
+                i = i + 1
+            }
+        }
+        kalau (tutup <= 1 atau ada_titikdua == 0) {
+            balik 0
+        }
+        kalau (tutup + 1 == n) {
+            balik 1
+        }
+        kalau (teks::byte_di(gadai baca host, tutup + 1) != 58) {
+            balik 0
+        }
+        pj_port := n - tutup - 2
+        kalau (pj_port < 1 atau pj_port > 5) {
+            balik 0
+        }
+        nilai_port := 0
+        k := tutup + 2
+        selama (k < n) {
+            bd := teks::byte_di(gadai baca host, k)
+            kalau (bd < 48 atau bd > 57) {
+                balik 0
+            }
+            nilai_port = nilai_port * 10 + bd - 48
+            k = k + 1
+        }
+        kalau (nilai_port < 1 atau nilai_port > 65535) {
+            balik 0
+        }
+        balik 1
+    }
     titik_dua := 0
-    i := 0
-    selama (i < n) {
-        b := teks::byte_di(gadai baca host, i)
-        sah := (b >= 65 dan b <= 90) atau (b >= 97 dan b <= 122) atau (b >= 48 dan b <= 57) atau b == 45 atau b == 46
-        kalau (b == 58) {
+    posisi_titikdua := 0 - 1
+    i2 := 0
+    selama (i2 < n) {
+        b2 := teks::byte_di(gadai baca host, i2)
+        sah := (b2 >= 65 dan b2 <= 90) atau (b2 >= 97 dan b2 <= 122) atau (b2 >= 48 dan b2 <= 57) atau b2 == 45 atau b2 == 46
+        kalau (b2 == 58) {
             titik_dua = titik_dua + 1
+            posisi_titikdua = i2
             sah = 1
-            kalau (i == 0 atau i == n - 1) {
+            kalau (i2 == 0 atau i2 == n - 1) {
                 balik 0
             }
         }
         kalau (sah == 0) {
             balik 0
         }
-        i = i + 1
+        i2 = i2 + 1
     }
     kalau (titik_dua > 1) {
         balik 0
     }
     kalau (teks::byte_di(gadai baca host, 0) == 46 atau teks::byte_di(gadai baca host, 0) == 45) {
         balik 0
+    }
+    kalau (posisi_titikdua > 0) {
+        b_sebelum := teks::byte_di(gadai baca host, posisi_titikdua - 1)
+        kalau (b_sebelum == 46 atau b_sebelum == 45) {
+            balik 0
+        }
+        pj_port2 := n - posisi_titikdua - 1
+        kalau (pj_port2 < 1 atau pj_port2 > 5) {
+            balik 0
+        }
+        nilai_port2 := 0
+        k2 := posisi_titikdua + 1
+        selama (k2 < n) {
+            bd2 := teks::byte_di(gadai baca host, k2)
+            kalau (bd2 < 48 atau bd2 > 57) {
+                balik 0
+            }
+            nilai_port2 = nilai_port2 * 10 + bd2 - 48
+            k2 = k2 + 1
+        }
+        kalau (nilai_port2 < 1 atau nilai_port2 > 65535) {
+            balik 0
+        }
     }
     balik 1
 }
@@ -328,7 +366,10 @@ f klien_buat_get(gadai baca host: teks, gadai baca path: teks) hasil teks {
 }
 
 f klien_buat_post(gadai baca host: teks, gadai baca path: teks, gadai baca tipe: teks, gadai baca isi: teks) hasil teks {
-    kalau (klien_host_sah(gadai baca host) == 0 atau klien_path_sah(gadai baca path) == 0 atau klien_tipe_sah(gadai baca tipe) == 0) {
+    kalau (klien_host_sah(gadai baca host) == 0 atau klien_path_sah(gadai baca path) == 0) {
+        balik ""
+    }
+    kalau (klien_tipe_sah(gadai baca tipe) == 0) {
         balik ""
     }
     nl := klien_crlf()
@@ -372,23 +413,143 @@ f klien_ambil_status(gadai baca resp: teks) hasil angka {
 }
 
 f klien_ambil_body(gadai baca resp: teks) hasil teks {
+    kalau (klien_ambil_status(gadai baca resp) == 0) {
+        balik ""
+    }
     n := teks::panjang(gadai baca resp)
+    hdr_akhir := 0 - 1
     i := 0
-    batas := n - 3
-    selama (i < batas) {
-        i1 := i + 1
-        i2 := i + 2
-        i3 := i + 3
-        i4 := i + 4
-        b0 := teks::byte_di(gadai baca resp, i)
-        b1 := teks::byte_di(gadai baca resp, i1)
-        b2 := teks::byte_di(gadai baca resp, i2)
-        b3 := teks::byte_di(gadai baca resp, i3)
-        kalau (b0 == 13 dan b1 == 10 dan b2 == 13 dan b3 == 10) {
-            out := teks::potong(gadai baca resp, i4, n)
-            balik out
+    selama (i + 3 < n dan hdr_akhir < 0) {
+        kalau (teks::byte_di(gadai baca resp, i) == 13 dan teks::byte_di(gadai baca resp, i + 1) == 10) {
+            kalau (teks::byte_di(gadai baca resp, i + 2) == 13 dan teks::byte_di(gadai baca resp, i + 3) == 10) {
+                hdr_akhir = i + 4
+            }
         }
         i = i + 1
     }
-    balik ""
+    kalau (hdr_akhir < 0 atau hdr_akhir > 16387) {
+        balik ""
+    }
+    jml_cl := 0
+    jml_te := 0
+    jml_conn := 0
+    nilai_cl := 0 - 1
+    pos := 0
+    selama (pos < hdr_akhir) {
+        ls := pos
+        le := pos
+        selama (le < hdr_akhir dan teks::byte_di(gadai baca resp, le) != 13) {
+            le = le + 1
+        }
+        kalau (le > ls) {
+            colon := 0 - 1
+            k := ls
+            selama (k < le) {
+                kalau (teks::byte_di(gadai baca resp, k) == 58 dan colon < 0) {
+                    colon = k
+                }
+                k = k + 1
+            }
+            kalau (pos > 0 dan colon <= ls) {
+                balik ""
+            }
+            kalau (colon > ls) {
+                nama := teks::potong(gadai baca resp, ls, colon)
+                kecil := ""
+                kn := 0
+                selama (kn < teks::panjang(gadai baca nama)) {
+                    bn := teks::byte_di(gadai baca nama, kn)
+                    kalau (bn >= 65 dan bn <= 90) { bn = bn + 32 }
+                    kecil = kecil + teks::dari_byte(bn)
+                    kn = kn + 1
+                }
+                vs := colon + 1
+                selama (vs < le dan (teks::byte_di(gadai baca resp, vs) == 32 atau teks::byte_di(gadai baca resp, vs) == 9)) {
+                    vs = vs + 1
+                }
+                ve := le
+                selama (ve > vs dan (teks::byte_di(gadai baca resp, ve - 1) == 32 atau teks::byte_di(gadai baca resp, ve - 1) == 9)) {
+                    ve = ve - 1
+                }
+                kalau (kecil == "content-length") {
+                    jml_cl = jml_cl + 1
+                    kalau (ve <= vs atau ve - vs > 10) {
+                        balik ""
+                    }
+                    nilai_cl = 0
+                    kd := vs
+                    selama (kd < ve) {
+                        bd := teks::byte_di(gadai baca resp, kd)
+                        kalau (bd < 48 atau bd > 57) {
+                            balik ""
+                        }
+                        nilai_cl = nilai_cl * 10 + bd - 48
+                        kd = kd + 1
+                    }
+                }
+                kalau (kecil == "transfer-encoding") {
+                    jml_te = jml_te + 1
+                }
+                kalau (kecil == "connection") {
+                    jml_conn = jml_conn + 1
+                }
+            }
+        }
+        pos = le + 2
+    }
+    kalau (jml_cl > 1 atau jml_te > 0 atau jml_conn > 1) {
+        balik ""
+    }
+    kalau (jml_cl == 1) {
+        kalau (n - hdr_akhir != nilai_cl) {
+            balik ""
+        }
+        balik teks::potong(gadai baca resp, hdr_akhir, n)
+    }
+    kode := klien_ambil_status(gadai baca resp)
+    kalau (kode == 204 atau kode == 304) {
+        kalau (n != hdr_akhir) {
+            balik ""
+        }
+        balik ""
+    }
+    balik teks::potong(gadai baca resp, hdr_akhir, n)
+}
+
+f klien_token_sah(gadai baca s: teks, maks: angka) hasil angka {
+    n := teks::panjang(gadai baca s)
+    kalau (n < 1 atau n > maks) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca s, i)
+        sah := (b >= 65 dan b <= 90) atau (b >= 97 dan b <= 122) atau (b >= 48 dan b <= 57)
+        kalau (b == 33 atau b == 35 atau b == 36 atau b == 37 atau b == 38 atau b == 39 atau b == 42 atau b == 43 atau b == 45 atau b == 46 atau b == 94 atau b == 95 atau b == 96 atau b == 124 atau b == 126) {
+            sah = 1
+        }
+        kalau (sah == 0) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f klien_metode_sah(gadai baca metode: teks) hasil angka {
+    n := teks::panjang(gadai baca metode)
+    kalau (n < 1 atau n > 16) {
+        balik 0
+    }
+    i := 0
+    selama (i < n) {
+        b := teks::byte_di(gadai baca metode, i)
+        kalau (b < 65 atau b > 90) {
+            kalau (b != 45) {
+                balik 0
+            }
+        }
+        i = i + 1
+    }
+    balik 1
 }

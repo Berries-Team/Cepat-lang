@@ -1,0 +1,336 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan <jaringan>
+masukan <kripto>
+masukan <waktu>
+masukan "../stdlib/web/http.vu"
+masukan "../stdlib/web/http_lanjut.vu"
+masukan "../stdlib/web/statis.vu"
+masukan "../stdlib/web/multipart.vu"
+masukan "../stdlib/web/vue_web.vu"
+masukan "../stdlib/situs/situs.vu"
+masukan "../stdlib/situs/websocket.vu"
+masukan "../stdlib/jaringan/rute.vu"
+masukan "../stdlib/jaringan/klien.vu"
+masukan "../stdlib/jaringan/fetch.vu"
+masukan "../stdlib/jaringan/websocket_bingkai.vu"
+masukan "../stdlib/jaringan/cepat17.vu"
+
+f cek(gadai baca nama: teks, kondisi: angka, gagal: angka) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris("[lulus] " + nama)
+        balik gagal
+    }
+    arus::baris("[GAGAL] " + nama)
+    balik gagal + 1
+}
+
+f bagian_sesi() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    s := situs_buat()
+    pertama := situs_sesi_buat(s)
+    i := 0
+    selama (i < 100) {
+        x := situs_sesi_buat(s)
+        i = i + 1
+    }
+    gagal = cek("sesi pertama tidak tertimpa 100 sesi", situs_sesi_sah(s, gadai baca pertama), gagal)
+    gagal = cek("sesi jumlah 101", situs_sesi_jumlah(s) == 101, gagal)
+    atur := situs_sesi_umur_atur(s, 30)
+    singkat := situs_sesi_buat(s)
+    gagal = cek("sesi singkat sah sebelum kedaluwarsa", situs_sesi_sah(s, gadai baca singkat), gagal)
+    mulai_tunggu := situs_sekarang_ms()
+    putar_tunggu := 0
+    selama (situs_sekarang_ms() <= mulai_tunggu + 50 dan putar_tunggu < 200000000) {
+        putar_tunggu = putar_tunggu + 1
+    }
+    gagal = cek("sesi kedaluwarsa ditolak server", situs_sesi_sah(s, gadai baca singkat) == 0, gagal)
+    gagal = cek("sesi lama tetap sah", situs_sesi_sah(s, gadai baca pertama), gagal)
+    bebas_s := situs_bebas(s)
+
+    s2 := situs_buat()
+    atur2 := situs_sesi_umur_atur(s2, 60000)
+    penuh_ok := 1
+    j := 0
+    selama (j < 512) {
+        id_penuh := situs_sesi_buat(s2)
+        kalau (teks::panjang(gadai baca id_penuh) != 32) {
+            penuh_ok = 0
+        }
+        j = j + 1
+    }
+    gagal = cek("sesi 512 slot terisi", penuh_ok, gagal)
+    gagal = cek("sesi penuh fail-closed tidak menimpa", situs_sesi_buat(s2) == "", gagal)
+    gagal = cek("sesi jumlah penuh 512", situs_sesi_jumlah(s2) == 512, gagal)
+    bebas_s2 := situs_bebas(s2)
+
+    balik gagal
+}
+
+f bagian_http() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    tanpa_host := "GET / HTTP/1.1" + nl + nl
+    gagal = cek("http11 tanpa host ditolak", http_framing_aman(gadai baca tanpa_host) == 0, gagal)
+    http10 := "GET / HTTP/1.0" + nl + nl
+    gagal = cek("http10 tanpa host diterima", http_framing_aman(gadai baca http10) == 1, gagal)
+    dup_conn := "GET / HTTP/1.1" + nl + "Host: x.id" + nl + "Connection: close" + nl + "Connection: keep-alive" + nl + nl
+    gagal = cek("dup connection ditolak", http_framing_aman(gadai baca dup_conn) == 0, gagal)
+    gagal = cek("dup connection ambil kosong", http_ambil_header(gadai baca dup_conn, "connection") == "", gagal)
+    conn_ambig := "GET / HTTP/1.1" + nl + "Host: x.id" + nl + "Connection: close, keep-alive" + nl + nl
+    gagal = cek("connection close+keep ditolak", http_framing_aman(gadai baca conn_ambig) == 0, gagal)
+    dup_cookie := "GET / HTTP/1.1" + nl + "Host: x.id" + nl + "Cookie: a=1" + nl + "Cookie: b=2" + nl + nl
+    gagal = cek("dup cookie header ditolak", http_framing_aman(gadai baca dup_cookie) == 0, gagal)
+    cookie_dup_nama := "GET / HTTP/1.1" + nl + "Host: x.id" + nl + "Cookie: a=1; a=2" + nl + nl
+    gagal = cek("cookie dup nama ditolak", http_framing_aman(gadai baca cookie_dup_nama) == 0, gagal)
+    dup_expect := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Expect: 100-continue" + nl + "Expect: 100-continue" + nl + "Content-Length: 0" + nl + nl
+    gagal = cek("dup expect ditolak", http_framing_aman(gadai baca dup_expect) == 0, gagal)
+    expect_asing := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Expect: magic" + nl + "Content-Length: 0" + nl + nl
+    gagal = cek("expect asing ditolak", http_framing_aman(gadai baca expect_asing) == 0, gagal)
+    host_jahat := "GET / HTTP/1.1" + nl + "Host: x.id@jahat.id" + nl + nl
+    gagal = cek("host at ditolak", http_framing_aman(gadai baca host_jahat) == 0, gagal)
+    host_port := "GET / HTTP/1.1" + nl + "Host: x.id:99999" + nl + nl
+    gagal = cek("host port liar ditolak", http_framing_aman(gadai baca host_port) == 0, gagal)
+    target_frag := "GET /a#b HTTP/1.1" + nl + "Host: x.id" + nl + nl
+    gagal = cek("target fragment ditolak", http_framing_aman(gadai baca target_frag) == 0, gagal)
+    target_dot := "GET /a/../b HTTP/1.1" + nl + "Host: x.id" + nl + nl
+    gagal = cek("target dotdot ditolak", http_framing_aman(gadai baca target_dot) == 0, gagal)
+    badan_header_palsu := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Content-Length: 9" + nl + nl + "Host: palsu"
+    gagal = cek("header di badan tidak dihitung", http_hitung_header(gadai baca badan_header_palsu, "host") == 1, gagal)
+    gagal = cek("header badan tidak diambil", http_ambil_header(gadai baca badan_header_palsu, "host") == "x.id", gagal)
+
+    balik gagal
+}
+
+f bagian_chunked() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    chunked := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Transfer-Encoding: chunked" + nl + nl + "4" + nl + "data" + nl + "3" + nl + "abc" + nl + "0" + nl + nl
+    gagal = cek("chunked framing sah", http_framing_aman(gadai baca chunked) == 1, gagal)
+    gagal = cek("chunked badan terurai", http_ambil_body(gadai baca chunked) == "dataabc", gagal)
+    chunked_sisa := chunked + "GET /lain HTTP/1.1" + nl + "Host: x.id" + nl + nl
+    badan_sisa := teks::potong(gadai baca chunked_sisa, http_akhir_header(gadai baca chunked_sisa), teks::panjang(gadai baca chunked_sisa))
+    akhir_chunk := http_chunked_akhir(gadai baca badan_sisa)
+    gagal = cek("chunked akhir sebelum pipelining", akhir_chunk > 0, gagal)
+    gagal = cek("chunked pipelining bukan badan", http_framing_aman(gadai baca chunked_sisa) == 0, gagal)
+    chunked_trailer := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Transfer-Encoding: chunked" + nl + nl + "1" + nl + "x" + nl + "0" + nl + "X-Uji: 1" + nl + "X-Uji: 2" + nl + nl
+    gagal = cek("trailer dup ditolak", http_framing_aman(gadai baca chunked_trailer) == 0, gagal)
+    chunked_ext := "POST / HTTP/1.1" + nl + "Host: x.id" + nl + "Transfer-Encoding: chunked" + nl + nl + "1; jahat spasi" + nl + "x" + nl + "0" + nl + nl
+    gagal = cek("chunk ext longgar ditolak", http_framing_aman(gadai baca chunked_ext) == 0, gagal)
+
+    balik gagal
+}
+
+f bagian_rute() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    gagal = cek("pola bintang suffix ditolak", situs_pola_cocok("/a*b", "/axyz") == 0, gagal)
+    gagal = cek("pola bintang tengah ditolak", situs_pola_cocok("/*/admin", "/apa/admin") == 0, gagal)
+    gagal = cek("pola bintang akhir sah", situs_pola_cocok("/statis/*", "/statis/a/b.css") == 1, gagal)
+    gagal = cek("pola bintang tanpa slash ditolak", situs_pola_cocok("/statis/*", "/statis") == 0, gagal)
+    gagal = cek("pola bintang sisa", situs_rute_param("/statis/*", "/statis/a/b.css", "sisa") == "a/b.css", gagal)
+    gagal = cek("pola param suffix ditolak", situs_pola_cocok("/berkas/:nama.json", "/berkas/x.json") == 0, gagal)
+    gagal = cek("pola param kosong ditolak", situs_pola_cocok("/a/:id", "/a/") == 0, gagal)
+    gagal = cek("pola param sah", situs_rute_param("/a/:id", "/a/42", "id") == "42", gagal)
+    gagal = cek("pola param dup ditolak", situs_pola_sah("/a/:id/:id") == 0, gagal)
+    gagal = cek("rute bintang tengah ditolak", rute_cocok_pola("/*/admin", "/apa/saja") == 0, gagal)
+    gagal = cek("web3 bintang tengah ditolak", web3_rute_cocok("/*/admin", "/apa/admin") == 0, gagal)
+    gagal = cek("web3 param suffix ditolak", web3_rute_cocok("/berkas/:nama.json", "/berkas/x.json") == 0, gagal)
+    gagal = cek("web3 sisa sah", web3_rute_param("/berkas/*", "/berkas/a/b", "sisa") == "a/b", gagal)
+
+    balik gagal
+}
+
+f bagian_multipart() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    gagal = cek("multipart boundary palsu ditolak", mp_ambil_boundary("text/plain; xboundary=palsu") == "", gagal)
+    gagal = cek("multipart boundary dup ditolak", mp_ambil_boundary("multipart/form-data; boundary=satu; boundary=dua") == "", gagal)
+    gagal = cek("multipart boundary sah", mp_ambil_boundary("multipart/form-data; boundary=abc-123") == "abc-123", gagal)
+    gagal = cek("multipart boundary berkutip sah", mp_ambil_boundary("multipart/form-data; boundary=" + q + "abc 123" + q) == "abc 123", gagal)
+    badan_mp := "--B" + nl + "Content-Disposition: form-data; name=" + q + "nama" + q + nl + nl + "Budi" + nl
+    badan_mp = badan_mp + "--B" + nl + "Content-Disposition: form-data; name=" + q + "berkas" + q + "; filename=" + q + "nama" + q + nl + nl + "ISI" + nl + "--B--" + nl
+    gagal = cek("multipart bagian sah", mp_ambil_bagian(gadai baca badan_mp, "B", "nama") == "Budi", gagal)
+    gagal = cek("multipart filename bukan name", mp_ambil_bagian(gadai baca badan_mp, "B", "berkas") == "ISI", gagal)
+    badan_mp_palsu := "--B" + nl + "Content-Disposition: form-data; filename=" + q + "nama" + q + nl + nl + "PALSU" + nl + "--B--" + nl
+    gagal = cek("multipart tanpa name ditolak", mp_ambil_bagian(gadai baca badan_mp_palsu, "B", "nama") == "", gagal)
+    badan_mp_dup := "--B" + nl + "Content-Disposition: form-data; name=" + q + "nama" + q + nl + nl + "satu" + nl
+    badan_mp_dup = badan_mp_dup + "--B" + nl + "Content-Disposition: form-data; name=" + q + "nama" + q + nl + nl + "dua" + nl + "--B--" + nl
+    gagal = cek("multipart field dup ditolak", mp_ambil_bagian(gadai baca badan_mp_dup, "B", "nama") == "", gagal)
+    badan_mp_sep := "--B" + nl + "Content-Disposition: form-data; name=" + q + "nama" + q + nl + nl + "a" + nl + "--BXYZ" + nl + "b" + nl + "--B--" + nl
+    gagal = cek("multipart sep palsu jadi isi", mp_ambil_bagian(gadai baca badan_mp_sep, "B", "nama") == "a" + nl + "--BXYZ" + nl + "b", gagal)
+    badan_mp_tanpa_tutup := "--B" + nl + "Content-Disposition: form-data; name=" + q + "nama" + q + nl + nl + "Budi" + nl
+    gagal = cek("multipart tanpa penutup ditolak", mp_ambil_bagian(gadai baca badan_mp_tanpa_tutup, "B", "nama") == "", gagal)
+
+    balik gagal
+}
+
+f bagian_cookie_query() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    gagal = cek("cookie nilai jahat ditolak bukan dibersihkan", http_set_cookie("sesi", "abc; Domain=jahat.id", 60) == "", gagal)
+    gagal = cek("cookie nilai sah", teks::panjang(gadai baca http_set_cookie("sesi", "abc123", 60)) > 20, gagal)
+    gagal = cek("cookie dup ambil ditolak", http_ambil_cookie("a=1; a=2", "a") == "", gagal)
+    gagal = cek("cookie ambil sah", http_ambil_cookie("a=1; b=2", "b") == "2", gagal)
+    gagal = cek("cookie rusak ditolak", http_ambil_cookie("a=1; rusak; b=2", "b") == "", gagal)
+    gagal = cek("query dup ditolak", http_ambil_param("a=1&a=2", "a") == "", gagal)
+    gagal = cek("query kunci terkode dup ditolak", http_ambil_param("a=1&%61=2", "a") == "", gagal)
+    gagal = cek("query sah", http_ambil_param("a=1&b=halo+dunia", "b") == "halo dunia", gagal)
+    gagal = cek("form dup ditolak", web3_form_ambil("a=1&a=2", "a") == "", gagal)
+
+    balik gagal
+}
+
+f bagian_respons() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    resp_cl := situs_respons_ka(200, "text/plain", "halo", "Content-Length: 999", 0)
+    gagal = cek("respons ekstra CL dibuang", situs_mengandung_ci(gadai baca resp_cl, "content-length: 999", teks::panjang(gadai baca resp_cl)) == 0, gagal)
+    gagal = cek("respons framing sah", http_framing_aman(gadai baca resp_cl) == 1, gagal)
+    ekstra_dup := "X-Uji: 1" + nl + "X-Uji: 2"
+    gagal = cek("ekstra dup ditolak", situs_kepala_ekstra_sah(gadai baca ekstra_dup) == 0, gagal)
+    ekstra_conn := "Connection: close"
+    gagal = cek("ekstra connection ditolak", situs_kepala_ekstra_sah(gadai baca ekstra_conn) == 0, gagal)
+    ekstra_te := "Transfer-Encoding: chunked"
+    gagal = cek("ekstra TE ditolak", situs_kepala_ekstra_sah(gadai baca ekstra_te) == 0, gagal)
+    ekstra_cookie2 := "Set-Cookie: a=1; Path=/" + nl + "Set-Cookie: b=2; Path=/"
+    gagal = cek("ekstra dua set-cookie sah divalidasi", situs_kepala_ekstra_sah(gadai baca ekstra_cookie2) == 1, gagal)
+    ekstra_cookie_jahat := "Set-Cookie: jahat"
+    gagal = cek("ekstra set-cookie tanpa nilai ditolak", situs_kepala_ekstra_sah(gadai baca ekstra_cookie_jahat) == 0, gagal)
+    resp_tipe := situs_respons_ka(200, "text/plain" + nl + "Content-Length: 999", "halo", "", 0)
+    gagal = cek("tipe suntik diganti octet", situs_mengandung_ci(gadai baca resp_tipe, "application/octet-stream", teks::panjang(gadai baca resp_tipe)) == 1, gagal)
+
+    balik gagal
+}
+
+f bagian_ws() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    frag1 := ws_frame_mask_bangun(1, "halo ", 1, 2, 3, 4)
+    frag2 := ws_frame_mask_bangun(128, "dunia", 5, 6, 7, 8)
+    gagal = cek("ws fragmen awal total sah", situs_ws_bingkai_total(gadai baca frag1, 1, 1048576) == teks::panjang(gadai baca frag1), gagal)
+    gagal = cek("ws continuation total sah", situs_ws_bingkai_total(gadai baca frag2, 1, 1048576) == teks::panjang(gadai baca frag2), gagal)
+    gagal = cek("ws fragmen valid klien", ws_frame_valid_klien(gadai baca frag1) == 1, gagal)
+    ping_frag := teks::dari_byte(9) + teks::dari_byte(128) + teks::dari_byte(1) + teks::dari_byte(2) + teks::dari_byte(3) + teks::dari_byte(4)
+    gagal = cek("ws ping tanpa fin ditolak", situs_ws_bingkai_total(gadai baca ping_frag, 1, 1048576) == 0 - 1, gagal)
+    rakit := situs_ws_rakit_buat(1048576)
+    gagal = cek("ws rakit fragmen pertama belum selesai", situs_ws_rakit_umpan(rakit, gadai baca frag1) == 0, gagal)
+    ping_mask := ws_frame_ping_mask("p", 9, 9, 9, 9)
+    gagal = cek("ws rakit ping sela kontrol", situs_ws_rakit_umpan(rakit, gadai baca ping_mask) == 2, gagal)
+    gagal = cek("ws rakit selesai", situs_ws_rakit_umpan(rakit, gadai baca frag2) == 1, gagal)
+    gagal = cek("ws rakit pesan utuh", situs_ws_rakit_pesan(rakit) == "halo dunia", gagal)
+    gagal = cek("ws rakit opcode teks", situs_ws_rakit_opcode(rakit) == 1, gagal)
+    gagal = cek("ws continuation tanpa awal ditolak", situs_ws_rakit_umpan(rakit, gadai baca frag2) == 0 - 1, gagal)
+    bebas_rakit := situs_ws_rakit_bebas(rakit)
+    frame_server := situs_ws_bingkai_teks("halo")
+    gagal = cek("ws payload klien wajib mask", situs_ws_bingkai_payload_klien(gadai baca frame_server) == "", gagal)
+    hs_tanpa_origin := "GET /ws HTTP/1.1" + nl + "Host: x.id" + nl + "Upgrade: websocket" + nl + "Connection: Upgrade" + nl
+    hs_tanpa_origin = hs_tanpa_origin + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" + nl + "Sec-WebSocket-Version: 13" + nl + nl
+    gagal = cek("ws handshake tanpa origin ditolak bila izin ada", ws_handshake_aman(gadai baca hs_tanpa_origin, "http://x.id", "") == 0, gagal)
+    hs_http10 := "GET /ws HTTP/1.0" + nl + "Host: x.id" + nl + "Upgrade: websocket" + nl + "Connection: Upgrade" + nl
+    hs_http10 = hs_http10 + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" + nl + "Sec-WebSocket-Version: 13" + nl + "Origin: http://x.id" + nl + nl
+    gagal = cek("ws handshake http10 ditolak", ws_handshake_aman(gadai baca hs_http10, "http://x.id", "") == 0, gagal)
+
+    buf_bingkai := mem::alok(64)
+    pj_kepala := ws_bangun_header_fin(buf_bingkai, 1, 0, 1, 5)
+    gagal = cek("ws bingkai header fragmen", pj_kepala == 2, gagal)
+    gagal = cek("ws bingkai opcode buf", ws_baca_opcode_buf(buf_bingkai, 2) == 1, gagal)
+    bebas_bingkai := mem::bebas(buf_bingkai, 64)
+
+    balik gagal
+}
+
+f bagian_klien() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    gagal = cek("klien get host suntik ditolak", klien_buat_get("x.id" + nl + "Jahat: 1", "/") == "", gagal)
+    gagal = cek("klien get sah", teks::panjang(gadai baca klien_buat_get("x.id", "/sehat")) > 20, gagal)
+    req_dasar := klien_buat_get("x.id", "/sehat")
+    gagal = cek("fetch tambah header sensitif ditolak", klien_tambah_header(gadai baca req_dasar, "Content-Length", "999") == "", gagal)
+    gagal = cek("fetch tambah header dup ditolak", klien_tambah_header(gadai baca req_dasar, "Host", "jahat.id") == "", gagal)
+    gagal = cek("fetch tambah header sah", teks::panjang(gadai baca klien_tambah_header(gadai baca req_dasar, "X-Uji", "1")) > teks::panjang(gadai baca req_dasar), gagal)
+    resp_dup_cl := "HTTP/1.1 200 OK" + nl + "Content-Length: 4" + nl + "Content-Length: 4" + nl + nl + "data"
+    gagal = cek("klien body dup CL ditolak", klien_ambil_body(gadai baca resp_dup_cl) == "", gagal)
+
+    balik gagal
+}
+
+f bagian_server() hasil angka {
+    gagal := 0
+    nl := http_crlf()
+    q := teks::dari_byte(34)
+    srv := situs_buat()
+    gagal = cek("server dengar", situs_dengar(srv, 18931) >= 0, gagal)
+    klien := klien_sambung("127.0.0.1", 18931)
+    gagal = cek("klien sambung", klien >= 0, gagal)
+    pipa := "POST /satu HTTP/1.1" + nl + "Host: x.id" + nl + "Transfer-Encoding: chunked" + nl + nl + "4" + nl + "data" + nl + "0" + nl + nl
+    pipa = pipa + "GET /dua HTTP/1.1" + nl + "Host: x.id" + nl + "Connection: close" + nl + nl
+    kirim_pipa := jaringan::kirim(klien, gadai baca pipa)
+    req1 := situs_terima(srv, 1000)
+    gagal = cek("pipelining chunked pertama utuh", situs_badan(gadai baca req1) == "data", gagal)
+    kirim1 := situs_kirim_teks(srv, 200, "satu")
+    req2 := situs_terima(srv, 1000)
+    gagal = cek("pipelining kedua dari sisa", situs_jalur(gadai baca req2) == "/dua", gagal)
+    kirim2 := situs_kirim_teks(srv, 200, "dua")
+    resp_klien := ""
+    coba_baca := 0
+    selama (coba_baca < 20 dan situs_mengandung_ci(gadai baca resp_klien, "dua", teks::panjang(gadai baca resp_klien)) == 0) {
+        siap_resp := jaringan::tunggu_siap(klien, 250)
+        kalau (siap_resp > 0) {
+            resp_klien = resp_klien + jaringan::baca(klien)
+        }
+        coba_baca = coba_baca + 1
+    }
+    gagal = cek("respons pipelining terbaca klien", situs_mengandung_ci(gadai baca resp_klien, "satu", teks::panjang(gadai baca resp_klien)) == 1, gagal)
+    gagal = cek("respons kedua terbaca klien", situs_mengandung_ci(gadai baca resp_klien, "dua", teks::panjang(gadai baca resp_klien)) == 1, gagal)
+    tutup_klien := jaringan::tutup(klien)
+    bebas_srv := situs_bebas(srv)
+
+    srv2 := situs_buat()
+    atur_batas := situs_batas_baca_atur(srv2, 300)
+    gagal = cek("server lambat dengar", situs_dengar(srv2, 18932) >= 0, gagal)
+    klien2 := klien_sambung("127.0.0.1", 18932)
+    kirim_lambat := jaringan::kirim(klien2, "GET / HTTP/1.1" + nl + "Host: x")
+    t0 := waktu::sekarang_ms()
+    req_lambat := situs_terima(srv2, 1000)
+    lewat := waktu::sekarang_ms() - t0
+    gagal = cek("klien lambat ditolak kosong", req_lambat == "", gagal)
+    gagal = cek("klien lambat batas total ketat", lewat < 2000, gagal)
+    arus::baris("klien_lambat_ms=" + http_angka_teks(lewat))
+    tutup_klien2 := jaringan::tutup(klien2)
+    bebas_srv2 := situs_bebas(srv2)
+
+    balik gagal
+}
+
+fu() hasil angka {
+    gagal := 0
+    gagal = gagal + bagian_sesi()
+    gagal = gagal + bagian_http()
+    gagal = gagal + bagian_chunked()
+    gagal = gagal + bagian_rute()
+    gagal = gagal + bagian_multipart()
+    gagal = gagal + bagian_cookie_query()
+    gagal = gagal + bagian_respons()
+    gagal = gagal + bagian_ws()
+    gagal = gagal + bagian_klien()
+    gagal = gagal + bagian_server()
+    kalau (gagal == 0) {
+        arus::baris("TES_CELAH_SITUS:ok")
+        balik 0
+    }
+    arus::baris("TES_CELAH_SITUS:gagal " + http_angka_teks(gagal))
+    balik 1
+}
