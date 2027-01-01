@@ -10452,9 +10452,10 @@ f validasi_sumber_dasar(gadai baca s: teks, n: angka) hasil angka {
 // Irisan pertama hanya masukan <arus>, fu() hasil angka, variabel
 // angka/logika, perbandingan, kalau/tidak kalau/lain,
 // arus::baris literal teks, dan balik. Di luar itu ditolak gerbang
-// sebelum byte apa pun diterbitkan. Batas jujur irisan ini: kode +
-// data wajib muat satu halaman __TEXT (ARM64 16384, x86_64 4096,
-// kode mulai offset 640); lewat batas ditolak, bukan dipotong.
+// sebelum byte apa pun diterbitkan. Tata letak irisan kedua:
+// __TEXT multi-halaman sejajar halaman arsitektur (ARM64 16384,
+// x86_64 4096, kode mulai offset 640), __cstring tepat sesudah
+// __text, __LINKEDIT sesudah __TEXT; gerbang fitur tidak melebar.
 
 f backend_hapus_artefak() hasil nol {
     berkas::hapus("sementara/macho-keluaran-arm64")
@@ -10729,9 +10730,12 @@ f gerbang_macho_iris1(gadai baca s: teks, n: angka) hasil angka {
 
 // Pembungkus Mach-O 64-bit, pola terbukti arsitek-vu/macho.vu:
 // header + perintah muat 632 byte, kode mulai offset 640, data
-// tepat sesudah kode sebagai __cstring, satu halaman __TEXT,
-// tanda tangan ad-hoc di __LINKEDIT. Arsitektur 0 ARM64, 1 x86_64.
-// Balik "" bila kode + data lewat satu halaman (gagal tertutup).
+// tepat sesudah kode sebagai __cstring, __TEXT multi-halaman
+// (ukuran berkas sejajar halaman arsitektur: ARM64 16384,
+// x86_64 4096), __LINKEDIT tepat sesudah __TEXT berisi tanda
+// tangan ad-hoc. Program kecil yang muat satu halaman
+// mempertahankan tata letak lama persis. Arsitektur 0 ARM64,
+// 1 x86_64. Balik "" hanya bila kode kosong (gagal tertutup).
 f macho_b(x: angka) hasil teks {
     balik teks::dari_byte(x % 256)
 }
@@ -10875,18 +10879,19 @@ f macho_bungkus(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks,
     kalau (kode_len <= 0) {
         balik ""
     }
-    kalau (data_off + data_len > halaman) {
-        balik ""
-    }
-    n_slot := halaman / 4096
+    // __TEXT dibulatkan ke kelipatan halaman arsitektur; relokasi
+    // literal sudah relatif terhadap __text lalu __cstring, jadi
+    // tata letak ini tidak mengubah byte kode sama sekali.
+    text_ukuran := ((data_off + data_len + halaman - 1) / halaman) * halaman
+    n_slot := text_ukuran / 4096
     tanda_len := 36 + 88 + teks::panjang(gadai baca ident) + 1 + n_slot * 32 + 12 + 8
     kepala := u32le(4277009103) + u32le(cputype + 0) + u32le(cpusub + 0) + u32le(2)
     kepala = kepala + u32le(10) + u32le(600) + u32le(2097285) + u32le(0)
     perintah := macho_segmen64("__PAGEZERO", 0, 4294967296, 0, 0, 0, 0, 0, 0)
-    perintah = perintah + macho_segmen64("__TEXT", 4294967296, halaman + 0, 0, halaman + 0, 5, 5, 2, 0)
+    perintah = perintah + macho_segmen64("__TEXT", 4294967296, text_ukuran + 0, 0, text_ukuran + 0, 5, 5, 2, 0)
     perintah = perintah + macho_seksi64("__text", "__TEXT", 4294967296 + kode_off, kode_len + 0, kode_off + 0, 0, 2147484672)
     perintah = perintah + macho_seksi64("__cstring", "__TEXT", 4294967296 + data_off, data_len + 0, data_off + 0, 0, 2)
-    perintah = perintah + macho_segmen64("__LINKEDIT", 4294967296 + halaman, halaman + 0, halaman + 0, tanda_len + 0, 1, 1, 0, 0)
+    perintah = perintah + macho_segmen64("__LINKEDIT", 4294967296 + text_ukuran, halaman + 0, text_ukuran + 0, tanda_len + 0, 1, 1, 0, 0)
     perintah = perintah + u32le(14) + u32le(32) + u32le(12) + "/usr/lib/dyld" + macho_b(0) + macho_nol(6)
     perintah = perintah + u32le(12) + u32le(56) + u32le(24) + u32le(2) + u32le(65536) + u32le(65536)
     perintah = perintah + "/usr/lib/libSystem.B.dylib" + macho_b(0) + macho_nol(5)
@@ -10895,10 +10900,10 @@ f macho_bungkus(arsitektur: angka, gadai baca kode: teks, gadai baca data: teks,
     perintah = perintah + u32le(27) + u32le(24) + teks::potong(gadai baca uuid, 0, 16)
     perintah = perintah + u32le(2147483688) + u32le(24) + u64le(kode_off + 0) + u64le(0)
     perintah = perintah + u32le(2147483682) + u32le(48) + macho_nol(40)
-    perintah = perintah + u32le(29) + u32le(16) + u32le(halaman + 0) + u32le(tanda_len + 0)
+    perintah = perintah + u32le(29) + u32le(16) + u32le(text_ukuran + 0) + u32le(tanda_len + 0)
     isi := kepala + perintah + macho_nol(kode_off - 632) + kode + data
-    isi = isi + macho_nol(halaman - teks::panjang(gadai baca isi))
-    balik isi + macho_tanda_adhoc(gadai baca isi, halaman + 0, gadai baca ident)
+    isi = isi + macho_nol(text_ukuran - teks::panjang(gadai baca isi))
+    balik isi + macho_tanda_adhoc(gadai baca isi, text_ukuran + 0, gadai baca ident)
 }
 
 f macho_tulis_keluaran(gadai baca keluaran: teks, gadai baca isi: teks) hasil angka {
@@ -11538,7 +11543,7 @@ fu() hasil angka {
         isi_macho := macho_bungkus(1, gadai baca k.kode, gadai baca k.data, gadai baca k.macho_ident)
         kalau (isi_macho == "") {
             backend_hapus_artefak()
-            arus::baris("galat macho penuh: kode dan data tidak muat satu halaman __TEXT x86_64 4096 byte (kode mulai offset 640)")
+            arus::baris("galat macho penuh: pembungkus Mach-O gagal untuk x86_64 (kode kosong)")
             balik 1
         }
         kalau (macho_tulis_keluaran(gadai baca k.macho_keluaran, gadai baca isi_macho) != 0) {
