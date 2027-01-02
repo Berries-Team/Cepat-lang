@@ -30,9 +30,11 @@ Buka `http://127.0.0.1:18093/`. Argumen server: `<port> <detik>
 - `GET /ws` upgrade WebSocket: handshake ketat (GET, Host tunggal,
   token Upgrade/Connection utuh, versi 13, kunci base64 16 byte,
   SHA1+base64 `Sec-WebSocket-Accept`), Origin same-origin secara
-  bawaan (tanpa Origin diterima untuk klien non-browser).
+  bawaan (tanpa Origin diterima untuk klien non-browser; Origin
+  yang hadir wajib sama persis dengan izin).
   Subprotokol/ekstensi tidak dinegosiasikan; frame klien wajib mask,
-  FIN wajib 1 (fragmentasi ditolak), RSV ditolak, payload maks
+  fragmentasi data dirakit (frame kontrol wajib FIN 1), RSV
+  ditolak, payload maks
   64 KiB, frame terpotong antar-baca dan frame menempel dalam satu
   baca ditangani parser stream `situs_ws_bingkai_total`.
 - Frame biner = satu paket multiplayer fase 7 (kepala 16 byte,
