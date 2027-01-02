@@ -1,0 +1,215 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/sistem/ffi_abi.vu"
+
+f w16(buf: angka, off: angka, v: angka) hasil angka {
+    a := mem::tulis_u8(buf, off, v % 256)
+    b := mem::tulis_u8(buf, off + 1, v / 256 % 256)
+    balik 0
+}
+
+f w32(buf: angka, off: angka, v: angka) hasil angka {
+    i := 0
+    selama (i < 4) {
+        a := mem::tulis_u8(buf, off + i, v % 256)
+        v = v / 256
+        i = i + 1
+    }
+    balik 0
+}
+
+f nol(buf: angka, n: angka) hasil angka {
+    i := 0
+    selama (i < n) {
+        a := mem::tulis_u8(buf, i, 0)
+        i = i + 1
+    }
+    balik 0
+}
+
+f kepala(buf: angka, phnum: angka, phoff: angka, shoff: angka, shentsize: angka, shnum: angka, shstrndx: angka) hasil angka {
+    a := mem::tulis_u8(buf, 0, 127)
+    b := mem::tulis_u8(buf, 1, 69)
+    c := mem::tulis_u8(buf, 2, 76)
+    d := mem::tulis_u8(buf, 3, 70)
+    e := mem::tulis_u8(buf, 4, 2)
+    f1 := mem::tulis_u8(buf, 5, 1)
+    g := mem::tulis_u8(buf, 6, 1)
+    h := w16(buf, 16, 3)
+    i1 := w16(buf, 18, 62)
+    j := w32(buf, 20, 1)
+    k := mem::tulis_u64(buf, 32, phoff)
+    ks := mem::tulis_u64(buf, 40, shoff)
+    l := w16(buf, 52, 64)
+    m := w16(buf, 54, 56)
+    n := w16(buf, 56, phnum)
+    o := w16(buf, 58, shentsize)
+    p := w16(buf, 60, shnum)
+    q := w16(buf, 62, shstrndx)
+    balik 0
+}
+
+f phdr(buf: angka, ph: angka, tipe: angka, bendera: angka, off: angka, vaddr: angka, filesz: angka, memsz: angka, sejajar: angka) hasil angka {
+    a := w32(buf, ph, tipe)
+    b := w32(buf, ph + 4, bendera)
+    c := mem::tulis_u64(buf, ph + 8, off)
+    d := mem::tulis_u64(buf, ph + 16, vaddr)
+    e := mem::tulis_u64(buf, ph + 24, vaddr)
+    f1 := mem::tulis_u64(buf, ph + 32, filesz)
+    g := mem::tulis_u64(buf, ph + 40, memsz)
+    h := mem::tulis_u64(buf, ph + 48, sejajar)
+    balik 0
+}
+
+f isi_ff(buf: angka, off: angka, byte0: angka) hasil angka {
+    a := mem::tulis_u8(buf, off, byte0)
+    i := 1
+    selama (i < 8) {
+        b := mem::tulis_u8(buf, off + i, 255)
+        i = i + 1
+    }
+    balik 0
+}
+
+f cek(gadai baca nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f dasar(buf: angka) hasil angka {
+    z := nol(buf, 4096)
+    k := kepala(buf, 1, 64, 0, 0, 0, 0)
+    p := phdr(buf, 64, 1, 4, 0, 4096, 256, 256, 4096)
+    balik 0
+}
+
+fu() hasil angka {
+    buf := mem::alok(8192)
+    kalau (buf == 0) { balik 99 }
+    out := buf + 4096
+    gagal := 0
+    neg := 0 - 1
+
+    z := dasar(buf)
+    gagal = gagal + cek("kontrol_stripped_sah", ffi_elf_sah(buf, 256, 0, out), 0)
+    gagal = gagal + cek("kontrol_vaddr", ffi_elf_vaddr_ke_offset(buf, 256, 4100), 4)
+    gagal = gagal + cek("kontrol_vaddr_luar", ffi_elf_vaddr_ke_offset(buf, 256, 8192), neg)
+
+    z = dasar(buf)
+    p := phdr(buf, 64, 1, 4, 0, 4096, 32, 32, 0)
+    ff := isi_ff(buf, 64 + 8, 240)
+    gagal = gagal + cek("p_offset_negatif_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    p = phdr(buf, 64, 1, 4, 240, 4096, 32, 32, 0)
+    gagal = gagal + cek("p_filesz_lewat_berkas_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    p = phdr(buf, 64, 2, 4, 0, 4096, 32, 32, 0)
+    ff = isi_ff(buf, 64 + 8, 240)
+    gagal = gagal + cek("dynamic_offset_negatif_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k := kepala(buf, 1, 64, 128, 64, 3, 2)
+    s1 := w32(buf, 128 + 64 + 4, 1)
+    s2 := mem::tulis_u64(buf, 128 + 64 + 24, 120)
+    s3 := mem::tulis_u64(buf, 128 + 64 + 32, 8)
+    s4 := w32(buf, 128 + 128 + 4, 3)
+    s5 := mem::tulis_u64(buf, 128 + 128 + 24, 192)
+    s6 := mem::tulis_u64(buf, 128 + 128 + 32, 1)
+    gagal = gagal + cek("kontrol_section_sah", ffi_elf_sah(buf, 320, 0, out), 0)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 100000000, 64, 10, 9)
+    gagal = gagal + cek("shoff_jauh_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 0, 64, 10, 9)
+    ff = isi_ff(buf, 40, 192)
+    gagal = gagal + cek("shoff_negatif_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 128, 0, 65535, 65534)
+    gagal = gagal + cek("shentsize_nol_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 128, 64, 2, 999)
+    gagal = gagal + cek("shstrndx_di_luar_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 64, 64, 4, 3)
+    gagal = gagal + cek("shoff_timpa_phdr_ditolak", ffi_elf_sah(buf, 512, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 128, 64, 0, 65535)
+    gagal = gagal + cek("shnum_xnum_tanpa_section0_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 0, 0, 2, 1)
+    gagal = gagal + cek("shoff_nol_shnum_ada_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = dasar(buf)
+    k = kepala(buf, 1, 64, 128, 64, 2, 1)
+    s1 = w32(buf, 128 + 64 + 4, 3)
+    s5 = mem::tulis_u64(buf, 128 + 64 + 24, 250)
+    s6 = mem::tulis_u64(buf, 128 + 64 + 32, 32)
+    gagal = gagal + cek("section_lewat_berkas_ditolak", ffi_elf_sah(buf, 256, 0, out), neg)
+
+    z = nol(buf, 4096)
+    k = kepala(buf, 2, 64, 0, 0, 0, 0)
+    p = phdr(buf, 64, 1, 4, 0, 0, 404, 404, 0)
+    p = phdr(buf, 120, 2, 4, 176, 176, 80, 80, 0)
+    dyn := 176
+    t0 := mem::tulis_u64(buf, dyn, 4)
+    v0 := mem::tulis_u64(buf, dyn + 8, 256)
+    t1 := mem::tulis_u64(buf, dyn + 16, 6)
+    v1 := mem::tulis_u64(buf, dyn + 24, 264)
+    t2 := mem::tulis_u64(buf, dyn + 32, 5)
+    v2 := mem::tulis_u64(buf, dyn + 40, 400)
+    t3 := mem::tulis_u64(buf, dyn + 48, 10)
+    v3 := mem::tulis_u64(buf, dyn + 56, 4)
+    t4 := mem::tulis_u64(buf, dyn + 64, 0)
+    v4 := mem::tulis_u64(buf, dyn + 72, 0)
+    h0 := w32(buf, 256, 1)
+    h1 := w32(buf, 260, 2)
+    s1 = w32(buf, 264 + 24, 1)
+    sv := mem::tulis_u64(buf, 264 + 24 + 8, 123)
+    x0 := mem::tulis_u8(buf, 400, 0)
+    x1 := mem::tulis_u8(buf, 401, 97)
+    x2 := mem::tulis_u8(buf, 402, 98)
+    x3 := mem::tulis_u8(buf, 403, 99)
+    nama := buf + 2048
+    n0 := mem::tulis_u8(nama, 0, 97)
+    n1 := mem::tulis_u8(nama, 1, 98)
+    n2 := mem::tulis_u8(nama, 2, 99)
+    kanari := mem::tulis_u8(buf, 404, 88)
+    gagal = gagal + cek("simbol_tanpa_nul_dalam_strsz_ditolak", ffi_elf_cari_simbol(buf, 404, nama, 3, out), 1)
+    kanari = mem::tulis_u8(buf, 404, 0)
+    gagal = gagal + cek("simbol_kanari_tidak_dibaca", ffi_elf_cari_simbol(buf, 404, nama, 3, out), 1)
+
+    v3 = mem::tulis_u64(buf, dyn + 56, 5)
+    gagal = gagal + cek("kontrol_simbol_sah", ffi_elf_cari_simbol(buf, 405, nama, 3, out), 0)
+    gagal = gagal + cek("kontrol_simbol_nilai", mem::baca_u64(out, 0), 123)
+
+    z = nol(buf, 4096)
+    k = kepala(buf, 1, 100000, 0, 0, 0, 0)
+    gagal = gagal + cek("vaddr_phoff_besar_ditolak", ffi_elf_vaddr_ke_offset(buf, 64, 4096), neg)
+    gagal = gagal + cek("vaddr_buf_nol_ditolak", ffi_elf_vaddr_ke_offset(0, 64, 4096), neg)
+    gagal = gagal + cek("vaddr_panjang_kecil_ditolak", ffi_elf_vaddr_ke_offset(buf, 32, 4096), neg)
+
+    bb := mem::bebas(buf, 8192)
+    kalau (gagal == 0) {
+        arus::baris("CELAH_ELF_FFI_OK")
+        balik 0
+    }
+    arus::baris("CELAH_ELF_FFI_GAGAL")
+    balik 1
+}

@@ -248,6 +248,399 @@ f elf_sah(gadai baca data: teks, mesin_harap: angka) hasil angka {
     balik ada_load
 }
 
+f axml_string_sah(gadai baca data: teks, pool_pos: angka, pool_ukuran: angka, strings_start: angka, flags: angka, offset: angka) hasil angka {
+    batas := pool_pos + pool_ukuran
+    kalau (offset >= pool_ukuran - strings_start) {
+        balik 0
+    }
+    pos := pool_pos + strings_start + offset
+    kalau (flags / 256 % 2 == 1) {
+        kalau (pos + 2 > batas) {
+            balik 0
+        }
+        b0 := teks::byte_di(gadai baca data, pos)
+        pos = pos + 1
+        kalau (b0 >= 128) {
+            kalau (pos + 1 > batas) {
+                balik 0
+            }
+            b0 = (b0 - 128) * 256 + teks::byte_di(gadai baca data, pos)
+            pos = pos + 1
+        }
+        kalau (pos + 1 > batas) {
+            balik 0
+        }
+        panjang_byte := teks::byte_di(gadai baca data, pos)
+        pos = pos + 1
+        kalau (panjang_byte >= 128) {
+            kalau (pos + 1 > batas) {
+                balik 0
+            }
+            panjang_byte = (panjang_byte - 128) * 256 + teks::byte_di(gadai baca data, pos)
+            pos = pos + 1
+        }
+        kalau (panjang_byte < b0 atau panjang_byte > b0 * 3) {
+            balik 0
+        }
+        kalau (panjang_byte > batas - pos - 1) {
+            balik 0
+        }
+        kalau (teks::byte_di(gadai baca data, pos + panjang_byte) != 0) {
+            balik 0
+        }
+        balik 1
+    }
+    kalau (pos + 2 > batas) {
+        balik 0
+    }
+    kata := baca_u16le(gadai baca data, pos)
+    pos = pos + 2
+    panjang_unit := kata
+    kalau (kata >= 32768) {
+        kalau (pos + 2 > batas) {
+            balik 0
+        }
+        panjang_unit = (kata - 32768) * 65536 + baca_u16le(gadai baca data, pos)
+        pos = pos + 2
+    }
+    kalau (panjang_unit > (batas - pos - 2) / 2) {
+        balik 0
+    }
+    kalau (baca_u16le(gadai baca data, pos + panjang_unit * 2) != 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f axml_string_manifest(gadai baca data: teks, pool_pos: angka, strings_start: angka, flags: angka, offset: angka) hasil angka {
+    pos := pool_pos + strings_start + offset
+    harap := "manifest"
+    kalau (flags / 256 % 2 == 1) {
+        b0 := teks::byte_di(gadai baca data, pos)
+        pos = pos + 1
+        kalau (b0 >= 128) {
+            b0 = (b0 - 128) * 256 + teks::byte_di(gadai baca data, pos)
+            pos = pos + 1
+        }
+        panjang_byte := teks::byte_di(gadai baca data, pos)
+        pos = pos + 1
+        kalau (panjang_byte >= 128) {
+            panjang_byte = (panjang_byte - 128) * 256 + teks::byte_di(gadai baca data, pos)
+            pos = pos + 1
+        }
+        kalau (b0 != 8 atau panjang_byte != 8) {
+            balik 0
+        }
+        i := 0
+        selama (i < 8) {
+            kalau (teks::byte_di(gadai baca data, pos + i) != teks::byte_di(gadai baca harap, i)) {
+                balik 0
+            }
+            i = i + 1
+        }
+        balik 1
+    }
+    kata := baca_u16le(gadai baca data, pos)
+    pos = pos + 2
+    panjang_unit := kata
+    kalau (kata >= 32768) {
+        panjang_unit = (kata - 32768) * 65536 + baca_u16le(gadai baca data, pos)
+        pos = pos + 2
+    }
+    kalau (panjang_unit != 8) {
+        balik 0
+    }
+    i := 0
+    selama (i < 8) {
+        kalau (baca_u16le(gadai baca data, pos + i * 2) != teks::byte_di(gadai baca harap, i)) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+f axml_indeks_sah(idx: angka, jumlah: angka) hasil angka {
+    kalau (idx == 4294967295 atau idx < jumlah) {
+        balik 1
+    }
+    balik 0
+}
+
+f axml_nilai_sah(gadai baca data: teks, pos: angka, jumlah_string: angka) hasil angka {
+    kalau (baca_u16le(gadai baca data, pos) != 8) {
+        balik 0
+    }
+    kalau (teks::byte_di(gadai baca data, pos + 2) != 0) {
+        balik 0
+    }
+    tipe := teks::byte_di(gadai baca data, pos + 3)
+    sah := 0
+    kalau (tipe <= 6) {
+        sah = 1
+    }
+    kalau (tipe >= 16 dan tipe <= 18) {
+        sah = 1
+    }
+    kalau (tipe >= 28 dan tipe <= 31) {
+        sah = 1
+    }
+    kalau (sah == 0) {
+        balik 0
+    }
+    kalau (tipe == 3 dan baca_u32le(gadai baca data, pos + 4) >= jumlah_string) {
+        balik 0
+    }
+    balik 1
+}
+
+f axml_sah(gadai baca data: teks) hasil angka {
+    n := teks::panjang(gadai baca data)
+    kalau (n < 8 atau n % 4 != 0) {
+        balik 0
+    }
+    kalau (baca_u16le(gadai baca data, 0) != 3 atau baca_u16le(gadai baca data, 2) != 8) {
+        balik 0
+    }
+    kalau (baca_u32le(gadai baca data, 4) != n) {
+        balik 0
+    }
+    pos := 8
+    pool_pos := 0 - 1
+    jumlah_string := 0
+    strings_start := 0
+    flags := 0
+    ada_resmap := 0
+    jumlah_elemen := 0
+    kedalaman := 0
+    tumpukan := ""
+    ns_kedalaman := 0
+    ns_tumpukan := ""
+    selama (pos < n) {
+        kalau (n - pos < 8) {
+            balik 0
+        }
+        tipe := baca_u16le(gadai baca data, pos)
+        header_ukuran := baca_u16le(gadai baca data, pos + 2)
+        ukuran := baca_u32le(gadai baca data, pos + 4)
+        kalau (header_ukuran < 8 atau ukuran < header_ukuran atau ukuran % 4 != 0) {
+            balik 0
+        }
+        kalau (ukuran > n - pos) {
+            balik 0
+        }
+        kalau (pool_pos < 0 dan tipe != 1) {
+            balik 0
+        }
+        kalau (tipe == 1) {
+            kalau (pool_pos >= 0 atau pos != 8 atau header_ukuran != 28) {
+                balik 0
+            }
+            jumlah_string = baca_u32le(gadai baca data, pos + 8)
+            jumlah_style := baca_u32le(gadai baca data, pos + 12)
+            flags = baca_u32le(gadai baca data, pos + 16)
+            strings_start = baca_u32le(gadai baca data, pos + 20)
+            styles_start := baca_u32le(gadai baca data, pos + 24)
+            kalau (jumlah_string < 1 atau jumlah_string > (ukuran - 28) / 4) {
+                balik 0
+            }
+            kalau (jumlah_style > (ukuran - 28) / 4 - jumlah_string) {
+                balik 0
+            }
+            kalau (flags != 0 dan flags != 1 dan flags != 256 dan flags != 257) {
+                balik 0
+            }
+            kalau (strings_start < 28 + (jumlah_string + jumlah_style) * 4) {
+                balik 0
+            }
+            kalau (strings_start > ukuran atau strings_start % 4 != 0) {
+                balik 0
+            }
+            kalau (jumlah_style == 0 dan styles_start != 0) {
+                balik 0
+            }
+            kalau (jumlah_style > 0) {
+                kalau (styles_start < strings_start atau styles_start > ukuran atau styles_start % 4 != 0) {
+                    balik 0
+                }
+            }
+            i := 0
+            selama (i < jumlah_string) {
+                offset := baca_u32le(gadai baca data, pos + 28 + i * 4)
+                kalau (axml_string_sah(gadai baca data, pos, ukuran, strings_start, flags, offset) == 0) {
+                    balik 0
+                }
+                i = i + 1
+            }
+            i = 0
+            selama (i < jumlah_style) {
+                offset_style := baca_u32le(gadai baca data, pos + 28 + (jumlah_string + i) * 4)
+                kalau (offset_style >= ukuran - styles_start) {
+                    balik 0
+                }
+                p := pos + styles_start + offset_style
+                selesai := 0
+                selama (selesai == 0) {
+                    kalau (p + 4 > pos + ukuran) {
+                        balik 0
+                    }
+                    nama_span := baca_u32le(gadai baca data, p)
+                    kalau (nama_span == 4294967295) {
+                        selesai = 1
+                    } kalau tidak {
+                        kalau (nama_span >= jumlah_string atau p + 12 > pos + ukuran) {
+                            balik 0
+                        }
+                        p = p + 12
+                    }
+                }
+                i = i + 1
+            }
+            pool_pos = pos
+        } kalau tidak { kalau (tipe == 384) {
+            kalau (ada_resmap == 1 atau jumlah_elemen > 0 atau header_ukuran != 8) {
+                balik 0
+            }
+            kalau ((ukuran - 8) / 4 > jumlah_string) {
+                balik 0
+            }
+            ada_resmap = 1
+        } kalau tidak { kalau (tipe == 256 atau tipe == 257) {
+            kalau (header_ukuran != 16 atau ukuran != 24) {
+                balik 0
+            }
+            awalan := baca_u32le(gadai baca data, pos + 16)
+            uri := baca_u32le(gadai baca data, pos + 20)
+            kalau (awalan >= jumlah_string atau uri >= jumlah_string) {
+                balik 0
+            }
+            kalau (tipe == 256) {
+                kalau (ns_kedalaman >= 64) {
+                    balik 0
+                }
+                ns_tumpukan = ns_tumpukan + u32le(awalan) + u32le(uri)
+                ns_kedalaman = ns_kedalaman + 1
+            } kalau tidak {
+                kalau (ns_kedalaman < 1) {
+                    balik 0
+                }
+                ns_panjang := teks::panjang(gadai baca ns_tumpukan)
+                kalau (baca_u32le(gadai baca ns_tumpukan, ns_panjang - 8) != awalan) {
+                    balik 0
+                }
+                kalau (baca_u32le(gadai baca ns_tumpukan, ns_panjang - 4) != uri) {
+                    balik 0
+                }
+                ns_tumpukan = teks::potong(gadai baca ns_tumpukan, 0, ns_panjang - 8)
+                ns_kedalaman = ns_kedalaman - 1
+            }
+        } kalau tidak { kalau (tipe == 258) {
+            kalau (header_ukuran != 16 atau ukuran < 36 atau (ukuran - 36) % 20 != 0) {
+                balik 0
+            }
+            ns := baca_u32le(gadai baca data, pos + 16)
+            nama := baca_u32le(gadai baca data, pos + 20)
+            attr_start := baca_u16le(gadai baca data, pos + 24)
+            attr_ukuran := baca_u16le(gadai baca data, pos + 26)
+            attr_jumlah := baca_u16le(gadai baca data, pos + 28)
+            id_idx := baca_u16le(gadai baca data, pos + 30)
+            class_idx := baca_u16le(gadai baca data, pos + 32)
+            style_idx := baca_u16le(gadai baca data, pos + 34)
+            kalau (attr_start != 20 atau attr_ukuran != 20) {
+                balik 0
+            }
+            kalau (ukuran != 36 + attr_jumlah * 20) {
+                balik 0
+            }
+            kalau (nama >= jumlah_string atau axml_indeks_sah(ns, jumlah_string) == 0) {
+                balik 0
+            }
+            kalau (id_idx != 65535 dan id_idx >= attr_jumlah) {
+                balik 0
+            }
+            kalau (class_idx != 65535 dan class_idx >= attr_jumlah) {
+                balik 0
+            }
+            kalau (style_idx != 65535 dan style_idx >= attr_jumlah) {
+                balik 0
+            }
+            kalau (kedalaman == 0) {
+                kalau (jumlah_elemen > 0) {
+                    balik 0
+                }
+                offset_akar := baca_u32le(gadai baca data, pool_pos + 28 + nama * 4)
+                kalau (axml_string_manifest(gadai baca data, pool_pos, strings_start, flags, offset_akar) == 0) {
+                    balik 0
+                }
+            }
+            kalau (kedalaman >= 64) {
+                balik 0
+            }
+            j := 0
+            selama (j < attr_jumlah) {
+                a := pos + 36 + j * 20
+                attr_ns := baca_u32le(gadai baca data, a)
+                attr_nama := baca_u32le(gadai baca data, a + 4)
+                attr_mentah := baca_u32le(gadai baca data, a + 8)
+                kalau (attr_nama >= jumlah_string) {
+                    balik 0
+                }
+                kalau (axml_indeks_sah(attr_ns, jumlah_string) == 0) {
+                    balik 0
+                }
+                kalau (axml_indeks_sah(attr_mentah, jumlah_string) == 0) {
+                    balik 0
+                }
+                kalau (axml_nilai_sah(gadai baca data, a + 12, jumlah_string) == 0) {
+                    balik 0
+                }
+                j = j + 1
+            }
+            tumpukan = tumpukan + u32le(nama)
+            kedalaman = kedalaman + 1
+            jumlah_elemen = jumlah_elemen + 1
+        } kalau tidak { kalau (tipe == 259) {
+            kalau (header_ukuran != 16 atau ukuran != 24) {
+                balik 0
+            }
+            ns_tutup := baca_u32le(gadai baca data, pos + 16)
+            nama_tutup := baca_u32le(gadai baca data, pos + 20)
+            kalau (nama_tutup >= jumlah_string atau axml_indeks_sah(ns_tutup, jumlah_string) == 0) {
+                balik 0
+            }
+            kalau (kedalaman < 1) {
+                balik 0
+            }
+            tumpukan_panjang := teks::panjang(gadai baca tumpukan)
+            kalau (baca_u32le(gadai baca tumpukan, tumpukan_panjang - 4) != nama_tutup) {
+                balik 0
+            }
+            tumpukan = teks::potong(gadai baca tumpukan, 0, tumpukan_panjang - 4)
+            kedalaman = kedalaman - 1
+        } kalau tidak { kalau (tipe == 260) {
+            kalau (header_ukuran != 16 atau ukuran != 28 atau kedalaman < 1) {
+                balik 0
+            }
+            kalau (baca_u32le(gadai baca data, pos + 16) >= jumlah_string) {
+                balik 0
+            }
+            kalau (axml_nilai_sah(gadai baca data, pos + 20, jumlah_string) == 0) {
+                balik 0
+            }
+        } kalau tidak {
+            balik 0
+        } } } } } }
+        pos = pos + ukuran
+    }
+    kalau (pos != n atau pool_pos < 0 atau jumlah_elemen < 1) {
+        balik 0
+    }
+    kalau (kedalaman != 0 atau ns_kedalaman != 0) {
+        balik 0
+    }
+    balik 1
+}
+
 f bit_dan(a: angka, b: angka) hasil angka {
     r := 0
     p := 1
@@ -285,7 +678,7 @@ fu() hasil angka {
         balik 1
     }
     m_data := berkas::baca("hasil/AndroidManifest.xml")
-    kalau (teks::panjang(gadai baca m_data) < 8 atau teks::byte_di(gadai baca m_data, 0) != 3 atau teks::byte_di(gadai baca m_data, 1) != 0) {
+    kalau (axml_sah(gadai baca m_data) == 0) {
         arus::baris("[eror] hasil/AndroidManifest.xml bukan AXML valid")
         balik 1
     }

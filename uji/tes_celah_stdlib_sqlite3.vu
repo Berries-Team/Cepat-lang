@@ -1,0 +1,303 @@
+masukan <arus>
+masukan <teks>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/data/sqlite_dasar.vu"
+f nol(n: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < n) {
+        out = out + teks::dari_byte(0)
+        i = i + 1
+    }
+    balik out
+}
+f setb(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    balik teks::potong(gadai baca s, 0, pos) + teks::dari_byte(v) + teks::potong(gadai baca s, pos + 1, teks::panjang(gadai baca s))
+}
+f set2(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    out := setb(gadai baca s, pos, v / 256)
+    balik setb(gadai baca out, pos + 1, v % 256)
+}
+f set4(gadai baca s: teks, pos: angka, v: angka) hasil teks {
+    out := set2(gadai baca s, pos, v / 65536)
+    balik set2(gadai baca out, pos + 2, v % 65536)
+}
+f set_teks(gadai baca s: teks, pos: angka, gadai baca t: teks) hasil teks {
+    balik teks::potong(gadai baca s, 0, pos) + t + teks::potong(gadai baca s, pos + teks::panjang(gadai baca t), teks::panjang(gadai baca s))
+}
+f utf16_sandi(gadai baca s: teks, sandi: angka) hasil teks {
+    out := ""
+    i := 0
+    selama (i < teks::panjang(gadai baca s)) {
+        b := teks::byte_di(gadai baca s, i)
+        kalau (sandi == 2) {
+            out = out + teks::dari_byte(b) + teks::dari_byte(0)
+        } kalau tidak {
+            out = out + teks::dari_byte(0) + teks::dari_byte(b)
+        }
+        i = i + 1
+    }
+    balik out
+}
+f record_master(gadai baca sql: teks, sandi: angka) hasil teks {
+    nama := "t"
+    jenis := "table"
+    sql_b := sql
+    kalau (sandi == 2 atau sandi == 3) {
+        nama = utf16_sandi(gadai baca nama, sandi)
+        jenis = utf16_sandi(gadai baca jenis, sandi)
+        sql_b = utf16_sandi(gadai baca sql, sandi)
+    }
+    kepala := teks::dari_byte(13 + teks::panjang(gadai baca jenis) * 2)
+    kepala = kepala + teks::dari_byte(13 + teks::panjang(gadai baca nama) * 2)
+    kepala = kepala + teks::dari_byte(13 + teks::panjang(gadai baca nama) * 2)
+    kepala = kepala + teks::dari_byte(1)
+    tipe_sql := 13 + teks::panjang(gadai baca sql_b) * 2
+    kalau (tipe_sql < 128) {
+        kepala = kepala + teks::dari_byte(tipe_sql)
+    } kalau tidak {
+        kepala = kepala + teks::dari_byte(128 + tipe_sql / 128) + teks::dari_byte(tipe_sql % 128)
+    }
+    isi := jenis + nama + nama + teks::dari_byte(2) + sql_b
+    balik teks::dari_byte(teks::panjang(gadai baca kepala) + 1) + kepala + isi
+}
+f record_baris(gadai baca a: teks, b: angka, sandi: angka) hasil teks {
+    a_b := a
+    kalau (sandi == 2 atau sandi == 3) {
+        a_b = utf16_sandi(gadai baca a, sandi)
+    }
+    kepala := teks::dari_byte(13 + teks::panjang(gadai baca a_b) * 2) + teks::dari_byte(1)
+    balik teks::dari_byte(3) + kepala + a_b + teks::dari_byte(b)
+}
+f buat_db(ukuran: angka, sandi: angka, format_skema: angka, gadai baca sql: teks, gadai baca record: teks) hasil teks {
+    db := nol(ukuran * 2)
+    db = set_teks(gadai baca db, 0, "SQLite format 3")
+    db = set2(gadai baca db, 16, ukuran)
+    db = setb(gadai baca db, 18, 1)
+    db = setb(gadai baca db, 19, 1)
+    db = setb(gadai baca db, 21, 64)
+    db = setb(gadai baca db, 22, 32)
+    db = setb(gadai baca db, 23, 32)
+    db = set4(gadai baca db, 24, 1)
+    db = set4(gadai baca db, 28, 2)
+    db = set4(gadai baca db, 40, 1)
+    db = set4(gadai baca db, 44, format_skema)
+    db = set4(gadai baca db, 56, sandi)
+    db = set4(gadai baca db, 92, 1)
+    db = set4(gadai baca db, 96, 3045000)
+    master := record_master(gadai baca sql, sandi)
+    sel_master := teks::dari_byte(teks::panjang(gadai baca master)) + teks::dari_byte(1) + master
+    pos_master := ukuran - teks::panjang(gadai baca sel_master)
+    db = setb(gadai baca db, 100, 13)
+    db = set2(gadai baca db, 103, 1)
+    db = set2(gadai baca db, 105, pos_master)
+    db = set2(gadai baca db, 108, pos_master)
+    db = set_teks(gadai baca db, pos_master, gadai baca sel_master)
+    sel := teks::dari_byte(teks::panjang(gadai baca record)) + teks::dari_byte(1) + record
+    pos_sel := ukuran - teks::panjang(gadai baca sel)
+    db = setb(gadai baca db, ukuran, 13)
+    db = set2(gadai baca db, ukuran + 3, 1)
+    db = set2(gadai baca db, ukuran + 5, pos_sel)
+    db = set2(gadai baca db, ukuran + 8, pos_sel)
+    db = set_teks(gadai baca db, ukuran + pos_sel, gadai baca sel)
+    balik db
+}
+f cek(gadai baca nama: teks, kondisi: angka) hasil angka {
+    kalau (kondisi == 1) {
+        arus::baris("OK " + nama)
+        balik 0
+    }
+    arus::baris("GAGAL " + nama)
+    balik 1
+}
+f sisip1(db: angka, ti: angka, gadai baca a: teks, b: angka) hasil angka {
+    r0 := sql3_sisip_mulai(db, ti)
+    r1 := sql3_sisip_teks(db, ti, gadai baca a)
+    r2 := sql3_sisip_angka(db, ti, b)
+    balik sql3_sisip_selesai(db, ti)
+}
+f simpan(db: angka) hasil teks {
+    kotak := mem::alok(16)
+    isi := sql3_simpan_teks(db, kotak)
+    bk := mem::bebas(kotak, 16)
+    balik isi
+}
+f wal_checksum(gadai baca s: teks, pos: angka, pjg: angka, kotak: angka) hasil angka {
+    s1 := mem::baca_u64(kotak, 0)
+    s2 := mem::baca_u64(kotak, 8)
+    i := 0
+    selama (i < pjg) {
+        x := teks::byte_di(gadai baca s, pos + i) + teks::byte_di(gadai baca s, pos + i + 1) * 256 + teks::byte_di(gadai baca s, pos + i + 2) * 65536 + teks::byte_di(gadai baca s, pos + i + 3) * 16777216
+        y := teks::byte_di(gadai baca s, pos + i + 4) + teks::byte_di(gadai baca s, pos + i + 5) * 256 + teks::byte_di(gadai baca s, pos + i + 6) * 65536 + teks::byte_di(gadai baca s, pos + i + 7) * 16777216
+        s1 = (s1 + x + s2) % 4294967296
+        s2 = (s2 + y + s1) % 4294967296
+        i = i + 8
+    }
+    w0 := mem::tulis_u64(kotak, 0, s1)
+    w1 := mem::tulis_u64(kotak, 8, s2)
+    balik 0
+}
+fu() hasil angka {
+    gagal := 0
+    sql := "CREATE TABLE t (a TEXT, b INTEGER)"
+    rec := record_baris("halo", 42, 1)
+    db_kecil := sql3_buka_teks(buat_db(512, 1, 4, gadai baca sql, gadai baca rec))
+    gagal = gagal + cek("db total 1024 page512", db_kecil != 0 dan sql3_sel_teks(db_kecil, sql3_cari_tabel(db_kecil, "t"), 0, 0) == "halo")
+    kosong := nol(512)
+    kosong = set_teks(gadai baca kosong, 0, "SQLite format 3")
+    kosong = set2(gadai baca kosong, 16, 512)
+    kosong = setb(gadai baca kosong, 18, 1)
+    kosong = setb(gadai baca kosong, 19, 1)
+    kosong = setb(gadai baca kosong, 21, 64)
+    kosong = setb(gadai baca kosong, 22, 32)
+    kosong = setb(gadai baca kosong, 23, 32)
+    kosong = set4(gadai baca kosong, 24, 1)
+    kosong = set4(gadai baca kosong, 28, 1)
+    kosong = set4(gadai baca kosong, 56, 1)
+    kosong = set4(gadai baca kosong, 92, 1)
+    kosong = setb(gadai baca kosong, 100, 13)
+    kosong = set2(gadai baca kosong, 105, 512)
+    db_kosong := sql3_buka_teks(gadai baca kosong)
+    gagal = gagal + cek("db kosong satu halaman format0", db_kosong != 0 dan sql3_jumlah_tabel(db_kosong) == 0)
+    gagal = gagal + cek("format0 berisi master tolak", sql3_buka_teks(buat_db(512, 1, 0, gadai baca sql, gadai baca rec)) == 0)
+    db_nama := sql3_buat()
+    t1 := sql3_tabel_buat(db_nama, "my_sqlite_data", "a:teks,b:angka")
+    t2 := sql3_tabel_buat(db_nama, "data_sqlite_x", "a:teks,b:angka")
+    t3 := sql3_tabel_buat(db_nama, "sqlite_sequence", "a:teks,b:angka")
+    nama65 := ""
+    i := 0
+    selama (i < 65) {
+        nama65 = nama65 + "a"
+        i = i + 1
+    }
+    t4 := sql3_tabel_buat(db_nama, gadai baca nama65, "a:teks,b:angka")
+    r := sisip1(db_nama, t1, "satu", 1)
+    r = sisip1(db_nama, t2, "dua", 2)
+    r = sisip1(db_nama, t3, "seq", 3)
+    r = sisip1(db_nama, t4, "panjang", 4)
+    isi_nama := simpan(db_nama)
+    db_nama2 := sql3_buka_teks(gadai baca isi_nama)
+    gagal = gagal + cek("nama mengandung sqlite_ tetap ada", db_nama2 != 0 dan sql3_jumlah_tabel(db_nama2) == 3 dan sql3_sel_teks(db_nama2, sql3_cari_tabel(db_nama2, "my_sqlite_data"), 0, 0) == "satu" dan sql3_sel_teks(db_nama2, sql3_cari_tabel(db_nama2, "data_sqlite_x"), 0, 0) == "dua")
+    gagal = gagal + cek("awalan sqlite_ disingkirkan", sql3_cari_tabel(db_nama2, "sqlite_sequence") == 0 - 1)
+    gagal = gagal + cek("nama tabel 65 tetap ada", sql3_sel_teks(db_nama2, sql3_cari_tabel(db_nama2, gadai baca nama65), 0, 0) == "panjang")
+    db_akar := sql3_buat()
+    ta := sql3_tabel_buat(db_akar, "t", "a:teks,b:angka")
+    i = 0
+    selama (i < 5) {
+        r = sisip1(db_akar, ta, "baris", i)
+        i = i + 1
+    }
+    isi_akar := simpan(db_akar)
+    db_akar2 := sql3_buka_teks(gadai baca isi_akar)
+    gagal = gagal + cek("akar valid", db_akar2 != 0 dan sql3_jumlah_baris(db_akar2, sql3_cari_tabel(db_akar2, "t")) == 5)
+    rusak0 := set2(gadai baca isi_akar, 4099, 0)
+    gagal = gagal + cek("akar ncell0 rusak tolak", sql3_buka_teks(gadai baca rusak0) == 0)
+    rusak4 := set2(gadai baca isi_akar, 4099, 4)
+    gagal = gagal + cek("akar ncell kurang tolak", sql3_buka_teks(gadai baca rusak4) == 0)
+    rusak_jenis := setb(gadai baca isi_akar, 4096, 0)
+    gagal = gagal + cek("akar jenis0 tolak", sql3_buka_teks(gadai baca rusak_jenis) == 0)
+    db_tabel_kosong := sql3_buat()
+    tk := sql3_tabel_buat(db_tabel_kosong, "t", "a:teks,b:angka")
+    isi_tabel_kosong := simpan(db_tabel_kosong)
+    db_tabel_kosong2 := sql3_buka_teks(gadai baca isi_tabel_kosong)
+    gagal = gagal + cek("tabel kosong sah", db_tabel_kosong2 != 0 dan sql3_jumlah_baris(db_tabel_kosong2, sql3_cari_tabel(db_tabel_kosong2, "t")) == 0)
+    db_w1 := sql3_buat()
+    tw1 := sql3_tabel_buat(db_w1, "t", "a:teks,b:angka")
+    r = sisip1(db_w1, tw1, "awal", 1)
+    isi_w1 := simpan(db_w1)
+    db_w2 := sql3_buat()
+    tw2 := sql3_tabel_buat(db_w2, "t", "a:teks,b:angka")
+    r = sisip1(db_w2, tw2, "awal", 1)
+    r = sisip1(db_w2, tw2, "di-wal", 2)
+    isi_w2 := simpan(db_w2)
+    isi_wal := setb(gadai baca isi_w1, 18, 2)
+    isi_wal = setb(gadai baca isi_wal, 19, 2)
+    kotak := mem::alok(16)
+    w_k0 := mem::tulis_u64(kotak, 0, 0)
+    w_k1 := mem::tulis_u64(kotak, 8, 0)
+    kepala_wal := nol(32)
+    kepala_wal = set4(gadai baca kepala_wal, 0, 931071618)
+    kepala_wal = set4(gadai baca kepala_wal, 4, 3007000)
+    kepala_wal = set4(gadai baca kepala_wal, 8, 4096)
+    kepala_wal = set4(gadai baca kepala_wal, 16, 111)
+    kepala_wal = set4(gadai baca kepala_wal, 20, 222)
+    rc := wal_checksum(gadai baca kepala_wal, 0, 24, kotak)
+    kepala_wal = set4(gadai baca kepala_wal, 24, mem::baca_u64(kotak, 0))
+    kepala_wal = set4(gadai baca kepala_wal, 28, mem::baca_u64(kotak, 8))
+    frame := nol(24)
+    frame = set4(gadai baca frame, 0, 2)
+    frame = set4(gadai baca frame, 4, 2)
+    frame = set4(gadai baca frame, 8, 111)
+    frame = set4(gadai baca frame, 12, 222)
+    halaman_wal := teks::potong(gadai baca isi_w2, 4096, 8192)
+    rc = wal_checksum(gadai baca frame, 0, 8, kotak)
+    rc = wal_checksum(gadai baca halaman_wal, 0, 4096, kotak)
+    frame = set4(gadai baca frame, 16, mem::baca_u64(kotak, 0))
+    frame = set4(gadai baca frame, 20, mem::baca_u64(kotak, 8))
+    bk := mem::bebas(kotak, 16)
+    wal := kepala_wal + frame + halaman_wal
+    gagal = gagal + cek("wal tanpa berkas wal tolak", sql3_buka_teks(gadai baca isi_wal) == 0)
+    gagal = gagal + cek("wal kosong tolak", sql3_buka_teks_wal(gadai baca isi_wal, "") == 0)
+    db_wal := sql3_buka_teks_wal(gadai baca isi_wal, gadai baca wal)
+    gagal = gagal + cek("wal diterapkan", db_wal != 0 dan sql3_jumlah_baris(db_wal, sql3_cari_tabel(db_wal, "t")) == 2 dan sql3_sel_teks(db_wal, sql3_cari_tabel(db_wal, "t"), 1, 0) == "di-wal")
+    wal_rusak_kepala := setb(gadai baca wal, 0, 0)
+    gagal = gagal + cek("wal kepala rusak tolak", sql3_buka_teks_wal(gadai baca isi_wal, gadai baca wal_rusak_kepala) == 0)
+    wal_rusak_frame := setb(gadai baca wal, 32 + 24 + 100, 255 - teks::byte_di(gadai baca wal, 32 + 24 + 100))
+    db_wal_rusak := sql3_buka_teks_wal(gadai baca isi_wal, gadai baca wal_rusak_frame)
+    gagal = gagal + cek("wal frame sobek diabaikan", db_wal_rusak != 0 dan sql3_jumlah_baris(db_wal_rusak, sql3_cari_tabel(db_wal_rusak, "t")) == 1)
+    chunk := ""
+    i = 0
+    selama (i < 1000) {
+        chunk = chunk + "x"
+        i = i + 1
+    }
+    besar := ""
+    i = 0
+    selama (i < 20) {
+        besar = besar + chunk
+        i = i + 1
+    }
+    db_ov := sql3_buat()
+    tov := sql3_tabel_buat(db_ov, "t", "a:teks,b:angka")
+    r = sisip1(db_ov, tov, gadai baca besar, 1)
+    isi_ov := simpan(db_ov)
+    db_ov2 := sql3_buka_teks(gadai baca isi_ov)
+    gagal = gagal + cek("overflow valid", db_ov2 != 0 dan teks::panjang(gadai baca sql3_sel_teks(db_ov2, sql3_cari_tabel(db_ov2, "t"), 0, 0)) == 20000)
+    ov_siklus := set4(gadai baca isi_ov, 8192, 3)
+    gagal = gagal + cek("overflow siklus tolak", sql3_buka_teks(gadai baca ov_siklus) == 0)
+    ov_btree := set4(gadai baca isi_ov, 8192, 2)
+    gagal = gagal + cek("overflow ke btree tolak", sql3_buka_teks(gadai baca ov_btree) == 0)
+    rec16 := record_baris("halo", 42, 2)
+    db16 := sql3_buka_teks(buat_db(4096, 2, 4, gadai baca sql, gadai baca rec16))
+    ti16 := sql3_cari_tabel(db16, "t")
+    gagal = gagal + cek("utf16le dekode", db16 != 0 dan sql3_sel_teks(db16, ti16, 0, 0) == "halo")
+    r = sisip1(db16, ti16, "baru é", 7)
+    isi16 := simpan(db16)
+    db16b := sql3_buka_teks(gadai baca isi16)
+    ti16b := sql3_cari_tabel(db16b, "t")
+    gagal = gagal + cek("utf16le simpan ulang", teks::byte_di(gadai baca isi16, 59) == 2 dan db16b != 0 dan sql3_jumlah_baris(db16b, ti16b) == 2 dan sql3_sel_teks(db16b, ti16b, 1, 0) == "baru é")
+    rec16be := record_baris("halo", 42, 3)
+    db16be := sql3_buka_teks(buat_db(4096, 3, 4, gadai baca sql, gadai baca rec16be))
+    ti16be := sql3_cari_tabel(db16be, "t")
+    r = sisip1(db16be, ti16be, "be é", 9)
+    isi16be := simpan(db16be)
+    db16beb := sql3_buka_teks(gadai baca isi16be)
+    gagal = gagal + cek("utf16be dekode simpan ulang", teks::byte_di(gadai baca isi16be, 59) == 3 dan db16beb != 0 dan sql3_sel_teks(db16beb, sql3_cari_tabel(db16beb, "t"), 1, 0) == "be é")
+    gagal = gagal + cek("encoding asing tolak", sql3_buka_teks(buat_db(4096, 9, 4, gadai baca sql, gadai baca rec)) == 0)
+    raksasa := "y"
+    selama (teks::panjang(gadai baca raksasa) < 16777316) {
+        raksasa = raksasa + raksasa
+    }
+    raksasa = teks::potong(gadai baca raksasa, 0, 16777316)
+    db_raksasa := sql3_buat()
+    tr := sql3_tabel_buat(db_raksasa, "t", "a:teks,b:angka")
+    r = sisip1(db_raksasa, tr, gadai baca raksasa, 1)
+    isi_raksasa := simpan(db_raksasa)
+    db_raksasa2 := sql3_buka_teks(gadai baca isi_raksasa)
+    gagal = gagal + cek("payload lewat 16MiB terbaca", db_raksasa2 != 0 dan sql3_jumlah_baris(db_raksasa2, sql3_cari_tabel(db_raksasa2, "t")) == 1 dan teks::panjang(gadai baca sql3_sel_teks(db_raksasa2, sql3_cari_tabel(db_raksasa2, "t"), 0, 0)) == 16777316)
+    kalau (gagal == 0) {
+        arus::baris("SEMUA OK")
+    }
+    balik gagal
+}

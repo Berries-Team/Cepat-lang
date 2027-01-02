@@ -135,16 +135,186 @@ f ffi_baca_u64(buf: angka, off: angka) hasil angka {
     v := 0
     i := 7
     selama (i >= 0) {
+        kalau (v > 36028797018963967) {
+            balik 0 - 1
+        }
         v = v * 256 + mem::baca_u8(buf, off + i)
         i = i - 1
     }
     balik v
 }
 
+f ffi_pangkat_dua(v: angka) hasil angka {
+    kalau (v < 1) {
+        balik 0
+    }
+    sisa := v
+    selama (sisa > 1) {
+        kalau (sisa % 2 != 0) {
+            balik 0
+        }
+        sisa = sisa / 2
+    }
+    balik 1
+}
+
+f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka) hasil angka {
+    neg := 0 - 1
+    e_shoff := ffi_baca_u64(buf, 40)
+    e_shentsize := ffi_baca_u16(buf, 58)
+    shnum_mentah := ffi_baca_u16(buf, 60)
+    shstrndx_mentah := ffi_baca_u16(buf, 62)
+    kalau (e_shoff == 0) {
+        kalau (e_shentsize != 0 atau shnum_mentah != 0 atau shstrndx_mentah != 0) {
+            balik neg
+        }
+        balik 0
+    }
+    kalau (e_shentsize != 64) {
+        balik neg
+    }
+    kalau (e_shoff < 64 atau e_shoff > panjang - 64) {
+        balik neg
+    }
+    shnum := shnum_mentah
+    kalau (shnum_mentah == 0) {
+        shnum = ffi_baca_u64(buf, e_shoff + 32)
+        kalau (shnum < 65280) {
+            balik neg
+        }
+    }
+    kalau (shnum > (panjang - e_shoff) / 64) {
+        balik neg
+    }
+    shstrndx := shstrndx_mentah
+    kalau (shstrndx_mentah == 65535) {
+        shstrndx = ffi_baca_u32(buf, e_shoff + 40)
+        kalau (shstrndx < 65280) {
+            balik neg
+        }
+    }
+    kalau (shstrndx >= shnum) {
+        balik neg
+    }
+    akhir_sh := e_shoff + shnum * 64
+    akhir_ph := e_phoff + e_phnum * 56
+    kalau (e_shoff < akhir_ph dan e_phoff < akhir_sh) {
+        balik neg
+    }
+    kalau (ffi_baca_u32(buf, e_shoff) != 0 atau ffi_baca_u32(buf, e_shoff + 4) != 0) {
+        balik neg
+    }
+    kalau (ffi_baca_u64(buf, e_shoff + 8) != 0 atau ffi_baca_u64(buf, e_shoff + 16) != 0) {
+        balik neg
+    }
+    kalau (ffi_baca_u64(buf, e_shoff + 24) != 0 atau ffi_baca_u32(buf, e_shoff + 44) != 0) {
+        balik neg
+    }
+    kalau (ffi_baca_u64(buf, e_shoff + 48) != 0 atau ffi_baca_u64(buf, e_shoff + 56) != 0) {
+        balik neg
+    }
+    kalau (shnum_mentah != 0 dan ffi_baca_u64(buf, e_shoff + 32) != 0) {
+        balik neg
+    }
+    kalau (shstrndx_mentah != 65535 dan ffi_baca_u32(buf, e_shoff + 40) != 0) {
+        balik neg
+    }
+    shstr_ukuran := 0
+    kalau (shstrndx > 0) {
+        shstr := e_shoff + shstrndx * 64
+        kalau (ffi_baca_u32(buf, shstr + 4) != 3) {
+            balik neg
+        }
+        shstr_off := ffi_baca_u64(buf, shstr + 24)
+        shstr_ukuran = ffi_baca_u64(buf, shstr + 32)
+        kalau (shstr_off < 0 atau shstr_ukuran < 1) {
+            balik neg
+        }
+        kalau (shstr_off > panjang atau shstr_ukuran > panjang - shstr_off) {
+            balik neg
+        }
+    }
+    i := 1
+    selama (i < shnum) {
+        sh := e_shoff + i * 64
+        sh_nama := ffi_baca_u32(buf, sh)
+        sh_tipe := ffi_baca_u32(buf, sh + 4)
+        sh_bendera := ffi_baca_u64(buf, sh + 8)
+        sh_alamat := ffi_baca_u64(buf, sh + 16)
+        sh_off := ffi_baca_u64(buf, sh + 24)
+        sh_ukuran := ffi_baca_u64(buf, sh + 32)
+        sh_tautan := ffi_baca_u32(buf, sh + 40)
+        sh_sejajar := ffi_baca_u64(buf, sh + 48)
+        sh_entsize := ffi_baca_u64(buf, sh + 56)
+        kalau (sh_tipe == 0) {
+            balik neg
+        }
+        kalau (sh_bendera < 0 atau sh_alamat < 0 atau sh_off < 0) {
+            balik neg
+        }
+        kalau (sh_ukuran < 0 atau sh_sejajar < 0 atau sh_entsize < 0) {
+            balik neg
+        }
+        kalau (shstrndx > 0 dan sh_nama >= shstr_ukuran) {
+            balik neg
+        }
+        kalau (shstrndx == 0 dan sh_nama != 0) {
+            balik neg
+        }
+        kalau (sh_sejajar > 1 dan ffi_pangkat_dua(sh_sejajar) == 0) {
+            balik neg
+        }
+        kalau (sh_tipe != 8 dan sh_ukuran > 0) {
+            kalau (sh_off > panjang atau sh_ukuran > panjang - sh_off) {
+                balik neg
+            }
+        }
+        tautan_section := 0
+        kalau (sh_tipe == 2 atau sh_tipe == 4 atau sh_tipe == 5 atau sh_tipe == 6) {
+            tautan_section = 1
+        }
+        kalau (sh_tipe == 9 atau sh_tipe == 11 atau sh_tipe == 17 atau sh_tipe == 18) {
+            tautan_section = 1
+        }
+        kalau (sh_tipe == 1879048182 atau sh_tipe == 1879048189) {
+            tautan_section = 1
+        }
+        kalau (sh_tipe == 1879048190 atau sh_tipe == 1879048191) {
+            tautan_section = 1
+        }
+        kalau (tautan_section == 1 dan sh_tautan >= shnum) {
+            balik neg
+        }
+        entsize_harap := 0
+        kalau (sh_tipe == 2 atau sh_tipe == 11 atau sh_tipe == 4) {
+            entsize_harap = 24
+        }
+        kalau (sh_tipe == 9 atau sh_tipe == 6) {
+            entsize_harap = 16
+        }
+        kalau (sh_tipe == 5 atau sh_tipe == 18) {
+            entsize_harap = 4
+        }
+        kalau (sh_tipe == 14 atau sh_tipe == 15 atau sh_tipe == 16 atau sh_tipe == 19) {
+            entsize_harap = 8
+        }
+        kalau (sh_tipe == 1879048191) {
+            entsize_harap = 2
+        }
+        kalau (entsize_harap > 0) {
+            kalau (sh_entsize != entsize_harap atau sh_ukuran % entsize_harap != 0) {
+                balik neg
+            }
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
 
 f ffi_elf_sah(buf: angka, panjang: angka, ars_harapan: angka, out: angka) hasil angka {
     neg := 0 - 1
-    kalau (buf == 0 atau out == 0 atau panjang < 64) {
+    kalau (buf == 0 atau out == 0 atau panjang < 64 atau panjang > 2147483647) {
         balik neg
     }
     kalau (mem::baca_u8(buf, 0) != 127 atau mem::baca_u8(buf, 1) != 69) {
@@ -196,30 +366,63 @@ f ffi_elf_sah(buf: angka, panjang: angka, ars_harapan: angka, out: angka) hasil 
     kalau (e_phnum < 1 atau e_phnum > 128) {
         balik neg
     }
-    kalau (e_phoff < 64 atau e_phoff + e_phnum * 56 > panjang) {
+    kalau (e_entry < 0) {
+        balik neg
+    }
+    kalau (e_phoff < 64 atau e_phoff > panjang - e_phnum * 56) {
+        balik neg
+    }
+    kalau (ffi_elf_section_sah(buf, panjang, e_phoff, e_phnum) < 0) {
         balik neg
     }
 
+    ada_load := 0
     i := 0
     selama (i < e_phnum) {
         ph := e_phoff + i * 56
         p_type := ffi_baca_u32(buf, ph)
         p_flags := ffi_baca_u32(buf, ph + 4)
         p_offset := ffi_baca_u64(buf, ph + 8)
+        p_vaddr := ffi_baca_u64(buf, ph + 16)
+        p_paddr := ffi_baca_u64(buf, ph + 24)
         p_filesz := ffi_baca_u64(buf, ph + 32)
         p_memsz := ffi_baca_u64(buf, ph + 40)
-        kalau (p_type == 1) {
-            kalau (p_filesz > p_memsz) {
-                balik neg
-            }
-            kalau (p_offset + p_filesz > panjang) {
-                balik neg
-            }
-            kalau (bit::and(p_flags, 2) != 0 dan bit::and(p_flags, 1) != 0) {
+        p_align := ffi_baca_u64(buf, ph + 48)
+        kalau (p_offset < 0 atau p_vaddr < 0 atau p_paddr < 0) {
+            balik neg
+        }
+        kalau (p_filesz < 0 atau p_memsz < 0 atau p_align < 0) {
+            balik neg
+        }
+        kalau (p_filesz > p_memsz) {
+            balik neg
+        }
+        kalau (p_filesz > 0) {
+            kalau (p_offset > panjang atau p_filesz > panjang - p_offset) {
                 balik neg
             }
         }
+        kalau (p_type == 2 dan p_filesz % 16 != 0) {
+            balik neg
+        }
+        kalau (p_type == 1) {
+            ada_load = 1
+            kalau (bit::and(p_flags, 2) != 0 dan bit::and(p_flags, 1) != 0) {
+                balik neg
+            }
+            kalau (p_align > 1) {
+                kalau (ffi_pangkat_dua(p_align) == 0) {
+                    balik neg
+                }
+                kalau (p_vaddr % p_align != p_offset % p_align) {
+                    balik neg
+                }
+            }
+        }
         i = i + 1
+    }
+    kalau (ada_load == 0) {
+        balik neg
     }
     w0 := mem::tulis_u64(out, 0, e_type)
     w1 := mem::tulis_u64(out, 8, e_machine)
@@ -231,8 +434,42 @@ f ffi_elf_sah(buf: angka, panjang: angka, ars_harapan: angka, out: angka) hasil 
 
 f ffi_elf_vaddr_ke_offset(buf: angka, panjang: angka, vaddr: angka) hasil angka {
     neg := 0 - 1
+    kalau (buf == 0 atau panjang < 64 atau panjang > 2147483647 atau vaddr < 0) {
+        balik neg
+    }
+    kalau (mem::baca_u8(buf, 0) != 127 atau mem::baca_u8(buf, 1) != 69) {
+        balik neg
+    }
+    kalau (mem::baca_u8(buf, 2) != 76 atau mem::baca_u8(buf, 3) != 70) {
+        balik neg
+    }
+    kalau (mem::baca_u8(buf, 4) != 2 atau mem::baca_u8(buf, 5) != 1) {
+        balik neg
+    }
+    kalau (mem::baca_u8(buf, 6) != 1 atau ffi_baca_u32(buf, 20) != 1) {
+        balik neg
+    }
+    e_type := ffi_baca_u16(buf, 16)
+    e_machine := ffi_baca_u16(buf, 18)
+    kalau (e_type != 2 dan e_type != 3) {
+        balik neg
+    }
+    kalau (e_machine != 62 dan e_machine != 183) {
+        balik neg
+    }
     e_phoff := ffi_baca_u64(buf, 32)
+    e_ehsize := ffi_baca_u16(buf, 52)
+    e_phentsize := ffi_baca_u16(buf, 54)
     e_phnum := ffi_baca_u16(buf, 56)
+    kalau (e_ehsize != 64 atau e_phentsize != 56) {
+        balik neg
+    }
+    kalau (e_phnum < 1 atau e_phnum > 128) {
+        balik neg
+    }
+    kalau (e_phoff < 64 atau e_phoff > panjang - e_phnum * 56) {
+        balik neg
+    }
     i := 0
     selama (i < e_phnum) {
         ph := e_phoff + i * 56
@@ -241,7 +478,19 @@ f ffi_elf_vaddr_ke_offset(buf: angka, panjang: angka, vaddr: angka) hasil angka 
             p_offset := ffi_baca_u64(buf, ph + 8)
             p_vaddr := ffi_baca_u64(buf, ph + 16)
             p_filesz := ffi_baca_u64(buf, ph + 32)
-            kalau (vaddr >= p_vaddr dan vaddr < p_vaddr + p_filesz) {
+            p_memsz := ffi_baca_u64(buf, ph + 40)
+            kalau (p_offset < 0 atau p_vaddr < 0 atau p_filesz < 0 atau p_memsz < 0) {
+                balik neg
+            }
+            kalau (p_filesz > p_memsz) {
+                balik neg
+            }
+            kalau (p_filesz > 0) {
+                kalau (p_offset > panjang atau p_filesz > panjang - p_offset) {
+                    balik neg
+                }
+            }
+            kalau (vaddr >= p_vaddr dan vaddr - p_vaddr < p_filesz) {
                 balik p_offset + vaddr - p_vaddr
             }
         }
@@ -269,20 +518,27 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
     selama (i < e_phnum) {
         ph := e_phoff + i * 56
         kalau (ffi_baca_u32(buf, ph) == 2) {
+            kalau (dyn_off >= 0) {
+                balik neg
+            }
             dyn_off = ffi_baca_u64(buf, ph + 8)
             dyn_filesz = ffi_baca_u64(buf, ph + 32)
         }
         i = i + 1
     }
-    kalau (dyn_off < 0 atau dyn_off + dyn_filesz > panjang) {
+    kalau (dyn_off < 0 atau dyn_filesz < 16 atau dyn_filesz % 16 != 0) {
         balik neg
     }
-    symtab := 0
-    strtab := 0
-    strsz := 0
+    kalau (dyn_off > panjang atau dyn_filesz > panjang - dyn_off) {
+        balik neg
+    }
+    symtab := neg
+    strtab := neg
+    strsz := neg
     hash_off := neg
     gnu_hash_off := neg
     syment := 24
+    ada_syment := 0
     pos := dyn_off
     akhir_dyn := dyn_off + dyn_filesz
     selama (pos + 16 <= akhir_dyn) {
@@ -291,20 +547,37 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
         kalau (tag == 0) {
             pos = akhir_dyn
         } kalau tidak {
-            kalau (tag == 6) { symtab = val }
-            kalau (tag == 5) { strtab = val }
-            kalau (tag == 10) { strsz = val }
-            kalau (tag == 11) { syment = val }
+            kalau (tag == 6) {
+                kalau (symtab >= 0 atau val <= 0) { balik neg }
+                symtab = val
+            }
+            kalau (tag == 5) {
+                kalau (strtab >= 0 atau val <= 0) { balik neg }
+                strtab = val
+            }
+            kalau (tag == 10) {
+                kalau (strsz >= 0 atau val < 1) { balik neg }
+                strsz = val
+            }
+            kalau (tag == 11) {
+                kalau (ada_syment == 1) { balik neg }
+                ada_syment = 1
+                syment = val
+            }
             kalau (tag == 4) {
+                kalau (hash_off >= 0) { balik neg }
                 hash_off = ffi_elf_vaddr_ke_offset(buf, panjang, val)
+                kalau (hash_off < 0) { balik neg }
             }
             kalau (tag == 1879047925) {
+                kalau (gnu_hash_off >= 0) { balik neg }
                 gnu_hash_off = ffi_elf_vaddr_ke_offset(buf, panjang, val)
+                kalau (gnu_hash_off < 0) { balik neg }
             }
             pos = pos + 16
         }
     }
-    kalau (symtab == 0 atau strtab == 0 atau strsz < 1 atau syment != 24) {
+    kalau (symtab <= 0 atau strtab <= 0 atau strsz < 1 atau syment != 24) {
         balik neg
     }
     symtab_off := ffi_elf_vaddr_ke_offset(buf, panjang, symtab)
@@ -312,7 +585,7 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
     kalau (symtab_off < 0 atau strtab_off < 0) {
         balik neg
     }
-    kalau (strtab_off + strsz > panjang) {
+    kalau (strsz > panjang - strtab_off) {
         balik neg
     }
     jumlah_simbol := 0
@@ -369,7 +642,7 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
     kalau (jumlah_simbol < 1 atau jumlah_simbol > 1000000) {
         balik neg
     }
-    kalau (symtab_off + jumlah_simbol * 24 > panjang) {
+    kalau (jumlah_simbol > (panjang - symtab_off) / 24) {
         balik neg
     }
     s := 0
@@ -394,7 +667,7 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
                     }
                 }
             }
-            kalau (cocok == 1) {
+            kalau (cocok == 1 dan st_name + nama_len < strsz) {
                 akhir_nama := mem::baca_u8(buf, strtab_off + st_name + nama_len)
                 kalau (akhir_nama == 0) {
                     w0 := mem::tulis_u64(out, 0, ffi_baca_u64(buf, entri + 8))

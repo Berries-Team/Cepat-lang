@@ -1,0 +1,224 @@
+masukan <arus>
+masukan <mem>
+masukan <bit>
+masukan "../stdlib/berry/kanvas_gambar.vu"
+masukan "../stdlib/berry/komponen_ios.vu"
+masukan "../stdlib/gambar/gambar_cepat.vu"
+masukan "../arsitek-vu/ui-kit/inti/aplikasi/renderer.vu"
+
+f _vdk_app_valid(app: angka) hasil angka {
+    kalau (app <= 0) {
+        balik 0
+    }
+    kalau (mem::baca_u64(app, 0) != 777) {
+        balik 0
+    }
+    balik 1
+}
+
+f _vdk_app_galat(app: angka, kode: angka) hasil angka {
+    balik 0
+}
+
+f vdk_update_dirty_count(app: angka) hasil angka {
+    balik 0
+}
+
+f _vdk_component_ptr(app: angka, id: angka) hasil angka {
+    balik 0
+}
+
+f _vdk_component_terlihat_aktif(app: angka, id: angka) hasil angka {
+    balik 0
+}
+
+f _vdk_state_ptr(app: angka, id: angka) hasil angka {
+    balik 0
+}
+
+f cek(nama: teks, dapat: angka, harap: angka) hasil angka {
+    kalau (dapat != harap) {
+        arus::baris("GAGAL " + nama)
+        arus::baris(dapat)
+        arus::baris(harap)
+        balik 1
+    }
+    arus::baris("lolos " + nama)
+    balik 0
+}
+
+f isi_penanda(ptr: angka, jumlah: angka) hasil angka {
+    i := 0
+    selama (i < jumlah) {
+        w := mem::tulis_u64(ptr, i * 8, 1234567890123456789)
+        i = i + 1
+    }
+    balik 0
+}
+
+f penanda_utuh(ptr: angka, jumlah: angka) hasil angka {
+    i := 0
+    selama (i < jumlah) {
+        kalau (mem::baca_u64(ptr, i * 8) != 1234567890123456789) {
+            balik 0
+        }
+        i = i + 1
+    }
+    balik 1
+}
+
+fu() hasil angka {
+    gagal := 0
+    src := mem::alok(16384)
+    i := 0
+    selama (i < 64 * 64) {
+        w := mem::tulis_u32(src, i * 4, 16909060)
+        i = i + 1
+    }
+    kerja_kecil := mem::alok(128)
+    isi_penanda(kerja_kecil, 16)
+    kotak := mem::alok(32)
+    png := gc_png_sandi_rgba(src, 4, 4, kerja_kecil, kotak)
+    gagal = gagal + cek("png kerja kecil jadi", png != 0, 1)
+    gagal = gagal + cek("png kerja kecil tanda", mem::baca_u8(png, 0), 137)
+    gagal = gagal + cek("png kerja kecil penanda utuh", penanda_utuh(kerja_kecil, 16), 1)
+    n_png := mem::baca_u64(kotak, 8)
+
+    dst := mem::alok(16384)
+    isi_penanda(kerja_kecil, 16)
+    gagal = gagal + cek("resize kerja kecil jadi", gc_resize_bilinear(src, 64, 64, dst, 48, 48, kerja_kecil), 0)
+    gagal = gagal + cek("resize kerja kecil penanda utuh", penanda_utuh(kerja_kecil, 16), 1)
+    gagal = gagal + cek("resize isi dst", mem::baca_u32(dst, 0) != 0, 1)
+
+    sem := mem::alok(16384)
+    isi_penanda(kerja_kecil, 16)
+    gagal = gagal + cek("kabur kerja kecil jadi", gc_kabur_kotak(src, 32, 32, sem, dst, 2, kerja_kecil), 0)
+    gagal = gagal + cek("kabur kerja kecil penanda utuh", penanda_utuh(kerja_kecil, 16), 1)
+
+    palsu := mem::alok(64)
+    isi_penanda(palsu, 8)
+    px_palsu := mem::alok(512)
+    w0 := mem::tulis_u64(palsu, 0, 8)
+    w1 := mem::tulis_u64(palsu, 8, 8)
+    w2 := mem::tulis_u64(palsu, 16, px_palsu)
+    w3 := mem::tulis_u64(palsu, 24, 512)
+    gagal = gagal + cek("kg kepala palsu ditolak", kg_valid(palsu), 0)
+    gagal = gagal + cek("kg palsu gradien ditolak", kg_gradien_v(palsu, 1, 2, 3, 4, 5, 6), 0)
+    gagal = gagal + cek("kg palsu tutup ditolak", kg_tutup(palsu), 0)
+
+    kg := kg_buat(64, 64)
+    gagal = gagal + cek("kg buat sah", kg != 0, 1)
+    ctx := bi_konteks_buka()
+    gagal = gagal + cek("ctx buka sah", ctx != 0, 1)
+    gagal = gagal + cek("ctx kartu sah", berry_kartu(ctx, 120, 60, 16, 0, 1), 1)
+    gagal = gagal + cek("panel kg nol ditolak", kg_gambar_panel(0, 0, 0, ctx), 0)
+    gagal = gagal + cek("panel kg negatif ditolak", kg_gambar_panel(0 - 1, 0, 0, ctx), 0)
+    gagal = gagal + cek("panel sah", kg_gambar_panel(kg, 2, 2, ctx), 1)
+    gagal = gagal + cek("sakelar sah", kg_gambar_sakelar(kg, 2, 2, ctx, 1, 16711680), 1)
+
+    kecil := mem::alok(64)
+    i = 0
+    selama (i < 16) {
+        w := mem::tulis_u32(kecil, i * 4, 4278255360)
+        i = i + 1
+    }
+    dst2 := mem::alok(16)
+    gagal = gagal + cek("setengah sah", gc_resize_setengah(kecil, 4, 4, dst2), 0)
+    gagal = gagal + cek("setengah isi", mem::baca_u32(dst2, 0) != 0, 1)
+    gagal = gagal + cek("setengah ukuran nol ditolak", gc_resize_setengah(kecil, 0, 4, dst2), 0 - 1)
+    gagal = gagal + cek("setengah ukuran negatif ditolak", gc_resize_setengah(kecil, 0 - 4, 4, dst2), 0 - 1)
+    gagal = gagal + cek("setengah ukuran raksasa ditolak", gc_resize_setengah(kecil, 16385, 4, dst2), 0 - 1)
+
+    pool := gc_pool_buat()
+    gagal = gagal + cek("pool buat sah", pool != 0, 1)
+    gagal = gagal + cek("pool sah", gc_pool_sah(pool), 1)
+    gagal = gagal + cek("pool nol ditolak", gc_pool_sah(0), 0)
+    png_pool := gc_png_sandi_rgba_pool(pool, src, 4, 4, kotak)
+    gagal = gagal + cek("png pool sah", png_pool != 0, 1)
+    gagal = gagal + cek("png pool bebas", gc_png_sandi_bebas_pool(pool, png_pool, kotak), 0)
+    gagal = gagal + cek("pool bebas sah", gc_pool_bebas(pool), 0)
+    gagal = gagal + cek("pool bebas ganda ditolak", gc_pool_bebas(pool), 0 - 1)
+
+    app := mem::alok(256)
+    isi_penanda(app, 32)
+    wa0 := mem::tulis_u64(app, 0, 777)
+    wa1 := mem::tulis_u64(app, 88, kg)
+    gagal = gagal + cek("app buat sah", app != 0, 1)
+    gagal = gagal + cek("pixel buffer sah", vdk_app_pixel_buffer(app) != 0, 1)
+    gagal = gagal + cek("pixel buffer app nol", vdk_app_pixel_buffer(0), 0)
+    gagal = gagal + cek("pixel buffer app negatif", vdk_app_pixel_buffer(0 - 1), 0)
+
+    gagal = gagal + cek("panel st negatif ditolak", kg_gambar_panel(kg, 0, 0, 0 - 1), 0)
+    gagal = gagal + cek("panel st nol ditolak", kg_gambar_panel(kg, 0, 0, 0), 0)
+    gagal = gagal + cek("sakelar st negatif ditolak", kg_gambar_sakelar(kg, 0, 0, 0 - 1, 1, 255), 0)
+    gagal = gagal + cek("slider st negatif ditolak", kg_gambar_slider(kg, 0, 0, 0 - 1, 50, 255), 0)
+    gagal = gagal + cek("chip st negatif ditolak", kg_gambar_chip(kg, 0, 0, 0 - 1, 1, 255), 0)
+    gagal = gagal + cek("kartu st negatif ditolak", berry_kartu(0 - 1, 120, 60, 16, 0, 1), 0)
+    gagal = gagal + cek("folder st negatif ditolak", berry_folder(0 - 1, 0, 1), 0)
+    gagal = gagal + cek("composer st negatif ditolak", berry_composer(0 - 1, 400, 0, 1), 0)
+    gagal = gagal + cek("ctx tutup negatif ditolak", bi_konteks_tutup(0 - 1), 0 - 1)
+    gagal = gagal + cek("ctx tutup nol ditolak", bi_konteks_tutup(0), 0 - 1)
+
+    gagal = gagal + cek("pool negatif ditolak", gc_pool_sah(0 - 1), 0)
+    gagal = gagal + cek("pool bebas negatif ditolak", gc_pool_bebas(0 - 1), 0 - 1)
+    gagal = gagal + cek("setengah src nol ditolak", gc_resize_setengah(0, 16, 16, dst2), 0 - 1)
+    gagal = gagal + cek("setengah src negatif ditolak", gc_resize_setengah(0 - 1, 16, 16, dst2), 0 - 1)
+    gagal = gagal + cek("setengah dst nol ditolak", gc_resize_setengah(kecil, 16, 16, 0), 0 - 1)
+    gagal = gagal + cek("resize src negatif ditolak", gc_resize_bilinear(0 - 1, 64, 64, dst, 48, 48, kerja_kecil), 0 - 1)
+    gagal = gagal + cek("resize dst negatif ditolak", gc_resize_bilinear(src, 64, 64, 0 - 1, 48, 48, kerja_kecil), 0 - 1)
+    gagal = gagal + cek("resize kerja negatif ditolak", gc_resize_bilinear(src, 64, 64, dst, 48, 48, 0 - 1), 0 - 1)
+    gagal = gagal + cek("kabur src negatif ditolak", gc_kabur_kotak(0 - 1, 32, 32, sem, dst, 2, kerja_kecil), 0 - 1)
+    gagal = gagal + cek("kabur kerja negatif ditolak", gc_kabur_kotak(src, 32, 32, sem, dst, 2, 0 - 1), 0 - 1)
+    gagal = gagal + cek("png src negatif ditolak", gc_png_sandi_rgba(0 - 1, 4, 4, kerja_kecil, kotak), 0)
+    gagal = gagal + cek("png kerja negatif ditolak", gc_png_sandi_rgba(src, 4, 4, 0 - 1, kotak), 0)
+    gagal = gagal + cek("png kotak negatif ditolak", gc_png_sandi_rgba(src, 4, 4, kerja_kecil, 0 - 1), 0)
+    gagal = gagal + cek("png buka pool negatif ditolak", gc_png_buka_pool(0 - 1, src, 64, kotak), 0)
+    gagal = gagal + cek("png bebas kotak negatif ditolak", gc_png_bebas(0 - 1), 0 - 1)
+
+    canvas_asli := mem::baca_u64(app, 88)
+    wc0 := mem::tulis_u64(app, 88, 0)
+    gagal = gagal + cek("pixel buffer canvas nol", vdk_app_pixel_buffer(app), 0)
+    wc1 := mem::tulis_u64(app, 88, 0 - 1)
+    gagal = gagal + cek("pixel buffer canvas negatif", vdk_app_pixel_buffer(app), 0)
+    wc2 := mem::tulis_u64(app, 88, canvas_asli)
+    gagal = gagal + cek("pixel buffer canvas pulih", vdk_app_pixel_buffer(app) != 0, 1)
+    at := mem::bebas(app, 256)
+
+    gagal = gagal + cek("ctx tutup sah", bi_konteks_tutup(ctx), 0)
+    gagal = gagal + cek("ctx tutup ganda ditolak", bi_konteks_tutup(ctx), 0 - 1)
+    gagal = gagal + cek("kg tutup sah", kg_tutup(kg), 1)
+    gagal = gagal + cek("kg tutup ganda ditolak", kg_tutup(kg), 0)
+
+    kerja_besar := mem::alok(16384)
+    gagal = gagal + cek("png kap kecil ditolak", gc_png_sandi_rgba_kap(src, 4, 4, kerja_besar, 64, kotak), 0)
+    png_kap := gc_png_sandi_rgba_kap(src, 4, 4, kerja_besar, 16384, kotak)
+    gagal = gagal + cek("png kap cukup sah", png_kap != 0, 1)
+    n_png_kap := mem::baca_u64(kotak, 8)
+    gagal = gagal + cek("resize kap kecil ditolak", gc_resize_bilinear_kap(src, 64, 64, dst, 48, 48, kerja_besar, 383), 0 - 1)
+    gagal = gagal + cek("resize kap cukup sah", gc_resize_bilinear_kap(src, 64, 64, dst, 48, 48, kerja_besar, 384), 0)
+    gagal = gagal + cek("kabur kap kecil ditolak", gc_kabur_kotak_kap(src, 32, 32, sem, dst, 2, kerja_besar, 255), 0 - 1)
+    gagal = gagal + cek("kabur kap cukup sah", gc_kabur_kotak_kap(src, 32, 32, sem, dst, 2, kerja_besar, 256), 0)
+    st_manual := mem::alok(160)
+    isi_penanda(st_manual, 20)
+    gagal = gagal + cek("st manual kartu sah", berry_kartu(st_manual, 120, 60, 16, 0, 1), 1)
+    bp0 := mem::bebas(png, n_png)
+    bp1 := mem::bebas(src, 16384)
+    bp2 := mem::bebas(dst, 16384)
+    bp3 := mem::bebas(sem, 16384)
+    bp4 := mem::bebas(kecil, 64)
+    bp5 := mem::bebas(dst2, 16)
+    bp6 := mem::bebas(kerja_kecil, 128)
+    bp7 := mem::bebas(kotak, 32)
+    bp8 := mem::bebas(palsu, 64)
+    bp9 := mem::bebas(px_palsu, 512)
+    bp10 := mem::bebas(png_kap, n_png_kap)
+    bp11 := mem::bebas(kerja_besar, 16384)
+    bp12 := mem::bebas(st_manual, 160)
+    kalau (gagal == 0) {
+        arus::baris("[OK] celah kanvas kg gc")
+        balik 0
+    }
+    arus::baris("[GAGAL] celah kanvas kg gc")
+    arus::baris(gagal)
+    balik 1
+}

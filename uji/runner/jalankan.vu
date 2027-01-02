@@ -2983,7 +2983,9 @@ f suite_registry() hasil teks {
     rc_ver := perintah_rc(reg + " verifikasi-indeks" + verif + " --direktori " + td + "/registry --state " + td + "/state.txt", log)
     rc_pin_salah := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin 0000000000000000000000000000000000000000000000000000000000000000", log)
     rc_idx2 := perintah_rc(reg + " buat-indeks --direktori " + td + "/registry --nama-registry uji-lokal --urutan 2 --keluar " + td + "/indeks2.txt --keystore " + td + "/kunci.keystore --passphrase-file " + td + "/passphrase.txt", log)
-    rc_ver2 := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/registry/indeks.txt --pubkey " + td + "/kunci.pub --pin " + saring_kutip_shell(pin) + " --state " + td + "/state.txt", log)
+    rc_ver2 := perintah_rc(reg + " verifikasi-indeks --indeks " + td + "/indeks2.txt --pubkey " + td + "/kunci.pub --pin " + saring_kutip_shell(pin) + " --state " + td + "/state.txt", log)
+    rc_sebelum_commit := perintah_rc(reg + " verifikasi-indeks" + verif + " --state " + td + "/state.txt", log)
+    rc_pasang2 := perintah_rc(env + reg + " pasang-lokal --indeks " + td + "/indeks2.txt --pubkey " + td + "/kunci.pub --pin " + saring_kutip_shell(pin) + " --state " + td + "/state.txt --direktori " + td + "/registry --nama halo", log)
     rc_rollback := perintah_rc(reg + " verifikasi-indeks" + verif + " --state " + td + "/state.txt", log)
     indeks_asli := berkas::baca(td + "/registry/indeks.txt")
     indeks_ubah := ganti_teks(indeks_asli, "1.2.3", "9.9.9")
@@ -2991,7 +2993,7 @@ f suite_registry() hasil teks {
     rc_ubah := perintah_rc(reg + " verifikasi-indeks" + verif, log)
     w_pulih := berkas::tulis(td + "/registry/indeks.txt", indeks_asli)
     ok_idx := 0
-    kalau (rc_idx == 0 dan rc_ver == 0 dan rc_pin_salah != 0 dan rc_idx2 == 0 dan rc_ver2 == 0 dan rc_rollback != 0 dan rc_ubah != 0) {
+    kalau (rc_idx == 0 dan rc_ver == 0 dan rc_pin_salah != 0 dan rc_idx2 == 0 dan rc_ver2 == 0 dan rc_sebelum_commit == 0 dan rc_pasang2 == 0 dan rc_rollback != 0 dan rc_ubah != 0) {
         ok_idx = 1
     }
     lolos = lolos + cek_cetak("registry indeks pin rollback ubahan", ok_idx)
@@ -3022,6 +3024,26 @@ f suite_registry() hasil teks {
     }
     lolos = lolos + cek_cetak("registry pasang lokal dispatch", ok_pasang)
     kalau (ok_pasang == 0) { gagal = gagal + 1 }
+    rc_pack_beta := perintah_rc(env + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " pack " + saring_kutip_shell(td_abs + "/sumber-paket") + " halo 1.2.3-beta halo utama.sh " + saring_kutip_shell(td_abs + "/kunci.pem") + " " + saring_kutip_shell(td_abs + "/halo-1.2.3-beta.vpkg"), log)
+    rc_downgrade_beta := perintah_rc(env2 + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/halo-1.2.3-beta.vpkg"), log)
+    buat_dir_rekursif(kode_arsitektur(), td + "/proj")
+    buat_dir_rekursif(kode_arsitektur(), td + "/repo/halo")
+    rc_salin_repo := sistem::jalankan("cp " + td + "/halo-1.2.3.vpkg " + td + "/repo/halo/1.2.3.vpkg")
+    rc_sha_halo := jalankan_tangkap("sha256sum " + td + "/halo-1.2.3.vpkg | cut -d' ' -f1", "sementara/uji-sha-halo.log")
+    sha_halo := pangkas(berkas::baca("sementara/uji-sha-halo.log"))
+    w_main := berkas::tulis(td + "/proj/main.vu", "masukan halo\n")
+    w_pin := berkas::tulis(td + "/proj/paket.pin", "halo 1.2.3 " + sha_halo + "\n")
+    env_auto := "BERRIES_HOME=" + saring_kutip_shell(td_abs + "/home-auto") + " BERRIES_PUBKEY=" + saring_kutip_shell(td_abs + "/kunci.pub") + " BERRIES_PUBKEY_SHA256=" + saring_kutip_shell(pin) + " "
+    rc_pasang_beta := perintah_rc(env_auto + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " install " + saring_kutip_shell(td_abs + "/halo-1.2.3-beta.vpkg"), log)
+    rc_auto := perintah_rc(env_auto + "BERRIES_AUTO_RESOLVE=1 BERRIES_ALLOW_FILE=1 BERRIES_REPO_URL=" + saring_kutip_shell("file://" + td_abs + "/repo") + " " + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " auto-resolve " + saring_kutip_shell(td_abs + "/proj/main.vu") + " " + q + q + " " + saring_kutip_shell(td_abs + "/kunci.pub"), log)
+    rc_dispatch_auto := perintah_rc(env_auto + saring_kutip_shell(akar + "/bin/br-pkg-" + akhiran_ars()) + " dispatch halo", "sementara/uji-dispatch-auto.log")
+    isi_dispatch_auto := berkas::baca("sementara/uji-dispatch-auto.log")
+    ok_versi := 0
+    kalau (rc_pack_beta == 0 dan rc_downgrade_beta != 0 dan rc_pasang_beta == 0 dan rc_auto == 0 dan rc_dispatch_auto == 0 dan berisi(isi_dispatch_auto, "HALO_PAKET") != 0) {
+        ok_versi = 1
+    }
+    lolos = lolos + cek_cetak("registry prerelease downgrade pin auto-resolve", ok_versi)
+    kalau (ok_versi == 0) { gagal = gagal + 1 }
     balik hasil_dari(lolos, gagal, 0)
 }
 

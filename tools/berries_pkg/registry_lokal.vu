@@ -3187,6 +3187,9 @@ f sah_versi(s: teks) hasil angka {
             kalau (teks::panjang(sufiks) == 0) {
                 balik 0
             }
+            kalau (mulai_dengan(sufiks, ".") == 1 atau berakhir_dengan(sufiks, ".") == 1 atau ada_sub(sufiks, "..") == 1) {
+                balik 0
+            }
             j := 0
             selama (j < teks::panjang(sufiks)) {
                 c := teks::byte_di(sufiks, j)
@@ -3978,6 +3981,191 @@ f jumlah_bidang(s: teks) hasil angka {
     balik hitung
 }
 
+f identitas_state(pin: teks, nama_registry: teks) hasil teks {
+    balik kripto::sha256(pin + "|" + nama_registry)
+}
+
+f jalur_state_efektif(ars: angka, state_path: teks, pin: teks, nama_registry: teks, buat_dir: angka) hasil teks {
+    kalau (state_path != "") {
+        balik state_path
+    }
+    home := env_ambil(ars, "HOME")
+    kalau (home == "" atau mulai_dengan(home, "/") == 0) {
+        balik gagal_teks("state anti rollback persisten butuh HOME absolut atau --state")
+    }
+    dir_state := gabung_jalur(normalisasi_jalur(home), ".berries")
+    kalau (buat_dir == 1) {
+        rc_ds := mkdir_p(ars, dir_state, 448)
+        kalau (rc_ds != 0 atau adalah_symlink(ars, dir_state) == 1) {
+            balik gagal_teks("direktori state anti rollback tidak sah")
+        }
+        cm_ds := chmod_jalur(ars, dir_state, 448)
+    }
+    balik gabung_jalur(dir_state, "state-registry-" + potong_aman(identitas_state(pin, nama_registry), 0, 32) + ".txt")
+}
+
+f bidang_spasi_state(baris: teks, nomor: angka) hasil teks {
+    pos := 0
+    idx := 0
+    n := teks::panjang(baris)
+    selama (pos < n) {
+        selama (pos < n dan teks::byte_di(baris, pos) == 32) {
+            pos = pos + 1
+        }
+        awal := pos
+        selama (pos < n dan teks::byte_di(baris, pos) != 32) {
+            pos = pos + 1
+        }
+        kalau (idx == nomor) {
+            balik potong_aman(baris, awal, pos)
+        }
+        idx = idx + 1
+    }
+    balik ""
+}
+
+f jumlah_bidang_spasi(baris: teks) hasil angka {
+    hitung := 0
+    pos := 0
+    n := teks::panjang(baris)
+    selama (pos < n) {
+        selama (pos < n dan teks::byte_di(baris, pos) == 32) {
+            pos = pos + 1
+        }
+        kalau (pos < n) {
+            hitung = hitung + 1
+            selama (pos < n dan teks::byte_di(baris, pos) != 32) {
+                pos = pos + 1
+            }
+        }
+    }
+    balik hitung
+}
+
+f baca_state(ars: angka, state_efektif: teks, identitas: teks, boleh_lama: angka) hasil teks {
+    kalau (ada_path(ars, state_efektif) == 0) {
+        balik "|" + nl_teks()
+    }
+    kalau (adalah_reguler(ars, state_efektif) == 0) {
+        balik gagal_teks("berkas state anti rollback tidak sah")
+    }
+    isi := baca_berkas_aman(ars, state_efektif, 65536)
+    kalau (adalah_gagal(isi) == 1) {
+        balik gagal_teks("berkas state anti rollback menyimpang")
+    }
+    sendiri := "|"
+    lain := ""
+    terlihat := nl_teks()
+    jumlah := jumlah_baris(isi)
+    idx := 0
+    selama (idx < jumlah) {
+        baris := pangkas(ambil_baris(isi, idx))
+        kalau (baris != "") {
+            bidang := jumlah_bidang_spasi(baris)
+            kalau (bidang == 2) {
+                kalau (boleh_lama == 0) {
+                    balik gagal_teks("berkas state anti rollback lama tanpa identitas registry ditolak")
+                }
+                urutan_lama_s := bidang_spasi_state(baris, 0)
+                hash_lama := bidang_spasi_state(baris, 1)
+                kalau (sah_angka(urutan_lama_s, 0) == 0 atau teks::panjang(urutan_lama_s) > 12 atau sah_hex64(hash_lama) == 0) {
+                    balik gagal_teks("berkas state anti rollback menyimpang")
+                }
+                kalau (sendiri != "|") {
+                    balik gagal_teks("berkas state anti rollback menyimpang")
+                }
+                sendiri = urutan_lama_s + "|" + hash_lama
+            }
+            kalau (bidang == 3) {
+                id_baris := bidang_spasi_state(baris, 0)
+                urutan_baris := bidang_spasi_state(baris, 1)
+                hash_baris := bidang_spasi_state(baris, 2)
+                kalau (sah_hex64(id_baris) == 0 atau sah_angka(urutan_baris, 0) == 0 atau teks::panjang(urutan_baris) > 12 atau sah_hex64(hash_baris) == 0) {
+                    balik gagal_teks("berkas state anti rollback menyimpang")
+                }
+                kalau (ada_sub(terlihat, nl_teks() + id_baris + nl_teks()) == 1) {
+                    balik gagal_teks("berkas state anti rollback menyimpang")
+                }
+                terlihat = terlihat + id_baris + nl_teks()
+                kalau (id_baris == identitas) {
+                    kalau (sendiri != "|") {
+                        balik gagal_teks("berkas state anti rollback menyimpang")
+                    }
+                    sendiri = urutan_baris + "|" + hash_baris
+                }
+                kalau (id_baris != identitas) {
+                    lain = lain + baris + nl_teks()
+                }
+            }
+            kalau (bidang != 2 dan bidang != 3) {
+                balik gagal_teks("berkas state anti rollback menyimpang")
+            }
+        }
+        idx = idx + 1
+    }
+    balik sendiri + nl_teks() + lain
+}
+
+f cek_state_rollback(state_baca: teks, urutan: angka, hash_indeks: teks) hasil teks {
+    kepala := ambil_baris(state_baca, 0)
+    urutan_lama_s := bidang_simbol(kepala, 0)
+    hash_lama := bidang_simbol(kepala, 1)
+    kalau (urutan_lama_s == "") {
+        balik ""
+    }
+    urutan_lama := urai_angka(urutan_lama_s)
+    kalau (urutan < urutan_lama) {
+        balik gagal_teks("urutan indeks mundur rollback ditolak")
+    }
+    kalau (urutan == urutan_lama dan hash_indeks != hash_lama) {
+        balik gagal_teks("urutan sama tetapi indeks berbeda ditolak")
+    }
+    balik ""
+}
+
+f commit_state(ars: angka, state_path: teks, pin: teks, nama_registry: teks, urutan_s: teks, hash_indeks: teks) hasil teks {
+    state_efektif := jalur_state_efektif(ars, state_path, pin, nama_registry, 1)
+    kalau (adalah_gagal(state_efektif) == 1) {
+        balik state_efektif
+    }
+    dir_state := dir_dari(state_efektif)
+    kalau (dir_state == "") {
+        dir_state = "."
+    }
+    rc_mds := mkdir_p(ars, dir_state, 448)
+    fd_kunci_state := kunci_dir(ars, dir_state)
+    kalau (fd_kunci_state < 0) {
+        balik gagal_teks("gagal mengunci state anti rollback")
+    }
+    boleh_lama := 0
+    kalau (state_path == "") {
+        boleh_lama = 1
+    }
+    identitas := identitas_state(pin, nama_registry)
+    state_baca := baca_state(ars, state_efektif, identitas, boleh_lama)
+    kalau (adalah_gagal(state_baca) == 1) {
+        balik state_baca
+    }
+    cek := cek_state_rollback(state_baca, urai_angka(urutan_s), hash_indeks)
+    kalau (adalah_gagal(cek) == 1) {
+        balik cek
+    }
+    kepala := ambil_baris(state_baca, 0)
+    lain := potong_aman(state_baca, teks::panjang(kepala) + 1, teks::panjang(state_baca))
+    isi_baru := lain + identitas + " " + urutan_s + " " + hash_indeks + nl_teks()
+    tmp_state := state_efektif + ".tmp-" + kripto::hex_encode(kripto::acak_byte(6))
+    w_state := tulis_baru_aman(ars, tmp_state, isi_baru, 384)
+    kalau (w_state != 0) {
+        balik gagal_teks("gagal menulis state anti rollback")
+    }
+    rc_state := rename_jalur(ars, tmp_state, state_efektif)
+    kalau (rc_state != 0) {
+        u_state := unlink_jalur(ars, tmp_state, 0)
+        balik gagal_teks("gagal menulis state anti rollback")
+    }
+    balik ""
+}
+
 f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks, state_path: teks, direktori: teks) hasil teks {
     kalau (cek_pin(ars, pubkey_path, pin) == 0) {
         balik gagal_teks("sidik jari kunci publik tidak cocok dengan pin ditolak")
@@ -4002,50 +4190,21 @@ f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks,
     urutan_s := bidang_simbol(kepala, 1)
     urutan := urai_angka(urutan_s)
     hash_indeks := kripto::sha256(data)
-    state_efektif := state_path
-    kalau (state_efektif == "") {
-        home := env_ambil(ars, "HOME")
-        kalau (home == "" atau mulai_dengan(home, "/") == 0) {
-            balik gagal_teks("state anti rollback persisten butuh HOME absolut atau --state")
-        }
-        dir_state := gabung_jalur(normalisasi_jalur(home), ".berries")
-        rc_ds := mkdir_p(ars, dir_state, 448)
-        kalau (rc_ds != 0 atau adalah_symlink(ars, dir_state) == 1) {
-            balik gagal_teks("direktori state anti rollback tidak sah")
-        }
-        cm_ds := chmod_jalur(ars, dir_state, 448)
-        state_efektif = gabung_jalur(dir_state, "state-registry-" + potong_aman(kripto::sha256(pin + "|" + nama_registry), 0, 32) + ".txt")
+    state_efektif := jalur_state_efektif(ars, state_path, pin, nama_registry, 0)
+    kalau (adalah_gagal(state_efektif) == 1) {
+        balik state_efektif
     }
-    dir_state2 := dir_dari(state_efektif)
-    kalau (dir_state2 == "") {
-        dir_state2 = "."
+    boleh_lama := 0
+    kalau (state_path == "") {
+        boleh_lama = 1
     }
-    rc_mds := mkdir_p(ars, dir_state2, 448)
-    fd_kunci_state := kunci_dir(ars, dir_state2)
-    kalau (fd_kunci_state < 0) {
-        balik gagal_teks("gagal mengunci state anti rollback")
+    state_baca := baca_state(ars, state_efektif, identitas_state(pin, nama_registry), boleh_lama)
+    kalau (adalah_gagal(state_baca) == 1) {
+        balik state_baca
     }
-    kalau (ada_path(ars, state_efektif) == 1) {
-        kalau (adalah_reguler(ars, state_efektif) == 0) {
-            balik gagal_teks("berkas state anti rollback tidak sah")
-        }
-        isi_state := pangkas(baca_berkas_aman(ars, state_efektif, 4096))
-        spasi := cari_sub(isi_state, " ", 0)
-        kalau (spasi < 0) {
-            balik gagal_teks("berkas state anti rollback menyimpang")
-        }
-        urutan_lama_s := potong_aman(isi_state, 0, spasi)
-        hash_lama := pangkas(potong_aman(isi_state, spasi + 1, teks::panjang(isi_state)))
-        kalau (sah_angka(urutan_lama_s, 0) == 0 atau sah_hex64(hash_lama) == 0) {
-            balik gagal_teks("berkas state anti rollback menyimpang")
-        }
-        urutan_lama := urai_angka(urutan_lama_s)
-        kalau (urutan < urutan_lama) {
-            balik gagal_teks("urutan indeks mundur rollback ditolak")
-        }
-        kalau (urutan == urutan_lama dan hash_indeks != hash_lama) {
-            balik gagal_teks("urutan sama tetapi indeks berbeda ditolak")
-        }
+    cek_state := cek_state_rollback(state_baca, urutan, hash_indeks)
+    kalau (adalah_gagal(cek_state) == 1) {
+        balik cek_state
     }
     entri := potong_aman(urai, teks::panjang(kepala) + 1, teks::panjang(urai))
     kalau (direktori != "") {
@@ -4085,18 +4244,9 @@ f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks,
             idx = idx + 1
         }
     }
-    tmp_state := state_efektif + ".tmp-" + kripto::hex_encode(kripto::acak_byte(6))
-    w_state := tulis_baru_aman(ars, tmp_state, urutan_s + " " + hash_indeks + nl_teks(), 384)
-    kalau (w_state != 0) {
-        balik gagal_teks("gagal menulis state anti rollback")
-    }
-    rc_state := rename_jalur(ars, tmp_state, state_efektif)
-    kalau (rc_state != 0) {
-        u_state := unlink_jalur(ars, tmp_state, 0)
-        balik gagal_teks("gagal menulis state anti rollback")
-    }
     balik nama_registry + "|" + urutan_s + "|" + hash_indeks + nl_teks() + entri
 }
+
 
 f buat_lock(verifikasi: teks, pilihan: teks) hasil teks {
     kepala := ambil_baris(verifikasi, 0)
@@ -4531,6 +4681,10 @@ fu() hasil angka {
         rc5 := sistem::jalankan(cmd)
         kalau (rc5 != 0) {
             balik galat("pemasangan paket lokal gagal di br_pkg_install")
+        }
+        hasil_commit := commit_state(ars, cari_pilihan("--state"), pin, bidang_simbol(kepala4, 0), bidang_simbol(kepala4, 1), bidang_simbol(kepala4, 2))
+        kalau (adalah_gagal(hasil_commit) == 1) {
+            balik galat(pesan_gagal(hasil_commit))
         }
         arus::baris("OK terpasang dari registry lokal " + nama_paket + " " + versi_terpilih)
         balik 0
