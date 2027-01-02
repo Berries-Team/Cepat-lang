@@ -2567,6 +2567,46 @@ f sql3_buka_teks_dalam(gadai baca isi: teks, izinkan_wal: angka) hasil angka {
         wk := mem::tulis_u8(kunjung, i, 0)
         i = i + 1
     }
+    trunk := trunk_bebas
+    bebas_total := 0
+    bebas_gagal := 0
+    selama (trunk != 0 dan bebas_gagal == 0) {
+        kalau (trunk < 2 atau trunk > halaman_total atau mem::baca_u8(kunjung, trunk) != 0) {
+            bebas_gagal = 1
+        } kalau tidak {
+            wt := mem::tulis_u8(kunjung, trunk, 1)
+            bebas_total = bebas_total + 1
+            basis_trunk := (trunk - 1) * ukuran
+            berikut_trunk := sql3_baca_u32be(src, basis_trunk)
+            daun_jml := sql3_baca_u32be(src, basis_trunk + 4)
+            kalau (daun_jml > (usable - 8) / 4) {
+                bebas_gagal = 1
+            }
+            j := 0
+            selama (j < daun_jml dan bebas_gagal == 0) {
+                daun := sql3_baca_u32be(src, basis_trunk + 8 + j * 4)
+                kalau (daun < 2 atau daun > halaman_total atau mem::baca_u8(kunjung, daun) != 0) {
+                    bebas_gagal = 1
+                } kalau tidak {
+                    wd := mem::tulis_u8(kunjung, daun, 1)
+                    bebas_total = bebas_total + 1
+                }
+                j = j + 1
+            }
+            trunk = berikut_trunk
+        }
+        kalau (bebas_total > jml_bebas) {
+            bebas_gagal = 1
+        }
+    }
+    kalau (bebas_total != jml_bebas) {
+        bebas_gagal = 1
+    }
+    kalau (bebas_gagal == 1) {
+        bk0 := mem::bebas(kunjung, halaman_total + 2)
+        b0 := mem::bebas(src, n + 1)
+        balik 0
+    }
     hitung := mem::alok(8)
     kalau (hitung == 0) {
         bk := mem::bebas(kunjung, halaman_total + 2)
@@ -2811,6 +2851,7 @@ f sql3_buka_teks_wal(gadai baca isi: teks, gadai baca wal: teks) hasil angka {
     commit_pos := 32
     commit_halaman := 0
     lanjut := 1
+    wal_rusak := 0
     selama (lanjut == 1 dan pos + 24 + ukuran <= wal_pjg) {
         pgno := sql3_baca_u32be(wal_src, pos)
         commit := sql3_baca_u32be(wal_src, pos + 4)
@@ -2824,10 +2865,12 @@ f sql3_buka_teks_wal(gadai baca isi: teks, gadai baca wal: teks) hasil angka {
             frame_s2 := mem::baca_u64(kotak, 8)
             kalau (frame_s1 != sql3_baca_u32be(wal_src, pos + 16) atau frame_s2 != sql3_baca_u32be(wal_src, pos + 20)) {
                 lanjut = 0
+                wal_rusak = 1
             }
         }
         kalau (lanjut == 1 dan pgno == 0) {
             lanjut = 0
+            wal_rusak = 1
         }
         kalau (lanjut == 1) {
             pos = pos + 24 + ukuran
@@ -2837,13 +2880,49 @@ f sql3_buka_teks_wal(gadai baca isi: teks, gadai baca wal: teks) hasil angka {
             }
         }
     }
+    kalau (lanjut == 1 dan pos < wal_pjg) {
+        wal_rusak = 1
+    }
+    kalau (wal_rusak == 1) {
+        bk7 := mem::bebas(kotak, 16)
+        bw7 := mem::bebas(wal_src, wal_pjg + 1)
+        balik 0
+    }
     kalau (commit_halaman == 0) {
         bk1 := mem::bebas(kotak, 16)
         bw2 := mem::bebas(wal_src, wal_pjg + 1)
+        kalau (wal_pjg > 32) {
+            balik 0
+        }
         kalau (isi_pjg == 0) {
             balik sql3_buat()
         }
         balik sql3_buka_teks_dalam(gadai baca isi, 1)
+    }
+    ctr_isi := 0
+    kalau (isi_pjg >= 28) {
+        ctr_isi = teks::byte_di(gadai baca isi, 24) * 16777216 + teks::byte_di(gadai baca isi, 25) * 65536 + teks::byte_di(gadai baca isi, 26) * 256 + teks::byte_di(gadai baca isi, 27)
+    }
+    ctr_wal_terakhir := 0
+    wal_basi := 0
+    pos3 := 32
+    selama (pos3 < commit_pos dan wal_basi == 0) {
+        kalau (sql3_baca_u32be(wal_src, pos3) == 1) {
+            ctr_frame := sql3_baca_u32be(wal_src, pos3 + 48)
+            kalau (isi_pjg > 0 dan ctr_frame <= ctr_isi) {
+                wal_basi = 1
+            }
+            kalau (ctr_frame < ctr_wal_terakhir) {
+                wal_basi = 1
+            }
+            ctr_wal_terakhir = ctr_frame
+        }
+        pos3 = pos3 + 24 + ukuran
+    }
+    kalau (wal_basi == 1) {
+        bk6 := mem::bebas(kotak, 16)
+        bw6 := mem::bebas(wal_src, wal_pjg + 1)
+        balik 0
     }
     overlay_pjg := commit_halaman * ukuran
     kalau (overlay_pjg > 268435456 atau overlay_pjg < ukuran) {
