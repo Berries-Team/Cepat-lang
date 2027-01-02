@@ -2102,6 +2102,27 @@ f apakah_bentuk_field_teks(gadai baca k: KeadaanELF, gadai baca snama: teks, gad
   balik salah
 }
 
+f apakah_bentuk_field_desimal(gadai baca k: KeadaanELF, gadai baca snama: teks, gadai baca fnama: teks) hasil logika {
+  cari := "%" + snama + "." + fnama + "%"
+  cn := teks::panjang(gadai baca cari)
+  sn := teks::panjang(gadai baca k.st_fields)
+  i := 0
+  selama (i + cn <= sn) {
+    kalau (teks::byte_di(gadai baca k.st_fields, i) == 37) {
+      kalau (cocok_di(gadai baca k.st_fields, i + 0, gadai baca cari)) {
+        balik benar
+      }
+      i = i + 1
+      selama (i < sn dan teks::byte_di(gadai baca k.st_fields, i) != 37) {
+        i = i + 1
+      }
+    } kalau tidak {
+      i = i + 1
+    }
+  }
+  balik salah
+}
+
 f apakah_bentuk(gadai baca k: KeadaanELF, gadai baca nama: teks) hasil logika {
   balik cari_entri(gadai baca k.st_fields, gadai baca nama, 58) >= 0
 }
@@ -4050,6 +4071,13 @@ f rhs_desimal_awal(gadai baca k: KeadaanELF, gadai baca s: teks, n: angka, mulai
     }
     kalau (apakah_desimal(gadai baca k, gadai baca w)) {
       balik benar
+    }
+    kalau (e < n dan teks::byte_di(gadai baca s, e) == 46) {
+      ef_awal := baca_kata(gadai baca s, n + 0, e + 1)
+      fnm_awal := teks::potong(gadai baca s, e + 1, ef_awal)
+      kalau (apakah_bentuk_field_desimal(gadai baca k, gadai baca cari_var_bentuk(gadai baca k, gadai baca w), gadai baca fnm_awal)) {
+        balik benar
+      }
     }
     kalau (cari_fn_ret(gadai baca k, gadai baca w) == "desimal") {
       balik benar
@@ -6603,6 +6631,7 @@ f emit_atom_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
           fidx := cari_field_idx(gadai baca k, gadai baca snm, gadai baca fnm)
           kalau (fidx >= 0) {
             emit_ldr_field(gadai ubah k, 0, 0, fidx + 0)
+            k.expr_desimal = apakah_bentuk_field_desimal(gadai baca k, gadai baca snm, gadai baca fnm)
           } kalau tidak {
             diag_cetak(gadai baca s, i + 0, "VUE015", "field tidak dikenal: " + nama + "." + fnm, "periksa nama variabel bentuk dan field-nya.")
             k.galat = k.galat + 1
@@ -6929,8 +6958,20 @@ f emit_kali_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai:
 }
 
 f emit_tambah_dasar(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka, mulai: angka) hasil angka {
-  i := emit_kali_dasar(gadai ubah k, gadai baca s, n + 0, mulai + 0)
+  j_u := lewati_h(gadai baca s, n + 0, mulai + 0)
+  mulai_u := mulai
+  neg_des := salah
+  kalau (j_u < n dan teks::byte_di(gadai baca s, j_u) == 45 dan rhs_desimal_awal(gadai baca k, gadai baca s, n + 0, j_u + 1)) {
+    neg_des = benar
+    mulai_u = j_u + 1
+  }
+  i := emit_kali_dasar(gadai ubah k, gadai baca s, n + 0, mulai_u + 0)
   lhs_des := k.expr_desimal
+  kalau (neg_des) {
+    emit_mov_imm64(gadai ubah k, 1, 2147483648)
+    emit_op(gadai ubah k, 3389063168)
+    lhs_des = benar
+  }
   i = lewati_h(gadai baca s, n + 0, i + 0)
   lagi := benar
   selama (i < n dan lagi) {
@@ -11455,6 +11496,9 @@ f proses_baris(gadai ubah k: KeadaanELF, gadai baca s: teks, n: angka) hasil nol
               ft := teks::potong(gadai baca s, jt, et)
               kalau (ft == "teks") {
                 k.st_fields = k.st_fields + "#" + snama + "." + fn + "#"
+              }
+              kalau (ft == "desimal") {
+                k.st_fields = k.st_fields + "%" + snama + "." + fn + "%"
               }
               j = et
             }
