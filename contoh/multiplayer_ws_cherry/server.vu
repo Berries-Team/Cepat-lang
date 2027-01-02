@@ -57,10 +57,15 @@ f srv_slot_bebas(h: angka) hasil angka {
 
 f srv_slot_reset(h: angka, i: angka) hasil angka {
     dasar := srv_slot_dasar(i)
+    rakit := mem::baca_u64(h, dasar + 32)
+    kalau (rakit != 0) {
+        bebas_rakit := situs_ws_rakit_bebas(rakit)
+    }
     w0 := mem::tulis_u64(h, dasar, 0 - 1)
     w1 := mem::tulis_u64(h, dasar + 8, 0 - 1)
     w2 := mem::tulis_u64(h, dasar + 16, 0)
     w3 := mem::tulis_u64(h, dasar + 24, 0)
+    w4 := mem::tulis_u64(h, dasar + 32, 0)
     balik 0
 }
 
@@ -174,11 +179,30 @@ f srv_proses_frame(h: angka, s: angka, i: angka, gadai baca frame: teks, sekaran
     fd := mem::baca_u64(h, dasar)
     pemain := mem::baca_u64(h, dasar + 8)
     w_kode := mem::tulis_u64(kotak, 0, 1002)
-    kalau (ws_frame_valid_klien(gadai baca frame) == 0) {
+    rakit := mem::baca_u64(h, dasar + 32)
+    kalau (rakit == 0) {
+        rakit = situs_ws_rakit_buat(65536)
+        kalau (rakit == 0) {
+            balik 1
+        }
+        w_rakit := mem::tulis_u64(h, dasar + 32, rakit)
+    }
+    hasil_rakit := situs_ws_rakit_umpan(rakit, gadai baca frame)
+    kalau (hasil_rakit < 0) {
         balik 1
+    }
+    kalau (hasil_rakit == 0) {
+        kalau (pemain >= 0) {
+            detak_frag := mp_detak(s, pemain, sekarang_ms)
+        }
+        balik 0
     }
     opcode := situs_ws_bingkai_opcode(gadai baca frame)
     payload := situs_ws_bingkai_payload(gadai baca frame)
+    kalau (hasil_rakit == 1) {
+        opcode = situs_ws_rakit_opcode(rakit)
+        payload = situs_ws_rakit_pesan(rakit)
+    }
     kalau (opcode == 9) {
         pong := situs_ws_kirim_pong(fd, gadai baca payload)
         kalau (pemain >= 0) {
@@ -435,13 +459,10 @@ fu() hasil angka {
     }
     html := ""
     wasm := ""
-    pj_folder := teks::panjang(gadai baca folder)
-    kalau (pj_folder > 0) {
-        jalur_html := folder + "/index.html"
-        jalur_wasm := folder + "/utama.wasm"
-        isi_html := berkas::baca(gadai baca jalur_html)
+    kalau (folder == "hasil-web") {
+        isi_html := berkas::baca("hasil-web/index.html")
         html = isi_html
-        isi_wasm := berkas::baca(gadai baca jalur_wasm)
+        isi_wasm := berkas::baca("hasil-web/utama.wasm")
         wasm = isi_wasm
     }
     s := mp_buat(20)

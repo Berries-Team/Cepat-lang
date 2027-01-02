@@ -290,6 +290,9 @@ f situs_ws_rakit_umpan(r: angka, gadai baca frame: teks) hasil angka {
     kalau (situs_ws_rakit_sah(r) == 0) {
         balik 0 - 1
     }
+    kalau (mem::baca_u64(r, 8) == 3) {
+        balik 0 - 1
+    }
     maks := mem::baca_u64(r, 24)
     kalau (situs_ws_bingkai_total(gadai baca frame, 1, maks) != teks::panjang(gadai baca frame)) {
         reset := situs_ws_rakit_reset(r)
@@ -297,12 +300,33 @@ f situs_ws_rakit_umpan(r: angka, gadai baca frame: teks) hasil angka {
     }
     op := ws_baca_opcode(gadai baca frame)
     fin := ws_frame_fin(gadai baca frame)
-    muatan := situs_ws_bingkai_payload_klien(gadai baca frame)
+    muatan := ws_baca_payload_mode(gadai baca frame, 1)
     pj_muatan := teks::panjang(gadai baca muatan)
+    kalau (pj_muatan != ws_frame_panjang_payload_mode(gadai baca frame, 1)) {
+        reset_muatan := situs_ws_rakit_reset(r)
+        balik 0 - 1
+    }
+    kalau (op == 1 dan fin == 1 dan ws_utf8_valid(gadai baca muatan) == 0) {
+        reset_teks := situs_ws_rakit_reset(r)
+        balik 0 - 1
+    }
     kalau (op >= 8) {
-        kalau (op == 8 dan pj_muatan == 1) {
-            reset2 := situs_ws_rakit_reset(r)
-            balik 0 - 1
+        kalau (op == 8) {
+            kalau (pj_muatan == 1) {
+                reset2 := situs_ws_rakit_reset(r)
+                balik 0 - 1
+            }
+            kalau (pj_muatan >= 2) {
+                kode_tutup := teks::byte_di(gadai baca muatan, 0) * 256 + teks::byte_di(gadai baca muatan, 1)
+                sisa_tutup := teks::potong(gadai baca muatan, 2, pj_muatan)
+                kalau (ws_kode_tutup_sah(kode_tutup) == 0 atau ws_utf8_valid(gadai baca sisa_tutup) == 0) {
+                    reset_tutup := situs_ws_rakit_reset(r)
+                    balik 0 - 1
+                }
+            }
+            w_terminal := mem::tulis_u64(r, 8, 3)
+            w_kosong := mem::tulis_u64(r, 16, 0)
+            w_op_kosong := mem::tulis_u64(r, 32, 0)
         }
         balik 2
     }
