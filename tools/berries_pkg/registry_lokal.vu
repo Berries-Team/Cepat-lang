@@ -665,6 +665,32 @@ f lstat_ukuran(ars: angka, path: teks) hasil angka {
     balik hasil
 }
 
+f lstat_nlink(ars: angka, path: teks) hasil angka {
+    pbuf := mem::alok(4096)
+    kalau (pbuf == 0) {
+        balik 0 - 1
+    }
+    st := mem::alok(256)
+    kalau (st == 0) {
+        fb := mem::bebas(pbuf, 4096)
+        balik 0 - 1
+    }
+    t := teks_ke_mem(pbuf, path, 4096)
+    neg100 := 0 - 100
+    rc := sys::panggil6(nr_sys(ars, 6), neg100, pbuf, st, 256, 0, 0)
+    hasil := 0 - 1
+    kalau (rc == 0) {
+        kalau (ars == 2) {
+            hasil = mem::baca_u32(st, 20)
+        } kalau tidak {
+            hasil = mem::baca_u64(st, 16)
+        }
+    }
+    f1 := mem::bebas(pbuf, 4096)
+    f2 := mem::bebas(st, 256)
+    balik hasil
+}
+
 f mode_jenis(mode: angka) hasil angka {
     balik bit::and(mode, 61440)
 }
@@ -4040,12 +4066,42 @@ f identitas_state(pin: teks, nama_registry: teks) hasil teks {
     balik kripto::sha256(pin + "|" + nama_registry)
 }
 
+f ada_segmen_naik(path: teks) hasil angka {
+    n := teks::panjang(path)
+    awal := 0
+    i := 0
+    selama (i <= n) {
+        akhir_seg := 0
+        kalau (i == n) {
+            akhir_seg = 1
+        }
+        kalau (i < n dan teks::byte_di(path, i) == 47) {
+            akhir_seg = 1
+        }
+        kalau (akhir_seg == 1) {
+            kalau (potong_aman(path, awal, i) == "..") {
+                balik 1
+            }
+            awal = i + 1
+        }
+        i = i + 1
+    }
+    balik 0
+}
+
 f jalur_state_efektif(ars: angka, state_path: teks, pin: teks, nama_registry: teks, buat_dir: angka) hasil teks {
     kalau (state_path != "") {
-        kalau (mulai_dengan(state_path, "/") == 0 atau normalisasi_jalur(state_path) != state_path) {
-            balik gagal_teks("jalur state anti rollback kustom wajib absolut ternormalisasi")
+        kalau (ada_sub(state_path, teks::dari_byte(0)) == 1 atau ada_segmen_naik(state_path) == 1) {
+            balik gagal_teks("jalur state anti rollback kustom tidak sah")
         }
-        balik state_path
+        kalau (state_path == "." atau berakhir_dengan(state_path, "/") == 1 atau berakhir_dengan(state_path, "/.") == 1) {
+            balik gagal_teks("jalur state anti rollback kustom tidak sah")
+        }
+        efektif := jalur_absolut(ars, state_path)
+        kalau (mulai_dengan(efektif, "/") == 0 atau efektif == "/" atau nama_dasar(efektif) == "" atau nama_dasar(efektif) == ".") {
+            balik gagal_teks("jalur state anti rollback kustom tidak sah")
+        }
+        balik efektif
     }
     home := env_ambil(ars, "HOME")
     kalau (home == "" atau mulai_dengan(home, "/") == 0) {
@@ -4107,8 +4163,12 @@ f baca_state(ars: angka, state_efektif: teks, identitas: teks, boleh_lama: angka
     kalau (adalah_reguler(ars, state_efektif) == 0) {
         balik gagal_teks("berkas state anti rollback tidak sah")
     }
-    kalau (bit::and(lstat_mode(ars, state_efektif), 18) != 0) {
-        balik gagal_teks("berkas state anti rollback tidak sah")
+    mode_state := lstat_mode(ars, state_efektif)
+    kalau (mode_state < 0 atau bit::and(mode_state, 18) != 0) {
+        balik gagal_teks("berkas state anti rollback dapat ditulis grup atau pihak lain ditolak")
+    }
+    kalau (lstat_nlink(ars, state_efektif) != 1) {
+        balik gagal_teks("berkas state anti rollback tautan keras ditolak")
     }
     isi := baca_berkas_aman(ars, state_efektif, 65536)
     kalau (adalah_gagal(isi) == 1) {
@@ -4118,12 +4178,12 @@ f baca_state(ars: angka, state_efektif: teks, identitas: teks, boleh_lama: angka
     lain := ""
     terlihat := nl_teks()
     jumlah := jumlah_baris(isi)
+    baris_sah := 0
     idx := 0
-    ada_baris := 0
     selama (idx < jumlah) {
         baris := pangkas(ambil_baris(isi, idx))
         kalau (baris != "") {
-            ada_baris = 1
+            baris_sah = baris_sah + 1
             bidang := jumlah_bidang_spasi(baris)
             kalau (bidang == 2) {
                 kalau (boleh_lama == 0) {
@@ -4166,8 +4226,8 @@ f baca_state(ars: angka, state_efektif: teks, identitas: teks, boleh_lama: angka
         }
         idx = idx + 1
     }
-    kalau (ada_baris == 0) {
-        balik gagal_teks("berkas state anti rollback menyimpang")
+    kalau (baris_sah == 0) {
+        balik gagal_teks("berkas state anti rollback kosong menyimpang")
     }
     balik sendiri + nl_teks() + lain
 }
@@ -4189,55 +4249,64 @@ f cek_state_rollback(state_baca: teks, urutan: angka, hash_indeks: teks) hasil t
     balik ""
 }
 
-f sapu_orphan_state(ars: angka, dir_state: teks, state_efektif: teks) hasil angka {
-    daftar := daftar_isi_dir(ars, dir_state)
-    kalau (adalah_gagal(daftar) == 1) {
+f fsync_dir(ars: angka, dir: teks) hasil angka {
+    kalau (komponen_aman(ars, dir) == 0 atau adalah_dir(ars, dir) == 0) {
         balik 0 - 1
     }
-    awalan := nama_dasar(state_efektif) + ".tmp-"
-    jumlah := jumlah_baris(daftar)
-    idx := 0
-    selama (idx < jumlah) {
-        nama := ambil_baris(daftar, idx)
-        kalau (mulai_dengan(nama, awalan) == 1) {
-            sisa := potong_aman(nama, teks::panjang(awalan), teks::panjang(nama))
-            kalau (teks::panjang(sisa) == 12 dan sah_hex(sisa) == 1) {
-                jalur := gabung_jalur(dir_state, nama)
-                kalau (adalah_reguler(ars, jalur) == 1) {
-                    kalau (unlink_jalur(ars, jalur, 0) != 0) {
-                        balik 0 - 1
-                    }
-                }
-            }
-        }
-        idx = idx + 1
-    }
-    balik 0
-}
-
-f fsync_dir_state(ars: angka, dir_state: teks) hasil angka {
-    pbuf := mem::alok(4096)
-    kalau (pbuf == 0) {
-        balik 0 - 1
-    }
-    t := teks_ke_mem(pbuf, dir_state, 4096)
-    kalau (t < 0) {
-        fb0 := mem::bebas(pbuf, 4096)
-        balik 0 - 1
-    }
-    neg100 := 0 - 100
     flags := 720896
     kalau (ars == 2) {
         flags = 573440
     }
+    pbuf := mem::alok(4096)
+    kalau (pbuf == 0) {
+        balik 0 - 1
+    }
+    t := teks_ke_mem(pbuf, dir, 4096)
+    kalau (t < 0) {
+        fb := mem::bebas(pbuf, 4096)
+        balik 0 - 1
+    }
+    neg100 := 0 - 100
     fd := sys::panggil6(nr_sys(ars, 3), neg100, pbuf, flags, 0, 0, 0)
-    fb := mem::bebas(pbuf, 4096)
+    fb2 := mem::bebas(pbuf, 4096)
     kalau (fd < 0) {
         balik 0 - 1
     }
     rc := sys::panggil1(nr_sys(ars, 14), fd)
     tc := sys::panggil1(nr_sys(ars, 4), fd)
     balik rc
+}
+
+f sapu_orphan_state(ars: angka, dir_state: teks, state_efektif: teks) hasil angka {
+    daftar := daftar_isi_dir(ars, dir_state)
+    kalau (adalah_gagal(daftar) == 1) {
+        balik 0 - 1
+    }
+    prefiks := nama_dasar(state_efektif) + ".tmp-"
+    jumlah := jumlah_baris(daftar)
+    idx := 0
+    selama (idx < jumlah) {
+        nama := ambil_baris(daftar, idx)
+        kalau (mulai_dengan(nama, prefiks) == 1 dan teks::panjang(nama) == teks::panjang(prefiks) + 12) {
+            akhiran := potong_aman(nama, teks::panjang(prefiks), teks::panjang(nama))
+            sah_akhiran := 1
+            j := 0
+            selama (j < 12) {
+                kalau (adalah_hex(teks::byte_di(akhiran, j)) == 0) {
+                    sah_akhiran = 0
+                }
+                j = j + 1
+            }
+            kalau (sah_akhiran == 1) {
+                jalur_orphan := gabung_jalur(dir_state, nama)
+                kalau (adalah_reguler(ars, jalur_orphan) == 1) {
+                    u_orphan := unlink_jalur(ars, jalur_orphan, 0)
+                }
+            }
+        }
+        idx = idx + 1
+    }
+    balik 0
 }
 
 f commit_state(ars: angka, state_path: teks, pin: teks, nama_registry: teks, urutan_s: teks, hash_indeks: teks) hasil teks {
@@ -4250,13 +4319,14 @@ f commit_state(ars: angka, state_path: teks, pin: teks, nama_registry: teks, uru
         dir_state = "."
     }
     rc_mds := mkdir_p(ars, dir_state, 448)
+    kalau (rc_mds != 0) {
+        balik gagal_teks("direktori state anti rollback tidak sah")
+    }
     fd_kunci_state := kunci_dir(ars, dir_state)
     kalau (fd_kunci_state < 0) {
         balik gagal_teks("gagal mengunci state anti rollback")
     }
-    kalau (sapu_orphan_state(ars, dir_state, state_efektif) != 0) {
-        balik gagal_teks("gagal membersihkan sisa state anti rollback")
-    }
+    rc_sapu := sapu_orphan_state(ars, dir_state, state_efektif)
     boleh_lama := 0
     kalau (state_path == "") {
         boleh_lama = 1
@@ -4276,16 +4346,16 @@ f commit_state(ars: angka, state_path: teks, pin: teks, nama_registry: teks, uru
     tmp_state := state_efektif + ".tmp-" + kripto::hex_encode(kripto::acak_byte(6))
     w_state := tulis_baru_aman(ars, tmp_state, isi_baru, 384)
     kalau (w_state != 0) {
-        u_state := unlink_jalur(ars, tmp_state, 0)
+        u_gagal := unlink_jalur(ars, tmp_state, 0)
         balik gagal_teks("gagal menulis state anti rollback")
     }
     rc_state := rename_jalur(ars, tmp_state, state_efektif)
     kalau (rc_state != 0) {
-        u_state2 := unlink_jalur(ars, tmp_state, 0)
+        u_state := unlink_jalur(ars, tmp_state, 0)
         balik gagal_teks("gagal menulis state anti rollback")
     }
-    kalau (fsync_dir_state(ars, dir_state) != 0) {
-        balik gagal_teks("gagal menulis state anti rollback")
+    kalau (fsync_dir(ars, dir_state) != 0) {
+        balik gagal_teks("gagal menyinkronkan direktori state anti rollback")
     }
     balik ""
 }
@@ -4367,10 +4437,6 @@ f verifikasi_indeks(ars: angka, indeks_path: teks, pubkey_path: teks, pin: teks,
             }
             idx = idx + 1
         }
-    }
-    hasil_commit := commit_state(ars, state_path, pin, nama_registry, urutan_s, hash_indeks)
-    kalau (adalah_gagal(hasil_commit) == 1) {
-        balik hasil_commit
     }
     balik nama_registry + "|" + urutan_s + "|" + hash_indeks + nl_teks() + entri
 }
