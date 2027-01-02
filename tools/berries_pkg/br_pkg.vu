@@ -3021,22 +3021,107 @@ f perify_stage(ars: angka, dir: teks) hasil teks {
     balik "OK"
 }
 
-f registry_baris(ars: angka) hasil teks {
+f registry_baris_sah(ars: angka, baris: teks) hasil angka {
+    n := teks::panjang(baris)
+    pipa := 0
+    i := 0
+    selama (i < n) {
+        c := teks::byte_di(baris, i)
+        kalau (c < 32 atau c == 127) {
+            balik 0
+        }
+        kalau (c == 124) {
+            pipa = pipa + 1
+        }
+        i = i + 1
+    }
+    kalau (pipa != 7) {
+        balik 0
+    }
+    nama := bidang_simbol(baris, 0)
+    kalau (sah_id(nama) == 0) {
+        balik 0
+    }
+    kalau (sah_versi(bidang_simbol(baris, 1)) == 0) {
+        balik 0
+    }
+    kalau (sah_id(bidang_simbol(baris, 2)) == 0) {
+        balik 0
+    }
+    kalau (entry_script_sah(bidang_simbol(baris, 3)) == 0) {
+        balik 0
+    }
+    kalau (bidang_simbol(baris, 4) != gabung_jalur(pkg_root(ars), nama)) {
+        balik 0
+    }
+    kalau (sah_hex64(bidang_simbol(baris, 5)) == 0) {
+        balik 0
+    }
+    kalau (sah_hex64(bidang_simbol(baris, 6)) == 0) {
+        balik 0
+    }
+    kalau (sah_hex64(bidang_simbol(baris, 7)) == 0) {
+        balik 0
+    }
+    balik 1
+}
+
+f registry_muat(ars: angka) hasil teks {
     reg := registry_path(ars)
-    kalau (adalah_reguler(ars, reg) == 0) {
+    kalau (ada_path(ars, reg) == 0) {
         balik ""
     }
-    isi_reg := baca_atau_kosong(ars, reg, 67108864)
-    balik isi_reg
+    kalau (adalah_reguler(ars, reg) == 0) {
+        balik gagal_teks("terpasang.list bukan berkas reguler ditolak fail-closed")
+    }
+    isi := baca_berkas_aman(ars, reg, 67108864)
+    kalau (adalah_gagal(isi) == 1) {
+        balik gagal_teks("terpasang.list tidak dapat dibaca ditolak fail-closed")
+    }
+    mentah := 0
+    selama (mentah < teks::panjang(isi)) {
+        mb := teks::byte_di(isi, mentah)
+        kalau (mb == 0 atau mb == 13) {
+            balik gagal_teks("terpasang.list memuat byte kontrol ditolak fail-closed perbaiki manual")
+        }
+        mentah = mentah + 1
+    }
+    jumlah := jumlah_baris(isi)
+    nama_terlihat := nl_teks()
+    cmd_terlihat := nl_teks()
+    idx := 0
+    selama (idx < jumlah) {
+        baris := ambil_baris(isi, idx)
+        kalau (baris != "") {
+            kalau (registry_baris_sah(ars, baris) == 0) {
+                balik gagal_teks("terpasang.list baris " + angka_teks(idx + 1) + " tidak sah ditolak fail-closed perbaiki manual")
+            }
+            nama := bidang_simbol(baris, 0)
+            cmd := bidang_simbol(baris, 2)
+            kalau (cari_sub(nama_terlihat, nl_teks() + nama + nl_teks(), 0) >= 0) {
+                balik gagal_teks("terpasang.list nama dobel " + nama + " ditolak fail-closed perbaiki manual")
+            }
+            kalau (cari_sub(cmd_terlihat, nl_teks() + cmd + nl_teks(), 0) >= 0) {
+                balik gagal_teks("terpasang.list entry_cmd dobel " + cmd + " ditolak fail-closed perbaiki manual")
+            }
+            nama_terlihat = nama_terlihat + nama + nl_teks()
+            cmd_terlihat = cmd_terlihat + cmd + nl_teks()
+        }
+        idx = idx + 1
+    }
+    balik isi
 }
 
 f registry_cari_nama(ars: angka, nama: teks) hasil teks {
-    isi := registry_baris(ars)
+    isi := registry_muat(ars)
+    kalau (adalah_gagal(isi) == 1) {
+        balik isi
+    }
     jumlah := jumlah_baris(isi)
     idx := 0
     selama (idx < jumlah) {
         baris := ambil_baris(isi, idx)
-        kalau (bidang_simbol(baris, 0) == nama) {
+        kalau (baris != "" dan bidang_simbol(baris, 0) == nama) {
             balik baris
         }
         idx = idx + 1
@@ -3045,12 +3130,15 @@ f registry_cari_nama(ars: angka, nama: teks) hasil teks {
 }
 
 f registry_cari_cmd(ars: angka, cmd: teks) hasil teks {
-    isi := registry_baris(ars)
+    isi := registry_muat(ars)
+    kalau (adalah_gagal(isi) == 1) {
+        balik isi
+    }
     jumlah := jumlah_baris(isi)
     idx := 0
     selama (idx < jumlah) {
         baris := ambil_baris(isi, idx)
-        kalau (bidang_simbol(baris, 2) == cmd) {
+        kalau (baris != "" dan bidang_simbol(baris, 2) == cmd) {
             balik baris
         }
         idx = idx + 1
@@ -3059,13 +3147,23 @@ f registry_cari_cmd(ars: angka, cmd: teks) hasil teks {
 }
 
 f registry_tulis(ars: angka, baris_baru: teks, nama: teks) hasil angka {
-    isi := registry_baris(ars)
+    kalau (registry_baris_sah(ars, baris_baru) == 0) {
+        balik 0 - 1
+    }
+    isi := registry_muat(ars)
+    kalau (adalah_gagal(isi) == 1) {
+        balik 0 - 1
+    }
+    cmd_baru := bidang_simbol(baris_baru, 2)
     hasil := ""
     jumlah := jumlah_baris(isi)
     idx := 0
     selama (idx < jumlah) {
         baris := ambil_baris(isi, idx)
-        kalau (bidang_simbol(baris, 0) != nama) {
+        kalau (baris != "" dan bidang_simbol(baris, 0) != nama) {
+            kalau (bidang_simbol(baris, 2) == cmd_baru) {
+                balik 0 - 1
+            }
             hasil = hasil + baris + nl_teks()
         }
         idx = idx + 1
@@ -3298,12 +3396,18 @@ f install_isi(ars: angka, vpkg: teks, pubkey_path: teks, nama_harap: teks, versi
         balik galat("payload bukan gzip ditolak")
     }
     pemilik_cmd := registry_cari_cmd(ars, entry_cmd)
+    kalau (adalah_gagal(pemilik_cmd) == 1) {
+        balik galat(pesan_gagal(pemilik_cmd))
+    }
     kalau (pemilik_cmd != "") {
         kalau (bidang_simbol(pemilik_cmd, 0) != nama) {
             balik galat("entry_cmd sudah dimiliki paket lain anti hijack " + entry_cmd)
         }
     }
     lama := registry_cari_nama(ars, nama)
+    kalau (adalah_gagal(lama) == 1) {
+        balik galat(pesan_gagal(lama))
+    }
     kalau (lama != "") {
         versi_lama := bidang_simbol(lama, 1)
         kalau (versi_lt(versi, versi_lama) == 1) {
@@ -3473,6 +3577,9 @@ f ukuran_berkas(ars: angka, path: teks) hasil angka {
 
 f dispatch(ars: angka, cmd: teks) hasil angka {
     baris := registry_cari_cmd(ars, cmd)
+    kalau (adalah_gagal(baris) == 1) {
+        balik galat(pesan_gagal(baris))
+    }
     kalau (baris == "") {
         balik galat("perintah paket tidak ditemukan " + cmd)
     }
@@ -3694,6 +3801,9 @@ f auto_resolve(ars: angka, berkas_vu: teks, stdlib_dir: teks, pubkey_path: teks)
                     }
                     kalau (ada_std == 0) {
                         terpasang := registry_cari_nama(ars, mod)
+                        kalau (adalah_gagal(terpasang) == 1) {
+                            balik galat(pesan_gagal(terpasang))
+                        }
                         pin := pin_paket(ars, berkas_vu, mod)
                         versi_pin := bidang_simbol(pin, 0)
                         sha_pin := bidang_simbol(pin, 1)
@@ -3773,7 +3883,11 @@ fu() hasil angka {
         balik dispatch(ars, arg_ke(2))
     }
     kalau (perintah == "is-installed" dan jumlah == 3) {
-        kalau (registry_cari_nama(ars, arg_ke(2)) == "") {
+        terpasang_cek := registry_cari_nama(ars, arg_ke(2))
+        kalau (adalah_gagal(terpasang_cek) == 1) {
+            balik galat(pesan_gagal(terpasang_cek))
+        }
+        kalau (terpasang_cek == "") {
             balik 1
         }
         balik 0
