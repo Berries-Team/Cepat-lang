@@ -158,6 +158,10 @@ f ffi_pangkat_dua(v: angka) hasil angka {
     balik 1
 }
 
+f ffi_elf_tipe_section(buf: angka, e_shoff: angka, idx: angka) hasil angka {
+    balik ffi_baca_u32(buf, e_shoff + idx * 64 + 4)
+}
+
 f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka) hasil angka {
     neg := 0 - 1
     e_shoff := ffi_baca_u64(buf, 40)
@@ -220,17 +224,24 @@ f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka
         balik neg
     }
     shstr_ukuran := 0
+    shstr_off := 0
     kalau (shstrndx > 0) {
         shstr := e_shoff + shstrndx * 64
         kalau (ffi_baca_u32(buf, shstr + 4) != 3) {
             balik neg
         }
-        shstr_off := ffi_baca_u64(buf, shstr + 24)
+        shstr_off = ffi_baca_u64(buf, shstr + 24)
         shstr_ukuran = ffi_baca_u64(buf, shstr + 32)
         kalau (shstr_off < 0 atau shstr_ukuran < 1) {
             balik neg
         }
         kalau (shstr_off > panjang atau shstr_ukuran > panjang - shstr_off) {
+            balik neg
+        }
+        kalau (mem::baca_u8(buf, shstr_off) != 0) {
+            balik neg
+        }
+        kalau (mem::baca_u8(buf, shstr_off + shstr_ukuran - 1) != 0) {
             balik neg
         }
     }
@@ -244,6 +255,7 @@ f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka
         sh_off := ffi_baca_u64(buf, sh + 24)
         sh_ukuran := ffi_baca_u64(buf, sh + 32)
         sh_tautan := ffi_baca_u32(buf, sh + 40)
+        sh_info := ffi_baca_u32(buf, sh + 44)
         sh_sejajar := ffi_baca_u64(buf, sh + 48)
         sh_entsize := ffi_baca_u64(buf, sh + 56)
         kalau (sh_tipe == 0) {
@@ -261,8 +273,31 @@ f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka
         kalau (shstrndx == 0 dan sh_nama != 0) {
             balik neg
         }
+        kalau (shstrndx > 0) {
+            nama_pos := sh_nama
+            nama_tutup := 0
+            selama (nama_pos < shstr_ukuran) {
+                kalau (mem::baca_u8(buf, shstr_off + nama_pos) == 0) {
+                    nama_tutup = 1
+                    nama_pos = shstr_ukuran
+                } kalau tidak {
+                    nama_pos = nama_pos + 1
+                }
+            }
+            kalau (nama_tutup == 0) {
+                balik neg
+            }
+        }
         kalau (sh_sejajar > 1 dan ffi_pangkat_dua(sh_sejajar) == 0) {
             balik neg
+        }
+        kalau (bit::and(sh_bendera, 2) != 0) {
+            kalau (sh_ukuran > 9223372036854775807 - sh_alamat) {
+                balik neg
+            }
+            kalau (sh_sejajar > 1 dan sh_alamat % sh_sejajar != 0) {
+                balik neg
+            }
         }
         kalau (sh_tipe != 8 dan sh_ukuran > 0) {
             kalau (sh_off > panjang atau sh_ukuran > panjang - sh_off) {
@@ -284,6 +319,49 @@ f ffi_elf_section_sah(buf: angka, panjang: angka, e_phoff: angka, e_phnum: angka
         }
         kalau (tautan_section == 1 dan sh_tautan >= shnum) {
             balik neg
+        }
+        kalau (sh_tipe == 3) {
+            kalau (sh_tautan != 0 atau sh_info != 0 atau sh_entsize != 0) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 2 atau sh_tipe == 11) {
+            kalau (ffi_elf_tipe_section(buf, e_shoff, sh_tautan) != 3) {
+                balik neg
+            }
+            kalau (sh_info > sh_ukuran / 24) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 4 atau sh_tipe == 9) {
+            tipe_tautan := ffi_elf_tipe_section(buf, e_shoff, sh_tautan)
+            kalau (tipe_tautan != 2 dan tipe_tautan != 11) {
+                balik neg
+            }
+            kalau (sh_info >= shnum) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 5 atau sh_tipe == 1879048182 atau sh_tipe == 1879048191) {
+            kalau (ffi_elf_tipe_section(buf, e_shoff, sh_tautan) != 11) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 6 atau sh_tipe == 1879048189 atau sh_tipe == 1879048190) {
+            kalau (ffi_elf_tipe_section(buf, e_shoff, sh_tautan) != 3) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 17 atau sh_tipe == 18) {
+            kalau (ffi_elf_tipe_section(buf, e_shoff, sh_tautan) != 2) {
+                balik neg
+            }
+        }
+        kalau (sh_tipe == 17) {
+            tautan_ukuran := ffi_baca_u64(buf, e_shoff + sh_tautan * 64 + 32)
+            kalau (tautan_ukuran < 0 atau sh_info >= tautan_ukuran / 24) {
+                balik neg
+            }
         }
         entsize_harap := 0
         kalau (sh_tipe == 2 atau sh_tipe == 11 atau sh_tipe == 4) {
@@ -645,6 +723,14 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
     kalau (jumlah_simbol > (panjang - symtab_off) / 24) {
         balik neg
     }
+    e_shoff := ffi_baca_u64(buf, 40)
+    shnum := 0
+    kalau (e_shoff > 0) {
+        shnum = ffi_baca_u16(buf, 60)
+        kalau (shnum == 0) {
+            shnum = ffi_baca_u64(buf, e_shoff + 32)
+        }
+    }
     s := 0
     selama (s < jumlah_simbol) {
         entri := symtab_off + s * 24
@@ -670,11 +756,23 @@ f ffi_elf_cari_simbol(buf: angka, panjang: angka, nama: angka, nama_len: angka, 
             kalau (cocok == 1 dan st_name + nama_len < strsz) {
                 akhir_nama := mem::baca_u8(buf, strtab_off + st_name + nama_len)
                 kalau (akhir_nama == 0) {
+                    st_shndx := ffi_baca_u16(buf, entri + 6)
+                    kalau (st_shndx == 65535) {
+                        balik neg
+                    }
+                    kalau (st_shndx == 0) {
+                        cocok = 0
+                    }
+                    kalau (shnum > 0 dan st_shndx >= shnum dan st_shndx != 65521) {
+                        balik neg
+                    }
+                    kalau (cocok == 1) {
                     w0 := mem::tulis_u64(out, 0, ffi_baca_u64(buf, entri + 8))
                     w1 := mem::tulis_u64(out, 8, ffi_baca_u64(buf, entri + 16))
                     w2 := mem::tulis_u64(out, 16, mem::baca_u8(buf, entri + 4))
                     w3 := mem::tulis_u64(out, 24, s)
                     balik 0
+                    }
                 }
             }
         }
